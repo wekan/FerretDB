@@ -2564,9 +2564,21 @@ SQLite uses Go's `x/text/collate` data. Locale tailoring and Unicode versions
 can differ from MongoDB's ICU implementation. Test application-specific
 values before migration. This feature covers uniqueness on ordinary B-tree
 indexes, including staged conversion. Query sorting and matching have
-separate collation support. The `@collation=search` locale variant and
-shifted punctuation handling (the Thai default) are supported. Omit
-other ICU variants.
+separate collation support. SQLite supports shifted punctuation handling
+(the Thai default) and the `@collation=search` variant. Additional tested
+locale rules include the following.
+
+| Index collation | Example |
+| --- | --- |
+| `{ locale: "fi@collation=traditional", strength: 1 }` | `v` and `w` conflict. Standard Finnish keeps them distinct. |
+| `{ locale: "de@collation=phonebook", strength: 1 }` | `Müller` conflicts with `Mueller`. With `caseLevel: true`, `Ä` matches `Ae` and differs from `AE`. |
+| `{ locale: "ar", strength: 1 }` | `أب` matches `اب` and differs from `آب`. At strength 2, short vowel marks are ignored but hamza matters. |
+| `{ locale: "ja", strength: 4 }` | `カナ` and `ｶﾅ` conflict. Hiragana `かな` is distinct at strength 4 and matches at strength 3. |
+
+Other ICU variants, including Austrian German phonebook, are unsupported
+for unique indexes. The revised locale weights trigger a one-time rebuild
+of stored collation keys on upgrade.
+
 Rebuild older unique indexes created with binary enforcement to apply their
 stored locale options. Check for conflicts before replacing an existing index.
 

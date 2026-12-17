@@ -35,7 +35,7 @@ import (
 
 // CollationKeyVersion identifies the tables used by every persisted comparison.
 // Bump the encoding revision when key generation changes independently of them.
-const CollationKeyVersion = "2/" + collate.UnicodeVersion + "/" + collate.CLDRVersion + "/" + norm.Version + "/" + cases.UnicodeVersion + "/" + unicode.Version
+const CollationKeyVersion = "3/" + collate.UnicodeVersion + "/" + collate.CLDRVersion + "/" + norm.Version + "/" + cases.UnicodeVersion + "/" + unicode.Version
 
 // CollatedKeysFunction is persisted in triggers alongside the key format version.
 const CollatedKeysFunction = "ferret_collated_index_keys_v1"
@@ -44,6 +44,8 @@ const CollatedKeysFunction = "ferret_collated_index_keys_v1"
 const CollatedSparseKeysFunction = "ferret_collated_sparse_index_keys_v1"
 
 type indexCollator struct {
+	phonebook                                   bool
+	arabicPrimary, arabicSecondary, kanaLevel   bool
 	base                                        *collate.Collator
 	caseLevel, upperFirst, spaceOnly, identical bool
 	spaceWeights                                *collate.Collator
@@ -58,8 +60,17 @@ func IndexCollator(raw string) (*indexCollator, error) {
 	locale, _ := spec.Get("locale")
 	name, ok := locale.(string)
 	base, variant, hasVariant := strings.Cut(name, "@collation=")
-	if !ok || (hasVariant && variant != "search") {
-		return nil, errors.New("unsupported index locale")
+	// Translate ICU locale names only when the corresponding tailored
+	// tables are available. Austrian phonebook has different primary weights.
+	switch name {
+	case "de@collation=phonebook":
+		variant = "phonebk"
+	case "fi@collation=traditional":
+		variant = "standard"
+	default:
+		if !ok || (hasVariant && variant != "search") {
+			return nil, errors.New("unsupported index locale")
+		}
 	}
 	tag, err := language.Parse(strings.ReplaceAll(base, "_", "-"))
 	if err != nil {
@@ -68,7 +79,7 @@ func IndexCollator(raw string) (*indexCollator, error) {
 	level, _ := spec.Get("caseLevel")
 	alternate, _ := spec.Get("alternate")
 	first, _ := spec.Get("caseFirst")
-	result := &indexCollator{upperFirst: first == "upper"}
+	result := &indexCollator{phonebook: variant == "phonebk", upperFirst: first == "upper"}
 	if hasVariant {
 		tag, err = tag.SetTypeForKey("co", variant)
 		if err != nil {
@@ -83,15 +94,18 @@ func IndexCollator(raw string) (*indexCollator, error) {
 	switch strength {
 	case int32(1), int64(1), float64(1):
 		result.caseLevel = level == true
+		result.arabicPrimary = name == "ar"
 		options = append(options, collate.Loose)
 	case int32(2), int64(2), float64(2):
 		result.caseLevel = level == true
+		result.arabicSecondary = name == "ar"
 		options = append(options, collate.IgnoreCase)
 	case nil, int32(3), int64(3), float64(3):
 	case int32(5), int64(5), float64(5):
 		result.identical = true
 		fallthrough
 	case int32(4), int64(4), float64(4):
+		result.kanaLevel = name == "ja"
 		tag, err = tag.SetTypeForKey("ks", "level4")
 		if err != nil {
 			return nil, err
@@ -118,6 +132,10 @@ func IndexCollator(raw string) (*indexCollator, error) {
 	return result, nil
 }
 
+// Phonebook contractions expand the umlaut with a lowercase e even
+// when the vowel is uppercase. Apply this only to the case weights.
+var phonebookCases = strings.NewReplacer("A\u0308", "Ae", "a\u0308", "ae", "O\u0308", "Oe", "o\u0308", "oe", "U\u0308", "Ue", "u\u0308", "ue")
+
 // Additional levels follow the hex key. The separator sorts before every
 // hex digit so a shorter primary key still sorts first.
 func (c *indexCollator) key(buf *collate.Buffer, value string) string {
@@ -125,6 +143,27 @@ func (c *indexCollator) key(buf *collate.Buffer, value string) string {
 	// predate canonical decompositions known to the normalization tables.
 	value = norm.NFD.String(value)
 	original := value
+	if c.arabicPrimary {
+		// Compose first so waw and yeh with hamza contribute the same
+		// primary weight as isolated hamza, without changing plain waw or yeh.
+		value = norm.NFD.String(strings.Map(func(r rune) rune {
+			switch r {
+			case 'ء', 'أ', 'إ', 'ؤ', 'ئ':
+				return 'ا'
+			}
+			return r
+		}, norm.NFC.String(value)))
+	}
+	if c.arabicSecondary {
+		// Short vowels, shadda and sukun distinguish Arabic at tertiary
+		// strength. Keep hamza above/below and the alef-madda contraction.
+		value = strings.Map(func(r rune) rune {
+			if r >= 0x064B && r <= 0x0652 || r == 0x0670 {
+				return -1
+			}
+			return r
+		}, value)
+	}
 	if c.spaceOnly {
 		value = strings.Map(func(r rune) rune {
 			if unicode.IsSpace(r) {
@@ -146,7 +185,11 @@ func (c *indexCollator) key(buf *collate.Buffer, value string) string {
 		}
 		fold := cases.Fold()
 		var weights strings.Builder
-		for _, r := range norm.NFKD.String(value) {
+		letters := norm.NFKD.String(value)
+		if c.phonebook {
+			letters = phonebookCases.Replace(letters)
+		}
+		for _, r := range letters {
 			weight := lower
 			if unicode.IsUpper(r) || unicode.IsTitle(r) {
 				weight = upper
@@ -157,6 +200,11 @@ func (c *indexCollator) key(buf *collate.Buffer, value string) string {
 			if r < unicode.MaxASCII {
 				weights.WriteByte(weight)
 				continue
+			}
+			// Unicode folding leaves these ligatures intact. Only expand
+			// when the locale equates them with the two-letter spelling.
+			if (r == 'Æ' || r == 'æ') && c.base.CompareString("æ", "ae") == 0 || (r == 'Œ' || r == 'œ') && c.base.CompareString("œ", "oe") == 0 {
+				weights.WriteByte(weight)
 			}
 			for _, letter := range fold.String(string(r)) {
 				if unicode.IsLetter(letter) {
@@ -169,6 +217,20 @@ func (c *indexCollator) key(buf *collate.Buffer, value string) string {
 	if c.spaceWeights != nil {
 		buf.Reset()
 		key += "!" + hex.EncodeToString(c.spaceWeights.KeyFromString(buf, original))
+	}
+	if c.kanaLevel {
+		// Japanese compares hiragana before katakana at the fourth level.
+		// Halfwidth and fullwidth katakana share the same script weight.
+		var scripts strings.Builder
+		for _, r := range value {
+			switch {
+			case unicode.In(r, unicode.Hiragana):
+				scripts.WriteByte('1')
+			case unicode.In(r, unicode.Katakana):
+				scripts.WriteByte('2')
+			}
+		}
+		key += "!" + scripts.String()
 	}
 	if c.identical {
 		// KeyFromString ends at quaternary. Canonical equivalents must still

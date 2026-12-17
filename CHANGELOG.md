@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support German phonebook and traditional Finnish comparisons in SQLite
+  collated indexes. Align Arabic hamza and vowel comparisons, Japanese
+  fourth-level kana distinctions and case weights for letter expansions
+  with MongoDB. Rebuild persisted collation keys on upgrade.
+
 - Normalize SQLite index strings before computing locale weights so newer
   canonical equivalents compare equally. Rebuild affected keys once and
   test migration from Unicode 15 to 17 with actual SQLite databases.

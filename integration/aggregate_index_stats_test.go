@@ -711,6 +711,15 @@ func TestCollModUniqueCollation(t *testing.T) {
 		strength       int
 		a, b, distinct string
 	}{
+		{"caseGreek", "el", 1, "σ", "ς", "Σ"},
+		{"caseCyrillic", "ru", 1, "ё", "е", "Ё"},
+		{"caseArmenian", "hy", 1, "Ա", "Ա́", "ա"},
+		{"caseVietnamese", "vi", 1, "ă", "ắ", "Ắ"},
+		{"caseTurkish", "tr", 1, "i", "í", "İ"},
+		{"caseChineseWidth", "zh", 2, "Ａ", "A", "a"},
+		{"caseFinnish", "fi", 1, "ä", "æ", "Æ"},
+		{"casePhonebook", "de@collation=phonebook", 1, "Ä", "Ae", "AE"},
+		{"caseEnglishLigature", "en", 1, "Æ", "AE", "Ae"},
 		{"casePrimary", "en", 1, "Cafe", "Café", "CAFE"},
 		{"caseExpansion", "en", 1, "ß", "ss", "SS"},
 		{"spaceNumeric", "en", 3, "v1 2", "v1 02", "v12"},
@@ -721,6 +730,26 @@ func TestCollModUniqueCollation(t *testing.T) {
 		{"fourth", "en", 4, "ab", "a\u200bb", "a-b"},
 		{"identical", "en", 5, "Café", "Cafe\u0301", "Ca\u200bfé"},
 		{"identicalNumeric", "en", 5, "Café2", "Cafe\u03012", "Café02"},
+		{"finnish", "fi", 1, "käsi", "KÆSI", "kasi"},
+		{"finnishTraditional", "fi@collation=traditional", 1, "v", "W", "x"},
+		{"swedish", "sv", 1, "ö", "ø", "o"},
+		{"phonebook", "de@collation=phonebook", 1, "Müller", "Mueller", "Muller"},
+		{"greek", "el", 2, "Σ", "ς", "α"},
+		{"russian", "ru", 1, "ё", "Е", "й"},
+		{"ukrainian", "uk", 1, "і", "І", "ї"},
+		{"hebrew", "he", 1, "ש", "שׁ", "ס"},
+		{"arabicHamza", "ar", 1, "أب", "اب", "آب"},
+		{"arabicWaw", "ar", 1, "ؤ", "ء", "و"},
+		{"arabicVowel", "ar", 2, "بِت", "بت", "بٔت"},
+		{"arabicTertiary", "ar", 3, "ب", "بـ", "بَ"},
+		{"japanese", "ja", 3, "か", "カ", "が"},
+		{"japaneseFourth", "ja", 4, "カナ", "ｶﾅ", "かな"},
+		{"japaneseMixed", "ja", 4, "カな", "ｶな", "かナ"},
+		{"korean", "ko", 2, "가", "가", "각"},
+		{"chinese", "zh", 2, "Ａ", "a", "阿"},
+		{"hindi", "hi", 1, "क", "क़", "ख"},
+		{"spanish", "es", 1, "ñ", "Ñ", "n"},
+		{"vietnamese", "vi", 1, "a", "á", "ă"},
 		{"primary", "en", 1, "Café", "CAFE", "cafes"},
 		{"secondary", "en", 2, "Café", "CAFÉ", "Cafe"},
 		{"tertiary", "en", 3, "Café", "Cafe\u0301", "CAFÉ"},
@@ -738,10 +767,8 @@ func TestCollModUniqueCollation(t *testing.T) {
 				}
 				require.NoError(t, insert(1, 1, bson.A{tc.a, tc.b}))
 				require.NoError(t, insert(2, 1, tc.b))
-				collation := &options.Collation{Locale: tc.locale, Strength: tc.strength}
+				collation := &options.Collation{Locale: tc.locale, Strength: tc.strength, CaseLevel: strings.HasPrefix(tc.name, "case")}
 				switch tc.name {
-				case "casePrimary", "caseSecondary", "caseExpansion":
-					collation.CaseLevel = true
 				case "spaceNumeric", "spaceNumericFourth":
 					collation.NumericOrdering = true
 					fallthrough
@@ -795,7 +822,7 @@ func TestCollModUniqueCollationUnsupported(t *testing.T) {
 	}
 	ctx, c := setup.Setup(t)
 	for _, collation := range []*options.Collation{
-		{Locale: "de@collation=phonebook"},
+		{Locale: "de_AT@collation=phonebook"},
 		{Locale: "zh@collation=zhuyin"},
 	} {
 		model := mongo.IndexModel{Keys: bson.D{{"key", 1}}, Options: options.Index().SetName("candidate").SetUnique(true).SetCollation(collation)}
