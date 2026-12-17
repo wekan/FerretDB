@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support `j: true` or `fsync: true` on native PostgreSQL transaction commits.
+  Require server fsync and upgrade asynchronous commits to local WAL flush
+  for the transaction. Reject stronger durability requests on commit retries
+  when the original commit did not request that guarantee.
+
 - Verify active transaction cursor interruption on PostgreSQL 16.10.
   Add an integration test for automatic session expiry on SQLite and
   PostgreSQL. It checks rollback, write lock release and cursor removal

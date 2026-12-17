@@ -53,6 +53,7 @@ type transaction struct {
 	cancel     context.CancelFunc
 	storage    backends.Transaction
 	committed  bool
+	durable    bool
 	rolledBack bool
 }
 
@@ -185,7 +186,18 @@ func (r *Registry) FinishTransaction(ctx context.Context, request *types.Documen
 	if tx.rolledBack {
 		return ErrTransactionRolledBack
 	}
+	var durable bool
+	if value, _ := request.Get("writeConcern"); commit && value != nil {
+		if wc, ok := value.(*types.Document); ok {
+			journal, _ := wc.Get("j")
+			syncDisk, _ := wc.Get("fsync")
+			durable = journal == true || syncDisk == true
+		}
+	}
 	if commit && tx.committed {
+		if durable && !tx.durable {
+			return backends.ErrDurableCommitUnsupported
+		}
 		return nil
 	}
 	if tx.storage == nil || tx.ctx.Err() != nil {
@@ -196,6 +208,19 @@ func (r *Registry) FinishTransaction(ctx context.Context, request *types.Documen
 	}
 
 	storage := tx.storage
+	if durable {
+		d, ok := storage.(backends.DurableTransaction)
+		if !ok {
+			return backends.ErrDurableCommitUnsupported
+		}
+		if err = d.RequireDurableCommit(ctx); err != nil {
+			if !errors.Is(err, backends.ErrDurableCommitUnsupported) {
+				_ = tx.abort()
+			}
+			return err
+		}
+		tx.durable = true
+	}
 	tx.storage = nil
 	defer tx.cancel()
 	err = storage.Commit()

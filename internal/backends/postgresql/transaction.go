@@ -66,6 +66,25 @@ func (tx *transaction) Context(ctx context.Context) context.Context {
 	return context.WithValue(ctx, transactionKey{}, tx)
 }
 
+// RequireDurableCommit upgrades asynchronous commits only for this transaction.
+// Preserve stronger cluster settings such as remote_apply.
+func (tx *transaction) RequireDurableCommit(ctx context.Context) error {
+	tx.mu.Lock()
+	defer tx.mu.Unlock()
+	var fsync, mode string
+	if err := tx.tx.QueryRow(ctx, "SELECT current_setting('fsync'), current_setting('synchronous_commit')").Scan(&fsync, &mode); err != nil {
+		return err
+	}
+	if fsync != "on" {
+		return backends.ErrDurableCommitUnsupported
+	}
+	if mode == "off" {
+		_, err := tx.tx.Exec(ctx, "SET LOCAL synchronous_commit = 'local'")
+		return err
+	}
+	return nil
+}
+
 func (tx *transaction) Commit() error {
 	tx.mu.Lock()
 	defer tx.mu.Unlock()

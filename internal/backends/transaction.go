@@ -30,6 +30,14 @@ type Transaction interface {
 	Rollback() error
 }
 
+// DurableTransaction can require local journal persistence for the next commit.
+// An unsupported request leaves the transaction open.
+type DurableTransaction interface {
+	RequireDurableCommit(context.Context) error
+}
+
+var ErrDurableCommitUnsupported = errors.New("backend cannot guarantee a durable transaction commit")
+
 // TransactionDatabase is an optional storage capability for ordinary collections
 // that already exist in a single database. The begin context owns the transaction
 // lifetime. Callers must keep it live between commands and restrict operations to

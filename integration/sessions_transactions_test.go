@@ -596,19 +596,35 @@ func TestTransactionWriteConcern(t *testing.T) {
 		check(run(name, false, bson.D{{"w", 0}}), 72)
 		check(run(name, false, bson.D{{"w", 2}}), 263)
 		check(run(name, false, bson.D{{"w", "region"}}), 263)
-		check(run(name, false, bson.D{{"j", true}}), 263)
+		if name == "abortTransaction" || setup.IsSQLite(t) {
+			check(run(name, false, bson.D{{"j", true}}), 263)
+		}
 		check(run(name, false, bson.D{{"wtimeout", -1}}), 2)
 		check(run(name, false, bson.D{{"w", false}}), 2)
 		check(run(name, false, bson.D{{"fsync", "yes"}}), 14)
 		check(run(name, false, bson.D{{"unknown", true}}), 40415)
 	}
 	require.NoError(t, run("commitTransaction", false, majority))
+	// A retry cannot retroactively request a stronger guarantee.
+	check(run("commitTransaction", false, bson.D{{"j", true}}), 263)
 	require.NoError(t, run("insert", true, bson.D{}))
 	require.NoError(t, run("abortTransaction", false, bson.D{{"w", 1}}))
 	n, err := coll.CountDocuments(ctx, bson.D{})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
 	require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", int64(2)}}).Err())
+	for _, key := range []string{"j", "fsync"} {
+		require.NoError(t, run("insert", true, nil))
+		wc := bson.D{{key, true}}
+		if setup.IsSQLite(t) || os.Getenv("TEST_POSTGRESQL_FSYNC_OFF") == "1" {
+			check(run("commitTransaction", false, wc), 263)
+			require.NoError(t, run("abortTransaction", false, nil))
+			continue
+		}
+		require.NoError(t, run("commitTransaction", false, wc))
+		require.NoError(t, run("commitTransaction", false, wc))
+		require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", attempt}}).Err())
+	}
 }
 
 func TestTransactionSessionExpiry(t *testing.T) {

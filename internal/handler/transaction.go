@@ -53,7 +53,7 @@ func transactionError(err error) error {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrTransactionTooOld, err.Error())
 	case errors.Is(err, session.ErrTransactionSessionRequired), errors.Is(err, session.ErrTransactionAlreadyStarted):
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, err.Error())
-	case errors.Is(err, session.ErrTransactionDatabaseMismatch), errors.Is(err, backends.ErrTransactionsUnsupported):
+	case errors.Is(err, backends.ErrDurableCommitUnsupported), errors.Is(err, session.ErrTransactionDatabaseMismatch), errors.Is(err, backends.ErrTransactionsUnsupported):
 		return unsupportedTransaction(err.Error())
 	default:
 		return err
@@ -148,6 +148,14 @@ func transactionCursorExecution(request context.Context, closer *iterator.MultiC
 type gatedTransaction struct {
 	backends.Transaction
 	release func()
+}
+
+func (tx *gatedTransaction) RequireDurableCommit(ctx context.Context) error {
+	d, ok := tx.Transaction.(backends.DurableTransaction)
+	if !ok {
+		return backends.ErrDurableCommitUnsupported
+	}
+	return d.RequireDurableCommit(ctx)
 }
 
 func (tx *gatedTransaction) Commit() error {
@@ -282,7 +290,7 @@ func validateTransactionWriteConcern(doc *types.Document, finish bool) error {
 			}
 		}
 	}
-	if journal || syncDisk {
+	if (journal || syncDisk) && doc.Command() != "commitTransaction" {
 		return unsupportedTransaction("Per-transaction journal and fsync overrides are unavailable")
 	}
 	return nil

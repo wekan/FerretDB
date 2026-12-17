@@ -749,9 +749,18 @@ An empty document or `{wtimeout: 0}` uses the default.
 SQLite and native PostgreSQL accept `w: 1` and `w: "majority"` as a single
 local acknowledgment using the backend's configured durability. A nonnegative
 integer `wtimeout` adds no replication wait. FerretDB rejects `w: 0`,
-multiple acknowledgments, custom replica set modes, and requests to force
-journaling or fsync. If these options prevent a commit or abort, retry the
-finish command with supported options before the transaction expires.
+multiple acknowledgments and custom replica set modes.
+
+On native PostgreSQL with `fsync=on`, use `{writeConcern: {j: true}}` or
+`{writeConcern: {fsync: true}}` on `commitTransaction` to require local
+write-ahead log persistence. Request only one option. FerretDB raises
+`synchronous_commit=off` to `local` for this transaction and preserves
+stronger settings. A repeated commit can repeat the original guarantee.
+It cannot add a durability request after a successful ordinary commit.
+
+SQLite, PostgreSQL with `fsync=off`, and abort commands reject these
+durability requests with code 263. A rejected option leaves an open
+transaction available for an explicit abort or a supported commit.
 
 ### Transaction retries
 
