@@ -159,6 +159,63 @@ func (tx *gatedTransaction) Rollback() error {
 	return tx.Transaction.Rollback()
 }
 
+// validateTransactionReadConcern runs before session checkout so a malformed
+// continuation cannot commit, abort, or replace a live transaction.
+func validateTransactionReadConcern(doc *types.Document, start bool) error {
+	if !doc.Has("readConcern") {
+		return nil
+	}
+	raw, _ := doc.Get("readConcern")
+	rc, ok := raw.(*types.Document)
+	if !ok {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "readConcern must be an object")
+	}
+	if rc.Len() == 0 {
+		return nil
+	}
+	if !start {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Only the first command in a transaction may specify a readConcern")
+	}
+	level := "local"
+	if rc.Has("level") {
+		value, _ := rc.Get("level")
+		level, ok = value.(string)
+		if !ok {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "readConcern.level must be a string")
+		}
+		switch level {
+		case "local", "majority", "snapshot":
+		case "available", "linearizable":
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Transaction readConcern level must be local, majority or snapshot")
+		default:
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Unknown readConcern level: "+level)
+		}
+	}
+	if rc.Has("afterOpTime") {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "The readConcern cannot specify afterOpTime in a transaction")
+	}
+	if rc.Has("atClusterTime") && (level != "snapshot" || rc.Has("afterClusterTime")) {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "atClusterTime requires snapshot readConcern without afterClusterTime")
+	}
+	for _, key := range []string{"atClusterTime", "afterClusterTime"} {
+		if !rc.Has(key) {
+			continue
+		}
+		value, _ := rc.Get(key)
+		ts, ok := value.(types.Timestamp)
+		if !ok {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "readConcern."+key+" must be a timestamp")
+		}
+		if ts == 0 {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "readConcern."+key+" cannot be zero")
+		}
+	}
+	if rc.Has("atClusterTime") {
+		return unsupportedTransaction("Historical transaction snapshots are unavailable")
+	}
+	return nil
+}
+
 func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name string,
 	next func(context.Context, *wire.OpMsg) (*wire.OpMsg, error),
 ) (*wire.OpMsg, error) {
@@ -188,6 +245,9 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 	start, _ := doc.Get("startTransaction")
 	if doc.Has("startTransaction") && (start != true || finish) {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Invalid startTransaction option")
+	}
+	if err := validateTransactionReadConcern(doc, start == true); err != nil {
+		return nil, err
 	}
 	if finish {
 		if err = h.sessions.FinishTransaction(ctx, doc, number, name == "commitTransaction"); err != nil {

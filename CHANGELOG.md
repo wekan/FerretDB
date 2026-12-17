@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate transaction read concern before session checkout. Reject invalid
+  levels, misplaced options and incompatible timestamps. Reject historical
+  snapshots explicitly to avoid returning current data for a past timestamp.
+
 - Return the `TransientTransactionError` label on `NoSuchTransaction` after
   a confirmed rollback. Keep ambiguous commit and rollback failures distinct
   from successful rollbacks.

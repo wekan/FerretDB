@@ -482,3 +482,68 @@ func TestTransactionVectorSearch(t *testing.T) {
 	require.NoError(t, session.AbortTransaction(txCtx))
 	find(ctx, false, "committed")
 }
+
+func TestTransactionReadConcern(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local transaction support")
+	}
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	require.NoError(t, db.CreateCollection(ctx, coll.Name()))
+	session, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer session.EndSession(ctx)
+	txCtx := mongo.NewSessionContext(ctx, session)
+	var number int64
+	find := func(start bool, concern any) error {
+		if start {
+			number++
+		}
+		cmd := bson.D{{"find", coll.Name()}, {"txnNumber", number}, {"autocommit", false}, {"readConcern", concern}}
+		if start {
+			cmd = append(cmd, bson.E{Key: "startTransaction", Value: true})
+		}
+		return db.RunCommand(txCtx, cmd).Err()
+	}
+	finish := func(name string, concern any) error {
+		cmd := bson.D{{name, 1}, {"txnNumber", number}, {"autocommit", false}}
+		if concern != nil {
+			cmd = append(cmd, bson.E{Key: "readConcern", Value: concern})
+		}
+		return db.Client().Database("admin").RunCommand(txCtx, cmd).Err()
+	}
+	defer func() { _ = finish("abortTransaction", nil) }()
+	check := func(err error, code int32) {
+		t.Helper()
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.Equal(t, code, ce.Code)
+	}
+	for _, level := range []string{"local", "majority", "snapshot"} {
+		require.NoError(t, find(true, bson.D{{"level", level}}))
+		require.NoError(t, find(false, bson.D{}))
+		require.NoError(t, finish("commitTransaction", nil))
+	}
+	for _, level := range []string{"linearizable", "available"} {
+		check(find(true, bson.D{{"level", level}}), 72)
+	}
+	check(find(true, "snapshot"), 14)
+	check(find(true, bson.D{{"level", 1}}), 14)
+	check(find(true, bson.D{{"afterOpTime", bson.D{{"ts", primitive.Timestamp{T: 1, I: 1}}, {"t", int64(1)}}}}), 72)
+	ts := primitive.Timestamp{T: 1, I: 1}
+	check(find(true, bson.D{{"level", "unknown"}}), 2)
+	check(find(true, bson.D{{"atClusterTime", ts}}), 72)
+	check(find(true, bson.D{{"level", "snapshot"}, {"atClusterTime", ts}, {"afterClusterTime", ts}}), 72)
+	check(find(true, bson.D{{"level", "snapshot"}, {"atClusterTime", ts}}), 263)
+	check(find(true, bson.D{{"afterClusterTime", 1}}), 14)
+	check(find(true, bson.D{{"afterClusterTime", primitive.Timestamp{}}}), 72)
+	require.NoError(t, find(true, bson.D{{"afterClusterTime", ts}}))
+	require.NoError(t, finish("abortTransaction", nil))
+	rc := bson.D{{"level", "snapshot"}}
+	require.NoError(t, find(true, rc))
+	check(find(false, rc), 72)
+	check(finish("commitTransaction", rc), 72)
+	check(finish("abortTransaction", rc), 72)
+	require.NoError(t, finish("abortTransaction", nil))
+}

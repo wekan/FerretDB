@@ -710,6 +710,21 @@ exact search path.
 | `refreshSessions`          |                | ⚠️     | Refreshes local session activity and extends the session idle timeout. |
 | `startSession`             |                | ⚠️     | Creates a local logical session with a 30-minute idle timeout. |
 
+### Transaction read concern
+
+Set read concern on the first statement using the driver's transaction
+options. FerretDB accepts `local`, `majority` and `snapshot`. Each uses the
+backend's transaction isolation. Selecting `majority` adds no replication
+guarantee. Later commands, including commit and abort, must omit
+`readConcern` or send an empty document. A rejected read concern on a
+finish command leaves the transaction open until it expires or the client
+finishes it with valid options.
+
+FerretDB rejects `available`, `linearizable` and `afterOpTime` in a transaction.
+It checks the BSON timestamp in `afterClusterTime` but does not wait for
+replication. Historical reads with `snapshot` and `atClusterTime` return
+`OperationNotSupportedInTransaction` (263).
+
 ### Transaction retries
 
 When a statement or finish command refers to a transaction that the session
