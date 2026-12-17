@@ -123,11 +123,21 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	if err != nil {
 		return nil, err
 	}
+	var lookup func(*types.Document) (*types.Document, error)
+	if near == nil && cInfo.IndexBounds && cInfo.Name != "" {
+		lookup, err = common.PlanIndexProjection(connCtx, coll, params)
+		if err != nil {
+			return nil, indexHintError(err)
+		}
+	}
 	qp, err := h.makeFindQueryParams(connCtx, params, &cInfo)
 	if err != nil {
 		return nil, err
 	}
 
+	if lookup != nil {
+		qp.DecodeFields = nil
+	}
 	if near != nil {
 		qp = &backends.QueryParams{Operation: "find", Comment: qp.Comment}
 		params.Filter = filter
@@ -162,6 +172,9 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, handleMaxTimeMSError(indexHintError(err), params.MaxTimeMS, "find")
 	}
 
+	if lookup != nil {
+		ctx = common.WithIndexProjection(ctx, lookup)
+	}
 	iter, err := h.makeFindIterWithStage(ctx, queryRes.Iter, closer, params, queryRes.Ordered, near)
 	if err != nil {
 		return nil, handleMaxTimeMSError(indexHintError(err), params.MaxTimeMS, "find")
@@ -665,7 +678,12 @@ func (h *Handler) makeFindIterWithStage(ctx context.Context, iter types.Document
 			return nil, err
 		}
 	}
-	if iter, err = common.ProjectionIterator(ctx, iter, closer, params.Projection, params.Filter); err != nil {
+	if params.ReturnKey {
+		iter, err = common.ReturnKeyIterator(ctx, iter, params.Projection)
+	} else {
+		iter, err = common.ProjectionIterator(ctx, iter, closer, params.Projection, params.Filter)
+	}
+	if err != nil {
 		closer.Close()
 		return nil, lazyerrors.Error(err)
 	}

@@ -1108,3 +1108,45 @@ func TestQuerySortKeyProjection(t *testing.T) {
 		require.Equal(t, int32(2), ce.Code)
 	}
 }
+
+func TestQueryIndexKeyProjection(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.D{{"_id", 1}, {"a", bson.A{4, 2}}}, bson.D{{"_id", 2}}, bson.D{{"_id", 3}, {"a", bson.A{}}}})
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"a", 1}}})
+	require.NoError(t, err)
+	compound := bson.D{{"a", 1}, {"_id", -1}}
+	meta := bson.D{{"_id", 1}, {"k", bson.D{{"$meta", "indexKey"}}}}
+	for _, tc := range []struct {
+		name   string
+		filter bson.D
+		opts   *options.FindOptions
+		want   []bson.M
+	}{
+		{"Scan", bson.D{}, options.Find().SetReturnKey(true), []bson.M{{}, {}, {}}},
+		{"ScanMeta", bson.D{}, options.Find().SetProjection(meta), []bson.M{{"_id": int32(1)}, {"_id": int32(2)}, {"_id": int32(3)}}},
+		{"Hint", bson.D{}, options.Find().SetReturnKey(true).SetHint("a_1").SetProjection(bson.D{{"_id", 1}}), []bson.M{{"a": primitive.Undefined{}}, {"a": nil}, {"a": int32(2)}}},
+		{"Reverse", bson.D{}, options.Find().SetReturnKey(true).SetHint(bson.D{{"a", 1}}).SetSort(bson.D{{"a", -1}}), []bson.M{{"a": int32(4)}, {"a": nil}, {"a": primitive.Undefined{}}}},
+		{"Equality", bson.D{{"a", 4}}, options.Find().SetReturnKey(true), []bson.M{{"a": int32(4)}}},
+		{"EqualityMeta", bson.D{{"a", 4}}, options.Find().SetProjection(meta), []bson.M{{"_id": int32(1), "k": bson.M{"a": int32(4)}}}},
+		{"ID", bson.D{{"_id", 1}}, options.Find().SetReturnKey(true), []bson.M{{"_id": int32(1)}}},
+		{"IDMeta", bson.D{{"_id", 1}}, options.Find().SetProjection(meta), []bson.M{{"_id": int32(1)}}},
+		{"Bound", bson.D{}, options.Find().SetHint("a_1").SetMin(bson.D{{"a", 3}}).SetReturnKey(true), []bson.M{{"a": int32(4)}}},
+		{"SortMeta", bson.D{}, options.Find().SetReturnKey(true).SetHint("a_1").SetSort(bson.D{{"_id", 1}}).SetProjection(bson.D{{"k", bson.D{{"$meta", "sortKey"}}}}).SetLimit(1), []bson.M{{"a": int32(2), "k": bson.A{int32(1)}}}},
+		{"Compound", bson.D{{"a", 4}}, options.Find().SetHint(compound).SetReturnKey(true), []bson.M{{"a": int32(4), "_id": int32(1)}}},
+		{"CompoundMeta", bson.D{}, options.Find().SetHint(compound).SetProjection(meta).SetLimit(1), []bson.M{{"_id": int32(3), "k": bson.M{"a": primitive.Undefined{}, "_id": int32(3)}}}},
+	} {
+		if tc.name == "Compound" {
+			_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: compound})
+			require.NoError(t, err)
+		}
+		t.Run(tc.name, func(t *testing.T) {
+			cur, err := c.Find(ctx, tc.filter, tc.opts.SetBatchSize(1))
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Equal(t, tc.want, rows)
+		})
+	}
+}

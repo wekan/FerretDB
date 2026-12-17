@@ -54,7 +54,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `readConcern`              | ⚠️     | Ignored                                                   |
 |                 | `max`                      | 🟡     | Exclusive upper bound for a hinted SQLite, native PostgreSQL, MySQL, MariaDB, or shared SQL B-tree index with default collation. Supply all index fields in key-pattern order. These backends check exact BSON bounds on candidate documents. A BSON Symbol can replace either or both string endpoints. Symbols and strings with identical text compare equally, including at the inclusive minimum and exclusive maximum. SQLite, MySQL, and MariaDB can seek when both leading endpoints are strings, ObjectIDs, Booleans, dates, or timestamps of the same type. Shared unescaped string prefixes narrow the seek. Native PostgreSQL can seek on JSONB B-tree keys for finite numeric, Boolean, date, timestamp, string, and ObjectID endpoints. It also narrows compound scans whose two bounds share a leading MinKey or MaxKey. String and ObjectID bounds use the full JSONB string band when the database collation is locale-sensitive. String bounds containing a NUL also use that band. Exact BSON checks retain correct multikey and numeric comparison semantics. Empty arrays generate the BSON undefined index key. Ordinary cursors without an explicit `sort` order matches by each document’s first BSON key inside the range. Large sorts use temporary storage. |
 |                 | `min`                      | 🟡     | Inclusive lower bound for a hinted SQLite, native PostgreSQL, MySQL, MariaDB, or shared SQL B-tree index with default collation. The hint is required even with an `_id` equality filter. Supply all index fields in key-pattern order. A numeric path component selects an existing array position, with literal child-field lookup when that position is absent. Use an explicit `sort` when result order matters. |
-|                 | `returnKey`                | ❌     | Unimplemented                                             |
+|                 | `returnKey`                | ⚠️     | Collection scans and ordinary index keys                                             |
 |                 | `showRecordId`             | ✅     |                                                           |
 |                 | `tailable`                 | ✅     |                                                           |
 |                 | `oplogReplay`              | ⚠️     | Ignored                                                   |
@@ -195,7 +195,7 @@ The following operators are available in the `find` command `projection` argumen
 | ------------ | ------ | --------------------------------------------------------- |
 | `$`          | ✅️    |                                                           |
 | `$elemMatch` | ✅️    | The first matching element; the field is absent when none match |
-| `$meta`      | ⚠️     | `recordId`, `sortKey` and `textScore`                     |
+| `$meta`      | ⚠️     | `recordId`, `sortKey`, `indexKey` and `textScore`                     |
 | `$slice`     | ✅️    | `n`, `-n` and `[skip, n]`                                 |
 
 All four are implemented once, in the handler above the backends, so every
@@ -212,11 +212,29 @@ The table lists metadata availability by keyword.
 | ------------------- | ------ | --------------------------------------------------------------- |
 | `recordId`          | ✅️    | The storage-level identity of the document                       |
 | `textScore`         | ⚠️     | Text indexes weight distinct positive terms by their frequency within each indexed string and apply a bonus for whole-string matches. Versions 1 and 2 preserve accents in the indexed terms. A `$text` filter is required. |
-| `indexKey`          | ❌     | The index a query used is not available to the projection        |
+| `indexKey`          | ⚠️     | Ordinary find index scans on backends with index bounds |
 | `sortKey`           | ✅     | Find projections with an explicit field sort |
 | `searchScore`       | ⚠️     | [Local BM25 text relevance and score overrides](../text-search.md) |
 | `searchHighlights`  | ❌     | Atlas Search                                                     |
 | `vectorSearchScore` | ❌     | Atlas Vector Search                                              |
+
+Use `returnKey: true` in a find command to receive the index key for each
+match. Use `$meta: "indexKey"` to include the key alongside projected
+fields. For example, with an ascending index on `price` and a document
+`{ _id: 7, price: [4, 2] }`, this query returns
+`{ _id: 7, key: { price: 4 } }`.
+
+```javascript
+db.items.find({ price: 4 }, { _id: 1, key: { $meta: "indexKey" } })
+  .hint({ price: 1 })
+```
+
+A collection scan omits the metadata field and returns an empty document
+per match with `returnKey`. A direct literal `_id` lookup can also omit
+metadata. With `returnKey`, ordinary projections are ignored and
+requested sort keys are retained. Automatic selection considers leading
+filter fields and compatible sorts. Use a hint for predictable key fields
+when multiple indexes qualify. Text and geospatial keys are unsupported.
 
 For example, `db.items.find({}, { _id: 1, key: { $meta: "sortKey" } }).sort({ price: 1, _id: -1 })`
 returns `{ _id: 7, key: [2, 7] }` for a document with `_id: 7` and

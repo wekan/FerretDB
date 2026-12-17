@@ -1,0 +1,215 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package common
+
+import (
+	"context"
+	"slices"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+type indexProjectionKey struct{}
+type indexProjection func(*types.Document) (*types.Document, error)
+
+// PlanIndexProjection chooses a visible ordinary index for key requests.
+// Explicit hints retain priority and are validated by the backend.
+func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindParams) (func(*types.Document) (*types.Document, error), error) {
+	if !p.ReturnKey && p.Projection.Len() == 0 {
+		return nil, nil
+	}
+	if p.NaturalDirection != 0 || p.Tailable || FilterHasText(p.Filter) {
+		return nil, nil
+	}
+	if !p.ReturnKey {
+		fields, err := flattenProjection(nil, "", p.Projection)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(fields, func(f projectionField) bool {
+			d, ok := f.value.(*types.Document)
+			return ok && d.Len() == 1 && d.Has(projectionMeta) && must.NotFail(d.Get(projectionMeta)) == metaIndexKey
+		}) {
+			return nil, nil
+		}
+	}
+	if p.Hint == nil && (p.Min.Len() != 0 || p.Max.Len() != 0 || p.Filter.Len() == 0 && p.Sort.Len() == 0) {
+		return nil, nil
+	}
+	// Let normal command validation report duplicate fields before using Get.
+	for _, d := range []*types.Document{p.Sort, p.Filter, p.Min, p.Max} {
+		if d != nil {
+			if _, duplicate := d.DuplicateKey(); duplicate {
+				return nil, nil
+			}
+		}
+	}
+	list, err := coll.ListIndexes(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	var selected *backends.IndexInfo
+	var reverse bool
+	priority := 0
+	for i := range list.Indexes {
+		idx := &list.Indexes[i]
+		if idx.Hidden || len(idx.Key) == 0 || slices.ContainsFunc(idx.Key, func(k backends.IndexKeyPair) bool { return k.Text || k.Sphere2D || k.Plane2D }) {
+			continue
+		}
+		pattern := types.MakeDocument(len(idx.Key))
+		for _, k := range idx.Key {
+			switch {
+			case k.Hashed:
+				pattern.Set(k.Field, "hashed")
+			case k.Descending:
+				pattern.Set(k.Field, int32(-1))
+			default:
+				pattern.Set(k.Field, int32(1))
+			}
+		}
+		backwards, ordered := indexSortDirection(idx.Key, p.Sort)
+		rank := 0
+		switch hint := p.Hint.(type) {
+		case string:
+			if idx.Name == hint {
+				rank = 4
+			}
+		case *types.Document:
+			if types.CompareForAggregation(pattern, hint) == types.Equal {
+				rank = 4
+			}
+		case nil:
+			if idx.Sparse || idx.PartialFilterExpression != nil || idx.Collation != nil || idx.Key[0].Hashed {
+				continue
+			}
+			if ordered {
+				rank = 1
+			}
+			if p.Filter.Has(idx.Key[0].Field) {
+				rank = 2
+				if idx.Name == backends.DefaultIndexName {
+					if !p.ReturnKey && p.Filter.Len() == 1 && p.Sort.Len() == 0 {
+						if _, complex := must.NotFail(p.Filter.Get("_id")).(*types.Document); !complex {
+							return nil, nil
+						}
+					}
+					rank = 3
+				}
+			}
+		}
+		if rank > priority {
+			priority, selected, reverse = rank, idx, backwards && ordered
+		}
+	}
+	if selected == nil {
+		return nil, nil
+	}
+	bounds, err := indexbounds.New(selected.Key, p.Min, p.Max, true)
+	if err != nil {
+		return nil, err
+	}
+	if p.Hint == nil {
+		p.Hint = selected.Name
+	}
+	var matches func(any) bool
+	if v, err := p.Filter.Get(selected.Key[0].Field); err == nil {
+		filter := must.NotFail(types.NewDocument("v", v))
+		matches = func(value any) bool {
+			ok, err := FilterDocument(must.NotFail(types.NewDocument("v", value)), filter)
+			return err == nil && ok
+		}
+	}
+	return func(doc *types.Document) (*types.Document, error) { return bounds.ProjectionKey(doc, reverse, matches) }, nil
+}
+
+func indexSortDirection(keys []backends.IndexKeyPair, sort *types.Document) (bool, bool) {
+	if sort.Len() == 0 || sort.Len() > len(keys) {
+		return false, false
+	}
+	reverse := false
+	for i, field := range sort.Keys() {
+		if keys[i].Field != field || keys[i].Hashed {
+			return false, false
+		}
+		v := must.NotFail(sort.Get(field))
+		switch v.(type) {
+		case int32, int64, float64:
+		default:
+			return false, false
+		}
+		rev := (types.Compare(v, int32(0)) < 0) != keys[i].Descending
+		if i > 0 && rev != reverse {
+			return false, false
+		}
+		reverse = rev
+	}
+	return reverse, true
+}
+
+// WithIndexProjection attaches the key lookup to the cursor lifetime.
+func WithIndexProjection(ctx context.Context, lookup indexProjection) context.Context {
+	return context.WithValue(ctx, indexProjectionKey{}, lookup)
+}
+
+func projectedIndexKey(ctx context.Context, doc *types.Document) (*types.Document, error) {
+	lookup, _ := ctx.Value(indexProjectionKey{}).(indexProjection)
+	if lookup == nil {
+		return nil, nil
+	}
+	return lookup(doc)
+}
+
+// ReturnKeyIterator replaces each matching document with its scan key.
+// MongoDB retains only sort-key metadata from the user projection.
+func ReturnKeyIterator(ctx context.Context, source types.DocumentsIterator, projection *types.Document) (types.DocumentsIterator, error) {
+	validated, _, err := ValidateProjection(projection)
+	if err != nil {
+		return nil, err
+	}
+	var paths []types.Path
+	for _, field := range validated.Keys() {
+		expr, ok := must.NotFail(validated.Get(field)).(*types.Document)
+		if ok && expr.Has(projectionMeta) && must.NotFail(expr.Get(projectionMeta)) == metaSortKey {
+			paths = append(paths, must.NotFail(types.NewPathFromString(field)))
+		}
+	}
+	return iterator.ForFunc(func() (struct{}, *types.Document, error) {
+		_, doc, err := source.Next()
+		if err != nil {
+			return struct{}{}, nil, err
+		}
+		key, err := projectedIndexKey(ctx, doc)
+		if err != nil {
+			return struct{}{}, nil, err
+		}
+		if key == nil {
+			key = types.MakeDocument(0)
+		}
+		for _, path := range paths {
+			v, err := metaValue(ctx, metaSortKey, doc, nil)
+			if err != nil {
+				return struct{}{}, nil, err
+			}
+			if err := key.SetByPath(path, v); err != nil {
+				return struct{}{}, nil, err
+			}
+		}
+		return struct{}{}, key, nil
+	}), nil
+}

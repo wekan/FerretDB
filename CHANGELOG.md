@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support find `returnKey` and `$meta: "indexKey"` for collection scans
+  and ordinary index scans. Return compound and multikey values within
+  explicit bounds and preserve requested sort metadata.
+
 - Support `{ $meta: "sortKey" }` in sorted find projections, including
   compound array keys and point lookups. Honor explicit `_id` inclusion
   alongside metadata and array slices.

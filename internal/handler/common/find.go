@@ -56,7 +56,7 @@ type FindParams struct {
 	ClusterTime      any             `ferretdb:"$clusterTime,ignored"`
 	ReadPreference   *types.Document `ferretdb:"$readPreference,ignored"`
 
-	ReturnKey           bool `ferretdb:"returnKey,unimplemented-non-default"`
+	ReturnKey           bool `ferretdb:"returnKey,opt"`
 	OplogReplay         bool `ferretdb:"oplogReplay,ignored"`
 	AllowPartialResults bool `ferretdb:"allowPartialResults,unimplemented-non-default"`
 

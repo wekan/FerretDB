@@ -42,13 +42,13 @@ const (
 	metaTextScore = "textScore"
 	metaRecordID  = "recordId"
 	metaSortKey   = "sortKey"
+	metaIndexKey  = "indexKey"
 )
 
 // The `$meta` keywords MongoDB has that this handler cannot answer, and why.
 // They are told apart from a typo on purpose: "not implemented" is a gap that
 // could be filled, and an unknown keyword is a query to correct.
 var metaNotImplemented = map[string]string{
-	"indexKey":          "the index a query used is not available to the projection",
 	"searchScore":       "it belongs to Atlas Search",
 	"searchHighlights":  "it belongs to Atlas Search",
 	"vectorSearchScore": "it is available in aggregation after $vectorSearch",
@@ -296,7 +296,7 @@ func validateProjectionOperator(operator string, arg any, scope []string) error 
 		}
 
 		switch keyword {
-		case metaTextScore, metaRecordID, metaSortKey:
+		case metaTextScore, metaRecordID, metaSortKey, metaIndexKey:
 			return nil
 		}
 
@@ -447,6 +447,10 @@ func applyProjectionOperator(ctx context.Context, operator string, arg any, path
 			return err
 		}
 
+		if meta == nil {
+			projected.RemoveByPath(path)
+			return nil
+		}
 		return projected.SetByPath(path, meta)
 	}
 
@@ -541,6 +545,12 @@ func WithProjectionSort(ctx context.Context, sort *types.Document) (context.Cont
 // metaValue computes the value added by a find metadata projection.
 func metaValue(ctx context.Context, keyword string, doc, filter *types.Document) (any, error) {
 	switch keyword {
+	case metaIndexKey:
+		key, err := projectedIndexKey(ctx, doc)
+		if key == nil {
+			return nil, err
+		}
+		return key, err
 	case metaSortKey:
 		spec, _ := ctx.Value(projectionSortContextKey{}).(*DocumentSort)
 		if spec == nil {

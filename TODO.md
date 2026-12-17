@@ -71,6 +71,10 @@ newest push, and the platforms each test image publishes from its registry.
   Implement the role catalog, authenticated role lookup and enforcement.
   Populate `$$USER_ROLES` and connection status for nonempty role assignments.
 
+- Extend find key reporting to specialized text and geospatial plans,
+  compound predicate bounds and planner choices among competing indexes.
+  Verify key reporting on remote SQL engines.
+
 - **Find planning:** SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL storage
   honor names and ordered key
   patterns for ordinary visible B-tree indexes. They evaluate explicit bounds

@@ -495,3 +495,38 @@ func (it *orderedBoundsIterator) clear() {
 		it.spill = nil
 	}
 }
+
+// ProjectionKey returns the first tuple in scan order within the explicit
+// interval. Prefer tuples satisfying the leading predicate when an array
+// contributes multiple keys for the same document.
+func (b *Bounds) ProjectionKey(doc *types.Document, reverse bool, matches func(any) bool) (*types.Document, error) {
+	var best []any
+	var err error
+	if b.hashed {
+		best, err = b.documentKey(doc, true)
+	} else {
+		preferred := false
+		_, err = b.walkKeys(indexPaths(doc, b.paths), false, false, func(key []any) error {
+			if b.min != nil && b.compare(key, b.min) < 0 || b.max != nil && b.compare(key, b.max) >= 0 {
+				return nil
+			}
+			_, empty := key[0].(emptyArrayIndexKey)
+			match := !empty && matches != nil && matches(key[0])
+			if best == nil || match && !preferred || match == preferred && ((!reverse && b.compare(key, best) < 0) || (reverse && b.compare(key, best) > 0)) {
+				best, preferred = key, match
+			}
+			return nil
+		})
+	}
+	if err != nil || best == nil {
+		return nil, err
+	}
+	out := types.MakeDocument(len(best))
+	for i, v := range best {
+		if _, empty := v.(emptyArrayIndexKey); empty {
+			v = types.UndefinedType{}
+		}
+		out.Set(b.keys[i].Field, v)
+	}
+	return out, nil
+}
