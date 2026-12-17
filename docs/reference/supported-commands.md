@@ -1123,6 +1123,27 @@ A successful write pipeline returns a closed cursor with an empty
 first batch when the wire request expects a reply, including with `w: 0`.
 An OP_MSG request with `moreToCome` receives no reply.
 
+### Local merge batches
+
+`$merge` groups writes up to the configured BSON document size (16 MiB
+by default) or 100,000 operations. A row that brings a batch exactly to
+the byte limit fits. The next row starts a new batch if it would exceed
+the limit. The byte count depends on `whenMatched`.
+
+| Mode | Bytes charged per source row |
+| --- | --- |
+| `replace` or `fail` | BSON size of the document |
+| `merge` | BSON size of the document wrapped in `$set` |
+| `keepExisting` | BSON size of the document wrapped in `$setOnInsert` |
+| Update pipeline | Stage BSON sizes, seven bytes per stage plus seven for the array, and BSON for the per-row bindings, including implicit `$$new` when present |
+
+The local estimate excludes the match filter and command-level variables.
+For example, if the first row has no target match with
+`whenNotMatched: "fail"` and the next violates a unique index, the
+duplicate key error (11000) wins within one batch. If the second row
+starts a new batch, processing stops with the missing match error
+(13113) before the second write. Successful writes remain visible.
+
 ### Aggregation pipeline stages
 
 | Stage                | Status | Comments                                                  |

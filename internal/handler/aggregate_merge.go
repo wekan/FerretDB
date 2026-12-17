@@ -265,12 +265,9 @@ func (h *Handler) writeAggregateMerge(ctx context.Context, m *aggregateMerge, it
 		}
 		return missingMatch
 	}
-	// Bound the batch by estimated wire size and by the server's write limit.
+	// Local merge writes charge only the update and its per-row bindings.
 	batchLimit := int64(h.MaxBsonObjectSizeBytes)
-	var pipelineBytes int64
-	if m.pipeline != nil {
-		pipelineBytes = bson.DocumentSize(must.NotFail(types.NewDocument("pipeline", m.pipeline)))
-	}
+	fixedBytes := m.batchUpdateOverhead()
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -286,16 +283,13 @@ func (h *Handler) writeAggregateMerge(ctx context.Context, m *aggregateMerge, it
 		if err != nil {
 			return err
 		}
-		vars, err := m.sourceVariables(ctx, doc)
+		vars, bindingBytes, err := m.sourceVariables(ctx, doc)
 		if err != nil {
 			return err
 		}
-		size := bson.DocumentSize(doc)
-		if m.matched != "fail" {
-			size += bson.DocumentSize(filter) + pipelineBytes
-			if vars != nil {
-				size += bson.DocumentSize(vars)
-			}
+		size := fixedBytes + bindingBytes
+		if m.pipeline == nil {
+			size += bson.DocumentSize(doc)
 		}
 		if len(batch) != 0 && (batchBytes+size > batchLimit || len(batch) >= int(maxWriteBatchSize)) {
 			if err := flush(); err != nil {
@@ -344,28 +338,61 @@ func (m *aggregateMerge) filter(doc *types.Document) (*types.Document, error) {
 	return filter, nil
 }
 
+// batchUpdateOverhead is the part of each local update independent of the
+// input document. Pipeline stages use MongoDB's seven-byte array allowance
+// per stage plus one additional allowance for the array itself.
+func (m *aggregateMerge) batchUpdateOverhead() int64 {
+	switch m.matched {
+	case "merge", "keepExisting":
+		field := "$set"
+		if m.matched == "keepExisting" {
+			field = "$setOnInsert"
+		}
+		return int64(5 + 2 + len(field))
+	case "pipeline":
+		const arrayEntry = 7
+		size := int64(arrayEntry)
+		for i := range m.pipeline.Len() {
+			stage := must.NotFail(m.pipeline.Get(i)).(*types.Document)
+			size += arrayEntry + bson.DocumentSize(stage)
+		}
+		return size
+	default:
+		return 0
+	}
+}
+
 // sourceVariables resolves incoming expressions before any write in the batch.
-func (m *aggregateMerge) sourceVariables(ctx context.Context, doc *types.Document) (*types.Document, error) {
+// Only merge-local bindings travel with each update. Command variables are
+// available during evaluation but are not part of the per-row BSON size.
+func (m *aggregateMerge) sourceVariables(ctx context.Context, doc *types.Document) (*types.Document, int64, error) {
 	if m.pipeline == nil {
-		return nil, nil
+		return nil, 0, nil
 	}
 	vars := m.vars.DeepCopy()
+	local := types.MakeDocument(1)
 	if m.let == nil || m.notMatched == "insert" && !m.let.Has("new") {
-		vars.Set("new", doc)
+		local.Set("new", doc)
 	}
 	for _, name := range m.let.Keys() {
 		expr := must.NotFail(m.let.Get(name))
 		bound, err := operators.BindLookupExpressionContext(ctx, expr, m.vars)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		value, err := operators.EvaluateExpressionContext(ctx, bound, doc)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		vars.Set(name, value)
+		local.Set(name, value)
 	}
-	return vars, nil
+	if local.Len() == 0 {
+		return vars, 0, nil
+	}
+	for _, name := range local.Keys() {
+		vars.Set(name, must.NotFail(local.Get(name)))
+	}
+	return vars, bson.DocumentSize(local), nil
 }
 
 func (h *Handler) mergeDocument(ctx context.Context, m *aggregateMerge, coll backends.Collection, checks common.IndexChecks, doc, filter, vars *types.Document) error {

@@ -4,6 +4,13 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.0 local `$merge` batch sizes for replacements, inserts,
+  modifier updates and matched pipelines. Count per-document bindings
+  once and exclude the match filter and command variables.
+- Report PostgreSQL unique-index conflicts during updates as duplicate
+  key errors (11000). Within a merge batch these take precedence over a
+  missing target match (13113).
+
 - Validate aggregate write concerns before running the pipeline and
   report unsatisfied acknowledgments after local `$out` or `$merge` writes.
   Preserve both errors when a merge also fails on a duplicate key.

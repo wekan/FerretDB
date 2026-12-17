@@ -698,3 +698,87 @@ func TestAggregateWriteConcern(t *testing.T) {
 	require.EqualValues(t, 100, ce.Raw.Lookup("writeConcernError", "code").AsInt64())
 	require.NoError(t, partial.FindOne(ctx, bson.M{"_id": 1}).Err())
 }
+
+// TestAggregateMergeByteBoundary distinguishes a missing first match from a
+// duplicate key in the second row. The duplicate wins only in the same batch.
+func TestAggregateMergeByteBoundary(t *testing.T) {
+	ctx, source := setup.Setup(t)
+	target := source.Database().Collection("boundary")
+	_, err := target.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"x", 1}}, Options: options.Index().SetUnique(true)})
+	require.NoError(t, err)
+	_, err = target.InsertMany(ctx, []any{bson.M{"_id": 2, "x": 0}, bson.M{"_id": 3, "x": 1}})
+	require.NoError(t, err)
+	_, err = source.InsertMany(ctx, []any{bson.M{"_id": 1, "x": 1, "pad": ""}, bson.M{"_id": 2, "x": 1, "pad": ""}})
+	require.NoError(t, err)
+	row := bson.M{"_id": 1, "x": 1, "pad": "", "payload": ""}
+	stage := bson.M{"$set": bson.M{"x": 1}}
+	size := func(v any) int {
+		raw, err := bson.Marshal(v)
+		require.NoError(t, err)
+		return len(raw)
+	}
+	for _, tc := range []struct {
+		name  string
+		mode  any
+		bytes int
+	}{
+		{"replace", "replace", size(row)},
+		{"merge", "merge", size(bson.M{"$set": row})},
+		{"pipeline", bson.A{stage}, size(stage) + 14 + size(bson.M{"new": row})},
+		{"bindings", bson.A{stage}, size(stage) + 14 + size(bson.M{"incoming": row})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.M{"into": target.Name(), "whenMatched": tc.mode, "whenNotMatched": "fail"}
+			if tc.name == "bindings" {
+				spec["let"] = bson.M{"incoming": "$$ROOT"}
+			}
+			payload := strings.Repeat("x", (1<<23)-tc.bytes)
+			for extra, want := range []int32{11000, 13113} {
+				_, err := source.UpdateByID(ctx, 2, bson.M{"$set": bson.M{"pad": strings.Repeat("x", extra)}})
+				require.NoError(t, err)
+				_, err = source.Aggregate(ctx, mongo.Pipeline{
+					{{"$sort", bson.M{"_id": 1}}},
+					{{"$set", bson.M{"payload": payload}}},
+					{{"$merge", spec}},
+				}, options.Aggregate().SetAllowDiskUse(false).SetLet(bson.M{"outer": "command scope"}))
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.Equal(t, want, ce.Code, "extra bytes %d", extra)
+				require.NoError(t, target.FindOne(ctx, bson.M{"_id": 2, "x": 0}).Err())
+			}
+		})
+	}
+
+	// In insert modes the first row conflicts with a unique index and
+	// the second is only inserted if it fits in the same batch.
+	_, err = source.UpdateByID(ctx, 2, bson.M{"$set": bson.M{"x": 2}})
+	require.NoError(t, err)
+	for _, mode := range []string{"fail", "keepExisting"} {
+		t.Run(mode, func(t *testing.T) {
+			dest := source.Database().Collection(mode + "_dest")
+			_, err := dest.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"x", 1}}, Options: options.Index().SetUnique(true)})
+			require.NoError(t, err)
+			_, err = dest.InsertOne(ctx, bson.M{"_id": 3, "x": 1})
+			require.NoError(t, err)
+			n := size(row)
+			if mode == "keepExisting" {
+				n = size(bson.M{"$setOnInsert": row})
+			}
+			for _, extra := range []int{1, 0} {
+				_, err = source.UpdateByID(ctx, 2, bson.M{"$set": bson.M{"pad": strings.Repeat("x", extra)}})
+				require.NoError(t, err)
+				_, err = source.Aggregate(ctx, mongo.Pipeline{
+					{{"$sort", bson.M{"_id": 1}}},
+					{{"$set", bson.M{"payload": strings.Repeat("x", (1<<23)-n)}}},
+					{{"$merge", bson.M{"into": dest.Name(), "whenMatched": mode}}},
+				}, options.Aggregate().SetAllowDiskUse(false))
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.EqualValues(t, 11000, ce.Code)
+				count, err := dest.CountDocuments(ctx, bson.M{"_id": 2})
+				require.NoError(t, err)
+				require.EqualValues(t, 1-extra, count)
+			}
+		})
+	}
+}
