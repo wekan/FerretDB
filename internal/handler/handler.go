@@ -145,6 +145,7 @@ type NewOpts struct {
 	CappedCleanupPercentage uint8
 	// SessionRefreshInterval overrides the session catalog refresh interval in tests.
 	SessionRefreshInterval time.Duration
+	TestSessionTimeout     time.Duration
 
 	TTLCleanupInterval     time.Duration
 	EnableNewAuth          bool
@@ -204,11 +205,15 @@ func New(opts *NewOpts) (*Handler, error) {
 		b = oplog.NewBackend(b, logging.WithName(opts.L, "oplog"))
 	}
 
+	sessionTimeout := opts.TestSessionTimeout
+	if sessionTimeout <= 0 {
+		sessionTimeout = time.Duration(logicalSessionTimeoutMinutes) * time.Minute
+	}
 	h := &Handler{
 		b:        b,
 		NewOpts:  opts,
 		cursors:  cursor.NewRegistry(logging.WithName(opts.L, "cursors")),
-		sessions: session.NewRegistry(time.Duration(logicalSessionTimeoutMinutes)*time.Minute, opts.L),
+		sessions: session.NewRegistry(sessionTimeout, opts.L),
 
 		cappedCleanupStop: make(chan struct{}),
 		cleanupCappedCollectionsDocs: prometheus.NewCounterVec(

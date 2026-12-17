@@ -59,6 +59,7 @@ func init() {
 			CappedCleanupInterval:   opts.CappedCleanupInterval,
 			TTLCleanupInterval:      opts.TTLCleanupInterval,
 			SessionRefreshInterval:  opts.SessionRefreshInterval,
+			TestSessionTimeout:      opts.TestSessionTimeout,
 			EnableNewAuth:           opts.EnableNewAuth,
 			BatchSize:               opts.BatchSize,
 			MaxBsonObjectSizeBytes:  opts.MaxBsonObjectSizeBytes,

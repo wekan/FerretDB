@@ -232,6 +232,7 @@ func setupListener(tb testtb.TB, ctx context.Context, logger *slog.Logger, opts 
 			CappedCleanupInterval:   opts.CappedCleanupInterval,
 			TTLCleanupInterval:      opts.TTLCleanupInterval,
 			SessionRefreshInterval:  opts.SessionRefreshInterval,
+			TestSessionTimeout:      opts.TestSessionTimeout,
 			EnableNewAuth:           !opts.DisableNewAuth,
 			BatchSize:               *batchSizeF,
 			MaxBsonObjectSizeBytes:  opts.MaxBsonObjectSizeBytes,

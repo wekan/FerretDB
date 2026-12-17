@@ -689,7 +689,8 @@ A same-named user authenticated against a different database receives
 
 Transaction cursors close when the transaction ends. Expiring a session
 cancels its cursors and rolls back an open transaction. Reusing the logical
-session ID does not restore those cursors. FerretDB rolls back
+session ID does not restore those cursors. Setting `noCursorTimeout` does
+not extend the lifetime of a session or its transaction. FerretDB rolls back
 pending writes on abort, on an operation error, or when the session ends.
 If `killOp` interrupts a transaction’s active `getMore`, the client receives
 `Interrupted` (11601). Ending the session with `killSessions` or `endSessions`

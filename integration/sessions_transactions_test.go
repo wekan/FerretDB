@@ -610,3 +610,39 @@ func TestTransactionWriteConcern(t *testing.T) {
 	require.EqualValues(t, 1, n)
 	require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", int64(2)}}).Err())
 }
+
+func TestTransactionSessionExpiry(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local transaction support")
+	}
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{TestSessionTimeout: time.Second}})
+	ctx, coll := s.Ctx, s.Collection
+	db := coll.Database()
+	require.NoError(t, db.CreateCollection(ctx, coll.Name()))
+	session, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer session.EndSession(ctx)
+	txCtx := mongo.NewSessionContext(ctx, session)
+	require.NoError(t, session.StartTransaction())
+	doc := bson.D{{"_id", "pending"}}
+	_, err = coll.InsertOne(txCtx, doc)
+	require.NoError(t, err)
+	cursor, err := coll.Find(txCtx, bson.D{}, options.Find().SetBatchSize(1).SetNoCursorTimeout(true))
+	require.NoError(t, err)
+	id := cursor.ID()
+	require.NotZero(t, id)
+	defer cursor.Close(ctx)
+	// No requests on the original session. Only the background reaper can
+	// release the transaction gate and let a different session reuse this ID.
+	writeCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	_, err = coll.InsertOne(writeCtx, doc)
+	require.NoError(t, err)
+	var ce mongo.CommandError
+	require.ErrorAs(t, session.CommitTransaction(ctx), &ce)
+	require.EqualValues(t, 251, ce.Code)
+	require.False(t, ce.HasErrorLabel("TransientTransactionError"))
+	require.ErrorAs(t, db.RunCommand(txCtx, bson.D{{"getMore", id}, {"collection", coll.Name()}}).Err(), &ce)
+	require.EqualValues(t, 43, ce.Code)
+}

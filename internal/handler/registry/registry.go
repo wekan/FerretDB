@@ -85,6 +85,7 @@ type TestOpts struct {
 	CappedCleanupPercentage uint8
 	TTLCleanupInterval      time.Duration
 	SessionRefreshInterval  time.Duration
+	TestSessionTimeout      time.Duration
 	EnableNewAuth           bool
 	BatchSize               int
 	MaxBsonObjectSizeBytes  int

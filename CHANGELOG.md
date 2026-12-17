@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Verify active transaction cursor interruption on PostgreSQL 16.10.
+  Add an integration test for automatic session expiry on SQLite and
+  PostgreSQL. It checks rollback, write lock release and cursor removal
+  with `noCursorTimeout` enabled. The test shortens the session timeout
+  without changing the server default.
+
 - Recheck cancellation before accepting a buffered transaction result and
   roll back interrupted statements. Test active `getMore` interruption by
   `killOp`, `killSessions` and `endSessions`, including cursor cleanup,
