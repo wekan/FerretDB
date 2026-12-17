@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 	"go.mongodb.org/mongo-driver/mongo/writeconcern"
@@ -98,4 +99,58 @@ func TestOplogWriteConcernStandalone(t *testing.T) {
 		require.EqualValues(t, 2, ce.Code)
 	}
 	require.ErrorIs(t, c.FindOne(ctx, bson.M{"_id": 1}).Err(), mongo.ErrNoDocuments)
+}
+
+func TestOplogCatalogWriteConcern(t *testing.T) {
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{ReplSetName: "integration"}})
+	ctx := s.Ctx
+	client := s.Collection.Database().Client()
+	db := client.Database("wc_" + primitive.NewObjectID().Hex())
+	defer func() { require.NoError(t, db.Drop(ctx)) }()
+	check := func(target *mongo.Database, cmd bson.D, drop bool) {
+		t.Helper()
+		run := func(w int) error {
+			return target.RunCommand(ctx, append(cmd, bson.E{"writeConcern", bson.M{"w": w}})).Err()
+		}
+		var ce mongo.CommandError
+		require.ErrorAs(t, run(51), &ce, cmd[0].Key)
+		require.EqualValues(t, 9, ce.Code)
+		err := run(2)
+		if drop {
+			require.ErrorAs(t, err, &ce)
+			require.EqualValues(t, 100, ce.Code)
+			require.Equal(t, "UnsatisfiableWriteConcern", ce.Name)
+			return
+		}
+		var we mongo.WriteException
+		require.ErrorAs(t, err, &we, cmd[0].Key)
+		require.NotNil(t, we.WriteConcernError)
+		require.Equal(t, 100, we.WriteConcernError.Code)
+		require.Equal(t, "UnsatisfiableWriteConcern", we.WriteConcernError.Name)
+	}
+	check(db, bson.D{{"create", "items"}}, false)
+	check(db, bson.D{{"createIndexes", "items"}, {"indexes", bson.A{bson.M{"key": bson.M{"expires": 1}, "name": "ttl", "expireAfterSeconds": 60}}}}, false)
+	check(db, bson.D{{"collMod", "items"}, {"index", bson.M{"name": "ttl", "expireAfterSeconds": 120}}}, false)
+	var idx bson.M
+	cur, err := db.Collection("items").Indexes().List(ctx)
+	require.NoError(t, err)
+	for cur.Next(ctx) {
+		var row bson.M
+		require.NoError(t, cur.Decode(&row))
+		if row["name"] == "ttl" {
+			idx = row
+		}
+	}
+	require.NoError(t, cur.Err())
+	require.NoError(t, cur.Close(ctx))
+	require.EqualValues(t, 120, idx["expireAfterSeconds"])
+	check(db, bson.D{{"dropIndexes", "items"}, {"index", "ttl"}}, false)
+	check(client.Database("admin"), bson.D{{"renameCollection", db.Name() + ".items"}, {"to", db.Name() + ".renamed"}}, false)
+	check(db, bson.D{{"drop", "renamed"}}, false)
+	require.NoError(t, db.CreateCollection(ctx, "remaining"))
+	check(db, bson.D{{"dropDatabase", 1}}, true)
+	names, err := db.ListCollectionNames(ctx, bson.D{})
+	require.NoError(t, err)
+	require.Empty(t, names)
+	check(db, bson.D{{"dropDatabase", 1}}, false)
 }

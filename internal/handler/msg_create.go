@@ -40,6 +40,10 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
+	connCtx, err = h.prepareWriteConcern(connCtx, document)
+	if err != nil {
+		return nil, err
+	}
 
 	if err := requireBinaryCollation(document); err != nil {
 		return nil, err
@@ -93,7 +97,6 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		"autoIndexId",
 		"storageEngine",
 		"indexOptionDefaults",
-		"writeConcern",
 		"comment",
 	}
 	common.Ignored(document, h.L, ignoredFields...)
@@ -164,7 +167,7 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 
 	switch {
 	case err == nil:
-		return documentOpMsg(
+		return h.operationReply(connCtx, document,
 			must.NotFail(types.NewDocument(
 				"ok", float64(1),
 			)),

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Validate write concerns on collection, database and index changes.
+  Report unsatisfied acknowledgments after local changes, including
+  command errors for database drops. Accept driver read preferences
+  when changing collection options or index expiration with collMod.
+
 - Validate CRUD write concerns before mutation and report unsatisfied
   single-member acknowledgments in writeConcernError after execution.
   Suppress OP_MSG replies to unacknowledged writes so the next command

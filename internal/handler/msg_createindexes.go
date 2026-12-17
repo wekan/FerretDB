@@ -43,6 +43,10 @@ func (h *Handler) MsgCreateIndexes(connCtx context.Context, msg *wire.OpMsg) (*w
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
+	connCtx, err = h.prepareWriteConcern(connCtx, document)
+	if err != nil {
+		return nil, err
+	}
 
 	command := document.Command()
 
@@ -240,7 +244,7 @@ func (h *Handler) MsgCreateIndexes(connCtx context.Context, msg *wire.OpMsg) (*w
 
 	resp.Set("ok", float64(1))
 
-	return documentOpMsg(
+	return h.operationReply(connCtx, document,
 		resp,
 	)
 }

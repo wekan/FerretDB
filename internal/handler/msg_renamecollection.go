@@ -40,6 +40,10 @@ func (h *Handler) MsgRenameCollection(connCtx context.Context, msg *wire.OpMsg) 
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
+	connCtx, err = h.prepareWriteConcern(connCtx, document)
+	if err != nil {
+		return nil, err
+	}
 
 	dropTarget, err := common.GetOptionalParam(document, "dropTarget", false)
 	if err != nil {
@@ -47,7 +51,6 @@ func (h *Handler) MsgRenameCollection(connCtx context.Context, msg *wire.OpMsg) 
 	}
 
 	ignoredFields := []string{
-		"writeConcern",
 		"comment",
 	}
 	common.Ignored(document, h.L, ignoredFields...)
@@ -164,7 +167,7 @@ func (h *Handler) MsgRenameCollection(connCtx context.Context, msg *wire.OpMsg) 
 		return nil, lazyerrors.Error(err)
 	}
 
-	return documentOpMsg(
+	return h.operationReply(connCtx, document,
 		must.NotFail(types.NewDocument(
 			"ok", float64(1),
 		)),

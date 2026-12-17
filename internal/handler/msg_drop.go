@@ -36,8 +36,12 @@ func (h *Handler) MsgDrop(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
+	connCtx, err = h.prepareWriteConcern(connCtx, document)
+	if err != nil {
+		return nil, err
+	}
 
-	common.Ignored(document, h.L, "writeConcern", "comment")
+	common.Ignored(document, h.L, "comment")
 
 	command := document.Command()
 
@@ -78,7 +82,7 @@ func (h *Handler) MsgDrop(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 
 	switch {
 	case err == nil, backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist):
-		return documentOpMsg(
+		return h.operationReply(connCtx, document,
 			must.NotFail(types.NewDocument(
 				"nIndexesWas", int32(1), // TODO https://github.com/FerretDB/FerretDB/issues/2337
 				"ns", dbName+"."+collectionName,

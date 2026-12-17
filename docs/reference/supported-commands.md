@@ -707,6 +707,20 @@ Numeric `w` values truncate toward zero and must then fall between 0 and
 backend. The flags do not change its flush policy. FerretDB does not
 replicate writes or wait for remote members during a positive `wtimeout`.
 
+### Catalog write concern
+
+Outside transactions, `create`, `createIndexes`, `collMod`, `dropIndexes`,
+`renameCollection`, `drop` and `dropDatabase` use the same
+[write concern options](#crud-write-concern) as CRUD commands.
+Malformed options fail before the catalog changes. For example, `w: 51`
+returns error 9 and leaves the target collection intact.
+
+On a single-member replica set, requesting `w: 2` can change the catalog
+and return `writeConcernError` with code 100. Check the catalog before
+retrying. When `dropDatabase` removes an existing database, an unsatisfied
+acknowledgment is a command error even though the local drop has taken
+effect. A missing database produces a write concern error instead.
+
 ### Retryable writes
 
 With the legacy oplog enabled, `insert`, `update`, `delete` and
@@ -1655,6 +1669,7 @@ The local suite exercises these plans on Turso and DuckDB.
 |                                   | `writeConcern`                 |                           | ⚠️     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
 | `collMod`                         |                                |                           | ⚠️     | SQLite supports [time-series retention](../time-series.md#change-retention). SQLite, native PostgreSQL, MySQL, and the shared SQL backend support `index.expireAfterSeconds` on ordinary collections. Select an existing single-field B-tree index by name or key pattern to convert it to TTL or change its expiration. Partial filters continue to apply. The MySQL backend's TTL edits were verified on MySQL 8.4.13 and MariaDB 12.3.4. The command resets the index's `$indexStats` counters where supported. The shared SQL path was verified through the MongoDB endpoint on Turso and DuckDB. The `_id` index is excluded. Use the top-level `expireAfterSeconds` option for time-series collection retention. |
+|                                   | `writeConcern`                 |                           | 🟡     | See [catalog write concern](#catalog-write-concern) |
 |                                   | `index`                        |                           | ⚠️     |                                                           |
 |                                   |                                | `keyPattern`              | ⚠️     |                                                           |
 |                                   |                                | `name`                    | ⚠️     |                                                           |
@@ -1701,7 +1716,7 @@ The local suite exercises these plans on Turso and DuckDB.
 |                                   | `viewOn`                       |                           | ⚠️     | Unimplemented                                             |
 |                                   | `pipeline`                     |                           | ⚠️     | Unimplemented                                             |
 |                                   | `collation`                    |                           | 🟡     | Supports binary collation with `locale: "simple"`.                                             |
-|                                   | `writeConcern`                 |                           | ⚠️     | Ignored                                                   |
+|                                   | `writeConcern`                 |                           | 🟡     | See [catalog write concern](#catalog-write-concern) |
 |                                   | `encryptedFields`              |                           | ⚠️     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     | Ignored                                                   |
 | `createSearchIndexes` | | | ⚠️ | Local [text](../text-search.md) and [vector](../vector-search.md) definitions. |
@@ -1728,7 +1743,7 @@ The local suite exercises these plans on Turso and DuckDB.
 |                                   |                                | `bucketSize`              | ❌     | Unimplemented                                             |
 |                                   |                                | `collation`               | 🟡     | Validates collation and applies binary comparison for the simple locale. Locale-specific options are stored as metadata and participate in index conflict checks. Text, 2d, and default _id indexes require binary collation.                                             |
 |                                   |                                | `wildcardProjection`      | ❌     | Unimplemented                                             |
-|                                   | `writeConcern`                 |                           | ⚠️     |                                                           |
+|                                   | `writeConcern`                 |                           | 🟡     | See [catalog write concern](#catalog-write-concern) |
 |                                   | `commitQuorum`                 |                           | ⚠️     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
 | `currentOp`                       |                                |                           | ✅     | Lists active operations visible to the caller in `inprog`.                  |
@@ -1737,17 +1752,17 @@ The local suite exercises these plans on Turso and DuckDB.
 |                                   | `$bitsAllClear`, `$bitsAllSet`, `$bitsAnyClear`, `$bitsAnySet` | | ⚠️ | Supports binary values and masks as little-endian bit sequences with zero extension. Numeric fields use sign extension. Numeric masks must fit a non-negative signed 64-bit integer and individual positions must fit a non-negative signed 32-bit integer, including when written as Decimal128. |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
 | `drop`                            |                                |                           | ✅     |                                                           |
-|                                   | `writeConcern`                 |                           | ⚠️     | Ignored                                                   |
+|                                   | `writeConcern`                 |                           | 🟡     | See [catalog write concern](#catalog-write-concern) |
 |                                   | `comment`                      |                           | ⚠️     | Ignored                                                   |
 | `dropDatabase`                    |                                |                           | ✅     |                                                           |
-|                                   | `writeConcern`                 |                           | ⚠️     | Ignored                                                   |
+|                                   | `writeConcern`                 |                           | 🟡     | See [catalog write concern](#catalog-write-concern) |
 |                                   | `comment`                      |                           | ⚠️     | Ignored                                                   |
 | `dropConnections`                 |                                |                           | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1511) |
 |                                   | `hostAndPort`                  |                           | ⚠️     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
 | `dropIndexes`                     |                                |                           | ✅     |                                                           |
 |                                   | `index`                        |                           | ✅     |                                                           |
-|                                   | `writeConcern`                 |                           | ⚠️     | Ignored                                                   |
+|                                   | `writeConcern`                 |                           | 🟡     | See [catalog write concern](#catalog-write-concern) |
 |                                   | `comment`                      |                           | ⚠️     | Ignored                                                   |
 | `filemd5`                         |                                |                           | ❌     |                                                           |
 | `fsync`                           |                                |                           | ❌     |                                                           |
@@ -1786,7 +1801,7 @@ The local suite exercises these plans on Turso and DuckDB.
 | `renameCollection`                |                                |                           | ✅     |                                                           |
 |                                   | `to`                           |                           | ✅     | [Issue](https://github.com/FerretDB/FerretDB/issues/2563) |
 |                                   | `dropTarget`                   |                           | ⚠️     | SQLite, PostgreSQL, MySQL, and shared SQL backends support atomic namespace replacement within the same database. MySQL cleans up detached tables after commit and retries pending cleanup on restart. |
-|                                   | `writeConcern`                 |                           | ⚠️     | Ignored                                                   |
+|                                   | `writeConcern`                 |                           | 🟡     | See [catalog write concern](#catalog-write-concern) |
 |                                   | `comment`                      |                           | ⚠️     | Ignored                                                   |
 | `rotateCertificates`              |                                |                           | ❌     |                                                           |
 | `setFeatureCompatibilityVersion`  |                                |                           | ❌     |                                                           |

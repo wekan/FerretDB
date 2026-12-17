@@ -33,11 +33,15 @@ const ErrCannotIndexParallelArrays = ErrorCode(171) // CannotIndexParallelArrays
 const ErrHashedIndexArray = ErrorCode(16766)
 
 const (
-	ErrWriteConflict                      = ErrorCode(112)   // WriteConflict
-	ErrHostUnreachable                    = ErrorCode(6)     // HostUnreachable
-	ErrTransactionCommitted               = ErrorCode(256)   // TransactionCommitted
-	ErrNoSuchTransaction                  = ErrorCode(251)   // NoSuchTransaction
-	ErrOperationNotSupportedInTransaction = ErrorCode(263)   // OperationNotSupportedInTransaction
+	ErrNoSuchKey                          = ErrorCode(4)   // NoSuchKey
+	ErrWriteConcernFailed                 = ErrorCode(64)  // WriteConcernFailed
+	ErrUnknownReplWriteConcern            = ErrorCode(79)  // UnknownReplWriteConcern
+	ErrUnsatisfiableWriteConcern          = ErrorCode(100) // UnsatisfiableWriteConcern
+	ErrWriteConflict                      = ErrorCode(112) // WriteConflict
+	ErrHostUnreachable                    = ErrorCode(6)   // HostUnreachable
+	ErrTransactionCommitted               = ErrorCode(256) // TransactionCommitted
+	ErrNoSuchTransaction                  = ErrorCode(251) // NoSuchTransaction
+	ErrOperationNotSupportedInTransaction = ErrorCode(263) // OperationNotSupportedInTransaction
 	ErrTransactionTooOld                  = ErrorCode(225) // TransactionTooOld
 
 	errUnset = ErrorCode(0) // Unset

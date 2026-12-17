@@ -38,6 +38,10 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	if err != nil {
 		return nil, err
 	}
+	connCtx, err = h.prepareWriteConcern(connCtx, doc)
+	if err != nil {
+		return nil, err
+	}
 
 	if doc.Has("index") && !doc.Has("timeseries") {
 		return h.modifyIndexExpiration(connCtx, doc)
@@ -84,7 +88,7 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 
 	for _, key := range doc.Keys() {
 		switch key {
-		case "collMod", "expireAfterSeconds", "$db", "$clusterTime", "lsid", "writeConcern", "comment",
+		case "collMod", "expireAfterSeconds", "$db", "$clusterTime", "$readPreference", "lsid", "writeConcern", "comment",
 			"apiVersion", "apiStrict", "apiDeprecationErrors":
 			if key == "expireAfterSeconds" && imageSetting != nil {
 				return nil, common.Unimplemented(doc, key)
@@ -121,7 +125,7 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	}
 	switch {
 	case err == nil:
-		return documentOpMsg(must.NotFail(types.NewDocument("ok", float64(1))))
+		return h.operationReply(connCtx, doc, must.NotFail(types.NewDocument("ok", float64(1))))
 	case backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist):
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceNotFound, "ns does not exist")
 	case backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseNameIsInvalid, backends.ErrorCodeCollectionNameIsInvalid):
@@ -143,7 +147,7 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 func (h *Handler) modifyIndexExpiration(ctx context.Context, doc *types.Document) (*wire.OpMsg, error) {
 	for _, key := range doc.Keys() {
 		switch key {
-		case "collMod", "index", "$db", "$clusterTime", "lsid", "writeConcern", "comment",
+		case "collMod", "index", "$db", "$clusterTime", "$readPreference", "lsid", "writeConcern", "comment",
 			"apiVersion", "apiStrict", "apiDeprecationErrors":
 		default:
 			return nil, common.Unimplemented(doc, key)
@@ -228,5 +232,5 @@ func (h *Handler) modifyIndexExpiration(ctx context.Context, doc *types.Document
 	if old != nil {
 		reply.Set("expireAfterSeconds_old", *old)
 	}
-	return documentOpMsg(reply)
+	return h.operationReply(ctx, doc, reply)
 }

@@ -196,14 +196,15 @@ func (c *localOperationClock) wait(ctx context.Context, target types.Timestamp) 
 
 func publishesWriteTime(name string) bool {
 	switch name {
-	case "insert", "delete", "update", "findAndModify", "findandmodify":
+	case "insert", "delete", "update", "findAndModify", "findandmodify",
+		"create", "drop", "dropDatabase", "renameCollection", "collMod", "createIndexes", "dropIndexes":
 		return true
 	default:
 		return false
 	}
 }
 
-// operationReply adds the local applied timestamp before encoding a CRUD
+// operationReply adds the local applied timestamp before encoding a write
 // response. Transaction statements must leave publication to commit.
 func (h *Handler) operationReply(ctx context.Context, request, reply *types.Document) (*wire.OpMsg, error) {
 	if !inTransaction(ctx) {
@@ -222,6 +223,12 @@ func (h *Handler) operationReply(ctx context.Context, request, reply *types.Docu
 			if ack.silent {
 				reply = must.NotFail(types.NewDocument("ok", float64(1)))
 			} else if ack.failure != nil {
+				// A database drop waits for its collection drops before completing.
+				if request.Command() == "dropDatabase" && reply.Has("dropped") {
+					code := must.NotFail(ack.failure.Get("code")).(int32)
+					msg := must.NotFail(ack.failure.Get("errmsg")).(string)
+					return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(code), "dropDatabase failed waiting for collection drops to replicate: "+msg)
+				}
 				reply.Set("writeConcernError", ack.failure)
 			}
 		}

@@ -319,7 +319,7 @@ newest push, and the platforms each test image publishes from its registry.
   SQLite commit failures other than lock contention and missing session history.
   Resolve uncertain PostgreSQL
   commits across restarts. Extend support to other backends.
-  Verify failure recovery, transaction and DDL write concern parsing
+  Verify failure recovery and transaction write concern parsing
   against MongoDB. Implement backend journal and fsync overrides and
   replicated write acknowledgments with timeout handling.
   Extend local session `afterClusterTime` waits to replicated and

@@ -66,8 +66,8 @@ func (h *Handler) prepareWriteConcern(ctx context.Context, doc *types.Document) 
 	var journal, syncDisk bool
 	var timeout int64
 	var w any = "majority"
-	var code int32
-	var name, message string
+	var code handlererrors.ErrorCode
+	var message string
 	provenance := "implicitDefault"
 	for _, key := range wc.Keys() {
 		v, _ := wc.Get(key)
@@ -84,7 +84,7 @@ func (h *Handler) prepareWriteConcern(ctx context.Context, doc *types.Document) 
 					if h.ReplSetName == "" {
 						return fail(handlererrors.ErrBadValue, "Standalone servers cannot use custom write concern modes")
 					}
-					code, name, message = 79, "UnknownReplWriteConcern", "No write concern mode named '"+mode+"' found in replica set configuration"
+					code, message = handlererrors.ErrUnknownReplWriteConcern, "No write concern mode named '"+mode+"' found in replica set configuration"
 				}
 			case *types.Document:
 				if mode.Len() == 0 {
@@ -98,7 +98,7 @@ func (h *Handler) prepareWriteConcern(ctx context.Context, doc *types.Document) 
 				}
 				w = mode
 				if h.ReplSetName != "" {
-					code, name, message = 4, "NoSuchKey", "No replica set tag key "+mode.Keys()[0]+" in config"
+					code, message = handlererrors.ErrNoSuchKey, "No replica set tag key "+mode.Keys()[0]+" in config"
 				}
 			default:
 				n, numeric := concernNumber(v)
@@ -111,7 +111,7 @@ func (h *Handler) prepareWriteConcern(ctx context.Context, doc *types.Document) 
 					if h.ReplSetName == "" {
 						return fail(handlererrors.ErrBadValue, "cannot use 'w' > 1 when a host is not replicated")
 					}
-					code, name, message = 100, "UnsatisfiableWriteConcern", "Not enough data-bearing nodes"
+					code, message = handlererrors.ErrUnsatisfiableWriteConcern, "Not enough data-bearing nodes"
 				}
 			}
 		case "j", "fsync":
@@ -157,7 +157,7 @@ func (h *Handler) prepareWriteConcern(ctx context.Context, doc *types.Document) 
 	}
 	ack := writeAcknowledgment{silent: w == int32(0)}
 	if timeout < 0 && h.ReplSetName != "" && code == 0 && !ack.silent {
-		code, name, message = 64, "WriteConcernFailed", "waiting for replication timed out"
+		code, message = handlererrors.ErrWriteConcernFailed, "waiting for replication timed out"
 	}
 	if code != 0 {
 		effective := must.NotFail(types.NewDocument("w", w, "wtimeout", timeout, "provenance", provenance))
@@ -168,10 +168,10 @@ func (h *Handler) prepareWriteConcern(ctx context.Context, doc *types.Document) 
 			effective.Set("fsync", true)
 		}
 		info := must.NotFail(types.NewDocument("writeConcern", effective))
-		if code == 64 {
+		if code == handlererrors.ErrWriteConcernFailed {
 			info.Set("wtimeout", true)
 		}
-		ack.failure = must.NotFail(types.NewDocument("code", code, "codeName", name, "errmsg", message, "errInfo", info))
+		ack.failure = must.NotFail(types.NewDocument("code", int32(code), "codeName", code.String(), "errmsg", message, "errInfo", info))
 	}
 	return context.WithValue(ctx, writeConcernKey{}, ack), nil
 }
