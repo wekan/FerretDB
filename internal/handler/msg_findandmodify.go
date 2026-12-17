@@ -54,7 +54,7 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 		return nil, err
 	}
 
-	pipeline, err := h.prepareFindAndModify(document, params)
+	pipeline, err := h.prepareFindAndModify(connCtx, document, params)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +91,7 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 }
 
 // prepareFindAndModify validates and binds expressions for the command and its explain.
-func (h *Handler) prepareFindAndModify(document *types.Document, params *common.FindAndModifyParams) ([]aggregations.Stage, error) {
+func (h *Handler) prepareFindAndModify(connCtx context.Context, document *types.Document, params *common.FindAndModifyParams) ([]aggregations.Stage, error) {
 	if err := requireBinaryCollation(document); err != nil {
 		return nil, err
 	}
@@ -105,15 +105,15 @@ func (h *Handler) prepareFindAndModify(document *types.Document, params *common.
 		}
 	}
 
-	vars, err := h.writeCommandBindings(document, params.Let)
+	vars, err := h.writeCommandBindings(connCtx, document, params.Let)
 	if err != nil {
 		return nil, err
 	}
-	_, params.Query, err = bindUpdateVariables("findAndModify", params.Aggregation, vars, nil, params.Query)
+	_, params.Query, err = bindUpdateVariables(connCtx, "findAndModify", params.Aggregation, vars, nil, params.Query)
 	if err != nil {
 		return nil, err
 	}
-	pipeline, err := compileUpdatePipeline("findAndModify", params.Aggregation, vars)
+	pipeline, err := compileUpdatePipeline(connCtx, "findAndModify", params.Aggregation, vars)
 	if err != nil {
 		return nil, err
 	}

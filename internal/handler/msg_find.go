@@ -55,7 +55,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, err
 	}
 
-	params, err := h.parseFindParams(document)
+	params, err := h.parseFindParams(connCtx, document)
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +296,7 @@ type findCursorData struct {
 }
 
 // parseFindParams parses and binds the expressions shared by find and explain.
-func (h *Handler) parseFindParams(document *types.Document) (*common.FindParams, error) {
+func (h *Handler) parseFindParams(ctx context.Context, document *types.Document) (*common.FindParams, error) {
 	params, err := common.GetFindParams(document, h.L)
 	if err != nil {
 		return nil, err
@@ -318,12 +318,12 @@ func (h *Handler) parseFindParams(document *types.Document) (*common.FindParams,
 	}
 
 	if params.Let != nil || referencesSystemVariables(params.Filter) || referencesSystemVariables(params.Projection) {
-		vars, err := operators.ConstantBindings(params.Let)
+		vars, err := operators.ConstantBindingsContext(ctx, params.Let)
 		if err != nil {
 			return nil, err
 		}
 		h.bindSystemVariables(vars)
-		params.Filter, err = stages.BindQueryExpressions(params.Filter, vars)
+		params.Filter, err = stages.BindQueryExpressionsContext(ctx, params.Filter, vars)
 		if err != nil {
 			return nil, err
 		}

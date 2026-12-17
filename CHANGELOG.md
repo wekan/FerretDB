@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Honor operation cancellation while evaluating command `let` variables,
+  correlated `$lookup` bindings, `$merge` source variables, `$documents`,
+  recursive `$redact` decisions and custom `$scoreFusion` expressions.
+  Check cancellation during nested variable substitution and update pipeline
+  binding.
+
 - Preserve operation cancellation through nested arithmetic, math, bitwise,
   date, string, regex, field, BSON, hash and vector similarity operands.
   Check cancellation during numeric reductions, boolean array scans and

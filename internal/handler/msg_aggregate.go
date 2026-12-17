@@ -210,7 +210,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			return nil, err
 		}
 	}
-	vars, err := aggregateCommandBindings(document)
+	vars, err := aggregateCommandBindings(connCtx, document)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +283,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	}
 	if documentsExpr != nil {
 		sourceStart := time.Now()
-		supplied, err = stages.EvaluateDocuments(documentsExpr, vars)
+		supplied, err = stages.EvaluateDocuments(connCtx, documentsExpr, vars)
 		if len(stageStats) != 0 {
 			stageStats[0].Elapsed = time.Since(sourceStart)
 		}
@@ -1163,10 +1163,10 @@ func aggregateVariableScope(vars *types.Document) map[string]bool {
 }
 
 // aggregateCommandBindings validates and evaluates the aggregate command's let constants.
-func aggregateCommandBindings(command *types.Document) (*types.Document, error) {
+func aggregateCommandBindings(ctx context.Context, command *types.Document) (*types.Document, error) {
 	bindings, err := common.GetOptionalParam(command, "let", (*types.Document)(nil))
 	if err != nil {
 		return nil, err
 	}
-	return operators.ConstantBindings(bindings)
+	return operators.ConstantBindingsContext(ctx, bindings)
 }

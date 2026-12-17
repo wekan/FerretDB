@@ -346,7 +346,7 @@ func (m *aggregateMerge) sourceVariables(ctx context.Context, doc *types.Documen
 	}
 	for _, name := range m.let.Keys() {
 		expr := must.NotFail(m.let.Get(name))
-		bound, err := operators.BindLookupExpression(expr, m.vars)
+		bound, err := operators.BindLookupExpressionContext(ctx, expr, m.vars)
 		if err != nil {
 			return nil, err
 		}
@@ -377,7 +377,7 @@ func (h *Handler) mergeDocument(ctx context.Context, m *aggregateMerge, coll bac
 			params.HasUpdateOperators = true
 		case "pipeline":
 			var err error
-			pipeline, err = compileUpdatePipeline("findAndModify", m.pipeline, vars)
+			pipeline, err = compileUpdatePipeline(ctx, "findAndModify", m.pipeline, vars)
 			if err != nil {
 				return err
 			}

@@ -207,7 +207,7 @@ func (f *scoreFusion) ProcessWithStats(
 			return nil, err
 		}
 	}
-	return w.merge(ctx, closer, f.combine)
+	return w.merge(ctx, closer, func(hits []fusionHit) (*types.Document, error) { return f.combine(ctx, hits) })
 }
 
 func (f *scoreFusion) collect(ctx context.Context, w *fusionWorkspace, branch fusionBranch, index int, stats []aggregations.StageExecutionStats) error {
@@ -259,7 +259,7 @@ func (f *scoreFusion) collect(ctx context.Context, w *fusionWorkspace, branch fu
 	return nil
 }
 
-func (f *scoreFusion) combine(hits []fusionHit) (*types.Document, error) {
+func (f *scoreFusion) combine(ctx context.Context, hits []fusionHit) (*types.Document, error) {
 	var total aggregations.NumericTotal
 	var variables *types.Document
 	var entries *types.Array
@@ -298,7 +298,7 @@ func (f *scoreFusion) combine(hits []fusionHit) (*types.Document, error) {
 
 	var score float64
 	if f.expression != nil {
-		value, err := operators.EvaluateWithoutInput(f.expression, variables)
+		value, err := operators.EvaluateWithoutInputContext(ctx, f.expression, variables)
 		if err != nil {
 			return nil, err
 		}

@@ -15,6 +15,7 @@
 package stages
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
@@ -57,8 +58,8 @@ func CollectionlessSource(pipeline []any, collectionless bool) (any, error) {
 }
 
 // EvaluateDocuments evaluates a source expression without a current document.
-func EvaluateDocuments(expr any, vars *types.Document) ([]*types.Document, error) {
-	value, err := operators.EvaluateWithoutInput(expr, vars)
+func EvaluateDocuments(ctx context.Context, expr any, vars *types.Document) ([]*types.Document, error) {
+	value, err := operators.EvaluateWithoutInputContext(ctx, expr, vars)
 	if err != nil {
 		return nil, err
 	}
@@ -69,6 +70,9 @@ func EvaluateDocuments(expr any, vars *types.Document) ([]*types.Document, error
 	}
 	docs := make([]*types.Document, array.Len())
 	for i := range docs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		element := must.NotFail(array.Get(i))
 		doc, ok := element.(*types.Document)
 		if !ok {

@@ -46,7 +46,7 @@ func (h *Handler) MsgDelete(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		return nil, lazyerrors.Error(err)
 	}
 
-	vars, err := h.writeCommandBindings(document, params.Let)
+	vars, err := h.writeCommandBindings(connCtx, document, params.Let)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +78,7 @@ func (h *Handler) MsgDelete(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		var d int32
 		err := requireBinaryCollationValue("delete", p.Collation)
 		if err == nil && vars.Len() != 0 {
-			p.Filter, err = stages.BindQueryExpressions(p.Filter, vars)
+			p.Filter, err = stages.BindQueryExpressionsContext(connCtx, p.Filter, vars)
 		}
 		if err == nil {
 			d, err = h.execDelete(connCtx, c, &p)

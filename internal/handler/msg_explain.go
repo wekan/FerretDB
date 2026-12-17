@@ -101,7 +101,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 
 	var aggregateVars *types.Document
 	if params.Aggregate {
-		bindings, err := aggregateCommandBindings(cmd)
+		bindings, err := aggregateCommandBindings(connCtx, cmd)
 		if err != nil {
 			return nil, err
 		}
@@ -185,12 +185,12 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if err := requireBinaryCollationValue("delete", deleteOp.Collation); err != nil {
 			return nil, err
 		}
-		vars, err := h.writeCommandBindings(cmd, params.Delete.Let)
+		vars, err := h.writeCommandBindings(connCtx, cmd, params.Delete.Let)
 		if err != nil {
 			return nil, err
 		}
 		if vars.Len() != 0 {
-			deleteOp.Filter, err = stages.BindQueryExpressions(deleteOp.Filter, vars)
+			deleteOp.Filter, err = stages.BindQueryExpressionsContext(connCtx, deleteOp.Filter, vars)
 			if err != nil {
 				return nil, err
 			}
@@ -209,7 +209,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if err := h.validateMultiReplacement(connCtx, params.Update); err != nil {
 			return nil, err
 		}
-		originalFilters, err := h.prepareUpdates(cmd, params.Update)
+		originalFilters, err := h.prepareUpdates(connCtx, cmd, params.Update)
 		if err != nil {
 			return nil, err
 		}
@@ -219,7 +219,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 
 	var famPipeline []aggregations.Stage
 	if params.FindAndModify != nil {
-		famPipeline, err = h.prepareFindAndModify(cmd, params.FindAndModify)
+		famPipeline, err = h.prepareFindAndModify(connCtx, cmd, params.FindAndModify)
 		if err != nil {
 			return nil, err
 		}
@@ -278,7 +278,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 	var findQuery *backends.QueryParams
 	var findNear aggregations.Stage
 	if cmd.Command() == "find" {
-		if find, err = h.parseFindParams(cmd); err != nil {
+		if find, err = h.parseFindParams(connCtx, cmd); err != nil {
 			return nil, err
 		}
 		if params.Verbosity == "queryPlanner" {

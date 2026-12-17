@@ -58,7 +58,7 @@ func (r *redact) Process(ctx context.Context, iter types.DocumentsIterator, clos
 				return key, nil, err
 			}
 
-			result, err := r.redactValue(doc, doc)
+			result, err := r.redactValue(ctx, doc, doc)
 			if err != nil {
 				return key, nil, err
 			}
@@ -71,10 +71,13 @@ func (r *redact) Process(ctx context.Context, iter types.DocumentsIterator, clos
 	return output, nil
 }
 
-func (r *redact) redactValue(value any, root *types.Document) (any, error) {
+func (r *redact) redactValue(ctx context.Context, value any, root *types.Document) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	switch value := value.(type) {
 	case *types.Document:
-		decision, err := operators.EvaluateWithCurrent(r.expression, root, value)
+		decision, err := operators.EvaluateWithCurrent(ctx, r.expression, root, value)
 		if err != nil {
 			return nil, err
 		}
@@ -87,7 +90,7 @@ func (r *redact) redactValue(value any, root *types.Document) (any, error) {
 		case "descend":
 			out := types.MakeDocument(value.Len())
 			for _, key := range value.Keys() {
-				field, err := r.redactValue(must.NotFail(value.Get(key)), root)
+				field, err := r.redactValue(ctx, must.NotFail(value.Get(key)), root)
 				if err != nil {
 					return nil, err
 				}
@@ -110,7 +113,7 @@ func (r *redact) redactValue(value any, root *types.Document) (any, error) {
 	case *types.Array:
 		out := types.MakeArray(value.Len())
 		for i := 0; i < value.Len(); i++ {
-			elem, err := r.redactValue(must.NotFail(value.Get(i)), root)
+			elem, err := r.redactValue(ctx, must.NotFail(value.Get(i)), root)
 			if err != nil {
 				return nil, err
 			}

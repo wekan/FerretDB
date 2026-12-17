@@ -280,7 +280,8 @@ newest push, and the platforms each test image publishes from its registry.
   and conditional or variable bindings. Local command filter scans and
   `$match` pass cancellation through `$expr`, including query logical
   clauses and common expression comparisons. Extend cancellation
-  to constant folding, variable binding and long-running work inside
+  to constant folding, remaining pipeline and projection variable binding,
+  and long-running work inside
   individual string and regex operations.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
   through role-based privileges. SQLite, native PostgreSQL, MySQL, HANA DocStore,

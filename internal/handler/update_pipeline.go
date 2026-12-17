@@ -15,6 +15,7 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
@@ -28,8 +29,8 @@ import (
 
 // writeCommandBindings evaluates let before installing system variables.
 // Each operation in a batched write shares the resulting timestamp.
-func (h *Handler) writeCommandBindings(command, bindings *types.Document) (*types.Document, error) {
-	vars, err := operators.ConstantBindings(bindings)
+func (h *Handler) writeCommandBindings(ctx context.Context, command, bindings *types.Document) (*types.Document, error) {
+	vars, err := operators.ConstantBindingsContext(ctx, bindings)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +42,7 @@ func (h *Handler) writeCommandBindings(command, bindings *types.Document) (*type
 
 // bindUpdateVariables resolves per-operation declarations and binds only the
 // expression slots in the query. Literal selector values remain unchanged.
-func bindUpdateVariables(command string, spec *types.Array, inherited, local, filter *types.Document) (*types.Document, *types.Document, error) {
+func bindUpdateVariables(ctx context.Context, command string, spec *types.Array, inherited, local, filter *types.Document) (*types.Document, *types.Document, error) {
 	vars := inherited
 	if local != nil {
 		if spec == nil {
@@ -57,11 +58,11 @@ func bindUpdateVariables(command string, spec *types.Array, inherited, local, fi
 	if vars.Len() == 0 {
 		return vars, filter, nil
 	}
-	bound, err := stages.BindQueryExpressions(filter, vars)
+	bound, err := stages.BindQueryExpressionsContext(ctx, filter, vars)
 	return vars, bound, err
 }
 
-func compileUpdatePipeline(command string, spec *types.Array, vars *types.Document) ([]aggregations.Stage, error) {
+func compileUpdatePipeline(ctx context.Context, command string, spec *types.Array, vars *types.Document) ([]aggregations.Stage, error) {
 	if spec == nil {
 		return nil, nil
 	}
@@ -74,7 +75,7 @@ func compileUpdatePipeline(command string, spec *types.Array, vars *types.Docume
 		}
 		if vars.Len() != 0 && doc.Len() == 1 {
 			var err error
-			doc, err = stages.BindStageExpressions(doc, vars)
+			doc, err = stages.BindStageExpressions(ctx, doc, vars)
 			if err != nil {
 				return nil, err
 			}

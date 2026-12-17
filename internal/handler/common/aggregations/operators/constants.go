@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -28,6 +29,11 @@ import (
 
 // ConstantBindings evaluates command variables once, without an input document.
 func ConstantBindings(bindings *types.Document) (*types.Document, error) {
+	return ConstantBindingsContext(context.Background(), bindings)
+}
+
+// ConstantBindingsContext propagates operation cancellation during variable substitution.
+func ConstantBindingsContext(ctx context.Context, bindings *types.Document) (*types.Document, error) {
 	vars := types.MakeDocument(bindings.Len())
 	iter := bindings.Iterator()
 	defer iter.Close()
@@ -42,7 +48,7 @@ func ConstantBindings(bindings *types.Document) (*types.Document, error) {
 		if message := VariableNameErrorMessage(name, true); message != "" {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "Invalid 'let' parameter :: caused by :: "+message)
 		}
-		value, err := EvaluateConstant(expr, vars)
+		value, err := evaluateBound(ctx, expr, vars, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -105,18 +111,23 @@ func constantError(message string) error {
 // EvaluateConstant evaluates an expression that may refer to already bound
 // variables. A document field reference is invalid in this context.
 func EvaluateConstant(expr any, variables *types.Document) (any, error) {
-	return evaluateBound(expr, variables, nil)
+	return evaluateBound(context.Background(), expr, variables, nil)
 }
 
 // EvaluateWithoutInput evaluates an expression against an empty document with
 // the supplied lexical bindings, as used by the $documents source.
 func EvaluateWithoutInput(expr any, variables *types.Document) (any, error) {
-	return evaluateBound(expr, variables, types.MakeDocument(0))
+	return EvaluateWithoutInputContext(context.Background(), expr, variables)
+}
+
+// EvaluateWithoutInputContext propagates operation cancellation during variable substitution.
+func EvaluateWithoutInputContext(ctx context.Context, expr any, variables *types.Document) (any, error) {
+	return evaluateBound(ctx, expr, variables, types.MakeDocument(0))
 }
 
 // LookupBindings evaluates every declaration against the outer document and
 // the enclosing variables. Sibling declarations do not see one another.
-func LookupBindings(bindings, inherited, input *types.Document) (*types.Document, error) {
+func LookupBindings(ctx context.Context, bindings, inherited, input *types.Document) (*types.Document, error) {
 	if inherited == nil {
 		inherited = types.MakeDocument(0)
 	}
@@ -125,7 +136,7 @@ func LookupBindings(bindings, inherited, input *types.Document) (*types.Document
 		if !validConstantName(name) {
 			return nil, constantError(fmt.Sprintf("Invalid let variable name %q", name))
 		}
-		value, err := evaluateBound(must.NotFail(bindings.Get(name)), inherited, input)
+		value, err := evaluateBound(ctx, must.NotFail(bindings.Get(name)), inherited, input)
 		if err != nil {
 			return nil, err
 		}
@@ -135,34 +146,39 @@ func LookupBindings(bindings, inherited, input *types.Document) (*types.Document
 }
 
 // EvaluateWithCurrent evaluates an expression with separate ROOT and CURRENT documents.
-func EvaluateWithCurrent(expr any, root, current *types.Document) (any, error) {
+func EvaluateWithCurrent(ctx context.Context, expr any, root, current *types.Document) (any, error) {
 	variables := must.NotFail(types.NewDocument("ROOT", root, "CURRENT", current))
-	bound, err := replaceConstantReferences(expr, variables, root, nil, false)
+	bound, err := replaceConstantReferences(ctx, expr, variables, root, nil, false)
 	if err != nil {
 		return nil, err
 	}
-	return EvaluateExpressionPreservingMissing(bound, current)
+	return EvaluateExpressionPreservingMissingContext(ctx, bound, current)
 }
 
-func evaluateBound(expr any, variables, input *types.Document) (any, error) {
-	bound, err := replaceConstantReferences(expr, variables, input, nil, input == nil)
+func evaluateBound(ctx context.Context, expr any, variables, input *types.Document) (any, error) {
+	bound, err := replaceConstantReferences(ctx, expr, variables, input, nil, input == nil)
 	if err != nil {
 		return nil, err
 	}
 	if input == nil {
 		input = types.MakeDocument(0)
 	}
-	return evaluateExpression(bound, input)
+	return EvaluateExpressionContext(ctx, bound, input)
 }
 
 // BindLookupExpression resolves outer variables while preserving foreign field references.
 func BindLookupExpression(expr any, variables *types.Document) (any, error) {
-	return replaceConstantReferences(expr, variables, nil, map[string]bool{"ROOT": true, "CURRENT": true, "REMOVE": true}, false)
+	return BindLookupExpressionContext(context.Background(), expr, variables)
+}
+
+// BindLookupExpressionContext propagates operation cancellation during variable substitution.
+func BindLookupExpressionContext(ctx context.Context, expr any, variables *types.Document) (any, error) {
+	return replaceConstantReferences(ctx, expr, variables, nil, map[string]bool{"ROOT": true, "CURRENT": true, "REMOVE": true}, false)
 }
 
 // ValidateExpressionVariables checks variable references without substituting values.
 func ValidateExpressionVariables(expr any, scope map[string]bool) error {
-	_, err := replaceConstantReferences(expr, nil, nil, scope, false)
+	_, err := replaceConstantReferences(context.Background(), expr, nil, nil, scope, false)
 	return err
 }
 
@@ -187,7 +203,10 @@ func ValidateVariableBindings(bindings *types.Document, parent map[string]bool) 
 	return child, nil
 }
 
-func replaceConstantReferences(expr any, variables, input *types.Document, deferred map[string]bool, constant bool) (any, error) {
+func replaceConstantReferences(ctx context.Context, expr any, variables, input *types.Document, deferred map[string]bool, constant bool) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	switch value := expr.(type) {
 	case string:
 		reference, variable := strings.CutPrefix(value, "$$")
@@ -247,7 +266,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 				return nil, err
 			}
 			spec := op.(*sortArray)
-			bound, err := replaceConstantReferences(spec.input, variables, input, deferred, constant)
+			bound, err := replaceConstantReferences(ctx, spec.input, variables, input, deferred, constant)
 			if err != nil {
 				return nil, err
 			}
@@ -261,7 +280,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 					return nil, err
 				}
 				return op.(*arrayRank).bindExpressions(func(operand any) (any, error) {
-					return replaceConstantReferences(operand, variables, input, deferred, constant)
+					return replaceConstantReferences(ctx, operand, variables, input, deferred, constant)
 				})
 			}
 		}
@@ -288,14 +307,14 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 				scoped := maps.Clone(deferred)
 				local := types.MakeDocument(declaration.vars.Len())
 				for _, name := range declaration.vars.Keys() {
-					bound, err := replaceConstantReferences(must.NotFail(declaration.vars.Get(name)), variables, input, deferred, constant)
+					bound, err := replaceConstantReferences(ctx, must.NotFail(declaration.vars.Get(name)), variables, input, deferred, constant)
 					if err != nil {
 						return nil, err
 					}
 					local.Set(name, bound)
 					scoped[name] = true
 				}
-				body, err := replaceConstantReferences(declaration.in, variables, input, scoped, constant)
+				body, err := replaceConstantReferences(ctx, declaration.in, variables, input, scoped, constant)
 				if err != nil {
 					return nil, err
 				}
@@ -307,13 +326,13 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 				if !validConstantName(name) {
 					return nil, constantError(fmt.Sprintf("Invalid let variable name %q", name))
 				}
-				bound, err := evaluateBound(must.NotFail(declaration.vars.Get(name)), variables, input)
+				bound, err := evaluateBound(ctx, must.NotFail(declaration.vars.Get(name)), variables, input)
 				if err != nil {
 					return nil, err
 				}
 				local.Set(name, bound)
 			}
-			result, err := evaluateBound(declaration.in, local, input)
+			result, err := evaluateBound(ctx, declaration.in, local, input)
 			if err != nil {
 				return nil, err
 			}
@@ -323,7 +342,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 		if value.Len() == 1 {
 			switch name := value.Command(); name {
 			case "$map", "$filter", "$reduce":
-				return bindScopedArrayOperator(value, variables, input, deferred, constant)
+				return bindScopedArrayOperator(ctx, value, variables, input, deferred, constant)
 			}
 		}
 
@@ -335,7 +354,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 			if err != nil {
 				return nil, err
 			}
-			bound, err := replaceConstantReferences(inner, variables, input, deferred, constant)
+			bound, err := replaceConstantReferences(ctx, inner, variables, input, deferred, constant)
 			if err != nil {
 				return nil, err
 			}
@@ -346,7 +365,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 	case *types.Array:
 		replacement := types.MakeArray(value.Len())
 		for i := 0; i < value.Len(); i++ {
-			bound, err := replaceConstantReferences(must.NotFail(value.Get(i)), variables, input, deferred, constant)
+			bound, err := replaceConstantReferences(ctx, must.NotFail(value.Get(i)), variables, input, deferred, constant)
 			if err != nil {
 				return nil, err
 			}
@@ -370,7 +389,7 @@ func constantLiteral(value any) *types.Document {
 
 // bindScopedArrayOperator preserves variables introduced by the array operator
 // while resolving inherited references in both the input and the body.
-func bindScopedArrayOperator(expression, vars, input *types.Document, deferred map[string]bool, constant bool) (*types.Document, error) {
+func bindScopedArrayOperator(ctx context.Context, expression, vars, input *types.Document, deferred map[string]bool, constant bool) (*types.Document, error) {
 	op, err := NewOperator(expression)
 	if err != nil {
 		return nil, err
@@ -403,7 +422,7 @@ func bindScopedArrayOperator(expression, vars, input *types.Document, deferred m
 				scope = scoped
 			}
 			var err error
-			value, err = replaceConstantReferences(value, vars, input, scope, constant)
+			value, err = replaceConstantReferences(ctx, value, vars, input, scope, constant)
 			if err != nil {
 				return nil, err
 			}

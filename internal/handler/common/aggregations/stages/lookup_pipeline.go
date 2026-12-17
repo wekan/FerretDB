@@ -337,7 +337,7 @@ func (l *Lookup) processLookupPipeline(ctx context.Context, input types.Document
 }
 
 func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document, stats []aggregations.StageExecutionStats, sourceStats *aggregations.StageExecutionStats, lookupStats *aggregations.LookupSourceStats) ([]*types.Document, error) {
-	vars, err := operators.LookupBindings(l.bindings, l.inherited, doc)
+	vars, err := operators.LookupBindings(ctx, l.bindings, l.inherited, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +349,7 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document, sta
 	start := time.Now()
 	var source []*types.Document
 	if l.readCandidates == nil {
-		source, err = l.readSource(vars)
+		source, err = l.readSource(ctx, vars)
 	} else {
 		var filter *types.Document
 		var field string
@@ -369,6 +369,9 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document, sta
 	}
 	docs := make([]*types.Document, 0, len(source))
 	for _, foreign := range source {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !l.equality || matchesEquality(foreign) {
 			docs = append(docs, foreign.DeepCopy())
 		}
@@ -379,9 +382,9 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document, sta
 	return l.run(ctx, docs, vars, stats, sourceStats)
 }
 
-func (p *foreignPipeline) readSource(vars *types.Document) ([]*types.Document, error) {
+func (p *foreignPipeline) readSource(ctx context.Context, vars *types.Document) ([]*types.Document, error) {
 	if p.documents != nil {
-		return EvaluateDocuments(p.documents, vars)
+		return EvaluateDocuments(ctx, p.documents, vars)
 	}
 	return p.fromDocs, nil
 }
@@ -403,7 +406,7 @@ func (p *foreignPipeline) runUnion(ctx context.Context, closer *iterator.MultiCl
 		iter = result.Iter
 	} else {
 		start := time.Now()
-		source, err := p.readSource(vars)
+		source, err := p.readSource(ctx, vars)
 		if err != nil {
 			return nil, err
 		}
@@ -511,7 +514,7 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 			scoped.allowDiskUse = p.allowDiskUse
 			stage = &scoped
 		default:
-			spec, err := BindStageExpressions(spec, vars)
+			spec, err := BindStageExpressions(ctx, spec, vars)
 			if err != nil {
 				return nil, err
 			}
@@ -569,9 +572,9 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 }
 
 // BindStageExpressions rewrites only slots that use aggregation expressions.
-func BindStageExpressions(stage, vars *types.Document) (*types.Document, error) {
+func BindStageExpressions(ctx context.Context, stage, vars *types.Document) (*types.Document, error) {
 	return bindStageExpressions(stage, func(value any) (any, error) {
-		return operators.BindLookupExpression(value, vars)
+		return operators.BindLookupExpressionContext(ctx, value, vars)
 	}, true, false)
 }
 
@@ -749,8 +752,13 @@ func bindExpressionFields(doc *types.Document, bind expressionBinder, keys ...st
 // BindQueryExpressions rewrites expressions in query predicates without touching
 // literal values in ordinary field comparisons.
 func BindQueryExpressions(filter, vars *types.Document) (*types.Document, error) {
+	return BindQueryExpressionsContext(context.Background(), filter, vars)
+}
+
+// BindQueryExpressionsContext checks cancellation while resolving filter variables.
+func BindQueryExpressionsContext(ctx context.Context, filter, vars *types.Document) (*types.Document, error) {
 	return bindQueryExpressions(filter, func(value any) (any, error) {
-		return operators.BindLookupExpression(value, vars)
+		return operators.BindLookupExpressionContext(ctx, value, vars)
 	})
 }
 
