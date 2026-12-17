@@ -107,82 +107,27 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		return nil, err
 	}
 
-	if oplogC := c.oplogCollection(ctx); oplogC != nil {
-		oplogDocs := make([]*types.Document, len(params.Docs))
-
-		var oplogDoc *types.Document
-		now := time.Now()
-
-		for i, doc := range params.Docs {
-			d := &document{
-				o:  doc,
-				ns: c.dbName + "." + c.name,
-				op: "i",
-			}
-			if oplogDoc, err = d.marshal(now); err != nil {
-				c.l.ErrorContext(ctx, "Failed to create document", logging.Error(err))
-				return res, nil
-			}
-
-			oplogDocs[i] = oplogDoc
-		}
-
-		_, err = oplogC.InsertAll(ctx, &backends.InsertAllParams{
-			Docs: oplogDocs,
-		})
-		if err != nil {
-			c.l.ErrorContext(ctx, "Failed to insert documents", logging.Error(err))
-		} else {
-			c.notify()
-		}
+	err = record(ctx, c.origB, c.l, c.notify, c.dbName+"."+c.name, len(params.Docs), func(i int) *document {
+		return &document{op: "i", o: params.Docs[i]}
+	})
+	if err != nil {
+		return nil, err
 	}
-
 	return res, nil
 }
 
-// UpdateAll implements backends.Collection interface.
+// UpdateAll records replacement updates, preserving the original identifier.
 func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllParams) (*backends.UpdateAllResult, error) {
 	res, err := c.origC.UpdateAll(ctx, params)
 	if err != nil {
 		return nil, err
 	}
-
-	if oplogC := c.oplogCollection(ctx); oplogC != nil {
-		oplogDocs := make([]*types.Document, len(params.Docs))
-
-		var oplogDoc *types.Document
-		now := time.Now()
-
-		for i, doc := range params.Docs {
-			d := &document{
-				// UpdateAll receives the complete post-update document. Record it as
-				// a replacement update, which is a valid MongoDB OpLog shape and lets
-				// observers apply it directly. Wrapping the whole document in $set
-				// also included immutable _id; clients rejected that modifier and had
-				// to re-fetch every update, stalling sorted/limited observers.
-				o:  doc,
-				o2: must.NotFail(types.NewDocument("_id", params.LookupID(i))),
-				ns: c.dbName + "." + c.name,
-				op: "u",
-			}
-			if oplogDoc, err = d.marshal(now); err != nil {
-				c.l.ErrorContext(ctx, "Failed to create document", logging.Error(err))
-				return res, nil
-			}
-
-			oplogDocs[i] = oplogDoc
-		}
-
-		_, err = oplogC.InsertAll(ctx, &backends.InsertAllParams{
-			Docs: oplogDocs,
-		})
-		if err != nil {
-			c.l.ErrorContext(ctx, "Failed to insert documents", logging.Error(err))
-		} else {
-			c.notify()
-		}
+	err = record(ctx, c.origB, c.l, c.notify, c.dbName+"."+c.name, len(params.Docs), func(i int) *document {
+		return &document{op: "u", o: params.Docs[i], o2: must.NotFail(types.NewDocument("_id", params.LookupID(i)))}
+	})
+	if err != nil {
+		return nil, err
 	}
-
 	return res, nil
 }
 
@@ -192,50 +137,83 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 	if err != nil {
 		return nil, err
 	}
+	ids := params.IDs
+	if res.DeletedIDs != nil {
+		ids = res.DeletedIDs
+	}
+	err = record(ctx, c.origB, c.l, c.notify, c.dbName+"."+c.name, len(ids), func(i int) *document {
+		return &document{op: "d", o: must.NotFail(types.NewDocument("_id", ids[i]))}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
 
-	if oplogC := c.oplogCollection(ctx); oplogC != nil {
-		ids := params.IDs
-		if res.DeletedIDs != nil {
-			ids = res.DeletedIDs
+// record retains best-effort logging outside a session transaction. Inside
+// one, an append failure invalidates the entire transaction.
+func record(ctx context.Context, backend backends.Backend, l *slog.Logger, notify func(), ns string, n int, entry func(int) *document) (err error) {
+	if n == 0 {
+		return nil
+	}
+	tx, _ := ctx.Value(journalKey{}).(*journalTransaction)
+	defer func() {
+		if err == nil {
+			return
 		}
-		if len(ids) == 0 {
-			return res, nil
+		if tx != nil {
+			tx.failed = err
+			return
 		}
-		oplogDocs := make([]*types.Document, len(ids))
-
-		var oplogDoc *types.Document
-		now := time.Now()
-
-		for i, id := range ids {
-			if oplogDoc, err = types.NewDocument("_id", id); err != nil {
-				c.l.ErrorContext(ctx, "Failed to create _id document", logging.Error(err))
-				return res, nil
-			}
-
-			d := &document{
-				o:  oplogDoc,
-				ns: c.dbName + "." + c.name,
-				op: "d",
-			}
-			if oplogDoc, err = d.marshal(now); err != nil {
-				c.l.ErrorContext(ctx, "Failed to create document", logging.Error(err))
-				return res, nil
-			}
-
-			oplogDocs[i] = oplogDoc
+		l.ErrorContext(ctx, "Failed to append oplog entries", logging.Error(err))
+		err = nil
+	}()
+	if tx != nil {
+		if tx.failed != nil {
+			return tx.failed
 		}
-
-		_, err = oplogC.InsertAll(ctx, &backends.InsertAllParams{
-			Docs: oplogDocs,
-		})
+		ctx, err = tx.multi.ContextForDatabase(ctx, oplogDatabase)
 		if err != nil {
-			c.l.ErrorContext(ctx, "Failed to insert documents", logging.Error(err))
-		} else {
-			c.notify()
+			return err
 		}
 	}
-
-	return res, nil
+	db, err := backend.Database(oplogDatabase)
+	if err != nil {
+		return err
+	}
+	list, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: oplogCollection})
+	if err != nil {
+		return err
+	}
+	if len(list.Collections) == 0 {
+		if tx != nil {
+			return backends.ErrTransactionsUnsupported
+		}
+		return nil
+	}
+	dest, err := db.Collection(oplogCollection)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	docs := make([]*types.Document, n)
+	for i := range docs {
+		d := entry(i)
+		d.ns = ns
+		docs[i], err = d.marshal(now)
+		if err != nil {
+			return err
+		}
+	}
+	if _, err = dest.InsertAll(ctx, &backends.InsertAllParams{Docs: docs}); err != nil {
+		return err
+	}
+	if tx != nil {
+		tx.appended = true
+	} else {
+		notify()
+	}
+	return nil
 }
 
 // Explain implements backends.Collection interface.
@@ -288,28 +266,3 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 func (c *collection) DropIndexes(ctx context.Context, params *backends.DropIndexesParams) (*backends.DropIndexesResult, error) {
 	return c.origC.DropIndexes(ctx, params)
 }
-
-// oplogCollection returns the OpLog collection if it exist.
-//
-// The returned collection is not wrapped with OpLog functionality to prevent recursive calls.
-func (c *collection) oplogCollection(ctx context.Context) backends.Collection {
-	db := must.NotFail(c.origB.Database(oplogDatabase))
-
-	cList, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: oplogCollection})
-	if err != nil {
-		c.l.ErrorContext(ctx, "Failed to list collections", logging.Error(err))
-		return nil
-	}
-
-	if len(cList.Collections) == 0 {
-		c.l.DebugContext(ctx, "Collection not found")
-		return nil
-	}
-
-	return must.NotFail(db.Collection(oplogCollection))
-}
-
-// check interfaces
-var (
-	_ backends.Collection = (*collection)(nil)
-)

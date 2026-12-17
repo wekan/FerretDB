@@ -175,6 +175,15 @@ type gatedTransaction struct {
 	readOnly bool
 }
 
+type readOnlyTransactionKey struct{}
+
+func (tx *gatedTransaction) Context(ctx context.Context) context.Context {
+	if tx.readOnly {
+		ctx = context.WithValue(ctx, readOnlyTransactionKey{}, true)
+	}
+	return tx.Transaction.Context(ctx)
+}
+
 func (tx *gatedTransaction) ContextForDatabase(ctx context.Context, db string) (context.Context, error) {
 	multi, ok := tx.Transaction.(backends.MultiDatabaseTransaction)
 	if !ok {
@@ -469,12 +478,6 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 
 	dbName, collection, targetErr := transactionTarget(doc)
 	readOnly := name == "find" || name == "aggregate" || name == "distinct"
-	// The legacy oplog cannot roll back changes to local.oplog.rs. Guard
-	// every statement, including delete and cross-database continuations
-	// that do not call PrepareWrite. RunTransaction aborts rejected continuations.
-	if h.ReplSetName != "" && targetErr == nil && !readOnly && name != "getMore" && name != "killCursors" {
-		targetErr = unsupportedTransaction("Transactions with the legacy oplog enabled are read-only")
-	}
 	// Update handlers check upserts after decoding all command sections.
 	allowMissing := false
 	switch name {
@@ -545,18 +548,21 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				release()
 				return nil, err
 			}
-			startStorage := source.BeginTransaction
+			storageCtx := conninfo.Ctx(lifetime, conninfo.Get(ctx))
+			var tx backends.Transaction
+			var restricted bool
 			if h.ReplSetName != "" {
-				reader, ok := db.(interface {
-					BeginReadOnlyTransaction(context.Context) (backends.Transaction, error)
+				decorator, ok := db.(interface {
+					BeginSessionTransaction(context.Context) (backends.Transaction, bool, error)
 				})
 				if !ok {
 					release()
 					return nil, backends.ErrTransactionsUnsupported
 				}
-				startStorage = reader.BeginReadOnlyTransaction
+				tx, restricted, err = decorator.BeginSessionTransaction(storageCtx)
+			} else {
+				tx, err = source.BeginTransaction(storageCtx)
 			}
-			tx, err := startStorage(conninfo.Ctx(lifetime, conninfo.Get(ctx)))
 			if err != nil {
 				release()
 				if backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseDoesNotExist) {
@@ -564,7 +570,7 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				}
 				return nil, err
 			}
-			return &gatedTransaction{Transaction: tx, release: release, applied: &h.applied, readOnly: h.ReplSetName != ""}, nil
+			return &gatedTransaction{Transaction: tx, release: release, applied: &h.applied, readOnly: restricted}, nil
 		}
 	}
 
@@ -581,6 +587,10 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 			if err != nil {
 				return err
 			}
+		}
+		// Delete does not need PrepareWrite, so check the binding as well.
+		if txCtx.Value(readOnlyTransactionKey{}) == true && !readOnly && name != "getMore" && name != "killCursors" {
+			return unsupportedTransaction("This backend cannot write the legacy oplog in a transaction")
 		}
 		if name == "create" && !backends.HasTransactionalDDL(txCtx) {
 			return unsupportedTransaction("Transactional collection creation is unavailable")

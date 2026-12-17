@@ -1795,6 +1795,9 @@ func TestSessionReplicaReadOnly(t *testing.T) {
 	require.NoError(t, cur.All(tx, &rows))
 	require.Len(t, rows, 2)
 	require.NoError(t, session.CommitTransaction(tx))
+	if setup.IsPostgreSQL(t) {
+		return
+	}
 	for _, op := range []string{"insert", "update", "delete", "create"} {
 		require.NoError(t, session.StartTransaction())
 		if op != "insert" {
@@ -1821,4 +1824,79 @@ func TestSessionReplicaReadOnly(t *testing.T) {
 	names, err := coll.Database().ListCollectionNames(ctx, bson.D{{"name", "blocked"}})
 	require.NoError(t, err)
 	require.Empty(t, names)
+}
+
+func TestSessionReplicaAtomicWrites(t *testing.T) {
+	t.Parallel()
+	if !setup.IsPostgreSQL(t) {
+		t.Skip("requires native cross-database transactions")
+	}
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{ReplSetName: "integration"}})
+	ctx, coll := s.Ctx, s.Collection
+	client := coll.Database().Client()
+	suffix := primitive.NewObjectID().Hex()
+	coll = coll.Database().Collection(suffix)
+	other := client.Database("other_" + suffix)
+	defer other.Drop(ctx)
+	second := other.Collection("second")
+	log := client.Database("local").Collection("oplog.rs")
+	ns := coll.Database().Name() + "." + coll.Name()
+	filter := bson.D{{"ns", bson.D{{"$in", bson.A{ns, other.Name() + ".second", other.Name() + ".$cmd"}}}}}
+	entries := func() []bson.M {
+		t.Helper()
+		cur, err := log.Find(ctx, filter, options.Find().SetSort(bson.D{{"ts", 1}}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		return rows
+	}
+	session, err := client.StartSession()
+	require.NoError(t, err)
+	defer session.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, session)
+	for _, commit := range []bool{false, true} {
+		require.NoError(t, session.StartTransaction())
+		_, err = coll.InsertOne(tx, bson.D{{"_id", 1}})
+		require.NoError(t, err)
+		require.NoError(t, other.CreateCollection(tx, second.Name()))
+		_, err = second.InsertOne(tx, bson.D{{"_id", 2}})
+		require.NoError(t, err)
+		_, err = coll.UpdateOne(tx, bson.D{{"_id", 1}}, bson.D{{"$set", bson.D{{"changed", true}}}})
+		require.NoError(t, err)
+		_, err = second.DeleteOne(tx, bson.D{{"_id", 2}})
+		require.NoError(t, err)
+		require.Empty(t, entries())
+		require.ErrorIs(t, coll.FindOne(ctx, bson.D{}).Err(), mongo.ErrNoDocuments)
+		if !commit {
+			require.NoError(t, session.AbortTransaction(tx))
+			require.Empty(t, entries())
+			require.ErrorIs(t, coll.FindOne(ctx, bson.D{}).Err(), mongo.ErrNoDocuments)
+			continue
+		}
+		require.NoError(t, session.CommitTransaction(tx))
+		require.NoError(t, coll.FindOne(ctx, bson.D{{"changed", true}}).Err())
+		require.ErrorIs(t, second.FindOne(ctx, bson.D{}).Err(), mongo.ErrNoDocuments)
+		rows := entries()
+		require.Len(t, rows, 5)
+		require.Equal(t, "c", rows[1]["op"])
+		require.Equal(t, other.Name()+".$cmd", rows[1]["ns"])
+		require.Equal(t, second.Name(), rows[1]["o"].(bson.M)["create"])
+		rows = append(rows[:1], rows[2:]...)
+		for i, op := range []string{"i", "i", "u", "d"} {
+			require.Equal(t, op, rows[i]["op"])
+			require.Equal(t, []string{ns, other.Name() + ".second"}[i%2], rows[i]["ns"])
+		}
+		require.Equal(t, true, rows[2]["o"].(bson.M)["changed"])
+		require.EqualValues(t, 1, rows[2]["o2"].(bson.M)["_id"])
+		require.EqualValues(t, 2, rows[3]["o"].(bson.M)["_id"])
+	}
+
+	require.NoError(t, session.StartTransaction())
+	_, err = coll.InsertOne(tx, bson.D{{"_id", 3}})
+	require.NoError(t, err)
+	_, err = coll.InsertOne(tx, bson.D{{"_id", 1}})
+	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+	_ = session.AbortTransaction(tx)
+	require.Len(t, entries(), 5)
+	require.ErrorIs(t, coll.FindOne(ctx, bson.D{{"_id", 3}}).Err(), mongo.ErrNoDocuments)
 }

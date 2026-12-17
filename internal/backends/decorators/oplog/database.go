@@ -77,7 +77,15 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 
 // CreateCollection implements backends.Database interface.
 func (db *database) CreateCollection(ctx context.Context, params *backends.CreateCollectionParams) error {
-	return db.origDB.CreateCollection(ctx, params)
+	if err := db.origDB.CreateCollection(ctx, params); err != nil {
+		return err
+	}
+	if ctx.Value(journalKey{}) == nil {
+		return nil
+	}
+	return record(ctx, db.origB, db.l, db.notify, db.name+".$cmd", 1, func(int) *document {
+		return &document{op: "c", o: must.NotFail(types.NewDocument("create", params.Name))}
+	})
 }
 
 // DropCollection implements backends.Database interface.
@@ -151,15 +159,23 @@ func (db *database) ExpireTimeSeries(ctx context.Context, name string, now time.
 	return wrapped.ExpireTimeSeries(ctx, name, now)
 }
 
-// BeginReadOnlyTransaction binds reads to a storage snapshot. The handler
-// must reject writes throughout the transaction because the legacy oplog
-// cannot commit them atomically with the user database.
-func (db *database) BeginReadOnlyTransaction(ctx context.Context) (backends.Transaction, error) {
+// BeginSessionTransaction allows writes only when the same transaction
+// can bind the oplog database. The handler enforces the returned read-only
+// flag on every statement, including cursor and database continuations.
+func (db *database) BeginSessionTransaction(ctx context.Context) (backends.Transaction, bool, error) {
 	source, ok := db.origDB.(backends.TransactionDatabase)
 	if !ok || db.name == oplogDatabase {
-		return nil, backends.ErrTransactionsUnsupported
+		return nil, true, backends.ErrTransactionsUnsupported
 	}
-	return source.BeginTransaction(ctx)
+	tx, err := source.BeginTransaction(ctx)
+	if err != nil {
+		return nil, true, err
+	}
+	multi, ok := tx.(backends.MultiDatabaseTransaction)
+	if !ok {
+		return tx, true, nil
+	}
+	return &journalTransaction{Transaction: tx, multi: multi, notify: db.notify}, false, nil
 }
 
 // BeginTransaction forwards transactions when legacy oplog writes are disabled.

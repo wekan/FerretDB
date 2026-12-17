@@ -4,6 +4,13 @@
 
 ## Upcoming FerretDB release
 
+- Commit native PostgreSQL transaction writes and legacy oplog records
+  atomically across databases. Roll back on append errors and notify
+  tailing clients after commit. SQLite keeps read-only transactions
+  when the legacy oplog is enabled.
+- Exercise the legacy oplog in the default test suite and match MongoDB
+  field order for insert and delete records.
+
 - Support read-only transactions with the legacy oplog enabled on SQLite
   and native PostgreSQL. Reject writes before they can change data.
 - Reject future afterClusterTime values on the single-member replica set

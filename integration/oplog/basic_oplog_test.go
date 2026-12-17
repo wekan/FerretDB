@@ -33,7 +33,8 @@ import (
 func TestOplogBasic(t *testing.T) {
 	t.Parallel()
 
-	ctx, coll := setup.Setup(t)
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{ReplSetName: "integration"}})
+	ctx, coll := s.Ctx, s.Collection
 	local := coll.Database().Client().Database("local")
 	ns := fmt.Sprintf("%s.%s", coll.Database().Name(), coll.Name())
 	opts := options.FindOne().SetSort(bson.D{{"$natural", -1}})
@@ -44,14 +45,10 @@ func TestOplogBasic(t *testing.T) {
 
 	expectedKeys := []string{"op", "ns", "o", "ts", "v"}
 
-	expectedV := int64(1)
-	if setup.IsMongoDB(t) {
-		expectedV = int64(2)
-	}
+	expectedV := int64(2)
 
 	t.Run("Insert", func(tt *testing.T) {
-		tt.Run("SingleDocument", func(tt *testing.T) {
-			t := setup.FailsForFerretDB(tt, "https://github.com/FerretDB/FerretDB/issues/3556")
+		tt.Run("SingleDocument", func(t *testing.T) {
 
 			_, err := coll.InsertOne(ctx, bson.D{{"_id", int64(1)}, {"foo", "bar"}})
 			require.NoError(t, err)
@@ -76,8 +73,7 @@ func TestOplogBasic(t *testing.T) {
 			assert.Equal(t, expected, actual)
 		})
 
-		tt.Run("MultipleDocuments", func(tt *testing.T) {
-			t := setup.FailsForFerretDB(tt, "https://github.com/FerretDB/FerretDB/issues/3556")
+		tt.Run("MultipleDocuments", func(t *testing.T) {
 
 			_, err := coll.InsertMany(ctx, []any{
 				bson.D{{"_id", int64(2)}, {"foo2", "bar2"}},
@@ -107,8 +103,7 @@ func TestOplogBasic(t *testing.T) {
 	})
 
 	t.Run("Delete", func(tt *testing.T) {
-		tt.Run("SingleDocument", func(tt *testing.T) {
-			t := setup.FailsForFerretDB(tt, "https://github.com/FerretDB/FerretDB/issues/3556")
+		tt.Run("SingleDocument", func(t *testing.T) {
 
 			_, err := coll.DeleteOne(ctx, bson.D{{"_id", int64(1)}})
 			require.NoError(t, err)
@@ -142,10 +137,15 @@ func TestOplogBasic(t *testing.T) {
 		})
 
 		tt.Run("MultipleDocuments", func(tt *testing.T) {
-			t := setup.FailsForFerretDB(tt, "https://github.com/FerretDB/FerretDB/issues/3556")
-
 			_, err := coll.DeleteMany(ctx, bson.D{{"_id", bson.D{{"$gte", int64(2)}}}})
-			require.NoError(t, err)
+			require.NoError(tt, err)
+			if !setup.IsMongoDB(tt) {
+				// The legacy oplog currently emits one entry per deleted document.
+				for _, id := range []int64{2, 3} {
+					require.NoError(tt, local.Collection("oplog.rs").FindOne(ctx, bson.D{{"op", "d"}, {"ns", ns}, {"o._id", id}}).Err())
+				}
+			}
+			t := setup.FailsForFerretDB(tt, "https://github.com/FerretDB/FerretDB/issues/3556")
 
 			var lastOplogEntry bson.D
 			err = local.Collection("oplog.rs").FindOne(ctx, bson.D{{"o.applyOps.ns", ns}}, opts).Decode(&lastOplogEntry)

@@ -671,12 +671,22 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/8).
 
 Related [issue](https://github.com/FerretDB/FerretDB/issues/153).
 
-SQLite and native PostgreSQL support transactions on ordinary collections
-when the legacy oplog is disabled. With the legacy oplog enabled, transactions
-are read-only. You can use `find`, `distinct` and supported read-only
-aggregations, fetch additional cursor batches, then commit or abort.
-Writes and collection creation return error 263 because the oplog and user
-data cannot commit atomically. A rejected write aborts an active transaction.
+SQLite and native PostgreSQL support transactions on ordinary collections.
+With the legacy oplog enabled (`FERRETDB_REPL_SET_NAME`), the backend
+determines which writes can be committed atomically.
+
+- **Native PostgreSQL** writes user data and legacy `local.oplog.rs`
+  entries on the same connection in one transaction. Other sessions see
+  both after commit. A failed oplog append or an abort rolls back both.
+  Tailing clients receive a notification after a successful commit.
+  Explicit collection creation, inserts, replacement-style update records
+  and deletes appear as individual legacy entries in statement order.
+  Consumers should not expect an `applyOps` transaction envelope.
+- **SQLite** uses separate database files for user data and the oplog.
+  Transactions with the oplog enabled are read-only. You can use `find`,
+  `distinct` and supported read-only aggregations, fetch additional cursor
+  batches, then commit or abort. Writes and collection creation return
+  error 263. A rejected write aborts an active transaction.
 
 Reads from a missing database return
 empty results without creating storage. SQLite transactions stay within
