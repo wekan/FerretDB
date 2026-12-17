@@ -998,6 +998,11 @@ func TestDeleteWithStaleTTLIndex(t *testing.T) {
 }
 
 func TestUniqueConversionRestart(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) { testUniqueConversionRestart(t, false) })
+	t.Run("partial", func(t *testing.T) { testUniqueConversionRestart(t, true) })
+}
+
+func testUniqueConversionRestart(t *testing.T, partial bool) {
 	ctx := testutil.Ctx(t)
 	uri := "file:" + t.TempDir() + "/"
 	dbName := testutil.DatabaseName(t)
@@ -1014,10 +1019,13 @@ func TestUniqueConversionRestart(t *testing.T) {
 	require.NoError(t, err)
 	c := newCollection(r, dbName, "items")
 	index := backends.IndexInfo{Name: "candidate", Key: []backends.IndexKeyPair{{Field: "value"}}}
+	if partial {
+		index.PartialFilterExpression = must.NotFail(types.NewDocument("active", true))
+	}
 	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
 	require.NoError(t, err)
 	insert := func(id string) error {
-		doc := must.NotFail(types.NewDocument("_id", id, "value", "same"))
+		doc := must.NotFail(types.NewDocument("_id", id, "value", "same", "active", true))
 		_, err := c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
 		return err
 	}
@@ -1039,6 +1047,11 @@ func TestUniqueConversionRestart(t *testing.T) {
 		index.Unique = unique
 		index.PrepareUnique = !unique
 		require.Contains(t, indexes.Indexes, index)
+		if partial {
+			doc := must.NotFail(types.NewDocument("_id", unique, "value", "same", "active", false))
+			_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
+			require.NoError(t, err)
+		}
 		require.True(t, backends.ErrorCodeIs(insert("second"), backends.ErrorCodeInsertDuplicateID))
 	}
 	_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{index.Name}})

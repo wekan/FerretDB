@@ -69,7 +69,7 @@ func prepareTimeSeriesTTLIndex(opts backends.TimeSeriesOptions, index *IndexInfo
 	if err != nil {
 		return err
 	}
-	if err := validateTimeSeriesTTLFilter(opts, filter); err != nil {
+	if err := validatePartialFilter(&opts, filter); err != nil {
 		return err
 	}
 
@@ -84,9 +84,9 @@ func prepareTimeSeriesTTLIndex(opts backends.TimeSeriesOptions, index *IndexInfo
 	return nil
 }
 
-// validateTimeSeriesTTLFilter limits the predicate to metadata and deterministic
-// query operators that are supported in partial indexes.
-func validateTimeSeriesTTLFilter(opts backends.TimeSeriesOptions, filter *types.Document) error {
+// validatePartialFilter checks deterministic partial index operators. Time-series
+// TTL indexes additionally restrict paths to the configured metadata field.
+func validatePartialFilter(opts *backends.TimeSeriesOptions, filter *types.Document) error {
 	for _, key := range filter.Keys() {
 		value, _ := filter.Get(key)
 		if key == "$and" || key == "$or" {
@@ -97,7 +97,7 @@ func validateTimeSeriesTTLFilter(opts backends.TimeSeriesOptions, filter *types.
 					if !ok {
 						return unsupportedTimeSeriesTTLOperator(key)
 					}
-					if err := validateTimeSeriesTTLFilter(opts, doc); err != nil {
+					if err := validatePartialFilter(opts, doc); err != nil {
 						return err
 					}
 				}
@@ -109,7 +109,7 @@ func validateTimeSeriesTTLFilter(opts backends.TimeSeriesOptions, filter *types.
 			return unsupportedTimeSeriesTTLOperator(key)
 		}
 		path, _, _ := strings.Cut(key, ".")
-		if !opts.HasMetaField || path != opts.MetaField {
+		if opts != nil && (!opts.HasMetaField || path != opts.MetaField) {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions,
 				"TTL indexes on time-series collections require a partialFilterExpression on the metaField")
 		}
@@ -134,7 +134,7 @@ func validateTimeSeriesTTLFilter(opts backends.TimeSeriesOptions, filter *types.
 					}
 					continue
 				case "$all":
-					if values, ok := arg.(*types.Array); ok && values.Len() == 0 {
+					if values, ok := arg.(*types.Array); ok && opts != nil && values.Len() == 0 {
 						return handlererrors.NewCommandErrorMsg(5916301,
 							"Cannot translate an empty $all predicate to a time-series bucket filter")
 					}

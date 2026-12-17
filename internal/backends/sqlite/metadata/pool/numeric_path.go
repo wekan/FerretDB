@@ -77,6 +77,7 @@ var indexKeyFunctions = []struct {
 	argc int32
 	call func(...driver.Value) (driver.Value, error)
 }{
+	{PartialIndexFilter, 2, partialIndexFilter},
 	{GeoMultikeyFunction, -1, geoMultikey},
 	{SparseKeysFunction, -1, uniqueKeys(true)},
 	{UniqueKeysFunction, -1, uniqueKeys(false)},

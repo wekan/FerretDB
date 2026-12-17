@@ -2455,11 +2455,31 @@ returning results. Older keys remain eligible until the row is rewritten.
 An unbounded hint can still show a collection scan.
 The local suite exercises these plans on Turso and DuckDB.
 
+#### Partial uniqueness on SQLite
+
+To reserve an email address only among active accounts in the same tenant,
+create a partial unique B-tree index on an ordinary collection.
+
+```javascript
+db.accounts.createIndex(
+  { tenant: 1, email: 1 },
+  { name: "active_email", unique: true, partialFilterExpression: { active: true } }
+)
+```
+
+Existing conflicts among active accounts fail the build. Inactive accounts
+can share an address. Activating an account checks its key immediately.
+Deactivating it frees that key. The same filter limits conflict reports and
+write checks during staged conversion. Use simple comparison and omit
+`sparse`. Recreate partial unique indexes built by older versions to replace
+their collection-wide uniqueness constraint. This support covers uniqueness
+enforcement only. Do not rely on a hint to filter query results.
+
 #### Convert an existing SQLite index to unique
 
 For an ordinary collection, start with a non-unique B-tree index. SQLite
-supports compound, multikey and sparse indexes for this operation. Partial
-filters and collations are unsupported. Use either the name or the complete
+supports compound, multikey, sparse and partial indexes for this operation.
+Collated indexes are unsupported. Use either the name or the complete
 key pattern to select one index.
 
 ```javascript
@@ -2573,7 +2593,7 @@ table of BSON keys for the lifetime of the constraint.
 |                                   |                                | `key`                     | ✅     |                                                           |
 |                                   |                                | `name`                    | ✅️    |                                                           |
 |                                   |                                | `unique`                  | ✅     |                                                           |
-|                                   |                                | `partialFilterExpression` | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/2448) |
+|                                   |                                | `partialFilterExpression` | ⚠️     | [SQLite partial uniqueness](#partial-uniqueness-on-sqlite) |
 |                                   |                                | `sparse`                  | ⚠️     | Ordinary keys without collation or expiration on SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL storage. |
 |                                   |                                | `expireAfterSeconds`      | ⚠️     | Ordinary single-field TTL cleanup checks BSON date index keys, including multikey, dotted, and positional paths, and honors partial filters. SQLite, native PostgreSQL, MySQL, and the shared SQL backend recheck the current index policy and document inside the deletion transaction. The shared SQL path was verified through the MongoDB endpoint on Turso and DuckDB. Native PostgreSQL and the MySQL backend persist TTL settings for newly created indexes. Cleanup was verified on MySQL 8.4.13 and MariaDB 12.3.4. Earlier versions discarded the TTL setting on those backends. Time-series TTL supports metadata-only partial filters on SQLite. |
 |                                   |                                | `hidden`                  | ⚠️     | SQLite, native PostgreSQL, MySQL and shared SQL keep hidden indexes updated and enforce uniqueness. Queries cannot hint hidden indexes. MySQL excludes them with `IGNORE INDEX` while allowing other indexes. While any index is hidden, native PostgreSQL scans the collection for queries and explain, even when another index is visible. When a hidden index exists and FerretDB selects no visible index, SQLite falls back to a table scan. |

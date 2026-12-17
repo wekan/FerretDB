@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Enforce SQLite partial unique B-tree indexes on matching documents during
+  creation, staged `collMod` conversion and writes. Updates that leave the
+  filter free their keys, and updates entering it check for conflicts.
+
 - Include previous index and collection options in expanded `collMod`
   change events on SQLite and native PostgreSQL. Record TTL values as
   BSON int64 and replay no-op visibility changes. SQLite also reports

@@ -33,8 +33,8 @@ func modifyUniqueness(ctx context.Context, tx *fsql.Tx, table string, target *In
 	if target.Unique {
 		return nil
 	}
-	if target.Name == backends.DefaultIndexName || len(target.Collation) > 0 || len(target.PartialFilterExpression) > 0 || slices.ContainsFunc(target.Key, func(key IndexKeyPair) bool { return key.Hashed || key.Text || key.Plane2D || key.Sphere2D }) {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "unique conversion requires a B-tree index without collation or partial filters")
+	if target.Name == backends.DefaultIndexName || len(target.Collation) > 0 || slices.ContainsFunc(target.Key, func(key IndexKeyPair) bool { return key.Hashed || key.Text || key.Plane2D || key.Sphere2D }) {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "unique conversion requires a B-tree index without collation")
 	}
 	if change.Unique {
 		if !target.PrepareUnique {
@@ -76,6 +76,15 @@ func modifyUniqueness(ctx context.Context, tx *fsql.Tx, table string, target *In
 // reuse an occupied slot when one exists, so SQLite's UNIQUE constraint
 // rejects the write. Updates retain unchanged keys, including old conflicts.
 func prepareUniqueKeys(ctx context.Context, tx *fsql.Tx, table string, index IndexInfo) error {
+	if len(index.PartialFilterExpression) != 0 {
+		filter, err := sjson.Unmarshal(index.PartialFilterExpression)
+		if err != nil {
+			return err
+		}
+		if err := validatePartialFilter(nil, filter); err != nil {
+			return err
+		}
+	}
 	name := uniqueSparseName(table, index.Name)
 	side := journalIdentifier(name)
 	source := journalIdentifier(table)
@@ -86,7 +95,13 @@ func prepareUniqueKeys(ctx context.Context, tx *fsql.Tx, table string, index Ind
 		fn = pool.SparseKeysFunction
 	}
 	keys := func(row string) string {
-		return "json_each(" + sparseKeyExpression(fn, row+"."+col, index.Key) + ") AS k"
+		value := row + "." + col
+		expr := sparseKeyExpression(fn, value, index.Key)
+		if len(index.PartialFilterExpression) != 0 {
+			filter := pool.PartialIndexFilter + "(json(" + value + "), " + LabelLiteral(string(index.PartialFilterExpression)) + ")"
+			expr = "CASE WHEN " + filter + " THEN " + expr + " ELSE '[]' END"
+		}
+		return "json_each(" + expr + ") AS k"
 	}
 	insert := "INSERT INTO " + side + " (key,id,slot) SELECT DISTINCT k.value COLLATE " + indexbounds.KeyCollation + ", "
 	put := insert + id("NEW") + ", COALESCE((SELECT slot FROM " + side + " WHERE key=k.value LIMIT 1)," + id("NEW") + ") FROM " + keys("NEW") + " WHERE NOT EXISTS (SELECT 1 FROM " + side + " WHERE id=" + id("NEW") + " AND key=k.value)"
@@ -94,14 +109,22 @@ func prepareUniqueKeys(ctx context.Context, tx *fsql.Tx, table string, index Ind
 	trigger := func(suffix, event, body string) string {
 		return "CREATE TRIGGER " + journalIdentifier(name+suffix) + " " + event + " ON " + source + " BEGIN " + body + "; END"
 	}
+	slot := id("doc")
+	if index.Unique {
+		// Direct builds must reject conflicts even among existing documents.
+		slot = "''"
+	}
 	for _, q := range []string{
 		"CREATE TABLE " + side + " (key TEXT COLLATE " + indexbounds.KeyCollation + " NOT NULL, id TEXT NOT NULL, slot TEXT NOT NULL, PRIMARY KEY(id,key), UNIQUE(key,slot)) WITHOUT ROWID",
-		insert + id("doc") + ", " + id("doc") + " FROM " + source + " AS doc, " + keys("doc"),
+		insert + id("doc") + ", " + slot + " FROM " + source + " AS doc, " + keys("doc"),
 		trigger("_insert", "AFTER INSERT", put),
 		trigger("_update_new", "AFTER UPDATE OF "+col, remove+" AND key NOT IN (SELECT k.value FROM "+keys("NEW")+"); "+put),
 		trigger("_delete", "AFTER DELETE", remove),
 	} {
 		if _, err := tx.ExecContext(ctx, q); err != nil {
+			if pool.IsUniqueConstraint(err) {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateKeyInsert, "E11000 duplicate key error while building index "+index.Name)
+			}
 			return pool.MapIndexKeyError(err)
 		}
 	}

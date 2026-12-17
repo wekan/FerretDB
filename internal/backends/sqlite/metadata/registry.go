@@ -1396,6 +1396,15 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 			if err := ensureBtreeIndexChecks(ctx, tx, c.TableName, index, true); err != nil {
 				return err
 			}
+			if index.Unique && len(index.PartialFilterExpression) != 0 && !c.TimeSeries() {
+				if len(index.Collation) != 0 {
+					return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "partial unique indexes require simple comparison")
+				}
+				index.ConvertedUnique = true
+				if err := prepareUniqueKeys(ctx, tx, c.TableName, index); err != nil {
+					return err
+				}
+			}
 			if _, err := tx.ExecContext(ctx, indexCreateSQL(c.TableName, index)); err != nil {
 				if pool.IsUniqueConstraint(err) {
 					return handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateKeyInsert,

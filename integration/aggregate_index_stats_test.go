@@ -647,3 +647,57 @@ func TestCollModUniqueConflictOrder(t *testing.T) {
 		require.Equal(t, want, report.Violations[i].IDs)
 	}
 }
+
+func TestCollModUniquePartial(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires partial uniqueness")
+	}
+	for _, direct := range []bool{false, true} {
+		t.Run("direct_"+strconv.FormatBool(direct), func(t *testing.T) {
+			ctx, c := setup.Setup(t)
+			const active = "owner's"
+			_, err := c.InsertMany(ctx, []any{
+				bson.M{"_id": 1, "k": bson.A{1, 2}, "status": active},
+				bson.M{"_id": 2, "k": 2, "status": active},
+				bson.M{"_id": 3, "k": 2},
+				bson.M{"_id": 4, "k": 2},
+			})
+			require.NoError(t, err)
+			build := func() error {
+				_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"k", 1}}, Options: options.Index().SetName("candidate").SetUnique(direct).SetPartialFilterExpression(bson.M{"status": active})})
+				return err
+			}
+			set := func(id int, status string) error {
+				_, err := c.UpdateByID(ctx, id, bson.M{"$set": bson.M{"status": status}})
+				return err
+			}
+			mod := func(option string) error {
+				return c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "candidate", option: true}}}).Err()
+			}
+			if direct {
+				err = build()
+				require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+				require.NoError(t, set(2, "inactive"))
+				require.NoError(t, build())
+			} else {
+				require.NoError(t, build())
+				require.NoError(t, mod("prepareUnique"))
+				require.Error(t, mod("unique"))
+				err = set(3, active)
+				require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+				require.NoError(t, set(2, "inactive"))
+				require.NoError(t, mod("unique"))
+			}
+			err = set(3, active)
+			require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+			require.NoError(t, c.FindOne(ctx, bson.M{"_id": 3, "status": bson.M{"$exists": false}}).Err())
+			require.NoError(t, set(1, "inactive"))
+			require.NoError(t, set(3, active))
+			_, err = c.InsertOne(ctx, bson.M{"k": 2.0, "status": active})
+			require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+			_, err = c.Indexes().DropOne(ctx, "candidate")
+			require.NoError(t, err)
+			require.NoError(t, set(4, active))
+		})
+	}
+}

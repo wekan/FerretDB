@@ -18,8 +18,6 @@ import (
 	"database/sql/driver"
 	"errors"
 
-	"modernc.org/sqlite"
-
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 )
@@ -28,29 +26,26 @@ import (
 // function name used in existing time-series TTL index definitions.
 const PartialIndexFilter = "ferret_timeseries_ttl_filter"
 
-func init() {
-	sqlite.MustRegisterDeterministicScalarFunction(PartialIndexFilter, 2,
-		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
-			document, validDocument := args[0].(string)
-			filter, validFilter := args[1].(string)
-			if !validDocument || !validFilter {
-				return nil, errors.New("partial index filter requires two SJSON documents")
-			}
-			doc, err := sjson.Unmarshal([]byte(document))
-			if err != nil {
-				return nil, err
-			}
-			predicate, err := sjson.Unmarshal([]byte(filter))
-			if err != nil {
-				return nil, err
-			}
-			matches, err := common.FilterDocument(doc, predicate)
-			if err != nil {
-				return nil, err
-			}
-			if matches {
-				return int64(1), nil
-			}
-			return int64(0), nil
-		})
+func partialIndexFilter(args ...driver.Value) (driver.Value, error) {
+	document, validDocument := args[0].(string)
+	filter, validFilter := args[1].(string)
+	if !validDocument || !validFilter {
+		return nil, errors.New("partial index filter requires two SJSON documents")
+	}
+	doc, err := sjson.Unmarshal([]byte(document))
+	if err != nil {
+		return nil, err
+	}
+	predicate, err := sjson.Unmarshal([]byte(filter))
+	if err != nil {
+		return nil, err
+	}
+	matches, err := common.FilterDocument(doc, predicate)
+	if err != nil {
+		return nil, err
+	}
+	if matches {
+		return int64(1), nil
+	}
+	return int64(0), nil
 }
