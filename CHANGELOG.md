@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Preserve explicitly indexed arrays in error 121 and report numeric
+  document fields alongside array slots in traversal order.
+
 - Preserve `$expr` evaluation errors in validation error 121 under `$nor`,
   including nested negations. Keep original clause indexes and omit skipped
   expressions.

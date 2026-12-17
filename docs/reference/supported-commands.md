@@ -324,6 +324,12 @@ its `specifiedAs` predicate and the reason. Comparisons, `$in`, `$nin`,
 for a dotted path or array. A missing field has no considered value.
 For `$exists`, the reason indicates whether the path exists.
 
+An explicit index preserves a selected array as one value. For example,
+when `{ "v.1": 9 }` rejects `{ v: [{ "1": [1, 2] }, [3], { "1": 4 }] }`,
+`consideredValues` is `[1, 2, [3], 4]`. The numeric field name matches
+inside both documents, and the array at index 1 stays intact. A component
+like `01` only matches a field name.
+
 For `$size`, `$all` and `$elemMatch`, the reported value preserves the
 whole array. For `$mod`, `$bitsAllSet`, `$bitsAnySet`, `$bitsAllClear`
 and `$bitsAnyClear`, the reported values are the individual candidates.

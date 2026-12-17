@@ -18,11 +18,11 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
-	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -185,15 +185,57 @@ func describeLogical(ctx context.Context, doc *types.Document, op string, childr
 	return must.NotFail(types.NewDocument("operatorName", op, key, clauses))
 }
 
+type validationCandidate struct {
+	value   any
+	indexed bool
+}
+
+// A numeric component can match both a document field and an array slot.
+// Visit fields before the slot at the same offset, retaining the slot marker
+// only for the last component so explicitly selected arrays stay intact.
+func validationCandidates(doc *types.Document, path types.Path) []validationCandidate {
+	current := []validationCandidate{{value: doc}}
+	for _, part := range path.Slice() {
+		var next []validationCandidate
+		addField := func(d *types.Document) {
+			if v, err := d.Get(part); err == nil {
+				next = append(next, validationCandidate{value: v})
+			}
+		}
+		index, err := strconv.Atoi(part)
+		if err != nil || strconv.Itoa(index) != part {
+			index = -1
+		}
+		for _, candidate := range current {
+			switch v := candidate.value.(type) {
+			case *types.Document:
+				addField(v)
+			case *types.Array:
+				for i := range v.Len() {
+					item := must.NotFail(v.Get(i))
+					if d, ok := item.(*types.Document); ok {
+						addField(d)
+					}
+					if i == index {
+						next = append(next, validationCandidate{value: item, indexed: true})
+					}
+				}
+			}
+		}
+		current = next
+		if len(current) == 0 {
+			break
+		}
+	}
+	return current
+}
+
 func describeField(doc, filter *types.Document, key, op string, matched bool) *types.Document {
 	path, err := types.NewPathFromString(key)
 	if err != nil {
 		return nil
 	}
-	values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{FindArrayIndex: true, FindArrayDocuments: true})
-	if err != nil {
-		return nil
-	}
+	values := validationCandidates(doc, path)
 	detail := must.NotFail(types.NewDocument("operatorName", op, "specifiedAs", filter))
 	if op == "$exists" {
 		reason := "path does not exist"
@@ -271,8 +313,9 @@ func describeField(doc, filter *types.Document, key, op string, matched bool) *t
 	}
 	detail.Set("reason", reason)
 	considered := types.MakeArray(0)
-	for _, v := range values {
-		if array, ok := v.(*types.Array); ok && !wholeArray {
+	for _, candidate := range values {
+		v := candidate.value
+		if array, ok := v.(*types.Array); ok && !wholeArray && !candidate.indexed {
 			for i := range array.Len() {
 				considered.Append(must.NotFail(array.Get(i)))
 			}
