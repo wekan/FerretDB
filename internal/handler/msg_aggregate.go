@@ -206,7 +206,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	}
 	aggregationStages := must.NotFail(iterator.ConsumeValues(pipeline.Iterator()))
 	if referencesSystemVariables(pipeline) {
-		if err := h.bindPipelineSystemVariables(aggregationStages); err != nil {
+		if err := h.bindPipelineSystemVariables(connCtx, aggregationStages); err != nil {
 			return nil, err
 		}
 	}
@@ -291,7 +291,11 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			return nil, err
 		}
 		if explainExecution {
-			documentsPlan = documentsExplainSource(documentsExplainExpression(documentsExpr, vars))
+			expr, err := documentsExplainExpression(connCtx, documentsExpr, vars)
+			if err != nil {
+				return nil, err
+			}
+			documentsPlan = documentsExplainSource(expr)
 		}
 		aggregationStages = aggregationStages[1:]
 	}
@@ -706,9 +710,15 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		}
 		summary := explainExecutionSummary(returned, start)
 		if len(stageStats) != 0 {
-			report := aggregateStageReport(pipeline, stageStats, vars)
+			report, err := aggregateStageReport(ctx, pipeline, stageStats, vars)
+			if err != nil {
+				return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
+			}
 			if documentsPlan != nil {
-				report = expandDocumentsExplain(report, documentsPlan, &stageStats[0], 1)
+				report, err = expandDocumentsExplain(ctx, report, documentsPlan, &stageStats[0], 1)
+				if err != nil {
+					return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
+				}
 			}
 			summary.Set("stages", report)
 		}
@@ -826,9 +836,12 @@ func processMeasuredAggregatePipeline(ctx context.Context, iter types.DocumentsI
 }
 
 // aggregateStageReport combines submitted stage specifications with measurements.
-func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecutionStats, vars *types.Document) *types.Array {
+func aggregateStageReport(ctx context.Context, pipeline *types.Array, stats []aggregations.StageExecutionStats, vars *types.Document) (*types.Array, error) {
 	report := types.MakeArray(len(stats))
 	for i, stat := range stats {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		spec := must.NotFail(pipeline.Get(i)).(*types.Document).DeepCopy()
 		if stat.NamedBranches != nil {
 			branches := must.NotFail(spec.Get(spec.Command())).(*types.Document)
@@ -838,7 +851,11 @@ func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecu
 			}
 			for _, name := range branches.Keys() {
 				branch := must.NotFail(branches.Get(name)).(*types.Array)
-				branches.Set(name, aggregateStageReport(branch, stat.NamedBranches[name], vars))
+				child, err := aggregateStageReport(ctx, branch, stat.NamedBranches[name], vars)
+				if err != nil {
+					return nil, err
+				}
+				branches.Set(name, child)
 			}
 		}
 		if stat.Pipeline != nil && (!spec.Has("$unionWith") || stat.UnionInvocations != 0) {
@@ -849,10 +866,20 @@ func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecu
 				// Correlated bindings can differ across invocations of this pipeline.
 				branchVars = nil
 			}
-			measured := aggregateStageReport(branch, stat.Pipeline, branchVars)
+			measured, err := aggregateStageReport(ctx, branch, stat.Pipeline, branchVars)
+			if err != nil {
+				return nil, err
+			}
 			if spec.Has("$unionWith") {
-				if source := inlineUnionSource(branch, branchVars); source != nil {
-					measured = expandDocumentsExplain(measured, source, &stat.Pipeline[0], stat.UnionInvocations)
+				source, err := inlineUnionSource(ctx, branch, branchVars)
+				if err != nil {
+					return nil, err
+				}
+				if source != nil {
+					measured, err = expandDocumentsExplain(ctx, measured, source, &stat.Pipeline[0], stat.UnionInvocations)
+					if err != nil {
+						return nil, err
+					}
 				}
 			}
 			nested.Set("pipeline", measured)
@@ -885,7 +912,7 @@ func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecu
 		spec.Set("executionTimeMillisEstimate", stat.Elapsed.Milliseconds())
 		report.Append(spec)
 	}
-	return report
+	return report, ctx.Err()
 }
 
 func aggregateBatchSize(document *types.Document) (int64, error) {

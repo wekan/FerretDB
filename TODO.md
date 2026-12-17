@@ -274,13 +274,7 @@ newest push, and the platforms each test image publishes from its registry.
   SQLite matches MongoDB's rejection of index-level TTL changes on time-series
   collections, which use collection-level retention for `collMod`.
 - **Operation listing parity:** support cross-user access through
-  the `inprog` and `killop` privileges. Extend cancellation to long-running
-  expressions. `$project`, `$set`, and `$addFields` can interrupt nested
-  `$map`, `$filter`, and `$reduce` work through array and object expressions
-  and conditional or variable bindings. Local command filter scans and
-  `$match` pass cancellation through `$expr`, including query logical
-  clauses and common expression comparisons. Extend cancellation
-  to explain report generation and system role substitution.
+  the `inprog` and `killop` privileges.
   Investigate interrupting PCRE2 matches when automatic callouts cannot
   be compiled or an engine optimization runs between callouts.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`

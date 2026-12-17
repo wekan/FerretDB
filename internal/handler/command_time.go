@@ -15,6 +15,7 @@
 package handler
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -50,9 +51,9 @@ func (h *Handler) bindSystemVariables(vars *types.Document) {
 	}
 }
 
-func (h *Handler) bindPipelineSystemVariables(pipeline []any) error {
+func (h *Handler) bindPipelineSystemVariables(ctx context.Context, pipeline []any) error {
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	return stages.BindPipelineTimes(pipeline, now, h.clusterTimestamp(now))
+	return stages.BindPipelineTimes(ctx, pipeline, now, h.clusterTimestamp(now))
 }
 
 // referencesSystemVariables detects command-scoped system variables so that queries
@@ -86,9 +87,9 @@ func referencesSystemVariables(value any) bool {
 
 // Legacy count and distinct do not install these variables, even on a
 // replica set. Visit only expression slots so literal filters still work.
-func validateLegacySystemVariables(filter *types.Document) error {
+func validateLegacySystemVariables(ctx context.Context, filter *types.Document) error {
 	if !referencesSystemVariables(filter) {
 		return nil
 	}
-	return stages.ValidateLegacyQueryTime(filter)
+	return stages.ValidateLegacyQueryTime(ctx, filter)
 }

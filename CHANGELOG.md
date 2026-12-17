@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Stop planner and execution report generation on cancellation, including
+  nested `$unionWith` branches with inline `$documents`. Check cancellation
+  during recursive system variable substitution and correlated pipeline
+  constant folding.
+
 - Honor operation cancellation during stage construction, including nested
   pipelines. Interrupt constant evaluation of `$bucket` boundaries and
   defaults, JavaScript `$accumulator` function sources and `$bucketAuto`

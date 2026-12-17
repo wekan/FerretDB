@@ -156,7 +156,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 	}
 
 	if params.Count != nil || cmd.Command() == "distinct" {
-		if err := validateLegacySystemVariables(params.Filter); err != nil {
+		if err := validateLegacySystemVariables(connCtx, params.Filter); err != nil {
 			return nil, err
 		}
 	}
@@ -486,34 +486,42 @@ func (h *Handler) explainCollectionlessAggregate(ctx context.Context, db backend
 		source := params.StagesDocs[0].(*types.Document).DeepCopy()
 		if referencesSystemVariables(source) {
 			pipeline := []any{source}
-			if err := h.bindPipelineSystemVariables(pipeline); err != nil {
+			if err := h.bindPipelineSystemVariables(ctx, pipeline); err != nil {
 				return nil, err
 			}
 			source = pipeline[0].(*types.Document)
 		}
-		expr := documentsExplainExpression(must.NotFail(source.Get("$documents")), vars)
+		expr, err := documentsExplainExpression(ctx, must.NotFail(source.Get("$documents")), vars)
+		if err != nil {
+			return nil, err
+		}
 		report := must.NotFail(reply.Get("stages")).(*types.Array)
-		reply.Set("stages", expandDocumentsExplain(report, documentsExplainSource(expr), nil, 0))
+		expanded, err := expandDocumentsExplain(ctx, report, documentsExplainSource(expr), nil, 0)
+		if err != nil {
+			return nil, err
+		}
+		reply.Set("stages", expanded)
 	}
 	return documentOpMsg(reply)
 }
 
 // documentsExplainExpression folds constants while preserving runtime expressions.
-func documentsExplainExpression(expr any, vars *types.Document) any {
-	bound, err := operators.BindLookupExpression(expr, vars)
+func documentsExplainExpression(ctx context.Context, expr any, vars *types.Document) (any, error) {
+	// Fall back to the submitted expression on optimization errors only.
+	bound, err := operators.BindLookupExpressionContext(ctx, expr, vars)
 	if err != nil {
-		return expr
+		return expr, ctx.Err()
 	}
-	folded, constant, err := operators.FoldConstantExpression(bound)
+	folded, constant, err := operators.FoldConstantExpressionContext(ctx, bound)
 	if err != nil {
-		return bound
+		return bound, ctx.Err()
 	}
 	if constant {
-		if evaluated, err := operators.EvaluateWithoutInput(folded, vars); err == nil {
-			return must.NotFail(types.NewDocument("$const", evaluated))
+		if evaluated, err := operators.EvaluateWithoutInputContext(ctx, folded, vars); err == nil {
+			return must.NotFail(types.NewDocument("$const", evaluated)), ctx.Err()
 		}
 	}
-	return folded
+	return folded, ctx.Err()
 }
 
 // documentsExplainSource expands the logical inline source for display.
@@ -530,7 +538,7 @@ func documentsExplainSource(expr any) *types.Array {
 
 // expandDocumentsExplain substitutes the source's logical stages and keeps
 // execution metrics for the rest of the submitted pipeline.
-func expandDocumentsExplain(report, source *types.Array, measured *aggregations.StageExecutionStats, invocations int64) *types.Array {
+func expandDocumentsExplain(ctx context.Context, report, source *types.Array, measured *aggregations.StageExecutionStats, invocations int64) (*types.Array, error) {
 	if measured != nil {
 		for i := 0; i < source.Len(); i++ {
 			stage := must.NotFail(source.Get(i)).(*types.Document)
@@ -549,27 +557,36 @@ func expandDocumentsExplain(report, source *types.Array, measured *aggregations.
 		}
 	}
 	for i := 1; i < report.Len(); i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		source.Append(must.NotFail(report.Get(i)))
 	}
-	return source
+	return source, ctx.Err()
 }
 
 // inlineUnionSource recognizes the original source stage without changing the branch.
-func inlineUnionSource(pipeline *types.Array, vars *types.Document) *types.Array {
+func inlineUnionSource(ctx context.Context, pipeline *types.Array, vars *types.Document) (*types.Array, error) {
 	first, _ := pipeline.Get(0)
 	stage, ok := first.(*types.Document)
 	if !ok || !stage.Has("$documents") {
-		return nil
+		return nil, ctx.Err()
 	}
-	expr := documentsExplainExpression(must.NotFail(stage.Get("$documents")), vars)
-	return documentsExplainSource(expr)
+	expr, err := documentsExplainExpression(ctx, must.NotFail(stage.Get("$documents")), vars)
+	if err != nil {
+		return nil, err
+	}
+	return documentsExplainSource(expr), nil
 }
 
 // expandUnionPlans expands source plans for unmeasured branches, including skipped
 // branches and planner-only explains. Measured branches are already expanded.
-func expandUnionPlans(pipeline *types.Array, vars *types.Document) (*types.Array, bool) {
+func expandUnionPlans(ctx context.Context, pipeline *types.Array, vars *types.Document) (*types.Array, bool, error) {
 	var rewritten *types.Array
 	for i := 0; i < pipeline.Len(); i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
 		stage, ok := must.NotFail(pipeline.Get(i)).(*types.Document)
 		if !ok || stage.Len() == 0 {
 			continue
@@ -600,10 +617,20 @@ func expandUnionPlans(pipeline *types.Array, vars *types.Document) (*types.Array
 			if !ok {
 				continue
 			}
-			expanded, changed := expandUnionPlans(branch, branchVars)
+			expanded, changed, err := expandUnionPlans(ctx, branch, branchVars)
+			if err != nil {
+				return nil, false, err
+			}
 			if name == "$unionWith" {
-				if source := inlineUnionSource(branch, branchVars); source != nil {
-					expanded = expandDocumentsExplain(expanded, source, nil, 0)
+				source, err := inlineUnionSource(ctx, branch, branchVars)
+				if err != nil {
+					return nil, false, err
+				}
+				if source != nil {
+					expanded, err = expandDocumentsExplain(ctx, expanded, source, nil, 0)
+					if err != nil {
+						return nil, false, err
+					}
 					changed = true
 				}
 			}
@@ -622,9 +649,9 @@ func expandUnionPlans(pipeline *types.Array, vars *types.Document) (*types.Array
 		}
 	}
 	if rewritten == nil {
-		return pipeline, false
+		return pipeline, false, ctx.Err()
 	}
-	return rewritten, true
+	return rewritten, true, ctx.Err()
 }
 
 // setAggregateExecutionStats attaches the measured stage plan and execution summary.
@@ -645,15 +672,20 @@ func (h *Handler) aggregateExecutionStats(ctx context.Context, command *types.Do
 }
 
 // setUnmeasuredUnionPlans adds expanded union source plans to an explain reply.
-func setUnmeasuredUnionPlans(reply *types.Document, params *common.ExplainParams, vars *types.Document) {
+func setUnmeasuredUnionPlans(ctx context.Context, reply *types.Document, params *common.ExplainParams, vars *types.Document) error {
 	raw, _ := reply.Get("stages")
 	pipeline, ok := raw.(*types.Array)
 	if !ok {
 		pipeline = must.NotFail(types.NewArray(params.StagesDocs...))
 	}
-	if expanded, changed := expandUnionPlans(pipeline, vars); changed {
+	expanded, changed, err := expandUnionPlans(ctx, pipeline, vars)
+	if err != nil {
+		return err
+	}
+	if changed {
 		reply.Set("stages", expanded)
 	}
+	return nil
 }
 
 // explainAggregatePipeline executes only the finite, read-only part of a pipeline.
@@ -701,7 +733,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 		// Folding replaces stages. Keep the submitted pipeline for plan rendering.
 		pipeline := slices.Clone(params.StagesDocs)
 		if referencesSystemVariables(params.Command) {
-			if err := h.bindPipelineSystemVariables(pipeline); err != nil {
+			if err := h.bindPipelineSystemVariables(ctx, pipeline); err != nil {
 				return err
 			}
 		}
@@ -722,7 +754,9 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 		if err := stages.ValidateGeoNearPlan(ctx, pipeline, params.Collection, geoHint, vars, aggregateIndexLister(db), aggregateSource(db)); err != nil {
 			return err
 		}
-		setUnmeasuredUnionPlans(reply, params, vars)
+		if err := setUnmeasuredUnionPlans(ctx, reply, params, vars); err != nil {
+			return err
+		}
 		if stream && params.Verbosity != "queryPlanner" {
 			return h.explainChangeStreamExecution(ctx, db, reply, params, pipeline)
 		}
@@ -758,8 +792,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 		stats.Set("nReturned", int64(0))
 	}
 	setAggregateExecutionStats(reply, stats)
-	setUnmeasuredUnionPlans(reply, params, vars)
-	return nil
+	return setUnmeasuredUnionPlans(ctx, reply, params, vars)
 }
 
 // explainFindAndModify reports the chosen write and whether it would return a document.

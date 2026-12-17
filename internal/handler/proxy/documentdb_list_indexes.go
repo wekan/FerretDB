@@ -177,7 +177,7 @@ func compileDocumentDBIndexListingPipeline(ctx context.Context, command mongobso
 		}
 		pipeline = append(pipeline, stage)
 	}
-	if err := stages.BindPipelineNow(pipeline, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
+	if err := stages.BindPipelineNow(ctx, pipeline, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
 		return nil, err
 	}
 	if err := stages.BindPipelineConstants(ctx, pipeline, vars); err != nil {

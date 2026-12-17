@@ -1375,7 +1375,7 @@ The local suite exercises these plans on Turso and DuckDB.
 |                                   | `writeConcern`                 |                           | ⚠️     |                                                           |
 |                                   | `commitQuorum`                 |                           | ⚠️     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
-| `currentOp`                       |                                |                           | ✅     | Basic command supported (empty `inprog`)                  |
+| `currentOp`                       |                                |                           | ✅     | Lists active operations visible to the caller in `inprog`.                  |
 |                                   | `$ownOps`                      |                           | ⚠️     |                                                           |
 |                                   | `$all`                         |                           | ⚠️     | Requires an array of literals and valid BSON regexes, or an array of `$elemMatch` conditions. Each condition can match a different array element. On dotted paths, literal and regex members are evaluated independently. A terminal array position is compared as one value. |
 |                                   | `$bitsAllClear`, `$bitsAllSet`, `$bitsAnyClear`, `$bitsAnySet` | | ⚠️ | Supports binary values and masks as little-endian bit sequences with zero extension. Numeric fields use sign extension. Numeric masks must fit a non-negative signed 64-bit integer and individual positions must fit a non-negative signed 32-bit integer, including when written as Decimal128. |
@@ -1407,7 +1407,7 @@ The local suite exercises these plans on Turso and DuckDB.
 | `killCursors`                     |                                |                           | ✅     |                                                           |
 |                                   | `cursors`                      |                           | ✅     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
-| `killOp`                          |                                |                           | ⚠️     | Interrupts active operations owned by the caller, including local pipeline scans, sorting, window frame scans and numeric reductions, and array iteration in `$map`, `$filter`, and `$reduce` within `$project`, `$set`, `$addFields`, or local `$expr` filters. Local evaluation can also stop during `$sortArray`, `$setUnion`, `$setIntersection`, `$setDifference`, `$setEquals` and `$setIsSubset`. Cancellation reaches array scans such as `$range`, `$zip`, `$indexOfArray`, `$slice` and `$reverseArray`, code point scans in `$indexOfCP`, and array and group ranking expressions. Group, bucket and window accumulators pass cancellation into nested operands. In `$setWindowFields`, this includes partition keys, shifts, frame operands, calculus, scaling and statistics. Duplicate scans, object merging and percentile calculations also check for interruption. Nested arithmetic, date, string, regex, field, hash, and vector similarity operands inherit cancellation. Cancellation also reaches command `let` evaluation, correlated `$lookup` bindings, `$merge` source variables, `$documents`, recursive `$redact` decisions and custom `$scoreFusion` expressions. During aggregate pipeline and find projection preparation, cancellation can interrupt command variable substitution and constant folding, including cached set sorting and constant `$indexOfArray` indexing. Stage preparation also checks cancellation while evaluating `$bucket` boundaries and defaults, `$accumulator` function sources and `$bucketAuto` initializer arguments. Long string scans check cancellation during case conversion, comparison, trimming, substring extraction, search, splitting and replacement. Local regex filters and `$regexMatch`, `$regexFind` and `$regexFindAll` check cancellation while reading input or at PCRE2 callouts. PCRE2 can finish a match before noticing cancellation if it skips callouts or the pattern compiles only without them. Cancellation also interrupts JavaScript in local `$where` and in supported aggregation `$function` expressions and `$accumulator` callbacks. Run against `admin`; the operation ID is reported by `$currentOp`. |
+| `killOp`                          |                                |                           | ⚠️     | Interrupts active operations owned by the caller. See [Operation cancellation](#operation-cancellation). |
 |                                   | `op`                           |                           | ⚠️     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
 | `listCollections`                 |                                |                           | ✅     |                                                           |
@@ -1449,6 +1449,42 @@ The local suite exercises these plans on Turso and DuckDB.
 |                                   | `force`                        |                           | ⚠️     |                                                           |
 |                                   | `timeoutSecs`                  |                           | ⚠️     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
+
+### Operation cancellation
+
+Run `$currentOp` on `admin` to find the `opid` of an active operation.
+Use that ID with `killOp` on the same server. For example, in mongosh,
+replace `123` with the ID you selected.
+
+```javascript
+const admin = db.getSiblingDB("admin")
+admin.aggregate([{ $currentOp: {} }, { $match: { active: true } }]).toArray()
+admin.runCommand({ killOp: 1, op: 123 })
+```
+
+Local operations check for cancellation at several points.
+
+- **Preparation and explain** cover command `let`, system variables including
+  `$$USER_ROLES`, constant folding, cached set sorting, constant `$indexOfArray`
+  indexing, `$bucket` boundaries and defaults, `$bucketAuto` initializer arguments
+  and `$accumulator` function sources. Both planner and execution reports can
+  stop while expanding nested `$unionWith` and `$documents` stages.
+- **Pipeline execution** covers scans, sorting, correlated `$lookup` bindings,
+  `$merge` source variables, recursive `$redact` decisions, custom `$scoreFusion`
+  expressions and local `$expr` filters. Group, bucket and window accumulators
+  check nested operands, ranking, duplicate scans, object merging, numeric
+  reductions and percentiles. Window checks include partition keys, shifts,
+  frames, calculus, scaling and statistics.
+- **Expressions** include nested arithmetic, date, field, hash, vector similarity,
+  array and set operations. Examples include `$map`, `$filter`, `$reduce`,
+  `$sortArray`, `$range`, `$zip`, `$indexOfArray`, `$slice`, `$reverseArray`,
+  `$setUnion`, `$setIntersection`, `$setDifference`, `$setEquals` and `$setIsSubset`.
+  String checks cover case conversion, comparison, trimming, substring
+  extraction, search, splitting and replacement.
+- **JavaScript and regex** cover local `$where`, supported `$function` and
+  `$accumulator` callbacks, regex filters, `$regexMatch`, `$regexFind` and
+  `$regexFindAll`. PCRE2 may finish a match before detecting cancellation
+  if it skips callouts or the pattern compiles only without them.
 
 ## Diagnostic commands
 

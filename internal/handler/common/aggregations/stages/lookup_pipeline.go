@@ -518,7 +518,7 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 			if err != nil {
 				return nil, err
 			}
-			folded, err := bindPipelineStage(spec, operators.FoldPipelineExpression, pipelineBindOptions{foldConstants: true})
+			folded, err := bindPipelineStage(ctx, spec, func(value any) (any, error) { return operators.FoldPipelineExpressionContext(ctx, value) }, pipelineBindOptions{foldConstants: true})
 			if err != nil {
 				return nil, pipelineOptimizationError(err)
 			}
@@ -573,14 +573,14 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 
 // BindStageExpressions rewrites only slots that use aggregation expressions.
 func BindStageExpressions(ctx context.Context, stage, vars *types.Document) (*types.Document, error) {
-	return bindStageExpressions(stage, func(value any) (any, error) {
+	return bindStageExpressions(ctx, stage, func(value any) (any, error) {
 		return operators.BindLookupExpressionContext(ctx, value, vars)
 	}, true, false)
 }
 
 type expressionBinder func(any) (any, error)
 
-func bindStageExpressions(stage *types.Document, bind expressionBinder, validateShiftDefault, foldConstants bool) (*types.Document, error) {
+func bindStageExpressions(ctx context.Context, stage *types.Document, bind expressionBinder, validateShiftDefault, foldConstants bool) (*types.Document, error) {
 	name := stage.Command()
 	spec := must.NotFail(stage.Get(name))
 	var bound any
@@ -594,7 +594,7 @@ func bindStageExpressions(stage *types.Document, bind expressionBinder, validate
 		bound, err = bindQueryExpressions(filter, bind)
 
 	case "$redact":
-		spec, err = bindRedactVariables(spec)
+		spec, err = bindRedactVariables(ctx, spec)
 		if err != nil {
 			return nil, err
 		}

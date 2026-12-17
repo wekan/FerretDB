@@ -147,7 +147,7 @@ func validateStage(ctx context.Context, stage *types.Document, scope map[string]
 				}
 			}
 		}
-		_, err := bindPipelineStage(stage, func(value any) (any, error) {
+		_, err := bindPipelineStage(ctx, stage, func(value any) (any, error) {
 			return value, operators.ValidateExpressionVariables(value, scope)
 		}, pipelineBindOptions{})
 		var cmdErr *handlererrors.CommandError
@@ -212,13 +212,13 @@ func validateNestedPipelineVariables(ctx context.Context, spec *types.Document, 
 
 // BindPipelineNow fixes the timestamp of $$NOW in expression slots before
 // constructing stages. The same value is used in each nested pipeline.
-func BindPipelineNow(pipeline []any, now time.Time) error {
-	return BindPipelineTimes(pipeline, now, 0)
+func BindPipelineNow(ctx context.Context, pipeline []any, now time.Time) error {
+	return BindPipelineTimes(ctx, pipeline, now, 0)
 }
 
 // BindPipelineTimes freezes command times and the local role list in expression slots.
 // A zero timestamp denotes a standalone server.
-func BindPipelineTimes(pipeline []any, now time.Time, stamp types.Timestamp) error {
+func BindPipelineTimes(ctx context.Context, pipeline []any, now time.Time, stamp types.Timestamp) error {
 	replacements := map[string]any{
 		"$$NOW":        must.NotFail(types.NewDocument("$literal", now)),
 		"$$USER_ROLES": must.NotFail(types.NewDocument("$literal", common.AuthenticatedUserRoles())),
@@ -226,8 +226,8 @@ func BindPipelineTimes(pipeline []any, now time.Time, stamp types.Timestamp) err
 	if stamp != 0 {
 		replacements["$$CLUSTER_TIME"] = must.NotFail(types.NewDocument("$literal", stamp))
 	}
-	return bindPipelineExpressions(pipeline, func(value any) (any, error) {
-		return replaceExpressionReferences(value, replacements, true)
+	return bindPipelineExpressions(ctx, pipeline, func(value any) (any, error) {
+		return replaceExpressionReferences(ctx, value, replacements, true)
 	}, pipelineBindOptions{bindLookup: true, bindGeoNearQuery: true, bindMerge: true})
 }
 
@@ -237,7 +237,7 @@ func BindPipelineConstants(ctx context.Context, pipeline []any, vars *types.Docu
 	if vars.Len() == 0 {
 		return nil
 	}
-	return bindPipelineExpressions(pipeline, func(value any) (any, error) {
+	return bindPipelineExpressions(ctx, pipeline, func(value any) (any, error) {
 		return operators.BindLookupExpressionContext(ctx, value, vars)
 	}, pipelineBindOptions{})
 }
@@ -245,7 +245,7 @@ func BindPipelineConstants(ctx context.Context, pipeline []any, vars *types.Docu
 // FoldPipelineConstants prepares deterministic expressions in aggregate
 // stages, including in collectionless and nested pipelines.
 func FoldPipelineConstants(ctx context.Context, pipeline []any) error {
-	return pipelineOptimizationError(bindPipelineExpressions(pipeline, func(value any) (any, error) { return operators.FoldPipelineExpressionContext(ctx, value) }, pipelineBindOptions{foldConstants: true}))
+	return pipelineOptimizationError(bindPipelineExpressions(ctx, pipeline, func(value any) (any, error) { return operators.FoldPipelineExpressionContext(ctx, value) }, pipelineBindOptions{foldConstants: true}))
 }
 
 type pipelineBindOptions struct {
@@ -255,9 +255,9 @@ type pipelineBindOptions struct {
 	foldConstants    bool
 }
 
-func bindPipelineExpressions(pipeline []any, bind expressionBinder, options pipelineBindOptions) error {
+func bindPipelineExpressions(ctx context.Context, pipeline []any, bind expressionBinder, options pipelineBindOptions) error {
 	for i, stage := range pipeline {
-		value, err := bindPipelineStage(stage, bind, options)
+		value, err := bindPipelineStage(ctx, stage, bind, options)
 		if err != nil {
 			return err
 		}
@@ -266,7 +266,10 @@ func bindPipelineExpressions(pipeline []any, bind expressionBinder, options pipe
 	return nil
 }
 
-func bindPipelineStage(value any, bind expressionBinder, options pipelineBindOptions) (any, error) {
+func bindPipelineStage(ctx context.Context, value any, bind expressionBinder, options pipelineBindOptions) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	stage, ok := value.(*types.Document)
 	if !ok || stage.Len() != 1 {
 		return value, nil
@@ -298,14 +301,14 @@ func bindPipelineStage(value any, bind expressionBinder, options pipelineBindOpt
 					return nil, err
 				}
 			}
-			if err := bindNestedPipeline(fields, "pipeline", bind, options); err != nil {
+			if err := bindNestedPipeline(ctx, fields, "pipeline", bind, options); err != nil {
 				return nil, err
 			}
 		case "$rankFusion", "$scoreFusion":
 			input, _ := common.GetRequiredParam[*types.Document](fields, "input")
 			pipelines, _ := common.GetRequiredParam[*types.Document](input, "pipelines")
 			for _, key := range pipelines.Keys() {
-				if err := bindNestedPipeline(pipelines, key, bind, options); err != nil {
+				if err := bindNestedPipeline(ctx, pipelines, key, bind, options); err != nil {
 					return nil, err
 				}
 			}
@@ -323,7 +326,7 @@ func bindPipelineStage(value any, bind expressionBinder, options pipelineBindOpt
 			}
 		case "$facet":
 			for _, key := range fields.Keys() {
-				if err := bindNestedPipeline(fields, key, bind, options); err != nil {
+				if err := bindNestedPipeline(ctx, fields, key, bind, options); err != nil {
 					return nil, err
 				}
 			}
@@ -372,12 +375,12 @@ func bindPipelineStage(value any, bind expressionBinder, options pipelineBindOpt
 		if err := bindExpressionFields(fields, bind, "let"); err != nil {
 			return nil, err
 		}
-		if err := bindNestedPipeline(fields, "whenMatched", bind, options); err != nil {
+		if err := bindNestedPipeline(ctx, fields, "whenMatched", bind, options); err != nil {
 			return nil, err
 		}
 		return types.NewDocument(name, fields)
 	default:
-		return bindStageExpressions(stage, bind, false, options.foldConstants)
+		return bindStageExpressions(ctx, stage, bind, false, options.foldConstants)
 	}
 }
 
@@ -398,7 +401,7 @@ func bindScoreFusionExpression(pipelines *types.Document, expression any, bind e
 	return scoped.Get("in")
 }
 
-func bindNestedPipeline(spec *types.Document, key string, bind expressionBinder, options pipelineBindOptions) error {
+func bindNestedPipeline(ctx context.Context, spec *types.Document, key string, bind expressionBinder, options pipelineBindOptions) error {
 	value, _ := spec.Get(key)
 	pipeline, ok := value.(*types.Array)
 	if !ok {
@@ -406,7 +409,7 @@ func bindNestedPipeline(spec *types.Document, key string, bind expressionBinder,
 	}
 	bound := types.MakeArray(pipeline.Len())
 	for i := 0; i < pipeline.Len(); i++ {
-		stage, err := bindPipelineStage(must.NotFail(pipeline.Get(i)), bind, options)
+		stage, err := bindPipelineStage(ctx, must.NotFail(pipeline.Get(i)), bind, options)
 		if err != nil {
 			if !options.bindLookup {
 				return pipelineOptimizationError(err)
@@ -430,14 +433,17 @@ func pipelineOptimizationError(err error) error {
 
 // ValidateLegacyQueryTime rejects command time references in count and
 // distinct expressions without treating ordinary selector values as variables.
-func ValidateLegacyQueryTime(filter *types.Document) error {
+func ValidateLegacyQueryTime(ctx context.Context, filter *types.Document) error {
 	_, err := bindQueryExpressions(filter, func(value any) (any, error) {
-		return replaceExpressionReferences(value, nil, true)
+		return replaceExpressionReferences(ctx, value, nil, true)
 	})
 	return err
 }
 
-func replaceExpressionReferences(value any, replacements map[string]any, replaceDotted bool) (any, error) {
+func replaceExpressionReferences(ctx context.Context, value any, replacements map[string]any, replaceDotted bool) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	switch value := value.(type) {
 	case string:
 		if replaceDotted {
@@ -450,7 +456,7 @@ func replaceExpressionReferences(value any, replacements map[string]any, replace
 				if name == "$$USER_ROLES" {
 					literal := replacements[name].(*types.Document)
 					roles := must.NotFail(literal.Get("$literal"))
-					return operators.BindLookupExpression(value, must.NotFail(types.NewDocument("USER_ROLES", roles)))
+					return operators.BindLookupExpressionContext(ctx, value, must.NotFail(types.NewDocument("USER_ROLES", roles)))
 				}
 				return "$$REMOVE", nil
 			}
@@ -473,7 +479,7 @@ func replaceExpressionReferences(value any, replacements map[string]any, replace
 			if err != nil {
 				return nil, err
 			}
-			bound, err := replaceExpressionReferences(operand, replacements, replaceDotted)
+			bound, err := replaceExpressionReferences(ctx, operand, replacements, replaceDotted)
 			if err != nil {
 				return nil, err
 			}
@@ -482,7 +488,7 @@ func replaceExpressionReferences(value any, replacements map[string]any, replace
 	case *types.Array:
 		bound := types.MakeArray(value.Len())
 		for i := 0; i < value.Len(); i++ {
-			elem, err := replaceExpressionReferences(must.NotFail(value.Get(i)), replacements, replaceDotted)
+			elem, err := replaceExpressionReferences(ctx, must.NotFail(value.Get(i)), replacements, replaceDotted)
 			if err != nil {
 				return nil, err
 			}

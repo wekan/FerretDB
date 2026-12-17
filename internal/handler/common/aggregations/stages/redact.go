@@ -31,14 +31,14 @@ type redact struct {
 	expression any
 }
 
-func bindRedactVariables(expression any) (any, error) {
-	return replaceExpressionReferences(expression, map[string]any{
+func bindRedactVariables(ctx context.Context, expression any) (any, error) {
+	return replaceExpressionReferences(ctx, expression, map[string]any{
 		"$$KEEP": "keep", "$$PRUNE": "prune", "$$DESCEND": "descend",
 	}, true)
 }
 
-func newRedact(stage *types.Document) (aggregations.Stage, error) {
-	expression, err := bindRedactVariables(must.NotFail(stage.Get("$redact")))
+func newRedact(ctx context.Context, stage *types.Document) (aggregations.Stage, error) {
+	expression, err := bindRedactVariables(ctx, must.NotFail(stage.Get("$redact")))
 	if err != nil {
 		return nil, err
 	}

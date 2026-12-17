@@ -47,7 +47,7 @@ var Stages = map[string]newStageFunc{
 	"$lookup":          simpleStage(newLookup),
 	"$match":           simpleStage(newMatch),
 	"$project":         simpleStage(newProject),
-	"$redact":          simpleStage(newRedact),
+	"$redact":          newRedact,
 	"$replaceRoot":     simpleStage(newReplaceRoot),
 	"$replaceWith":     simpleStage(newReplaceWith),
 	"$sample":          simpleStage(newSample),
