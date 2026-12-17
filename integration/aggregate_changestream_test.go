@@ -2372,8 +2372,6 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 		t.Skip("requires change stream image settings")
 	}
 	ctx, items := setup.Setup(t)
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
 	requireChangeStreamTopology(t, ctx, items.Database())
 	var id any = "ignored"
 	_, err := items.InsertOne(ctx, bson.M{"_id": id, "v": 0})
@@ -2381,6 +2379,11 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 
 	check := func(name string, filter bson.D, skip bool, prefix mongo.Pipeline, expanded bool) {
 		t.Run(name, func(t *testing.T) {
+			// Each stream polls independently. Earlier filters must not consume
+			// the deadline of later cases when the suite runs under load.
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+
 			pipeline := append(prefix, bson.D{{"$match", filter}})
 			stream, err := items.Watch(ctx, pipeline, options.ChangeStream().
 				SetShowExpandedEvents(expanded).SetMaxAwaitTime(60*time.Millisecond).SetFullDocument(options.Required).SetFullDocumentBeforeChange(options.Required))
