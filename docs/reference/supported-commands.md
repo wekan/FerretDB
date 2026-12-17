@@ -667,6 +667,26 @@ additional restrictions. Custom roles, inheritance, complete command and
 cursor authorization, and collection-specific privileges remain unsupported.
 Do not use these checks as a tenant security boundary.
 
+#### Inspect your own account
+
+A local SCRAM user can request their own account by name in the authentication
+database or by a qualified selector from another database. For example, sign
+in as `analyst` with `authSource=reports` and run the following command.
+
+```javascript
+db.runCommand({
+  usersInfo: { user: "analyst", db: "reports" },
+  showPrivileges: true
+})
+```
+
+Every selector in an array must identify the same authenticated account.
+A request that includes another account fails even when a filter would
+exclude it. Listing users, inspecting other accounts and changing accounts
+require the setup user. Credentials are hidden by default. Explicit
+`showCredentials: true` returns sensitive SCRAM data for the selected account.
+Keep that output out of logs.
+
 #### Local user metadata
 
 The setup user can store a BSON document in `customData` with `createUser`

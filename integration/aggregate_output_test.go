@@ -879,6 +879,24 @@ func TestAggregateRoleDestinations(t *testing.T) {
 		require.NoError(t, database.RunCommand(ctx, cmd).Decode(&reply))
 		return reply
 	}
+	self := bson.M{"user": username, "db": db.Name()}
+	for _, selector := range []any{username, self, bson.A{username, self}} {
+		accounts := details(reader, bson.D{{"usersInfo", selector}})["users"].(bson.A)
+		require.Len(t, accounts, 1)
+		require.Equal(t, username, accounts[0].(bson.M)["user"])
+		require.NotContains(t, accounts[0].(bson.M), "credentials")
+	}
+	own := details(reader, bson.D{{"usersInfo", username}, {"showCredentials", true}})["users"].(bson.A)[0].(bson.M)
+	require.Contains(t, own["credentials"], "SCRAM-SHA-256")
+	require.Empty(t, details(reader, bson.D{{"usersInfo", username}, {"filter", bson.M{"user": "other"}}})["users"])
+	for _, selector := range []any{1, bson.M{"forAllDBs": true}, "other", bson.M{"db": target.Name(), "user": username}, bson.A{username, "other"}} {
+		denied(reader.RunCommand(ctx, bson.D{{"usersInfo", selector}, {"filter", bson.M{"user": username}}}).Err())
+	}
+	for _, selector := range []any{0, bson.A{}, bson.M{"forAllDBs": false}} {
+		var ce mongo.CommandError
+		require.ErrorAs(t, reader.RunCommand(ctx, bson.D{{"usersInfo", selector}}).Err(), &ce)
+		require.EqualValues(t, 2, ce.Code)
+	}
 	roleDocs := details(reader, bson.D{{"rolesInfo", bson.A{"read", grants[2]}}, {"showPrivileges", true}, {"showAuthenticationRestrictions", true}})["roles"].(bson.A)
 	require.Len(t, roleDocs, 2)
 	var expected bson.A
@@ -904,7 +922,7 @@ func TestAggregateRoleDestinations(t *testing.T) {
 	}
 	auth := details(reader, bson.D{{"connectionStatus", 1}, {"showPrivileges", true}})["authInfo"].(bson.M)
 	require.ElementsMatch(t, expected, auth["authenticatedUserPrivileges"])
-	account := details(db, bson.D{{"usersInfo", username}, {"showPrivileges", true}, {"showAuthenticationRestrictions", true}})["users"].(bson.A)[0].(bson.M)
+	account := details(reader, bson.D{{"usersInfo", username}, {"showPrivileges", true}, {"showAuthenticationRestrictions", true}})["users"].(bson.A)[0].(bson.M)
 	require.ElementsMatch(t, expected, account["inheritedPrivileges"])
 	require.ElementsMatch(t, account["roles"], account["inheritedRoles"])
 	require.Equal(t, bson.A{}, account["authenticationRestrictions"])
@@ -985,6 +1003,7 @@ func TestAggregateRoleDestinations(t *testing.T) {
 	if !setup.IsMongoDB(t) {
 		require.NoError(t, db.RunCommand(ctx, drop).Err())
 		require.NoError(t, db.RunCommand(ctx, create).Err())
+		denied(reader.RunCommand(ctx, bson.D{{"usersInfo", username}}).Err())
 		denied(run("$out", bson.M{"db": target.Name(), "coll": "after_recreate"}, false))
 	}
 }

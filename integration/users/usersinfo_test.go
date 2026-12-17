@@ -163,7 +163,6 @@ func TestUsersinfo(t *testing.T) {
 		"UnknownField": {
 			dbSuffix: "",
 			payload: bson.D{
-				// Note: if user is passed here, this test will fail only on MongoDB.
 				{"usersInfo", bson.D{{"foo", "bar"}}},
 			},
 			err: &mongo.CommandError{
@@ -171,7 +170,6 @@ func TestUsersinfo(t *testing.T) {
 				Message: "UserName contains an unknown field named: 'foo",
 				Name:    "BadValue",
 			},
-			altMessage: "UserName must contain a field named: user",
 		},
 		"Default": {
 			dbSuffix: "",

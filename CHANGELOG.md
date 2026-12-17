@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Allow local SCRAM users to inspect their own account with `usersInfo`.
+  Check every selector against the authenticated identity before filtering.
+  Keep account listings and other users' records restricted to the setup user.
+
 - Store and replace local user `customData` documents. Support
   `showCustomData` and apply `usersInfo` filters to visible fields after
   selecting accounts. Reject filtered privilege and restriction requests.

@@ -457,7 +457,7 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to execute "+name)
 	}
 	switch name {
-	case "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase", "usersInfo", "renameCollection", "dropDatabase", "collMod", "replSetInitiate":
+	case "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase", "renameCollection", "dropDatabase", "collMod", "replSetInitiate":
 		if !setup {
 			return deny()
 		}
@@ -468,6 +468,10 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	}
 	if setup {
 		return ctx, nil
+	}
+	if name == "usersInfo" {
+		// Only this command may inspect the authenticated catalog record.
+		return context.WithValue(ctx, selfUserInfoKey{}, user), nil
 	}
 	raw, _ := user.Get("roles")
 	roles, err := common.ParseUserRoles(db, raw)

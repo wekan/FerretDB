@@ -29,6 +29,8 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
+type selfUserInfoKey struct{}
+
 // MsgUsersInfo implements `usersInfo` command.
 //
 // The passed context is canceled when the client connection is closed.
@@ -71,7 +73,7 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 
 	switch user := usersInfo.(type) {
 	case *types.Document:
-		if user.Has("forAllDBs") {
+		if all, _ := user.Get("forAllDBs"); all == true {
 			allDBs = true
 			break
 		}
@@ -83,6 +85,9 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 
 		users = append(users, u)
 	case *types.Array:
+		if user.Len() == 0 {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$or argument must be a non-empty array")
+		}
 		for i := 0; i < user.Len(); i++ {
 			var ui any
 			ui, err = user.Get(i)
@@ -107,9 +112,11 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		}
 
 		users = append(users, u)
-	case int32, int64: // {usersInfo: 1 }
-		singleDB = true
 	default:
+		if n, exact, ok := types.NumericInt64Ceiling(user); ok && exact && n == 1 {
+			singleDB = true
+			break
+		}
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrBadValue,
 			"UserName must be either a string or an object",
@@ -134,29 +141,47 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 			return nil, err
 		}
 	}
-	adminDB, err := h.b.Database("admin")
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
+	var iter types.DocumentsIterator
+	if self, ok := connCtx.Value(selfUserInfoKey{}).(*types.Document); ok {
+		// Never scan the catalog on behalf of an ordinary user. Check every
+		// selector before applying a filter, even if it would exclude other users.
+		username, _ := self.Get("user")
+		scope, _ := self.Get("db")
+		if singleDB || allDBs || len(users) == 0 {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to list users")
+		}
+		for _, u := range users {
+			if u.username != username || u.db != scope {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to inspect another user")
+			}
+		}
+		iter = iterator.Values(iterator.ForSlice([]*types.Document{self.DeepCopy()}))
+	} else {
+		adminDB, err := h.b.Database("admin")
+		if err != nil {
+			return nil, lazyerrors.Error(err)
+		}
 
-	usersCol, err := adminDB.Collection("system.users")
-	if err != nil {
-		return nil, lazyerrors.Error(err)
+		usersCol, err := adminDB.Collection("system.users")
+		if err != nil {
+			return nil, lazyerrors.Error(err)
+		}
+
+		// Filter isn't being passed to the query as we are filtering after retrieving all data
+		// from the database due to limitations of the internal/backends filters.
+		qr, err := usersCol.Query(connCtx, nil)
+		if err != nil {
+			return nil, lazyerrors.Error(err)
+		}
+
+		iter = qr.Iter
 	}
+	defer iter.Close()
 
 	filter, err := usersInfoFilter(allDBs, singleDB, dbName, users)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
-
-	// Filter isn't being passed to the query as we are filtering after retrieving all data
-	// from the database due to limitations of the internal/backends filters.
-	qr, err := usersCol.Query(connCtx, nil)
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	defer qr.Iter.Close()
 
 	var res *types.Array
 	res, err = types.NewArray()
@@ -165,7 +190,7 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	}
 
 	for {
-		_, v, err := qr.Iter.Next()
+		_, v, err := iter.Next()
 
 		if errors.Is(err, iterator.ErrIteratorDone) {
 			break
@@ -251,6 +276,11 @@ type usersInfoPair struct {
 func (p *usersInfoPair) extract(v any, dbName string) error {
 	switch vt := v.(type) {
 	case *types.Document:
+		for _, key := range vt.Keys() {
+			if key != "user" && key != "db" {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "UserName contains an unknown field named: '"+key)
+			}
+		}
 		ui, err := vt.Get("user")
 		if err != nil {
 			return handlererrors.NewCommandErrorMsg(
@@ -294,7 +324,7 @@ func (p *usersInfoPair) extract(v any, dbName string) error {
 
 		return nil
 	default:
-		return lazyerrors.Errorf("unexpected type %T", vt)
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "UserName must be either a string or an object")
 	}
 }
 
