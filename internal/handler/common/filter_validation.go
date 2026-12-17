@@ -55,6 +55,10 @@ func (v *matchValidation) validate(filter *types.Document, element, underNor boo
 	for _, key := range filter.Keys() {
 		value := must.NotFail(filter.Get(key))
 		switch key {
+		case "$jsonSchema":
+			if _, err := matchJSONSchema(context.Background(), value, nil); err != nil {
+				return err
+			}
 		case "$sampleRate":
 			if element {
 				return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$sampleRate can only be applied to the top-level document")

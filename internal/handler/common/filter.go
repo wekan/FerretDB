@@ -356,6 +356,8 @@ func matchesEquality(fieldValue, operand any) bool {
 // filterOperator handles a top-level operator filter {$operator: filterValue}.
 func filterOperator(ctx context.Context, doc *types.Document, operator string, filterValue any) (bool, error) {
 	switch operator {
+	case "$jsonSchema":
+		return matchJSONSchema(ctx, filterValue, doc)
 	case "$and":
 		// {$and: [{expr1}, {expr2}, ...]}
 		exprs, ok := filterValue.(*types.Array)

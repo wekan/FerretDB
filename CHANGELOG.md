@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support `$jsonSchema` predicates in queries and aggregation `$match`.
+  Check BSON types, nested properties, dependencies, arrays, strings,
+  numeric bounds, enums and logical combinations. Validate malformed
+  schemas before scanning for matches.
+
 - Reject unauthorized `bypassDocumentValidation` requests for CRUD writes,
   `$out` and `$merge` under local SCRAM. Apply the same checks to explain
   requests and require write access for explained CRUD writes.

@@ -143,6 +143,43 @@ and `$$CURRENT`. Use command-level `let` for constant expressions and the
 Reference a variable as `$$name` in the pipeline or inside a selector's
 `$expr`.
 
+### Query documents with `$jsonSchema`
+
+Use the same predicate in `find` or an aggregation `$match` stage. This
+example selects orders with a positive integer quantity and a nonempty
+array of distinct string tags.
+
+```javascript
+const order = {
+  $jsonSchema: {
+    required: ["qty", "tags"],
+    properties: {
+      qty: { bsonType: ["int", "long"], minimum: 1 },
+      tags: {
+        bsonType: "array",
+        minItems: 1,
+        uniqueItems: true,
+        items: { type: "string" }
+      }
+    }
+  }
+}
+db.orders.find(order)
+db.orders.aggregate([{ $match: order }])
+```
+
+Fields declared in `properties` are optional unless listed in `required`.
+Use `bsonType` for BSON-specific types. A rule such as `minimum` only
+constrains numeric values, so include a type check to exclude other values.
+
+The matcher also supports property patterns, additional properties,
+dependencies, object and array size limits, tuple items, additional items,
+Unicode string length, regex patterns, numeric bounds, `multipleOf`,
+`enum`, `allOf`, `anyOf`, `oneOf` and `not`. If you set
+`additionalProperties: false`, account for the stored `_id` field.
+Unknown keywords are rejected. This predicate filters existing documents.
+Persistent collection validators for writes are still pending.
+
 ### Random sampling predicate
 
 Use `$sampleRate` in a query filter or aggregation `$match` stage to select
