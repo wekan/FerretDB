@@ -258,7 +258,20 @@ S2 cell identifier. Versions 1 and 2 return a level-14 face path string.
 For example, the point `[0, 0]` produces `1152921504606846977` in version 3
 and `"0f20000000000000"` in versions 1 and 2. Use a hint or an eligible
 spherical `$geoWithin` or `$geoIntersects` filter. Key reporting for
-non-point geometries and multiple spatial fields remains unsupported.
+non-point geometries remains unsupported.
+
+A compound index such as `{ tenant: 1, start: "2dsphere", end: "2dsphere" }`
+includes a document with either point. A missing location contributes
+BSON null to the key. Documents missing both locations are absent from
+the index. Include a tenant condition when querying a location to make
+the leading field available for automatic index selection.
+
+For array fields alongside spherical points, a full hinted scan returns
+the first element in index order. An ascending key selects the smallest
+element and a descending key selects the largest. An empty array contributes
+BSON undefined. With a bounded spherical query, the selected element can
+instead be the one matching the prefix condition. These choices affect
+`returnKey` and `indexKey` projections and leave the stored array intact.
 
 For partial spatial indexes, automatic selection requires a query that
 implies the partial filter. For example, an index restricted to

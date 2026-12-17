@@ -54,41 +54,41 @@ func spatialProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexProje
 			continue
 		}
 		position := -1
-		kind := "2d"
+		spherical := false
+		eligible, leading := false, false
+		regions := make([]geoWithinRegion, len(idx.Key))
 		for i, k := range idx.Key {
-			if k.Sphere2D || k.Plane2D {
-				if position >= 0 {
-					position = -1
-					break
+			if !k.Sphere2D && !k.Plane2D {
+				if i == 0 {
+					leading = indexCondition(p.Filter, k.Field) != nil
 				}
-				position = i
-				if k.Sphere2D {
-					kind = "2dsphere"
+				continue
+			}
+			position = i
+			spherical = k.Sphere2D
+			expr, _ := indexCondition(p.Filter, k.Field).(*types.Document)
+			for _, op := range []string{"$geoWithin", "$within"} {
+				if arg := indexCondition(expr, op); arg != nil {
+					region, err := parseGeoWithin(op, arg)
+					if err != nil {
+						return nil, err
+					}
+					regions[i] = region
+				}
+			}
+			if regions[i].test != nil && regions[i].spherical == spherical || spherical && indexCondition(expr, "$geoIntersects") != nil {
+				eligible = true
+				if i == 0 {
+					leading = true
 				}
 			}
 		}
 		if position < 0 {
 			continue
 		}
-		field := idx.Key[position].Field
-		expr, _ := indexCondition(p.Filter, field).(*types.Document)
-		var region geoWithinRegion
-		for _, op := range []string{"$geoWithin", "$within"} {
-			if arg := indexCondition(expr, op); arg != nil {
-				var err error
-				region, err = parseGeoWithin(op, arg)
-				if err != nil {
-					return nil, err
-				}
-			}
-		}
 		switch hint := p.Hint.(type) {
 		case nil:
-			if kind == "2d" {
-				if region.test == nil || region.spherical {
-					continue
-				}
-			} else if !region.spherical && indexCondition(expr, "$geoIntersects") == nil {
+			if !eligible || !leading {
 				continue
 			}
 			if idx.PartialFilterExpression != nil {
@@ -106,9 +106,13 @@ func spatialProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexProje
 			}
 		case *types.Document:
 			pattern := types.MakeDocument(len(idx.Key))
-			for i, k := range idx.Key {
-				if i == position {
-					pattern.Set(field, kind)
+			for _, k := range idx.Key {
+				if k.Sphere2D {
+					pattern.Set(k.Field, "2dsphere")
+					continue
+				}
+				if k.Plane2D {
+					pattern.Set(k.Field, "2d")
 					continue
 				}
 				dir := int32(1)
@@ -131,6 +135,14 @@ func spatialProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexProje
 			}
 			paths[i] = path
 		}
+		predicates := make([]func([]any) bool, len(paths))
+		if spherical && eligible && leading {
+			for i, k := range idx.Key {
+				if !k.Sphere2D {
+					predicates[i] = indexPredicate([]backends.IndexKeyPair{k}, p.Filter)
+				}
+			}
+		}
 		opt := idx.Plane2DOptions.WithDefaults()
 		bounds := indexbounds.NewComputed(idx.Key, func(doc *types.Document) ([]any, error) {
 			if idx.PartialFilterExpression != nil {
@@ -139,38 +151,35 @@ func spatialProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexProje
 					return nil, err
 				}
 			}
+			if spherical {
+				return sphereCompoundKey(doc, idx, paths, regions, predicates)
+			}
+			region := regions[position]
 			values, err := commonpath.FindValues(doc, paths[position], &commonpath.FindValuesOpts{FindArrayDocuments: true, FindArrayIndex: true})
 			if err != nil {
 				return nil, err
 			}
 			key := make([]any, len(paths))
-			if kind == "2dsphere" {
-				key[position], err = spherePointKey(values, idx.Sphere2DIndexVersion, region)
-				if err != nil || key[position] == nil {
+			var best uint64
+			found := false
+			for _, value := range values {
+				_, err := visitPlanarPoints(value, opt, func(x, y float64, _ any) {
+					if region.test != nil && !region.test(x, y) {
+						return
+					}
+					hash := planarHash(x, y, opt)
+					if !found || hash < best {
+						best, found = hash, true
+					}
+				}, false, true)
+				if err != nil {
 					return nil, err
 				}
-			} else {
-				var best uint64
-				found := false
-				for _, value := range values {
-					_, err := visitPlanarPoints(value, opt, func(x, y float64, _ any) {
-						if region.test != nil && !region.test(x, y) {
-							return
-						}
-						hash := planarHash(x, y, opt)
-						if !found || hash < best {
-							best, found = hash, true
-						}
-					}, false, true)
-					if err != nil {
-						return nil, err
-					}
-				}
-				if !found {
-					return nil, nil
-				}
-				key[position] = types.Binary{Subtype: 128, B: binary.BigEndian.AppendUint64(nil, best)}
 			}
+			if !found {
+				return nil, nil
+			}
+			key[position] = types.Binary{Subtype: 128, B: binary.BigEndian.AppendUint64(nil, best)}
 			for i, path := range paths {
 				if i == position {
 					continue
@@ -222,4 +231,79 @@ func spherePointKey(values []any, version int32, region geoWithinRegion) (any, e
 		}
 	}
 	return best, nil
+}
+
+// A compound spherical index is sparse across the set of locations.
+// Each absent location contributes null if another location supplies a cell.
+func sphereCompoundKey(doc *types.Document, idx backends.IndexInfo, paths []types.Path, regions []geoWithinRegion, predicates []func([]any) bool) ([]any, error) {
+	key := make([]any, len(paths))
+	present := false
+	for i, path := range paths {
+		values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{FindArrayDocuments: true, FindArrayIndex: true})
+		if err != nil {
+			return nil, err
+		}
+		k := idx.Key[i]
+		if k.Sphere2D {
+			cell, err := spherePointKey(values, idx.Sphere2DIndexVersion, regions[i])
+			if err != nil {
+				return nil, err
+			}
+			if cell == nil {
+				if regions[i].test != nil {
+					return nil, nil
+				}
+				key[i] = types.Null
+			} else {
+				present = true
+				key[i] = cell
+			}
+			continue
+		}
+		key[i] = sphereCompanionKey(values, k.Descending, predicates[i])
+	}
+	if !present {
+		return nil, nil
+	}
+	return key, nil
+}
+
+// Select a scalar component independently of the spherical cell. A full
+// hinted scan visits the first element in index order before filtering.
+func sphereCompanionKey(values []any, descending bool, predicate func([]any) bool) any {
+	var best any
+	preferred := false
+	visit := func(v any) {
+		match := predicate != nil && predicate([]any{v})
+		if best != nil {
+			if preferred && !match {
+				return
+			}
+			if preferred == match {
+				cmp := types.CompareForAggregation(v, best)
+				if descending && cmp <= 0 || !descending && cmp >= 0 {
+					return
+				}
+			}
+		}
+		best, preferred = v, match
+	}
+	for _, v := range values {
+		arr, ok := v.(*types.Array)
+		if !ok {
+			visit(v)
+			continue
+		}
+		if arr.Len() == 0 {
+			visit(types.UndefinedType{})
+		}
+		for i := 0; i < arr.Len(); i++ {
+			element, _ := arr.Get(i)
+			visit(element)
+		}
+	}
+	if best == nil {
+		return types.Null
+	}
+	return best
 }

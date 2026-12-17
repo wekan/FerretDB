@@ -72,7 +72,6 @@ newest push, and the platforms each test image publishes from its registry.
   Populate `$$USER_ROLES` and connection status for nonempty role assignments.
 
 - Extend find key reporting to non-point `2dsphere` geometries,
-  multiple spatial fields and multikey compound prefixes,
   intersections of multiple indexed disjunctions and planner choices
   among competing indexes.
   Verify key reporting on remote SQL engines.

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Report compound `2dsphere` keys with multiple point fields and array
+  prefixes or suffixes. Include documents with at least one indexed
+  point and use null for missing locations. Select array elements in
+  index order and respect eligible prefix bounds.
+
 - Report `2dsphere` point keys for legacy coordinates and GeoJSON Points,
   including version 1 and 2 face paths and signed version 3 S2 cell IDs.
   Check partial spatial index membership before extracting coordinates
