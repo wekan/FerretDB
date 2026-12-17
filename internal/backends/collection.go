@@ -129,6 +129,10 @@ type QueryPlanStats struct {
 
 // QueryResult represents the results of Collection.Query method.
 type QueryResult struct {
+	// ExclusiveConnection means the iterator must close before a write
+	// can acquire the database's only connection.
+	ExclusiveConnection bool
+
 	Iter types.DocumentsIterator
 
 	// CollectionScanned is set for a measured read of an existing collection.

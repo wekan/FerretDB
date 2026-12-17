@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support deployment change streams with SQLite `mode=memory`. Resume
+  across client reconnects within a running instance and isolate journals
+  between instances. Release the single connection before updates to
+  prevent a read cursor from blocking its own write.
+
 - Support deployment change streams on file-backed SQLite. Share a clock
   across databases after the first deployment watch and retain resume
   tokens across reconnects and restarts. Test concurrent writers, rollback,

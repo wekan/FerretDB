@@ -444,7 +444,10 @@ func (p *Pool) DeploymentFile() string {
 }
 
 // OpenDeployment opens the journal separately so it never appears in listDatabases.
-func (p *Pool) OpenDeployment() (*fsql.DB, error) {
+func (p *Pool) OpenDeployment(memoryURI string) (*fsql.DB, error) {
+	if p.memory() {
+		return openDB("deployment", memoryURI, true, false, p.shortNames, p.l, p.sp)
+	}
 	u := p.uri
 	u.Path = p.DeploymentFile()
 	u.Opaque = u.Path

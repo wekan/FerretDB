@@ -3072,6 +3072,18 @@ func TestAggregateDeploymentChangeStream(t *testing.T) {
 	update := next(stream, other.Name(), "update")
 	require.Equal(t, int32(11), update["fullDocument"].(bson.M)["v"])
 	require.Equal(t, bson.M{"v": int32(11)}, update["updateDescription"].(bson.M)["updatedFields"])
+	// A multi-update must release the in-memory SQLite reader before
+	// writing and emit exactly one event for each matching document.
+	result, err := first.UpdateMany(ctx, bson.M{}, bson.M{"$set": bson.M{"marked": true}})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, result.ModifiedCount)
+	var ids []any
+	for range 2 {
+		change := next(stream, db.Name(), "update")
+		ids = append(ids, change["documentKey"].(bson.M)["_id"])
+		require.Equal(t, true, change["fullDocument"].(bson.M)["marked"])
+	}
+	require.ElementsMatch(t, []any{int32(1), int32(2)}, ids)
 	require.NoError(t, other.Drop(ctx))
 	next(stream, other.Name(), "drop")
 	next(stream, other.Name(), "dropDatabase")

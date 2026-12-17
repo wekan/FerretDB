@@ -164,8 +164,8 @@ newest push, and the platforms each test image publishes from its registry.
   events across database drops. Cursor replies report their latest scanned
   operation time.
   Collection and database execution explain and required-image
-  filters are verified on PostgreSQL 16. Add deployment watches for
-  in-memory SQLite and recovery after a crash between WAL commits to
+  filters are verified on PostgreSQL 16. Add SQLite recovery after a
+  crash between WAL commits to
   the source file and the deployment journal.
   Modifier `$set` retains whole-object and whole-array assignments. Array
   removal modifiers retain their whole-array changes and `$rename` retains

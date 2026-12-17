@@ -278,7 +278,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 
 	result = bounds.Wrap(ctx, result, params.OrderByIndex)
-	res := &backends.QueryResult{Iter: result, CollectionScanned: params.MeasureCollectionScan}
+	res := &backends.QueryResult{ExclusiveConnection: c.r.InMemory(), Iter: result, CollectionScanned: params.MeasureCollectionScan}
 	if meta.TimeSeries() {
 		res.TimeSeries = &meta.Settings.TimeSeries
 	}

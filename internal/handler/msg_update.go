@@ -234,6 +234,18 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 			iter = common.LimitIterator(iter, closer, 1)
 		}
 
+		if res.ExclusiveConnection {
+			// Release the reader before the first write. Apply the filter
+			// and single-update limit first to bound the buffered matches.
+			docs, err := iterator.ConsumeValues(iter)
+			closer.Close()
+			if err != nil {
+				return 0, 0, nil, lazyerrors.Error(err)
+			}
+			iter = iterator.Values(iterator.ForSlice(docs))
+			defer iter.Close()
+		}
+
 		result, err := common.UpdateDocument(ctx, c, "update", iter, &u, indexChecks)
 		if err != nil {
 			var commandErr *handlererrors.CommandError

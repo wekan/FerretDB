@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -62,10 +63,11 @@ const (
 //
 // Exported methods are safe for concurrent use. Unexported methods are not.
 type Registry struct {
-	deployment *fsql.DB
-	p          *pool.Pool
-	l          *slog.Logger
-	BatchSize  int
+	deployment    *fsql.DB
+	memoryJournal atomic.Pointer[string]
+	p             *pool.Pool
+	l             *slog.Logger
+	BatchSize     int
 
 	// rw protects colls but also acts like a global lock for the whole registry.
 	// The latter effectively replaces transactions (see the sqlite backend package description for more info).
@@ -88,6 +90,9 @@ const MatchTTLIndexPredicate = "EXISTS (SELECT 1 FROM " + metadataTableName +
 	" AS m, json_each(m.settings, '$.indexes') AS i WHERE m.table_name = ? AND m.settings->>'uuid' = ?" +
 	" AND i.value->>'name' = ? AND i.value->>'expireAfterSeconds' = ? AND i.value->>'$.key[0].field' = ?" +
 	" AND i.value->'partialFilterExpression' IS ?)"
+
+// InMemory reports whether each database is pinned to one connection.
+func (r *Registry) InMemory() bool { return r.p.DeploymentFile() == "" }
 
 // NewRegistry creates a registry for SQLite databases in the directory specified by SQLite URI.
 func NewRegistry(u string, batchSize int, l *slog.Logger, sp *state.Provider) (*Registry, error) {

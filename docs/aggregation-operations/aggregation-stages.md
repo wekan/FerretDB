@@ -652,7 +652,7 @@ const stream = db.watch([
 ```
 
 Collection and database watches accept `allChangesForCluster: false` explicitly.
-On file-backed SQLite and native PostgreSQL, `allChangesForCluster: true`
+On SQLite and native PostgreSQL, `allChangesForCluster: true`
 requires a collectionless
 aggregate on `admin`. The MongoDB Node.js driver's `MongoClient.watch()`
 sets these options automatically. For example, to follow writes to orders
@@ -672,7 +672,7 @@ const resumed = client.watch(pipeline, { ...options, resumeAfter: token })
 ```
 
 The first deployment watch starts recording across existing and future
-FerretDB databases in one SQLite directory or one physical PostgreSQL
+FerretDB databases in one SQLite instance or directory, or one physical PostgreSQL
 database. The journal excludes
 `admin`, `config`, `local` and `system.*` collections. It does not backfill
 older database journals. An unfiltered stream receives `dropDatabase`
@@ -681,14 +681,20 @@ with the same watch scope. Recording continues while clients disconnect.
 The journal retains up to 10,000 events or approximately 64 MiB of
 images, always keeping the latest event.
 
-On SQLite, reserve one directory per deployment. The first deployment
+On file-backed SQLite, reserve one directory per deployment. The first deployment
 watch creates `fdeploy.fdb` and serializes subsequent writes across files
 through a shared clock. Protect the journal like the source data because
 it contains documents from multiple databases. Stop writers and back up
 the whole directory together, including WAL files. In WAL mode a power
 failure can leave the journal and source files out of sync. Reconcile
-against the source data before resuming after such a failure. In-memory
-SQLite supports only collection and database watches.
+against the source data before resuming after such a failure.
+
+With SQLite `mode=memory`, the deployment journal belongs to one backend
+instance. Clients can disconnect and resume while that instance runs.
+Closing the backend discards both the documents and the journal. Two
+instances using the same URI have separate histories. Updates buffer
+matching documents before writing to release the only SQLite connection.
+For large multi-document updates, allow memory for the matching documents.
 
 Use a trusted PostgreSQL service role with access to all participating
 schemas and permission to install journal tables and triggers. The

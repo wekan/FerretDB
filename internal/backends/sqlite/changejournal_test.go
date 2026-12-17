@@ -287,8 +287,16 @@ func TestTransactionCollectionMutations(t *testing.T) {
 
 func TestChangeJournalDeployment(t *testing.T) {
 	t.Parallel()
+	t.Run("file", func(t *testing.T) { checkDeployment(t, false) })
+	t.Run("memory", func(t *testing.T) { checkDeployment(t, true) })
+}
+
+func checkDeployment(t *testing.T, memory bool) {
 	ctx := testutil.Ctx(t)
 	uri := "file:" + t.TempDir() + "/"
+	if memory {
+		uri += "?mode=memory"
+	}
 	open := func() backends.Backend {
 		return must.NotFail(NewBackend(&NewBackendParams{URI: uri, L: testutil.Logger(t), P: must.NotFail(state.NewProvider("")), BatchSize: 1}))
 	}
@@ -305,8 +313,11 @@ func TestChangeJournalDeployment(t *testing.T) {
 		return err
 	}
 	require.NoError(t, insert(ctx, items, "before"))
-	second := open()
-	defer second.Close()
+	second := owner
+	if !memory {
+		second = open()
+		defer second.Close()
+	}
 	other := must.NotFail(must.NotFail(second.Database("second")).Collection("items"))
 	require.NoError(t, insert(ctx, other, "before"))
 	deployment := watch()
@@ -328,9 +339,20 @@ func TestChangeJournalDeployment(t *testing.T) {
 	require.Len(t, page.Records, 1)
 	require.Equal(t, "first", page.Records[0].Database)
 	require.Equal(t, must.NotFail(local.Read(ctx, 0, 1)).Records[0].ClusterTime, page.Records[0].ClusterTime)
-	owner.Close()
+	if !memory {
+		owner.Close()
+	} else {
+		isolated := open()
+		defer isolated.Close()
+		admin := must.NotFail(isolated.Database("admin"))
+		journal := must.NotFail(admin.(backends.DeploymentChangeJournal).OpenDeploymentChangeJournal(ctx))
+		require.NotEqual(t, identity, journal.CollectionID())
+		require.Zero(t, journal.Position())
+	}
 	require.NoError(t, insert(ctx, other, "offline"))
-	owner = open()
+	if !memory {
+		owner = open()
+	}
 	deployment = watch()
 	require.Equal(t, identity, deployment.CollectionID())
 	replay := must.NotFail(deployment.Read(ctx, page.Latest, 10))

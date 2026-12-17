@@ -21,7 +21,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 )
 
@@ -31,10 +30,17 @@ func deploymentDatabase(name string) bool {
 
 func (r *Registry) configureDeployment(name string, db *fsql.DB) {
 	path := r.p.DeploymentFile()
-	if path == "" || !deploymentDatabase(name) {
+	if !deploymentDatabase(name) {
 		return
 	}
 	db.OnBegin = func(ctx context.Context, tx *fsql.Tx) (func() error, error) {
+		if path == "" {
+			uri := r.memoryJournal.Load()
+			if uri == nil {
+				return nil, nil
+			}
+			return enlistDeployment(ctx, tx, *uri, name)
+		}
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -55,16 +61,24 @@ func (r *Registry) OpenDeploymentJournal(ctx context.Context) (*ChangeJournal, e
 	r.rw.Lock()
 	defer r.rw.Unlock()
 	path := r.p.DeploymentFile()
-	if path == "" {
-		return nil, backends.ErrChangeJournalUnsupported
-	}
+
 	if r.deployment == nil {
-		if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		// Only the internal journal shares its cache. A random name keeps
+		// independent registries isolated even when their source URIs match.
+		var memoryURI string
+		if path == "" {
+			if prior := r.memoryJournal.Load(); prior != nil {
+				// A canceled initialization may have attached some databases.
+				memoryURI = *prior
+			} else {
+				memoryURI = "file:deployment-" + uuid.NewString() + "?mode=memory&cache=shared"
+			}
+		} else if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("invalid deployment journal file")
 		} else if err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
-		db, err := r.p.OpenDeployment()
+		db, err := r.p.OpenDeployment(memoryURI)
 		if err != nil {
 			return nil, err
 		}
@@ -85,6 +99,9 @@ func (r *Registry) OpenDeploymentJournal(ctx context.Context) (*ChangeJournal, e
 			_ = db.Close()
 			return nil, err
 		}
+		if path == "" {
+			r.memoryJournal.Store(&memoryURI)
+		}
 		// Drain transactions started before the file appeared. Enlisting
 		// existing files also seeds the clock from their retained high-water marks.
 		for _, name := range r.p.List(ctx) {
@@ -96,6 +113,7 @@ func (r *Registry) OpenDeploymentJournal(ctx context.Context) (*ChangeJournal, e
 				continue
 			}
 			if err = source.InTransaction(ctx, func(*fsql.Tx) error { return nil }); err != nil {
+
 				_ = db.Close()
 				return nil, err
 			}
