@@ -221,9 +221,24 @@ func validateTransactionReadConcern(doc *types.Document, start bool) error {
 	if !start {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Only the first command in a transaction may specify a readConcern")
 	}
+	return validateReadConcern(rc, true)
+}
+
+// validateReadConcern checks options before waiting or opening a cursor.
+func validateReadConcern(rc *types.Document, transaction bool) error {
+	if key, dup := rc.FindDuplicateKey(); dup {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateField, "Duplicate readConcern field: "+key)
+	}
+	for _, key := range rc.Keys() {
+		switch key {
+		case "level", "afterClusterTime", "atClusterTime", "afterOpTime":
+		default:
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParseInput, "Unknown readConcern field: "+key)
+		}
+	}
+	var ok bool
 	level := "local"
-	if rc.Has("level") {
-		value, _ := rc.Get("level")
+	if value, _ := rc.Get("level"); rc.Has("level") && value != types.Null {
 		level, ok = value.(string)
 		if !ok {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "readConcern.level must be a string")
@@ -231,16 +246,16 @@ func validateTransactionReadConcern(doc *types.Document, start bool) error {
 		switch level {
 		case "local", "majority", "snapshot":
 		case "available", "linearizable":
+			if rc.Has("afterClusterTime") {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "afterClusterTime requires local, majority or snapshot")
+			}
+			if !transaction {
+				break
+			}
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Transaction readConcern level must be local, majority or snapshot")
 		default:
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Unknown readConcern level: "+level)
 		}
-	}
-	if rc.Has("afterOpTime") {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "The readConcern cannot specify afterOpTime in a transaction")
-	}
-	if rc.Has("atClusterTime") && (level != "snapshot" || rc.Has("afterClusterTime")) {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "atClusterTime requires snapshot readConcern without afterClusterTime")
 	}
 	for _, key := range []string{"atClusterTime", "afterClusterTime"} {
 		if !rc.Has(key) {
@@ -251,11 +266,42 @@ func validateTransactionReadConcern(doc *types.Document, start bool) error {
 		if !ok {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "readConcern."+key+" must be a timestamp")
 		}
-		if ts == 0 {
+		if ts == 0 || (key == "atClusterTime" && ts.Time().Unix() == 0) {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "readConcern."+key+" cannot be zero")
 		}
 	}
+	if rc.Has("afterOpTime") {
+		raw, _ := rc.Get("afterOpTime")
+		op, ok := raw.(*types.Document)
+		if !ok {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexesWrongType, "afterOpTime must be an object")
+		}
+		if !op.Has("ts") {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrMissingField, "afterOpTime.ts is required")
+		}
+		stamp, _ := op.Get("ts")
+		if _, ok := stamp.(types.Timestamp); !ok {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "afterOpTime.ts must be a timestamp")
+		}
+		if term, _ := op.Get("t"); op.Has("t") {
+			switch term.(type) {
+			case int32, int64, float64:
+			default:
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "afterOpTime.t must be numeric")
+			}
+		}
+		if transaction || level == "snapshot" || rc.Has("afterClusterTime") || rc.Has("atClusterTime") {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Incompatible readConcern options for afterOpTime")
+		}
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Replication operation times are unavailable")
+	}
 	if rc.Has("atClusterTime") {
+		if level != "snapshot" || rc.Has("afterClusterTime") {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "atClusterTime requires snapshot readConcern without afterClusterTime")
+		}
+		if !transaction {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Historical snapshots are unavailable")
+		}
 		return unsupportedTransaction("Historical transaction snapshots are unavailable")
 	}
 	return nil

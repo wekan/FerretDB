@@ -51,7 +51,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `singleBatch`              | ✅     |                                                           |
 |                 | `comment`                  | ⚠️     |                                                           |
 |                 | `maxTimeMS`                | ✅     |                                                           |
-|                 | `readConcern`              | ⚠️     | Ignored                                                   |
+|                 | `readConcern`              | ⚠️     | [Local reads](#read-concern) |
 |                 | `max`                      | 🟡     | Exclusive upper bound for a hinted SQLite, native PostgreSQL, MySQL, MariaDB, or shared SQL B-tree index with default collation. Supply all index fields in key-pattern order. These backends check exact BSON bounds on candidate documents. A BSON Symbol can replace either or both string endpoints. Symbols and strings with identical text compare equally, including at the inclusive minimum and exclusive maximum. SQLite, MySQL, and MariaDB can seek when both leading endpoints are strings, ObjectIDs, Booleans, dates, or timestamps of the same type. Shared unescaped string prefixes narrow the seek. Native PostgreSQL can seek on JSONB B-tree keys for finite numeric, Boolean, date, timestamp, string, and ObjectID endpoints. It also narrows compound scans whose two bounds share a leading MinKey or MaxKey. String and ObjectID bounds use the full JSONB string band when the database collation is locale-sensitive. String bounds containing a NUL also use that band. Exact BSON checks retain correct multikey and numeric comparison semantics. Empty arrays generate the BSON undefined index key. Ordinary cursors without an explicit `sort` order matches by each document’s first BSON key inside the range. Large sorts use temporary storage. |
 |                 | `min`                      | 🟡     | Inclusive lower bound for a hinted SQLite, native PostgreSQL, MySQL, MariaDB, or shared SQL B-tree index with default collation. The hint is required even with an `_id` equality filter. Supply all index fields in key-pattern order. A numeric path component selects an existing array position, with literal child-field lookup when that position is absent. Use an explicit `sort` when result order matters. |
 |                 | `returnKey`                | ⚠️     | Collection scans, ordinary and spatial keys                                             |
@@ -770,6 +770,18 @@ exact search path.
 | `killSessions`             |                | ⚠️     | Terminates the selected sessions and closes their cursors. |
 | `refreshSessions`          |                | ⚠️     | Refreshes local session activity and extends the session idle timeout. |
 | `startSession`             |                | ⚠️     | Creates a local logical session with a 30-minute idle timeout. |
+
+### Read concern
+
+For `find`, `aggregate`, `distinct` and `count`, FerretDB validates the
+read concern document before executing the query. Use `afterClusterTime`
+with `local`, `majority` or `snapshot` for local session ordering. A level
+alone does not provide replication guarantees. Unknown fields return
+40415, invalid level names return 2 and conflicting options return 72.
+
+A historical snapshot (`level: "snapshot"` with `atClusterTime`) or a
+replication wait (`afterOpTime`) returns `NotImplemented` (238) outside
+transactions. FerretDB cannot satisfy either request from current data.
 
 ### Transaction read concern
 

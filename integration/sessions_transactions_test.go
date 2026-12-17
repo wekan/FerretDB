@@ -534,6 +534,8 @@ func TestTransactionReadConcern(t *testing.T) {
 		check(find(true, bson.D{{"level", level}}), 72)
 	}
 	check(find(true, "snapshot"), 14)
+	check(find(true, bson.D{{"extra", 1}}), 40415)
+	check(find(true, bson.D{{"afterOpTime", bson.D{}}}), 40414)
 	check(find(true, bson.D{{"level", 1}}), 14)
 	check(find(true, bson.D{{"afterOpTime", bson.D{{"ts", primitive.Timestamp{T: 1, I: 1}}, {"t", int64(1)}}}}), 72)
 	ts := primitive.Timestamp{T: 1, I: 1}
@@ -1577,5 +1579,46 @@ func TestSessionCausalCursor(t *testing.T) {
 			}
 			require.Equal(t, 2, count)
 		})
+	}
+}
+
+func TestSessionReadConcernValidation(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	ts := primitive.Timestamp{T: 1, I: 1}
+	for _, tc := range []struct {
+		rc   any
+		code int32
+	}{
+		{"local", 14}, {bson.D{{"extra", true}}, 40415}, {bson.D{{"level", "unknown"}}, 2}, {bson.D{{"level", 1}}, 14},
+		{bson.D{{"level", "available"}, {"afterClusterTime", ts}}, 72},
+		{bson.D{{"level", "linearizable"}, {"afterClusterTime", ts}}, 72},
+		{bson.D{{"atClusterTime", ts}}, 72}, {bson.D{{"atClusterTime", 1}}, 14},
+		{bson.D{{"level", "snapshot"}, {"atClusterTime", primitive.Timestamp{I: 1}}}, 72},
+		{bson.D{{"afterOpTime", 1}}, 10065}, {bson.D{{"afterOpTime", bson.D{}}}, 40414},
+		{bson.D{{"afterOpTime", bson.D{{"ts", 1}}}}, 14},
+		{bson.D{{"afterOpTime", bson.D{{"ts", ts}, {"t", "bad"}}}}, 14},
+		{bson.D{{"afterOpTime", bson.D{{"ts", ts}}}, {"afterClusterTime", ts}}, 72},
+	} {
+		for _, cmd := range []bson.D{{{"find", coll.Name()}}, {{"aggregate", coll.Name()}, {"pipeline", bson.A{}}, {"cursor", bson.D{}}}, {{"distinct", coll.Name()}, {"key", "a"}}, {{"count", coll.Name()}}} {
+			cmd = append(cmd, bson.E{Key: "readConcern", Value: tc.rc})
+			err := coll.Database().RunCommand(ctx, cmd).Err()
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce, "%v", cmd)
+			require.Equal(t, tc.code, ce.Code, "%v: %v", cmd, err)
+		}
+	}
+
+	if setup.IsMongoDB(t) {
+		return
+	}
+	for _, rc := range []bson.D{
+		{{"level", "snapshot"}, {"atClusterTime", ts}},
+		{{"afterOpTime", bson.D{{"ts", ts}}}},
+	} {
+		err := coll.Database().RunCommand(ctx, bson.D{{"find", coll.Name()}, {"readConcern", rc}}).Err()
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.Equal(t, int32(238), ce.Code)
 	}
 }

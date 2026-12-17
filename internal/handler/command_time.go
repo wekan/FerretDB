@@ -209,25 +209,19 @@ func cursorExecutionLimit(ctx context.Context, ms int64) time.Duration {
 func (h *Handler) causalRead(ctx context.Context, msg *wire.OpMsg, header *wirebson.Document, name string, next func(context.Context, *wire.OpMsg) (*wire.OpMsg, error)) (*wire.OpMsg, error) {
 	raw, ok := header.Get("readConcern").(wirebson.AnyDocument)
 	if !ok {
-		return next(ctx, msg)
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "readConcern must be an object")
 	}
 	rc, err := bson.ToDocument(raw)
 	if err != nil {
 		return nil, err
 	}
-	if !rc.Has("afterClusterTime") {
-		return next(ctx, msg)
+	if err := validateReadConcern(rc, false); err != nil {
+		return nil, err
 	}
 	value, _ := rc.Get("afterClusterTime")
 	target, ok := value.(types.Timestamp)
 	if !ok {
-		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "readConcern.afterClusterTime must be a timestamp")
-	}
-	if target == 0 || rc.Has("atClusterTime") || rc.Has("afterOpTime") {
-		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "afterClusterTime requires a nonzero timestamp without atClusterTime or afterOpTime")
-	}
-	if level, _ := rc.Get("level"); level == "linearizable" {
-		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "linearizable reads cannot specify afterClusterTime")
+		return next(ctx, msg)
 	}
 	request := ctx
 	var limit int64

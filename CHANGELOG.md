@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate read concern fields, levels, timestamps and conflicting options
+  for find, aggregate, distinct, count and transaction starts. Reject
+  unavailable historical and replication reads before accessing current data.
+
 - Keep find and aggregate cursors alive between batches after a causal
   read with maxTimeMS. Deduct the initial wait from the execution budget
   and return operationTime on ordinary session getMore replies.
