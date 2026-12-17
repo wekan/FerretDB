@@ -68,14 +68,8 @@ func (h *Handler) MsgUpdateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 		}
 	}
 
-	if err = common.UnimplementedNonDefault(document, "customData", func(v any) bool {
-		if v == nil || v == types.Null {
-			return true
-		}
-
-		cd, ok := v.(*types.Document)
-		return ok && cd.Len() == 0
-	}); err != nil {
+	customData, err := common.GetOptionalNullParam[*types.Document](document, "customData", nil)
+	if err != nil {
 		return nil, err
 	}
 
@@ -230,6 +224,10 @@ func (h *Handler) MsgUpdateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 	// Release the reader before taking a writer on single-connection stores.
 	qr.Iter.Close()
 	var changes bool
+	if customData != nil {
+		saved.Set("customData", customData)
+		changes = true
+	}
 	if restrictions != nil {
 		changes = true
 		if restrictions.Len() == 0 {

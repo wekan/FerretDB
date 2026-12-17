@@ -48,22 +48,15 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		return nil, lazyerrors.Error(err)
 	}
 
-	// TODO https://github.com/FerretDB/FerretDB/issues/4141
-	if err = common.UnimplementedNonDefault(document, "filter", func(v any) bool {
-		if v == nil || v == types.Null {
-			return true
-		}
-
-		cd, ok := v.(*types.Document)
-		return ok && cd.Len() == 0
-	}); err != nil {
+	query, err := common.GetOptionalNullParam[*types.Document](document, "filter", nil)
+	if err != nil {
 		return nil, err
 	}
-
-	common.Ignored(
-		document, h.L,
-		"showCustomData", "comment", "filter",
-	)
+	showCustomData, err := common.GetOptionalParam(document, "showCustomData", true)
+	if err != nil {
+		return nil, err
+	}
+	common.Ignored(document, h.L, "comment")
 
 	var (
 		users    []usersInfoPair
@@ -132,10 +125,15 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	if err != nil {
 		return nil, err
 	}
-	if (privileges || restrictions) && (singleDB || allDBs) {
+	if (privileges || restrictions) && (singleDB || allDBs || query != nil) {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrIllegalOperation, "Privilege or restriction details require exact-match usersInfo queries")
 	}
 
+	if query != nil {
+		if err := common.ValidateMatchFilter(query); err != nil {
+			return nil, err
+		}
+	}
 	adminDB, err := h.b.Database("admin")
 	if err != nil {
 		return nil, lazyerrors.Error(err)
@@ -182,6 +180,12 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 			return nil, lazyerrors.Error(err)
 		}
 
+		if !matches {
+			continue
+		}
+		if !showCustomData {
+			v.Remove("customData")
+		}
 		if v.Has("credentials") {
 			credentials := must.NotFail(v.Get("credentials")).(*types.Document)
 			if credentialsKeys := credentials.Keys(); len(credentialsKeys) > 0 {
@@ -201,24 +205,32 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		if !restrictions {
 			v.Remove("authenticationRestrictions")
 		}
-		if matches {
-			if privileges || restrictions {
-				raw, _ := v.Get("roles")
-				scope, err := common.GetRequiredParam[string](v, "db")
-				if err != nil {
-					return nil, err
-				}
-				roles, err := common.ParseUserRoles(scope, raw)
-				if err != nil {
-					return nil, err
-				}
-				addInheritedDetails(v, roles, true)
-				if restrictions && !v.Has("authenticationRestrictions") {
-					v.Set("authenticationRestrictions", types.MakeArray(0))
-				}
+		// Match only the fields visible in the reply.
+		if query != nil {
+			ok, err := common.FilterDocumentContext(connCtx, v, query)
+			if err != nil {
+				return nil, err
 			}
-			res.Append(v)
+			if !ok {
+				continue
+			}
 		}
+		if privileges || restrictions {
+			raw, _ := v.Get("roles")
+			scope, err := common.GetRequiredParam[string](v, "db")
+			if err != nil {
+				return nil, err
+			}
+			roles, err := common.ParseUserRoles(scope, raw)
+			if err != nil {
+				return nil, err
+			}
+			addInheritedDetails(v, roles, true)
+			if restrictions && !v.Has("authenticationRestrictions") {
+				v.Set("authenticationRestrictions", types.MakeArray(0))
+			}
+		}
+		res.Append(v)
 	}
 
 	return documentOpMsg(

@@ -562,7 +562,7 @@ embedded documents and interpret `0` as a document field name.
 | -------------------------- | -------------------------------- | ------ | --------------------------------------------------------- |
 | `createUser`               |                                  | ✅     |                                                           |
 |                            | `pwd`                            | ⚠️     |                                                           |
-|                            | `customData`                     | ⚠️     |                                                           |
+|                            | `customData`                     | ✅     | Local user metadata                                       |
 |                            | `roles`                          | ⚠️     | Local read and readWrite roles |
 |                            | `digestPassword`                 | ⚠️     |                                                           |
 |                            | `writeConcern`                   | ⚠️     |                                                           |
@@ -585,7 +585,7 @@ embedded documents and interpret `0` as a document field name.
 |                            | `comment`                        | ⚠️     |                                                           |
 | `updateUser`               |                                  | ✅     |                                                           |
 |                            | `pwd`                            |        |                                                           |
-|                            | `customData`                     |        |                                                           |
+|                            | `customData`                     | ✅     | Local user metadata                                       |
 |                            | `roles`                          |        |                                                           |
 |                            | `digestPassword`                 |        |                                                           |
 |                            | `writeConcern`                   |        |                                                           |
@@ -595,10 +595,10 @@ embedded documents and interpret `0` as a document field name.
 |                            | `comment`                        |        |                                                           |
 | `usersInfo`                |                                  | ✅     |                                                           |
 |                            | `showCredentials`                | ✅     |                                                           |
-|                            | `showCustomData`                 | ⚠️     |                                                           |
+|                            | `showCustomData`                 | ✅     | Local user metadata                                       |
 |                            | `showPrivileges`                 | ⚠️     | Exact user selectors only                                 |
 |                            | `showAuthenticationRestrictions` | ⚠️     | Exact user selectors only                                 |
-|                            | `filter`                         | ⚠️     | [Issue](https://github.com/FerretDB/FerretDB/issues/4141) |
+|                            | `filter`                         | ⚠️     | Matches visible fields using local query operators        |
 |                            | `comment`                        | ⚠️     |                                                           |
 
 #### Local database roles
@@ -666,6 +666,29 @@ Coverage is partial. Administrative operations and system namespaces have
 additional restrictions. Custom roles, inheritance, complete command and
 cursor authorization, and collection-specific privileges remain unsupported.
 Do not use these checks as a tenant security boundary.
+
+#### Local user metadata
+
+The setup user can store a BSON document in `customData` with `createUser`
+or replace it with `updateUser`. Omitting the field preserves the document.
+Use `{}` to clear its contents. Metadata does not grant permissions.
+
+```javascript
+reports.runCommand({
+  updateUser: "analyst",
+  customData: { team: { name: "ops" }, tags: ["exports"] }
+})
+reports.runCommand({
+  usersInfo: 1,
+  filter: { "customData.team.name": "ops", "customData.tags": "exports" }
+})
+reports.runCommand({ usersInfo: "analyst", showCustomData: false })
+```
+
+The filter narrows the selected users using FerretDB's query matcher.
+It runs after field selection, so hidden metadata and credentials cannot
+satisfy equality tests. Use an exact user selector without a filter when
+requesting privilege or authentication restriction details.
 
 #### Local SCRAM address restrictions
 

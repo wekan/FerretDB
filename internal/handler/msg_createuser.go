@@ -72,14 +72,8 @@ func (h *Handler) MsgCreateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 		)
 	}
 
-	if err = common.UnimplementedNonDefault(document, "customData", func(v any) bool {
-		if v == nil || v == types.Null {
-			return true
-		}
-
-		cd, ok := v.(*types.Document)
-		return ok && cd.Len() == 0
-	}); err != nil {
+	customData, err := common.GetOptionalNullParam[*types.Document](document, "customData", nil)
+	if err != nil {
 		return nil, err
 	}
 
@@ -188,6 +182,7 @@ func (h *Handler) MsgCreateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 			Mechanisms:   mechanisms,
 			Roles:        roles,
 			Restrictions: restrictions,
+			CustomData:   customData,
 		})
 		if err != nil {
 			if backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID) {

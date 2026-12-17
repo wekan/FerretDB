@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Store and replace local user `customData` documents. Support
+  `showCustomData` and apply `usersInfo` filters to visible fields after
+  selecting accounts. Reject filtered privilege and restriction requests.
+
 - Store per-user `clientSource` and `serverAddress` restrictions in
   `createUser` and `updateUser`. Check IPv4 and IPv6 addresses and CIDR
   ranges at local SCRAM login and expose rules on explicit `usersInfo`
