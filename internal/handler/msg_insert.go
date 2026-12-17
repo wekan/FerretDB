@@ -183,12 +183,21 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	validationInfo := make(map[int]*types.Document)
 	budget := newValidationReplyBudget(h.MaxBsonObjectSizeBytes)
 
+	// A transaction aborts at the first write error even for unordered
+	// commands. Validate and write one document at a time so an earlier
+	// duplicate key takes precedence over a later validation failure.
+	transactional := inTransaction(connCtx)
+	batchSize := h.BatchSize
+	if transactional {
+		params.Ordered = true
+		batchSize = 1
+	}
 	var done bool
 	for !done {
-		docs := make([]*types.Document, 0, h.BatchSize)
-		docsIndexes := make([]int, 0, h.BatchSize)
+		docs := make([]*types.Document, 0, batchSize)
+		docsIndexes := make([]int, 0, batchSize)
 
-		for j := 0; j < h.BatchSize; j++ {
+		for j := 0; j < batchSize; j++ {
 			var i int
 			var d any
 
@@ -285,11 +294,14 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 			return nil, err
 		}
 
-		// insert doc one by one upon failing on batch insertion
+		// A failed transactional statement must not be replayed.
 		for j, doc := range docs {
-			if _, err = c.InsertAll(oplog.WithStatements(connCtx, docsIndexes[j]), &backends.InsertAllParams{
-				Docs: []*types.Document{doc},
-			}); err == nil {
+			if !transactional {
+				_, err = c.InsertAll(oplog.WithStatements(connCtx, docsIndexes[j]), &backends.InsertAllParams{
+					Docs: []*types.Document{doc},
+				})
+			}
+			if err == nil {
 				inserted++
 				retry.save(docsIndexes[j], 0, nil, nil)
 
@@ -316,6 +328,7 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 			writeErrors = append(writeErrors, &writeError)
 
 			if params.Ordered {
+				done = true
 				break
 			}
 		}

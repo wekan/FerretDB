@@ -46,6 +46,10 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
+	// Transactional batches cannot continue after a statement fails.
+	if inTransaction(connCtx) {
+		params.Ordered = true
+	}
 	connCtx, err = h.writeStatements(connCtx, document, len(params.Updates))
 	if err != nil {
 		return nil, err

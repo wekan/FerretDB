@@ -1215,6 +1215,18 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/8).
 Related [issue](https://github.com/FerretDB/FerretDB/issues/153).
 
 SQLite and native PostgreSQL support transactions on ordinary collections.
+Insert and update batches stop at the first write error inside a transaction,
+even with `ordered: false`. For example, a duplicate key before an invalid
+document returns 11000 at the duplicate's index. A validation failure first
+returns 121 with the validation details when they fit. Both failures roll
+back earlier statements in the transaction. A subsequent commit returns
+`NoSuchTransaction` (251).
+
+Transactional inserts write one document at a time to preserve error order.
+Within one FerretDB server, `collMod` waits for the transaction to finish.
+A transaction started after the change uses the new validator. This
+serialization does not coordinate separate FerretDB processes.
+
 With the legacy oplog enabled (`FERRETDB_REPL_SET_NAME`), the backend
 determines which writes can be committed atomically.
 

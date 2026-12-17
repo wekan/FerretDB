@@ -555,6 +555,70 @@ func TestTransactionReadConcern(t *testing.T) {
 	require.NoError(t, finish("abortTransaction", nil))
 }
 
+func TestTransactionValidation(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local transaction support")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	_, err := c.InsertMany(ctx, []any{bson.M{"_id": 0, "qty": 1}, bson.M{"_id": 1, "qty": 1}})
+	require.NoError(t, err)
+	setMinimum := func(n int) {
+		t.Helper()
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", bson.M{"qty": bson.M{"$gte": n}}}}).Err())
+	}
+	setMinimum(1)
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, sess)
+	for _, op := range []string{"insert", "update", "duplicate"} {
+		t.Run(op, func(t *testing.T) {
+			require.NoError(t, sess.StartTransaction(options.Transaction().SetReadConcern(readconcern.Snapshot())))
+			defer sess.AbortTransaction(ctx)
+			_, err := c.InsertOne(tx, bson.M{"_id": "prior", "qty": 2})
+			require.NoError(t, err)
+			if op == "duplicate" {
+				_, err = c.InsertMany(tx, []any{
+					bson.M{"_id": 2, "qty": 2}, bson.M{"_id": 1, "qty": 2}, bson.M{"_id": 4, "qty": 0},
+				}, options.InsertMany().SetOrdered(false))
+			} else if op == "insert" {
+				_, err = c.InsertMany(tx, []any{
+					bson.M{"_id": 2, "qty": 2}, bson.M{"_id": 3, "qty": 0}, bson.M{"_id": 4, "qty": 0},
+				}, options.InsertMany().SetOrdered(false))
+			} else {
+				update := func(id, qty int) mongo.WriteModel {
+					return mongo.NewUpdateOneModel().SetFilter(bson.M{"_id": id}).SetUpdate(bson.M{"$set": bson.M{"qty": qty}})
+				}
+				_, err = c.BulkWrite(tx, []mongo.WriteModel{update(0, 3), update(1, 0), update(0, 0)}, options.BulkWrite().SetOrdered(false))
+			}
+			var bulk mongo.BulkWriteException
+			require.ErrorAs(t, err, &bulk)
+			require.Len(t, bulk.WriteErrors, 1)
+			require.Equal(t, 1, bulk.WriteErrors[0].Index)
+			if op == "duplicate" {
+				require.Equal(t, 11000, bulk.WriteErrors[0].Code)
+			} else {
+				require.Equal(t, 121, bulk.WriteErrors[0].Code)
+				require.Equal(t, "$gte", bulk.WriteErrors[0].Details.Lookup("details", "operatorName").StringValue())
+			}
+			var ce mongo.CommandError
+			require.ErrorAs(t, sess.CommitTransaction(ctx), &ce)
+			require.Equal(t, int32(251), ce.Code)
+			n, err := c.CountDocuments(ctx, bson.M{"qty": bson.M{"$ne": 1}})
+			require.NoError(t, err)
+			require.Zero(t, n)
+		})
+	}
+	setMinimum(3)
+	require.NoError(t, sess.StartTransaction())
+	defer sess.AbortTransaction(ctx)
+	_, err = c.InsertOne(tx, bson.M{"_id": "prior", "qty": 2})
+	var rejected mongo.WriteException
+	require.ErrorAs(t, err, &rejected)
+	require.True(t, rejected.HasErrorCode(121))
+}
+
 func TestTransactionWriteConcern(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Stop transactional insert and update batches at the first write error,
+  including unordered batches. Preserve the failing operation index and
+  avoid retrying a failed insert inside the aborted transaction. Verify
+  snapshot rollback and validator changes between transactions.
+
 - Return double NaN for Decimal128 logarithms with a NaN operand and
   validate the other operand of `$log`. Include invalid values in domain
   errors and verify nested error 121 details for logarithms, `$sqrt`
