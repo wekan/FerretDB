@@ -832,3 +832,56 @@ func TestAggregateDateToString(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateDateFromString(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"text", "2021-01-01"}, {"bad", "Bad/Zone"}})
+	require.NoError(t, err)
+	parse := func(s, format string) bson.D { return bson.D{{"dateString", s}, {"format", format}} }
+	jan := primitive.NewDateTimeFromTime(time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC))
+	for _, tc := range []struct {
+		name string
+		spec any
+		want any
+		code int32
+	}{
+		{"ShortMonth", parse("1 jAn 2021", "%d %b %Y"), jan, 0},
+		{"FullMonth", parse("01 January 2021", "%d %B %Y"), jan, 0},
+		{"Week", parse("2020-53-5", "%G-%V-%u"), jan, 0},
+		{"Ordinal", parse("2021-001", "%Y-%j"), jan + 86400000, 0},
+		{"Minutes", parse("2021-01-01 +330", "%Y-%m-%d %Z"), jan - 19800000, 0},
+		{"Offset", parse("2021-01-01 +05:30", "%Y-%m-%d %z"), jan - 19800000, 0},
+		{"Fraction", parse("2021-1-1 00:00:00.1", "%Y-%m-%d %H:%M:%S.%L"), jan + 100, 0},
+		{"Percent", parse("2021%01%01", "%Y%%%m%%%d"), jan, 0},
+		{"InvalidDate", parse("2021-02-29", "%Y-%m-%d"), nil, 241},
+		{"Incomplete", parse("2021", "%Y"), nil, 241},
+		{"EmptyFormat", parse("$text", ""), nil, 241},
+		{"Conflict", bson.D{{"dateString", "2021-01-01T00:00:00Z"}, {"timezone", "+02:00"}, {"onError", "fallback"}}, "fallback", 0},
+		{"InvalidZone", bson.D{{"dateString", "$text"}, {"timezone", "$bad"}, {"onError", 1}}, nil, 40485},
+		{"NullWithInvalidZone", bson.D{{"dateString", nil}, {"timezone", "Bad/Zone"}, {"onNull", 1}}, nil, 40485},
+		{"NullFormat", bson.D{{"dateString", "$text"}, {"format", nil}, {"onNull", 1}}, nil, 0},
+		{"Type", bson.D{{"dateString", 1}}, nil, 241},
+		{"Array", bson.A{}, nil, 40540},
+		{"Missing", bson.D{}, nil, 40542},
+		{"Unknown", bson.D{{"other", 1}}, nil, 40541},
+		{"InvalidFormat", bson.D{{"dateString", "$text"}, {"format", "%q"}, {"onError", 1}}, nil, 18536},
+		{"FormatType", bson.D{{"dateString", "$text"}, {"format", 1}}, nil, 40684},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$project", bson.D{{"_id", 0}, {"v", bson.D{{"$dateFromString", tc.spec}}}}}}})
+			var rows []bson.M
+			if err == nil {
+				err = cur.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.Equal(t, tc.code, ce.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.M{{"v": tc.want}}, rows)
+		})
+	}
+}

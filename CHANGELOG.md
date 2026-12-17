@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Parse month names, ordinal days, ISO week dates, fractional seconds
+  and signed offsets in `$dateFromString`. Validate options separately
+  from conversion failures and return an error for invalid time zones
+  instead of dereferencing a nil error.
+
 - Format timestamps and ObjectIds with `$dateToString`. Add abbreviated
   and full month names, correct numeric minute offsets and local time
   defaults, and validate format strings and named options.

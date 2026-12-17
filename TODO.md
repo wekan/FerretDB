@@ -21,6 +21,9 @@ newest push, and the platforms each test image publishes from its registry.
   covered SQLite B-tree bounds, sparse unique constraints, compound sorts,
   and hashed index maintenance.
 
+- Extend `$dateFromString` automatic parsing beyond ISO-style inputs and
+  verify daylight saving transitions and partial ISO week dates.
+
 - **Expression parity:** extend constant folding beyond the supported
   arithmetic, trigonometric, comparison, logical, string, type, size and conversion
   operators and the supported array, date extraction, arithmetic and conversion

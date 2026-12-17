@@ -555,6 +555,22 @@ before any document matches. `$replaceOne` and `$replaceAll` validate their
 options before folding `input`, `find`, and `replacement` in that order. They
 check the resulting operand types when a document reaches the expression.
 
+**Parsing dates**
+
+Without a format, `$dateFromString` recognizes ISO-style calendar dates
+and timestamps. Use an explicit format for other inputs. For example,
+`{ $dateFromString: { dateString: "2020-53-5", format: "%G-%V-%u" } }`
+returns midnight UTC on January 1, 2021.
+
+- Use `%Y-%m-%d` for calendar dates, `%d %b %Y` for 1 Jan 2021 or
+  `%d %B %Y` for 1 January 2021. Parsing `%j` counts days from zero.
+- Use `%H:%M:%S.%L` for time with fractional seconds, `%z` for an
+  offset such as `+05:30` and `%Z` for signed minutes such as `+330`.
+  Supply a named time zone only for input without an embedded zone.
+- `onNull` handles missing or null input. `onError` handles conversion
+  failures such as February 29 in a non-leap year. Invalid format codes
+  and unknown time zone options raise errors even with a fallback.
+
 **Formatting dates**
 
 `$dateToString` accepts BSON Dates, Timestamps and ObjectIds. For example,
@@ -640,7 +656,7 @@ The `input` for `$median` and `$percentile` is evaluated per document.
 | `$dateAdd`                | ✅     | Accepts a date, timestamp or ObjectId and an integral amount, including Decimal128. Calendar units use the requested time zone. Month, quarter and year arithmetic clamps to the last valid day. For a repeated local time, FerretDB uses the starting UTC offset when possible. A skipped time advances by the gap. Hours and smaller units measure elapsed time. |
 | `$dateDiff`               | ✅     | Counts signed unit boundaries between dates, timestamps or ObjectIds. Weekly differences default to Sunday. Set `startOfWeek` to a weekday name or three-letter abbreviation, such as `"Mon"`. Calendar days follow local dates. Sub-day units account for UTC offset changes. Millisecond differences outside the signed 64-bit range return error 5166308. |
 | `$dateFromParts`          | ✅     | Supply either `year` with calendar fields or `isoWeekYear` with ISO week fields. Both year forms accept 1 through 9999. Other parts can roll into adjacent units. Month, day, ISO week, ISO weekday, hour and minute must fit a signed 16-bit integer. Integral Decimal128 values are accepted. |
-| `$dateFromString`         | ✅     | Supported |
+| `$dateFromString`         | ⚠️     | Explicit formats and ISO-style automatic parsing |
 | `$dateSubtract`           | ✅     | Uses the same calendar and elapsed-time rules as `$dateAdd`. Subtracting one month from March 31 returns February 28 or 29. Rejects an amount of −2⁶³ because its negation exceeds the signed 64-bit range. Both operators support the full signed BSON range for millisecond arithmetic. For larger units, MongoDB 8.0 rejects results below the first whole second and fractional results within that second. |
 | `$dateToParts`            | ✅     | Extracts local calendar and clock fields from dates, timestamps and ObjectIds. Set `iso8601: true` to return `isoWeekYear`, `isoWeek` and `isoDayOfWeek` in place of calendar fields. The default time zone is UTC. |
 | `$dateToString`           | ✅     | Supported |

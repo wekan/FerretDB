@@ -38,15 +38,6 @@ func dateError(name, msg string) error {
 	)
 }
 
-// dateParseError returns a MongoDB-style parse failure error for the given operator.
-func dateParseError(name, msg string) error {
-	return handlererrors.NewCommandErrorMsgWithArgument(
-		handlererrors.ErrFailedToParse,
-		msg,
-		name,
-	)
-}
-
 // loadLocation resolves a MongoDB timezone identifier to a time.Location.
 //
 // It accepts IANA names (resolved via time.LoadLocation) and fixed UTC offsets
@@ -102,40 +93,6 @@ func parseFixedOffset(s string) (*time.Location, bool) {
 	}
 
 	return time.FixedZone(s, sign*(hh*3600+mm*60)), true
-}
-
-// asDate coerces an already-evaluated BSON value to a time.Time, returning a
-// MongoDB-style error for the given operator when the value is not a date.
-func asDate(name string, v any) (time.Time, error) {
-	if t, ok := v.(time.Time); ok {
-		return t, nil
-	}
-
-	return time.Time{}, dateError(name, fmt.Sprintf(
-		"%s requires a date, but got %s", name, handlerparams.AliasFromType(v),
-	))
-}
-
-// evalString evaluates an expression that is expected to resolve to a string.
-// It reports whether the value resolved to null.
-func evalString(name, field string, expr any, doc *types.Document) (string, bool, error) {
-	v, err := evaluateExpression(expr, doc)
-	if err != nil {
-		return "", false, err
-	}
-
-	if isNullValue(v) {
-		return "", true, nil
-	}
-
-	s, ok := v.(string)
-	if !ok {
-		return "", false, dateError(name, fmt.Sprintf(
-			"%s expects a string for %s, but got %s", name, field, handlerparams.AliasFromType(v),
-		))
-	}
-
-	return s, false, nil
 }
 
 func isDateExtraction(name string) bool {
@@ -425,17 +382,8 @@ func (o *dateToString) Process(doc *types.Document) (any, error) {
 			if !ok {
 				return nil, handlererrors.NewCommandErrorMsg(18533, fmt.Sprintf("$dateToString requires that 'format' be a string, found: %s with value %s", handlerparams.AliasFromType(v), types.FormatAnyValue(v)))
 			}
-			for i := 0; i < len(format); i++ {
-				if format[i] != '%' {
-					continue
-				}
-				i++
-				if i == len(format) {
-					return nil, handlererrors.NewCommandErrorMsg(18535, "Unmatched '%' at end of format string")
-				}
-				if !strings.ContainsRune("bBYmdHMSLjwUGVuzZ%", rune(format[i])) {
-					return nil, handlererrors.NewCommandErrorMsg(18536, fmt.Sprintf("Invalid format character '%%%c' in format string", format[i]))
-				}
+			if err := validateDateFormat(format, "bBYmdHMSLjwUGVuzZ%"); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -584,16 +532,28 @@ func newDateFromString(args ...any) (Operator, error) {
 		)
 	}
 
-	spec, ok := args[0].(*types.Document)
-	if !ok {
-		return nil, dateParseError("$dateFromString", "$dateFromString only supports an object as an argument")
-	}
+	return parseDateFromString(args[0], func(any) error { return nil })
+}
 
+func parseDateFromString(expr any, validate func(any) error) (Operator, error) {
+	spec, ok := expr.(*types.Document)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(40540, "$dateFromString only supports an object as an argument, found: "+handlerparams.AliasFromType(expr))
+	}
+	for _, key := range spec.Keys() {
+		switch key {
+		case "dateString", "timezone", "format", "onNull", "onError":
+			if err := validate(must.NotFail(spec.Get(key))); err != nil {
+				return nil, err
+			}
+		default:
+			return nil, handlererrors.NewCommandErrorMsg(40541, "Unrecognized argument to $dateFromString: "+key)
+		}
+	}
 	dateString, err := spec.Get("dateString")
 	if err != nil {
-		return nil, dateParseError("$dateFromString", "Missing 'dateString' parameter to $dateFromString")
+		return nil, handlererrors.NewCommandErrorMsg(40542, "Missing 'dateString' parameter to $dateFromString")
 	}
-
 	op := &dateFromString{dateString: dateString}
 
 	if spec.Has("format") {
@@ -624,58 +584,63 @@ func (o *dateFromString) Process(doc *types.Document) (any, error) {
 		return nil, err
 	}
 
+	var format string
+	nullOption := false
+	if o.format != nil {
+		v, err := evaluateExpression(o.format, doc)
+		if err != nil {
+			return nil, err
+		}
+		if isNullValue(v) {
+			nullOption = true
+		} else {
+			var ok bool
+			format, ok = v.(string)
+			if !ok {
+				return nil, handlererrors.NewCommandErrorMsg(40684, fmt.Sprintf("$dateFromString requires that 'format' be a string, found: %s with value %s", handlerparams.AliasFromType(v), types.FormatAnyValue(v)))
+			}
+			if err := validateDateFormat(format, "bBYmdHMSLjGVuzZ%"); err != nil {
+				return nil, err
+			}
+		}
+	}
+	loc := time.UTC
+	if o.timezone != nil {
+		v, err := evaluateExpression(o.timezone, doc)
+		if err != nil {
+			return nil, err
+		}
+		if isNullValue(v) {
+			nullOption = true
+		} else {
+			loc, err = dateArithmeticZone(v)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	if isNullValue(sv) {
 		if o.hasNull {
 			return evaluateExpression(o.onNull, doc)
 		}
-
 		return types.Null, nil
 	}
-
 	s, ok := sv.(string)
 	if !ok {
-		return o.errorResult(doc, dateError("$dateFromString", fmt.Sprintf(
-			"$dateFromString requires that 'dateString' be a string, found: %s", handlerparams.AliasFromType(sv),
-		)))
+		return o.errorResult(doc, handlererrors.NewCommandErrorMsg(conversionFailure, fmt.Sprintf("$dateFromString requires that 'dateString' be a string, found: %s with value %s", handlerparams.AliasFromType(sv), types.FormatAnyValue(sv))))
 	}
-
-	loc := time.UTC
-
-	if o.timezone != nil {
-		tz, tzNull, tzErr := evalString("$dateFromString", "timezone", o.timezone, doc)
-		if tzErr != nil {
-			return nil, tzErr
-		}
-
-		if tzNull {
-			return types.Null, nil
-		}
-
-		if loc, err = loadLocation(tz); err != nil {
-			return nil, dateError("$dateFromString", tzErr.Error())
-		}
+	if nullOption {
+		return types.Null, nil
 	}
-
-	var format string
-
+	var t time.Time
 	if o.format != nil {
-		f, fNull, fErr := evalString("$dateFromString", "format", o.format, doc)
-		if fErr != nil {
-			return nil, fErr
-		}
-
-		if fNull {
-			return types.Null, nil
-		}
-
-		format = f
+		t, err = parseFormattedDate(s, format, loc)
+	} else {
+		t, err = parseDateString(s, loc)
 	}
-
-	t, err := parseDateString(s, format, loc)
 	if err != nil {
-		return o.errorResult(doc, dateParseError("$dateFromString", err.Error()))
+		return o.errorResult(doc, handlererrors.NewCommandErrorMsg(conversionFailure, err.Error()))
 	}
-
 	return t.UTC(), nil
 }
 
@@ -688,67 +653,12 @@ func (o *dateFromString) errorResult(doc *types.Document, err error) (any, error
 	return nil, err
 }
 
-// mongoFormatToGoLayout converts a MongoDB `$dateFromString` format string into
-// a Go reference layout for the supported specifiers.
-func mongoFormatToGoLayout(format string) (string, error) {
-	var b strings.Builder
-
-	for i := 0; i < len(format); i++ {
-		if format[i] != '%' || i+1 >= len(format) {
-			b.WriteByte(format[i])
-			continue
-		}
-
-		i++
-
-		switch format[i] {
-		case 'Y':
-			b.WriteString("2006")
-		case 'm':
-			b.WriteString("01")
-		case 'd':
-			b.WriteString("02")
-		case 'H':
-			b.WriteString("15")
-		case 'M':
-			b.WriteString("04")
-		case 'S':
-			b.WriteString("05")
-		case 'L':
-			b.WriteString("000")
-		case 'z':
-			b.WriteString("-0700")
-		case 'Z':
-			b.WriteString("-07:00")
-		case '%':
-			b.WriteByte('%')
-		default:
-			return "", fmt.Errorf("unsupported format character '%%%c' in $dateFromString", format[i])
-		}
-	}
-
-	return b.String(), nil
-}
-
-// parseDateString parses s into a time.Time using the given MongoDB format (or
-// a list of common layouts when format is empty), interpreting timezone-less
-// values in loc.
-func parseDateString(s, format string, loc *time.Location) (time.Time, error) {
-	if format != "" {
-		layout, err := mongoFormatToGoLayout(format)
-		if err != nil {
-			return time.Time{}, err
-		}
-
-		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
-			return t, nil
-		}
-
-		return time.Time{}, fmt.Errorf("error parsing date string '%s'; does not match format '%s'", s, format)
-	}
-
+func parseDateString(s string, loc *time.Location) (time.Time, error) {
 	for _, layout := range dateParseLayouts {
 		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			if loc != time.UTC && (strings.HasSuffix(s, "Z") || strings.Contains(layout, "Z07")) {
+				return time.Time{}, fmt.Errorf("cannot combine a time zone in the date string with a timezone argument")
+			}
 			return t, nil
 		}
 	}
@@ -762,3 +672,155 @@ var (
 	_ Operator = (*dateToString)(nil)
 	_ Operator = (*dateFromString)(nil)
 )
+
+func validateDateFormat(format, allowed string) error {
+	for i := 0; i < len(format); i++ {
+		if format[i] != '%' {
+			continue
+		}
+		i++
+		if i == len(format) {
+			return handlererrors.NewCommandErrorMsg(18535, "Unmatched '%' at end of format string")
+		}
+		if !strings.ContainsRune(allowed, rune(format[i])) {
+			return handlererrors.NewCommandErrorMsg(18536, fmt.Sprintf("Invalid format character '%%%c' in format string", format[i]))
+		}
+	}
+	return nil
+}
+
+// parseFormattedDate reads a validated format directly so literal digits,
+// zero-based day numbers and ISO week dates retain their MongoDB meanings.
+func parseFormattedDate(s, format string, loc *time.Location) (time.Time, error) {
+	invalid := fmt.Errorf("Error parsing date string %q with format %q", s, format)
+	parts := make(map[byte]int)
+	zoneSeen := false
+	for i := 0; i < len(format); i++ {
+		if format[i] != '%' {
+			if len(s) == 0 || s[0] != format[i] {
+				return time.Time{}, invalid
+			}
+			s = s[1:]
+			continue
+		}
+		i++
+		code := format[i]
+		switch code {
+		case '%':
+			if !strings.HasPrefix(s, "%") {
+				return time.Time{}, invalid
+			}
+			s = s[1:]
+		case 'b', 'B':
+			matched := false
+			for month := time.January; month <= time.December; month++ {
+				name := month.String()
+				if code == 'b' {
+					name = name[:3]
+				}
+				if len(s) >= len(name) && strings.EqualFold(s[:len(name)], name) {
+					parts['m'] = int(month)
+					s = s[len(name):]
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return time.Time{}, invalid
+			}
+		case 'z', 'Z':
+			if zoneSeen || loc != time.UTC {
+				return time.Time{}, invalid
+			}
+			zoneSeen = true
+			if code == 'z' && strings.HasPrefix(s, "Z") {
+				s = s[1:]
+				continue
+			}
+			if len(s) < 2 || (s[0] != '+' && s[0] != '-') {
+				return time.Time{}, invalid
+			}
+			if code == 'Z' {
+				n := 1
+				for n < len(s) && n < 5 && s[n] >= '0' && s[n] <= '9' {
+					n++
+				}
+				minutes, err := strconv.Atoi(s[:n])
+				if err != nil || minutes > 1439 || minutes < -1439 {
+					return time.Time{}, invalid
+				}
+				loc = time.FixedZone(s[:n], minutes*60)
+				s = s[n:]
+				continue
+			}
+			n := 3
+			if len(s) > 3 && s[3] == ':' {
+				n = 6
+			} else if len(s) > 3 && s[3] >= '0' && s[3] <= '9' {
+				n = 5
+			}
+			if len(s) < n {
+				return time.Time{}, invalid
+			}
+			var ok bool
+			loc, ok = parseFixedOffset(s[:n])
+			if !ok {
+				return time.Time{}, invalid
+			}
+			s = s[n:]
+		default:
+			width := 2
+			switch code {
+			case 'G', 'Y':
+				width = 4
+			case 'L', 'j':
+				width = 3
+			case 'u':
+				width = 1
+			}
+			n := 0
+			for n < len(s) && n < width && s[n] >= '0' && s[n] <= '9' {
+				n++
+			}
+			v, err := strconv.Atoi(s[:n])
+			if err != nil {
+				return time.Time{}, invalid
+			}
+			if code == 'L' {
+				for k := n; k < 3; k++ {
+					v *= 10
+				}
+			}
+			parts[code] = v
+			s = s[n:]
+		}
+	}
+	h, m, sec, ms := parts['H'], parts['M'], parts['S'], parts['L']
+	if s != "" || h > 23 || m > 59 || sec > 60 {
+		return time.Time{}, invalid
+	}
+	year, calendar := parts['Y']
+	isoYear, iso := parts['G']
+	ordinal, hasOrdinal := parts['j']
+	week, day := parts['V'], parts['u']
+	if iso {
+		if calendar || hasOrdinal || parts['m'] != 0 || parts['d'] != 0 || week < 1 || week > 53 || day < 1 || day > 7 {
+			return time.Time{}, invalid
+		}
+		return isoPartsToTime(isoYear, week, day, h, m, sec, ms, loc), nil
+	}
+	if !calendar || week != 0 || day != 0 {
+		return time.Time{}, invalid
+	}
+	if hasOrdinal {
+		if ordinal > 365 {
+			return time.Time{}, invalid
+		}
+		return time.Date(year, 1, 1+ordinal, h, m, sec, ms*1e6, loc), nil
+	}
+	month, d := time.Month(parts['m']), parts['d']
+	if month < 1 || month > 12 || d < 1 || d > time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day() {
+		return time.Time{}, invalid
+	}
+	return time.Date(year, month, d, h, m, sec, ms*1e6, loc), nil
+}
