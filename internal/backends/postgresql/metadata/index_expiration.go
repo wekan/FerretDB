@@ -70,7 +70,7 @@ func (r *Registry) ReadIndexCatalog(ctx context.Context, dbName, name string, tx
 		return nil, err
 	}
 	r.rw.RLock()
-	current := r.collectionGet(dbName, name)
+	current := r.visibleCollection(ctx, dbName, name)
 	native := r.nativePostgreSQL
 	r.rw.RUnlock()
 	if current == nil || !native {

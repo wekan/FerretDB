@@ -312,8 +312,7 @@ newest push, and the platforms each test image publishes from its registry.
   insert batch. Add the remaining cache-related counters.
   Verify remaining index and query behavior against MongoDB, and extend support
   beyond SQLite.
-- **Multi-document transaction parity:** add explicit and implicit transactional
-  collection creation on native PostgreSQL. Support reads from missing databases
+- **Multi-document transaction parity:** support reads from missing databases
   and cross-database transactions on SQLite and native PostgreSQL. Extend aggregation parity to
   additional stages and foreign namespaces.
   Match remaining MongoDB retry labels and transaction errors, including

@@ -245,13 +245,11 @@ func yugabyteIDFilter(p *metadata.Placeholder, filter *types.Document, where str
 
 // InsertAll implements backends.Collection interface.
 func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllParams) (*backends.InsertAllResult, error) {
-	if boundTransaction(ctx) == nil {
-		if _, err := c.r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
-			DBName: c.dbName,
-			Name:   c.name,
-		}); err != nil {
-			return nil, lazyerrors.Error(err)
-		}
+	if _, err := c.r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
+		DBName: c.dbName,
+		Name:   c.name,
+	}); err != nil {
+		return nil, lazyerrors.Error(err)
 	}
 
 	p, err := c.r.DatabaseGetExisting(ctx, c.dbName)

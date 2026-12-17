@@ -245,14 +245,8 @@ func TestMultiDocumentTransaction(t *testing.T) {
 	missing := db.Collection(first.Name() + "_missing")
 	require.NoError(t, session.StartTransaction())
 	_, err = missing.InsertOne(txCtx, doc)
-	if setup.IsSQLite(t) {
-		require.NoError(t, err)
-		require.NoError(t, session.AbortTransaction(ctx))
-	} else {
-		require.ErrorAs(t, err, &commandErr)
-		require.EqualValues(t, 263, commandErr.Code)
-		require.False(t, commandErr.HasErrorLabel("TransientTransactionError"))
-	}
+	require.NoError(t, err)
+	require.NoError(t, session.AbortTransaction(ctx))
 	names, err := db.ListCollectionNames(ctx, bson.D{{"name", missing.Name()}})
 	require.NoError(t, err)
 	require.Empty(t, names)
@@ -722,14 +716,8 @@ func TestTransactionMissingCollection(t *testing.T) {
 		},
 	} {
 		require.NoError(t, sess.StartTransaction())
-		if setup.IsSQLite(t) {
-			require.NoError(t, op())
-			require.NoError(t, missing.FindOne(tx, bson.D{{"x", 1}}).Err())
-		} else {
-			var ce mongo.CommandError
-			require.ErrorAs(t, op(), &ce)
-			require.EqualValues(t, 263, ce.Code)
-		}
+		require.NoError(t, op())
+		require.NoError(t, missing.FindOne(tx, bson.D{{"x", 1}}).Err())
 		require.NoError(t, sess.AbortTransaction(ctx))
 	}
 	names, err := db.ListCollectionNames(ctx, bson.D{{"name", missing.Name()}})
@@ -739,7 +727,7 @@ func TestTransactionMissingCollection(t *testing.T) {
 
 func TestTransactionCreateCollection(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
 		t.Skip("requires transactional collection creation")
 	}
 	ctx, anchor := setup.Setup(t)
@@ -795,5 +783,38 @@ func TestTransactionCreateCollection(t *testing.T) {
 			_, err = coll.InsertOne(ctx, doc)
 			require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
 		}
+	}
+}
+
+func TestTransactionCreateByUpsert(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires transactional collection creation")
+	}
+	ctx, anchor := setup.Setup(t)
+	db := anchor.Database()
+	require.NoError(t, db.CreateCollection(ctx, anchor.Name()))
+	first, second := db.Collection(anchor.Name()+"_one"), db.Collection(anchor.Name()+"_two")
+	t.Cleanup(func() { _ = first.Drop(ctx); _ = second.Drop(ctx) })
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, sess)
+	require.NoError(t, sess.StartTransaction())
+	key := bson.D{{"_id", 1}}
+	update := bson.D{{"$set", bson.D{{"active", true}}}}
+	result, err := first.UpdateOne(tx, key, update, options.Update().SetUpsert(true))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.UpsertedCount)
+	require.NoError(t, second.FindOneAndUpdate(tx, key, update, options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After)).Err())
+	for _, coll := range []*mongo.Collection{first, second} {
+		require.NoError(t, coll.FindOne(tx, key).Err())
+		require.ErrorIs(t, coll.FindOne(ctx, key).Err(), mongo.ErrNoDocuments)
+	}
+	require.NoError(t, sess.CommitTransaction(ctx))
+	for _, coll := range []*mongo.Collection{first, second} {
+		require.NoError(t, coll.FindOne(ctx, key).Err())
+		_, err = coll.InsertOne(ctx, key)
+		require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
 	}
 }

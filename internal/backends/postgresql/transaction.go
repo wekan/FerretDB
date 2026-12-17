@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -32,6 +33,7 @@ import (
 type transactionKey struct{}
 
 type transaction struct {
+	catalog  *metadata.TransactionCatalog
 	lifetime context.Context
 	db       string
 	pool     *pgxpool.Pool
@@ -59,11 +61,13 @@ func (db *database) BeginTransaction(ctx context.Context) (backends.Transaction,
 	if err != nil {
 		return nil, err
 	}
-	return &transaction{lifetime: ctx, db: db.name, pool: p, tx: tx}, nil
+	storage := &transaction{lifetime: ctx, db: db.name, pool: p, tx: tx}
+	storage.catalog = db.r.NewTransactionCatalog(db.name, p, tx, &storage.mu)
+	return storage, nil
 }
 
 func (tx *transaction) Context(ctx context.Context) context.Context {
-	return context.WithValue(ctx, transactionKey{}, tx)
+	return tx.catalog.Context(context.WithValue(ctx, transactionKey{}, tx))
 }
 
 // RequireDurableCommit upgrades asynchronous commits only for this transaction.
@@ -94,6 +98,8 @@ func (tx *transaction) Commit() error {
 	err := tx.tx.Commit(ctx)
 	if err != nil {
 		_ = tx.rollback()
+	} else {
+		tx.catalog.Publish()
 	}
 	return err
 }

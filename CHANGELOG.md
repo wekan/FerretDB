@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Support explicit collection creation, first inserts and upserts in a
+  native PostgreSQL transaction within one existing database. Publish
+  pending collection metadata only after commit. Verify rollback, unique
+  indexes, change events and creation of two collections by upsert on
+  PostgreSQL and SQLite.
+
 - Create ordinary SQLite collections within an existing database transaction
   through `create`, insert or upsert. Keep new tables, metadata, indexes and
   change events private until commit and discard them on rollback.

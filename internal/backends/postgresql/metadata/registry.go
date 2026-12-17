@@ -586,8 +586,12 @@ func (r *Registry) CollectionList(ctx context.Context, dbName string) ([]*Collec
 		return nil, nil
 	}
 
-	res := make([]*Collection, 0, len(r.colls[dbName]))
-	for _, c := range r.colls[dbName] {
+	if pending := r.pendingCatalog(ctx, dbName); pending != nil && len(pending.created) > 0 {
+		db = maps.Clone(db)
+		maps.Copy(db, pending.created)
+	}
+	res := make([]*Collection, 0, len(db))
+	for _, c := range db {
 		res = append(res, c.deepCopy())
 	}
 
@@ -624,6 +628,13 @@ func (r *Registry) CollectionCreate(ctx context.Context, params *CollectionCreat
 		return false, lazyerrors.Error(err)
 	}
 
+	if pending, _ := ctx.Value(catalogKey{}).(*TransactionCatalog); pending != nil {
+		if pending.registry != r || pending.pool != p || pending.db != params.DBName || params.Capped() {
+			return false, backends.ErrTransactionsUnsupported
+		}
+		pending.mu.Lock()
+		defer pending.mu.Unlock()
+	}
 	r.rw.Lock()
 	defer r.rw.Unlock()
 
@@ -640,12 +651,24 @@ func (r *Registry) CollectionCreate(ctx context.Context, params *CollectionCreat
 func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params *CollectionCreateParams) (bool, error) {
 	dbName, collectionName := params.DBName, params.Name
 
-	_, err := r.databaseGetOrCreate(ctx, p, dbName)
-	if err != nil {
-		return false, lazyerrors.Error(err)
-	}
-
+	pending := r.pendingCatalog(ctx, dbName)
+	var err error
 	colls := r.colls[dbName]
+	if pending != nil {
+		if colls == nil {
+			return false, backends.ErrTransactionsUnsupported
+		}
+		if colls[collectionName] != nil || pending.created[collectionName] != nil {
+			return false, nil
+		}
+		colls = maps.Clone(colls)
+		maps.Copy(colls, pending.created)
+	} else {
+		if _, err = r.databaseGetOrCreate(ctx, p, dbName); err != nil {
+			return false, lazyerrors.Error(err)
+		}
+		colls = r.colls[dbName]
+	}
 	if colls != nil && colls[collectionName] != nil {
 		return false, nil
 	}
@@ -709,7 +732,7 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 			return false, lazyerrors.Error(err)
 		}
 	} else {
-		err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+		create := func(tx pgx.Tx) error {
 			if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
 				return err
 			}
@@ -758,7 +781,15 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 				}
 			}
 			return recordCollectionChange(ctx, tx, dbName, change)
-		})
+		}
+		if pending != nil {
+			if err = create(pending.tx); err != nil {
+				return false, lazyerrors.Error(err)
+			}
+			pending.created[collectionName] = c
+			return true, nil
+		}
+		err = pool.InTransaction(ctx, p, create)
 		if err != nil {
 			return false, lazyerrors.Error(err)
 		}
@@ -821,7 +852,7 @@ func (r *Registry) CollectionGet(ctx context.Context, dbName, collectionName str
 	r.rw.RLock()
 	defer r.rw.RUnlock()
 
-	return r.collectionGet(dbName, collectionName), nil
+	return r.visibleCollection(ctx, dbName, collectionName), nil
 }
 
 // collectionGet returns a copy of collection metadata.
