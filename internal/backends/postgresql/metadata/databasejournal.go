@@ -77,6 +77,9 @@ func (r *Registry) OpenDatabaseJournal(ctx context.Context, dbName string) (back
 // Lock database-journal bootstrap against collection creation and removal, even
 // when separate FerretDB processes share a PostgreSQL schema.
 func lockDatabaseJournalDDL(ctx context.Context, tx pgx.Tx, dbName string) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(hashtext('ferretdb deployment journal'))"); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('ferretdb database journal'), hashtext($1))", dbName)
 	return err
 }
@@ -126,6 +129,13 @@ func (j *changeJournal) installDatabase(ctx context.Context, tx pgx.Tx) error {
 
 func installDatabaseJournalTriggers(ctx context.Context, tx pgx.Tx, dbName, tableName string) error {
 	id, err := databaseJournalID(ctx, tx, dbName)
+	if err == nil && id == "" && deploymentDatabase(dbName) {
+		active, err := deploymentActive(ctx, tx)
+		if err != nil || !active {
+			return err
+		}
+		return enableDeploymentDatabase(ctx, tx, dbName)
+	}
 	if err != nil || id == "" {
 		return err
 	}

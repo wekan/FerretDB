@@ -195,6 +195,14 @@ func TestDatabaseChangeJournalCommitOrder(t *testing.T) {
 	require.Len(t, created.Records, 2)
 	require.Equal(t, "create", created.Records[0].Operation)
 	require.Equal(t, "create", created.Records[1].Operation)
+	deployment, err := r.OpenDeploymentJournal(ctx)
+	require.NoError(t, err)
+	require.Zero(t, deployment.Position(), "events before the first deployment watch are not copied")
+	deploymentID := deployment.CollectionID()
+	for _, system := range []string{"admin", "config", "local"} {
+		_, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: system, Name: "internal"})
+		require.NoError(t, err)
+	}
 	head := created.Latest
 	firstJournal, err := r.OpenChangeJournal(ctx, dbName, "first")
 	require.NoError(t, err)
@@ -239,6 +247,9 @@ func TestDatabaseChangeJournalCommitOrder(t *testing.T) {
 		return err == nil && blocked
 	}, 5*time.Second, 10*time.Millisecond, "a writer in another collection must wait for the journal head")
 
+	invisible, err := deployment.Read(ctx, 0, 10)
+	require.NoError(t, err)
+	require.Empty(t, invisible.Records, "system namespaces, rolled back and uncommitted changes are invisible")
 	page, err := journal.Read(ctx, head, 10)
 	require.NoError(t, err)
 	require.Empty(t, page.Records)
@@ -268,6 +279,18 @@ func TestDatabaseChangeJournalCommitOrder(t *testing.T) {
 	require.NoError(t, err)
 	journal, err = r.OpenDatabaseJournal(ctx, dbName)
 	require.NoError(t, err)
+	deployment, err = r.OpenDeploymentJournal(ctx)
+	require.NoError(t, err)
+	require.Equal(t, deploymentID, deployment.CollectionID())
+	require.EqualValues(t, 2, deployment.Position())
+	replay, err := deployment.Read(ctx, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, replay.Records, 2)
+	for i, event := range replay.Records {
+		require.Equal(t, dbName, event.Database)
+		require.Equal(t, page.Records[i].Collection, event.Collection)
+		require.Equal(t, page.Records[i].ClusterTime, event.ClusterTime)
+	}
 	require.Equal(t, id, journal.CollectionID())
 	require.Equal(t, head+2, journal.Position())
 	resumed, err := journal.Read(ctx, head+1, 10)

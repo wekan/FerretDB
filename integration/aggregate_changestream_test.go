@@ -3015,3 +3015,70 @@ func TestAggregateChangeStreamEquivalentReplacementID(t *testing.T) {
 		require.EqualValues(t, 1, result.Stages[1]["nReturned"])
 	}
 }
+
+func TestAggregateDeploymentChangeStream(t *testing.T) {
+	if !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires deployment change streams")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 20*time.Second)
+	defer cancel()
+	first := env.Collection
+	db := first.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	client := db.Client()
+	other := client.Database(db.Name() + "_other")
+	defer other.Drop(ctx)
+	second := other.Collection(first.Name())
+	_, err := first.InsertOne(ctx, bson.M{"_id": 1, "v": 0})
+	require.NoError(t, err)
+	pipeline := mongo.Pipeline{{{"$match", bson.M{"ns.db": bson.M{"$in": bson.A{db.Name(), other.Name()}}}}}}
+	open := func(token bson.Raw) *mongo.ChangeStream {
+		t.Helper()
+		opts := options.ChangeStream().SetFullDocument(options.UpdateLookup).SetMaxAwaitTime(100 * time.Millisecond).SetBatchSize(1)
+		if token != nil {
+			opts.SetResumeAfter(token)
+		}
+		stream, err := client.Watch(ctx, pipeline, opts)
+		require.NoError(t, err)
+		return stream
+	}
+	next := func(stream *mongo.ChangeStream, name, op string) bson.M {
+		t.Helper()
+		if !stream.Next(ctx) {
+			t.Fatalf("missing %s event for %s: %v", op, name, stream.Err())
+		}
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, op, event["operationType"])
+		require.Equal(t, name, event["ns"].(bson.M)["db"])
+		return event
+	}
+	stream := open(nil)
+	_, err = first.InsertOne(ctx, bson.M{"_id": 2})
+	require.NoError(t, err)
+	event := next(stream, db.Name(), "insert")
+	require.Equal(t, bson.M{"_id": int32(2)}, event["documentKey"])
+	token := append(bson.Raw(nil), stream.ResumeToken()...)
+	require.NoError(t, stream.Close(ctx))
+	_, err = second.InsertOne(ctx, bson.M{"_id": 1, "v": 10})
+	require.NoError(t, err)
+	_, err = second.UpdateOne(ctx, bson.M{"_id": 1}, bson.M{"$set": bson.M{"v": 11}})
+	require.NoError(t, err)
+	stream = open(token)
+	defer stream.Close(ctx)
+	insert := next(stream, other.Name(), "insert")
+	require.Equal(t, int32(10), insert["fullDocument"].(bson.M)["v"])
+	update := next(stream, other.Name(), "update")
+	require.Equal(t, int32(11), update["fullDocument"].(bson.M)["v"])
+	require.Equal(t, bson.M{"v": int32(11)}, update["updateDescription"].(bson.M)["updatedFields"])
+	require.NoError(t, other.Drop(ctx))
+	next(stream, other.Name(), "drop")
+	next(stream, other.Name(), "dropDatabase")
+	_, err = second.InsertOne(ctx, bson.M{"_id": 3})
+	require.NoError(t, err)
+	next(stream, other.Name(), "insert")
+	_, err = first.DeleteOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	next(stream, db.Name(), "delete")
+}

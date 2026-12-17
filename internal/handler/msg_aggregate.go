@@ -264,9 +264,6 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			if err := validateChangeStreamNamespace(dbName, cName, collectionLevel, opts.allChangesForCluster); err != nil {
 				return nil, err
 			}
-			if opts.allChangesForCluster {
-				return nil, changeStreamError(handlererrors.ErrNotImplemented, "Deployment-wide change streams are not supported")
-			}
 			readCtx := connCtx
 			if maxTimeMS > 0 {
 				var cancel context.CancelFunc

@@ -652,8 +652,39 @@ const stream = db.watch([
 ```
 
 Collection and database watches accept `allChangesForCluster: false` explicitly.
-The `true` value requires a collectionless aggregate on `admin`. FerretDB
-does not yet provide deployment-wide streams.
+On native PostgreSQL, `allChangesForCluster: true` requires a collectionless
+aggregate on `admin`. The MongoDB Node.js driver's `MongoClient.watch()`
+sets these options automatically. For example, to follow writes to orders
+in two databases, use a connected client.
+
+```javascript
+const pipeline = [{ $match: {
+  "ns.db": { $in: ["east", "west"] }, "ns.coll": "orders"
+} }]
+const options = { fullDocument: "updateLookup" }
+const stream = client.watch(pipeline, options)
+const event = await stream.next()
+// After processing the event, persist its BSON resume token.
+const token = event._id
+await stream.close()
+const resumed = client.watch(pipeline, { ...options, resumeAfter: token })
+```
+
+The first deployment watch starts recording across existing and future
+FerretDB databases in the same PostgreSQL database. The journal excludes
+`admin`, `config`, `local` and `system.*` collections. It does not backfill
+older database journals. An unfiltered stream receives `dropDatabase`
+and continues through database recreation. Use the deployment token
+with the same watch scope. Recording continues while clients disconnect.
+The journal retains up to 10,000 events or approximately 64 MiB of
+images, always keeping the latest event.
+
+Use a trusted PostgreSQL service role with access to all participating
+schemas and permission to install journal tables and triggers. The
+deployment journal in `"_ferretdb.deployment".changes` contains images
+from multiple databases. Restrict its use to clients authorized to see
+all of them. A pipeline filter selects events and provides no access
+control.
 
 The database watch initializes persistent journal storage when opened.
 Collection and database watches have separate resume tokens. Database watches
@@ -693,8 +724,6 @@ bounded journal history internally and hide the dropped database from
 with only journal storage leaves its database watch open. A collection watch
 opened before its collection exists stays open across a database drop and
 can receive the first insert when that collection is eventually created.
-
-Deployment-wide watches remain pending.
 
 
 ```javascript
@@ -845,7 +874,7 @@ SQLite clocks are local to a database file. PostgreSQL uses a single
 clock across FerretDB databases in the same physical PostgreSQL database.
 New writes to watched collections in different schemas receive ordered
 timestamps. Older entries keep their original ordering within each journal.
-The `allChangesForCluster` watch remains unavailable.
+SQLite does not yet support `allChangesForCluster: true`.
 
 The PostgreSQL role that enables change recording needs permission to
 create the reserved schema `"_ferretdb.deployment"`. Keep its `change_clock`

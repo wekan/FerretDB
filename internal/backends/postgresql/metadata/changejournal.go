@@ -118,10 +118,10 @@ func (r *Registry) OpenChangeJournal(ctx context.Context, dbName, name string) (
 }
 
 type changeJournal struct {
-	pool                    *pgxpool.Pool
-	dbName, name, id, table string
-	position                int64
-	databaseWide, pending   bool
+	pool                              *pgxpool.Pool
+	dbName, name, id, table           string
+	position                          int64
+	databaseWide, pending, deployment bool
 }
 
 func (j *changeJournal) CollectionID() string { return j.id }
@@ -337,6 +337,15 @@ func (j *changeJournal) create(ctx context.Context, tx pgx.Tx) error {
 			return err
 		}
 	}
+	if j.databaseWide && deploymentDatabase(j.dbName) {
+		active, err := deploymentActive(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if active {
+			return j.attachDeployment(ctx, tx)
+		}
+	}
 	return nil
 }
 
@@ -370,6 +379,10 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 		return backends.ChangeBatch{}, err
 	}
 
+	database := "''::text"
+	if j.deployment {
+		database = "db_name"
+	}
 	namespace := "''::text"
 	if j.databaseWide {
 		namespace = "collection"
@@ -377,14 +390,14 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 
 	// Read the bounds and the limited page in a single statement snapshot.
 	q := fmt.Sprintf(`SELECT bounds.earliest, head.total, events.seq, events.wall_time,
-  events.operation, events.before_image, events.after_image, coalesce(events.collection, ''), (%[3]s), %[4]s
+  events.operation, events.before_image, events.after_image, coalesce(events.collection, ''),coalesce(events.db_name,''), (%[3]s), %[4]s
   FROM %[1]s AS head
   CROSS JOIN (SELECT coalesce(min(seq), 0) AS earliest FROM %[1]s WHERE seq > 0) AS bounds
   LEFT JOIN LATERAL (
-   SELECT seq, wall_time, operation, before_image, after_image, %[2]s AS collection FROM %[1]s
+   SELECT seq, wall_time, operation, before_image, after_image, %[2]s AS collection,%[5]s AS db_name FROM %[1]s
    WHERE seq > $1 AND seq > 0 ORDER BY seq LIMIT $2
   ) AS events ON true
-  WHERE head.seq = 0 ORDER BY events.seq`, j.table, namespace, valid, retired)
+  WHERE head.seq = 0 ORDER BY events.seq`, j.table, namespace, valid, retired, database)
 	rows, err := j.pool.Query(ctx, q, args...)
 	if err != nil {
 		return backends.ChangeBatch{}, changeReadError(err)
@@ -398,7 +411,7 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 		var record backends.ChangeRecord
 		var wallTime *time.Time
 		var sameCollection bool
-		if err := rows.Scan(&batch.Earliest, &batch.Latest, &seq, &wallTime, &op, &before, &after, &record.Collection, &sameCollection, &batch.Retired); err != nil {
+		if err := rows.Scan(&batch.Earliest, &batch.Latest, &seq, &wallTime, &op, &before, &after, &record.Collection, &record.Database, &sameCollection, &batch.Retired); err != nil {
 			return backends.ChangeBatch{}, err
 		}
 		if !sameCollection {
@@ -429,6 +442,9 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 
 func (j *changeJournal) collectionJournalScope(sequence int64, limit int) (string, string, []any, error) {
 	args := []any{sequence, limit}
+	if j.deployment {
+		return "head.operation=$3", "false", append(args, j.id), nil
+	}
 	if j.databaseWide {
 		state := pgx.Identifier{j.dbName, databaseJournalState}.Sanitize()
 		retired := pgx.Identifier{j.dbName, retiredCollectionJournals}.Sanitize()

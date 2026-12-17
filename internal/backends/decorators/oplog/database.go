@@ -170,3 +170,12 @@ func (db *database) BeginTransaction(ctx context.Context) (backends.Transaction,
 	}
 	return source.BeginTransaction(ctx)
 }
+
+// OpenDeploymentChangeJournal preserves deployment watch support.
+func (db *database) OpenDeploymentChangeJournal(ctx context.Context) (backends.ChangeJournal, error) {
+	source, ok := db.origDB.(backends.DeploymentChangeJournal)
+	if !ok {
+		return nil, backends.ErrChangeJournalUnsupported
+	}
+	return source.OpenDeploymentChangeJournal(ctx)
+}

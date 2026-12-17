@@ -214,3 +214,11 @@ func (db *database) Stats(ctx context.Context, params *backends.DatabaseStatsPar
 var (
 	_ backends.Database = (*database)(nil)
 )
+
+// OpenDeploymentChangeJournal opens a deployment watch through admin.
+func (db *database) OpenDeploymentChangeJournal(ctx context.Context) (backends.ChangeJournal, error) {
+	if db.name != "admin" {
+		return nil, backends.ErrChangeJournalUnsupported
+	}
+	return db.r.OpenDeploymentJournal(ctx)
+}

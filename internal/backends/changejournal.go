@@ -66,6 +66,20 @@ type ChangeJournalDatabase interface {
 	OpenDatabaseChangeJournal(context.Context) (ChangeJournal, error)
 }
 
+// DeploymentChangeJournal records changes across non-system databases.
+type DeploymentChangeJournal interface {
+	OpenDeploymentChangeJournal(context.Context) (ChangeJournal, error)
+}
+
+// OpenDeploymentChangeJournal delegates deployment recording when available.
+func (dc *databaseContract) OpenDeploymentChangeJournal(ctx context.Context) (ChangeJournal, error) {
+	db, ok := dc.db.(DeploymentChangeJournal)
+	if !ok {
+		return nil, ErrChangeJournalUnsupported
+	}
+	return db.OpenDeploymentChangeJournal(ctx)
+}
+
 // ChangeStreamImageDatabase updates the persisted collection image policy.
 type ChangeStreamImageDatabase interface {
 	SetChangeStreamImages(ctx context.Context, name string, enabled bool) error
@@ -109,6 +123,7 @@ type ChangeBatch struct {
 
 // ChangeRecord holds the images committed by one mutation.
 type ChangeRecord struct {
+	Database       string          // Source database for a deployment event.
 	ClusterTime    types.Timestamp // Shared logical time, zero for legacy journal entries.
 	Sequence       int64
 	WallTime       time.Time

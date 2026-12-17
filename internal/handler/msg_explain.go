@@ -124,7 +124,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if err := validateChangeStreamNamespace(params.DB, params.Collection, !params.Collectionless, opts.allChangesForCluster); err != nil {
 			return nil, err
 		}
-		if params.Verbosity == "queryPlanner" && opts.resumeToken != nil && !opts.allChangesForCluster {
+		if params.Verbosity == "queryPlanner" && opts.resumeToken != nil {
 			if _, _, _, _, err := parseChangeToken(opts.resumeToken); err != nil {
 				return nil, err
 			}
@@ -724,7 +724,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 		}
 		setUnmeasuredUnionPlans(reply, params, vars)
 		if stream && params.Verbosity != "queryPlanner" {
-			return explainChangeStreamExecution(ctx, db, reply, params, pipeline)
+			return h.explainChangeStreamExecution(ctx, db, reply, params, pipeline)
 		}
 		return nil
 	}
@@ -865,13 +865,10 @@ func (s *explainReadStats) addTo(reply *types.Document) {
 }
 
 // explainChangeStreamExecution measures the initial batch without creating a cursor.
-func explainChangeStreamExecution(ctx context.Context, db backends.Database, reply *types.Document, params *common.ExplainParams, pipeline []any) error {
+func (h *Handler) explainChangeStreamExecution(ctx context.Context, db backends.Database, reply *types.Document, params *common.ExplainParams, pipeline []any) error {
 	opts, err := parseChangeStream(pipeline)
 	if err != nil {
 		return err
-	}
-	if opts.allChangesForCluster {
-		return nil // No deployment-wide journal is available.
 	}
 	batchSize, err := aggregateBatchSize(params.Command)
 	if err != nil {
@@ -885,7 +882,7 @@ func explainChangeStreamExecution(ctx context.Context, db backends.Database, rep
 	} else if coll, err = db.Collection(name); err != nil {
 		return err
 	}
-	stream, err := prepareChangeStream(ctx, params.DB, name, db, coll, opts)
+	stream, err := h.prepareChangeStream(ctx, params.DB, name, db, coll, opts)
 	if err != nil {
 		return err
 	}

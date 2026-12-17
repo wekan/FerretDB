@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Add PostgreSQL deployment change streams with `allChangesForCluster`
+  on `admin`. Persist changes across database creation, drop, recreation
+  and reconnect. Test rollback, restart, system database exclusions,
+  resume tokens and update lookup across namespaces.
 - Order PostgreSQL change timestamps across FerretDB databases hosted
   in one PostgreSQL database. Migrate existing trigger clocks without
   resetting journal positions. Test cross-database ordering after restart

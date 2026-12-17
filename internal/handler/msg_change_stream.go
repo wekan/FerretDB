@@ -58,6 +58,7 @@ type changeStreamCursor struct {
 	ctx           context.Context
 	journal       backends.ChangeJournal
 	collection    backends.Collection
+	backend       backends.Backend
 	database      backends.Database
 	namespace     *types.Document
 	options       changeStreamOptions
@@ -549,7 +550,7 @@ func changeMetadataScalar(value any) bool {
 func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, username string,
 	database backends.Database, collection backends.Collection, opts changeStreamOptions, batchSize int64, cursorSession *session.CursorSession,
 ) (*wire.OpMsg, error) {
-	stream, err := prepareChangeStream(readCtx, db, name, database, collection, opts)
+	stream, err := h.prepareChangeStream(readCtx, db, name, database, collection, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -584,7 +585,7 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 }
 
 // prepareChangeStream resolves the journal and starting position without registering a cursor.
-func prepareChangeStream(readCtx context.Context, db, name string, database backends.Database, collection backends.Collection, opts changeStreamOptions) (*changeStreamCursor, error) {
+func (h *Handler) prepareChangeStream(readCtx context.Context, db, name string, database backends.Database, collection backends.Collection, opts changeStreamOptions) (*changeStreamCursor, error) {
 	var journal backends.ChangeJournal
 	var archive backends.ChangeJournalArchive
 	var err error
@@ -598,6 +599,12 @@ func prepareChangeStream(readCtx context.Context, db, name string, database back
 		}
 	}
 	switch {
+	case opts.allChangesForCluster:
+		source, ok := database.(backends.DeploymentChangeJournal)
+		if !ok {
+			return nil, changeStreamError(handlererrors.ErrNotImplemented, "The storage backend does not support deployment change streams")
+		}
+		journal, err = source.OpenDeploymentChangeJournal(readCtx)
 	case collection == nil:
 		archive, _ = database.(backends.ChangeJournalArchive)
 		source, ok := database.(backends.ChangeJournalDatabase)
@@ -695,7 +702,7 @@ func prepareChangeStream(readCtx context.Context, db, name string, database back
 	}
 
 	return &changeStreamCursor{
-		ctx: readCtx, journal: journal, collection: collection, database: database, options: opts, position: position, fragment: fragment,
+		backend: h.b, ctx: readCtx, journal: journal, collection: collection, database: database, options: opts, position: position, fragment: fragment,
 		namespace: must.NotFail(types.NewDocument("db", db, "coll", name)),
 	}, nil
 }
@@ -949,6 +956,9 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 		}
 	}
 	namespace := c.namespace.DeepCopy()
+	if record.Database != "" {
+		namespace.Set("db", record.Database)
+	}
 	if record.Collection != "" {
 		namespace.Set("coll", record.Collection)
 	}
@@ -1108,7 +1118,14 @@ func (c *changeStreamCursor) lookupDocument(ctx context.Context, record backends
 	collection := c.collection
 	if collection == nil {
 		var err error
-		collection, err = c.database.Collection(record.Collection)
+		db := c.database
+		if record.Database != "" {
+			db, err = c.backend.Database(record.Database)
+			if err != nil {
+				return nil, err
+			}
+		}
+		collection, err = db.Collection(record.Collection)
 		if err != nil {
 			return nil, err
 		}

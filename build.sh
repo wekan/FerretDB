@@ -546,6 +546,9 @@ act_test() {
   go test -count=1 ./internal/handler/common/aggregations/operators || return 1
   go test -count=1 -run '^Test(Search|Fusion)Spill$' ./internal/handler/common/aggregations/stages || return 1
   go test -count=1 -run '^Test(CommandClusterTime|SearchIndexCatalogPersists)$' ./internal/handler || return 1
+  if [ -n "${TEST_POSTGRESQL_URL:-}" ]; then
+    go test -count=1 -run '^TestDatabaseChangeJournalCommitOrder$' ./internal/backends/postgresql/metadata || return 1
+  fi
   run_integration "" "${1:-par}"
 }
 act_test_one() {
