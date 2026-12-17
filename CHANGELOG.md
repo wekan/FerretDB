@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Require an object for `$regexMatch`, `$regexFind` and `$regexFindAll`.
+  Check syntax in BSON field order and optimize input, pattern and
+  options in MongoDB 8.0 order before compiling constant patterns.
+
 - Match MongoDB 8.0 parsing and constant evaluation order for `$trim`,
   `$ltrim` and `$rtrim`. Check syntax in BSON field order, then optimize
   `input` before `chars`, even when no documents match.

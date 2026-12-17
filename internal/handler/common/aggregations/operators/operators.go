@@ -137,6 +137,8 @@ func NewOperator(doc *types.Document) (Operator, error) {
 		return parseReduce(expr, validateUnfoldedExpression)
 	case "$zip":
 		return parseZip(expr, validateUnfoldedExpression)
+	case "$regexMatch", "$regexFind", "$regexFindAll":
+		return newRegexExpression(operator, validateUnfoldedExpression)(expr)
 	case "$trim", "$ltrim", "$rtrim":
 		return newTrimOp(operator, operator != "$rtrim", operator != "$ltrim", validateUnfoldedExpression)(expr)
 	case "$replaceOne", "$replaceAll":
@@ -304,9 +306,9 @@ var Operators = map[string]newOperatorFunc{
 	"$rand":             newRand,
 	"$range":            newRange,
 	"$reduce":           newReduce,
-	"$regexFind":        newRegexExpression("$regexFind"),
-	"$regexFindAll":     newRegexExpression("$regexFindAll"),
-	"$regexMatch":       newRegexExpression("$regexMatch"),
+	"$regexFind":        newRegexExpression("$regexFind", nil),
+	"$regexFindAll":     newRegexExpression("$regexFindAll", nil),
+	"$regexMatch":       newRegexExpression("$regexMatch", nil),
 	"$replaceAll":       newReplaceAll,
 	"$replaceOne":       newReplaceOne,
 	"$reverseArray":     newReverseArray,

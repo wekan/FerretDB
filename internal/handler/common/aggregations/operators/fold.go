@@ -128,10 +128,6 @@ func foldConstantValue(value any) (any, bool, error) {
 func foldConstantOperator(value *types.Document) (any, bool, error) {
 	name := value.Command()
 	switch name {
-	case "$regexFind", "$regexFindAll", "$regexMatch":
-		if _, err := NewOperator(value); err != nil {
-			return nil, false, err
-		}
 	case "$getField", "$setField", "$unsetField", "$toHashedIndexKey":
 		// MongoDB parses these operands without optimizing them, so an
 		// unused value or an expression on an empty input cannot fail at runtime.
@@ -194,7 +190,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			spec.Set(key, operand)
 		}
 		return must.NotFail(types.NewDocument(name, spec)), false, nil
-	case "$convert", "$trim", "$ltrim", "$rtrim":
+	case "$convert", "$trim", "$ltrim", "$rtrim", "$regexFind", "$regexFindAll", "$regexMatch":
 		// Parse in source order, then optimize in argument order even when
 		// an earlier operand would make a fallback unreachable at runtime.
 		if _, err := NewOperator(value); err != nil {
@@ -203,7 +199,10 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		spec := must.NotFail(value.Get(name)).(*types.Document)
 		ordered := types.MakeDocument(spec.Len())
 		keys := []string{"input", "chars"}
-		if name == "$convert" {
+		switch name {
+		case "$regexFind", "$regexFindAll", "$regexMatch":
+			keys = []string{"input", "regex", "options"}
+		case "$convert":
 			keys = []string{"input", "to", "base", "format", "onError", "onNull", "byteOrder"}
 		}
 		for _, key := range keys {
@@ -495,7 +494,8 @@ func validateUnfoldedExpression(expr any) error {
 			}
 			// These operators validate their operands during construction.
 			switch value.Command() {
-			case "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll":
+			case "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll",
+				"$regexFind", "$regexFindAll", "$regexMatch":
 				return nil
 			}
 		}

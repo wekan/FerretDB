@@ -34,7 +34,7 @@ type regexExpression struct {
 	compiled *types.CompiledRegex
 }
 
-func newRegexExpression(name string) newOperatorFunc {
+func newRegexExpression(name string, validate func(any) error) newOperatorFunc {
 	return func(args ...any) (Operator, error) {
 		if len(args) != 1 {
 			return nil, newOperatorError(ErrArgsInvalidLen, name,
@@ -50,6 +50,12 @@ func newRegexExpression(name string) newOperatorFunc {
 		for _, key := range spec.Keys() {
 			switch key {
 			case "input", "regex", "options":
+				if validate != nil {
+					operand, _ := spec.Get(key)
+					if err := validate(operand); err != nil {
+						return nil, err
+					}
+				}
 			default:
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(31024), name+" found an unknown argument: "+key)
 			}

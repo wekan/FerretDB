@@ -554,6 +554,13 @@ pipeline expression slots. A constant evaluation error in a find projection can 
 before any document matches. `$replaceOne` and `$replaceAll` validate their
 options before folding `input`, `find`, and `replacement` in that order. They
 check the resulting operand types when a document reaches the expression.
+
+The regex operators `$regexMatch`, `$regexFind` and `$regexFindAll` require
+an object. They check syntax in BSON field order, then optimize `input`,
+`regex` and `options` in that order. A constant pattern with constant or
+omitted options compiles before any document matches. Dynamic options
+defer compilation until execution.
+
 After checking required options, `$let` parses all initializer expressions
 before validating variable names and then parsing the body. This order
 also applies when `in` appears before `vars` and no documents match.

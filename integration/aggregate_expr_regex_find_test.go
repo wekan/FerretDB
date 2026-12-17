@@ -394,3 +394,52 @@ func TestRegexFindAllZeroWidth(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateRegexValidationOrder checks syntax, folding and pattern
+// compilation when no documents reach the expression.
+func TestAggregateRegexValidationOrder(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	invalid := bson.D{{"$divide", bson.A{1}}}
+	divide := bson.D{{"$divide", bson.A{1, 0}}}
+	power := bson.D{{"$pow", bson.A{0, -1}}}
+	for _, op := range []string{"$regexMatch", "$regexFind", "$regexFindAll"} {
+		for _, stage := range []string{"$project", "$set"} {
+			for _, tc := range []struct {
+				name string
+				spec any
+				code int32
+			}{
+				{"Array", bson.A{bson.D{{"input", "a"}, {"regex", "a"}}}, 51103},
+				{"SyntaxBeforeUnknown", bson.D{{"regex", invalid}, {"other", 1}}, 16020},
+				{"UnknownBeforeSyntax", bson.D{{"other", 1}, {"regex", invalid}}, 31024},
+				{"OptionsBeforeMissingInput", bson.D{{"options", invalid}}, 16020},
+				{"MissingRegexBeforeFolding", bson.D{{"input", divide}}, 31023},
+				{"InputBeforeRegex", bson.D{{"regex", power}, {"input", divide}}, 2},
+				{"RegexBeforeOptions", bson.D{{"options", power}, {"regex", divide}, {"input", "x"}}, 2},
+				{"OptionsBeforeCompilation", bson.D{{"input", "x"}, {"regex", "["}, {"options", divide}}, 2},
+				{"NullInputInvalidRegex", bson.D{{"input", nil}, {"regex", "["}}, 51111},
+				{"DynamicOptions", bson.D{{"input", "x"}, {"regex", "["}, {"options", "$flags"}}, 0},
+				{"InputTypeDeferred", bson.D{{"input", 1}, {"regex", "x"}}, 0},
+			} {
+				t.Run(op+"/"+stage+"/"+tc.name, func(t *testing.T) {
+					cursor, err := c.Aggregate(ctx, bson.A{bson.D{{"$match", bson.D{{"_id", 0}}}}, bson.D{{stage, bson.D{{"result", bson.D{{op, tc.spec}}}}}}})
+					var rows []bson.D
+					if err == nil {
+						err = cursor.All(ctx, &rows)
+					}
+					if tc.code == 0 {
+						require.NoError(t, err)
+						require.Empty(t, rows)
+						return
+					}
+					var commandErr mongo.CommandError
+					require.ErrorAs(t, err, &commandErr)
+					require.Equal(t, tc.code, commandErr.Code)
+				})
+			}
+		}
+	}
+}
