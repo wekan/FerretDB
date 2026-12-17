@@ -555,6 +555,19 @@ before any document matches. `$replaceOne` and `$replaceAll` validate their
 options before folding `input`, `find`, and `replacement` in that order. They
 check the resulting operand types when a document reaches the expression.
 
+**Extracting a date component**
+
+`$year`, `$month`, `$dayOfMonth`, `$dayOfWeek`, `$dayOfYear`, `$hour`,
+`$minute`, `$second`, `$millisecond`, `$week`, `$isoDayOfWeek`, `$isoWeek`
+and `$isoWeekYear` accept a BSON Date, Timestamp or ObjectId expression.
+Pass the expression directly or in a one-element array. To select a time
+zone, use named arguments such as
+`{ $year: { date: "$_id", timezone: "America/New_York" } }`.
+For an ObjectId created at midnight UTC on January 1, 2021, this returns
+2020. Omitting the zone uses UTC. A missing or null date returns null.
+FerretDB checks constant time zones before scanning documents even when
+the date comes from a field.
+
 The regex operators `$regexMatch`, `$regexFind` and `$regexFindAll` require
 an object. They check syntax in BSON field order, then optimize `input`,
 `regex` and `options` in that order. A constant pattern with constant or

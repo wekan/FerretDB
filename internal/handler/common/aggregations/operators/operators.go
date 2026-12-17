@@ -119,6 +119,13 @@ func NewOperator(doc *types.Document) (Operator, error) {
 
 	expr := must.NotFail(doc.Get(operator))
 
+	if isDateExtraction(operator) {
+		spec, err := parseDateExtraction(operator, expr)
+		if err != nil {
+			return nil, err
+		}
+		return newOperator(spec)
+	}
 	// These operators consume the raw operand, including arrays.
 	switch operator {
 	case "$dateToParts":

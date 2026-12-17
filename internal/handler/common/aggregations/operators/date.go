@@ -138,56 +138,86 @@ func evalString(name, field string, expr any, doc *types.Document) (string, bool
 	return s, false, nil
 }
 
-// resolveDate evaluates a date extraction argument that is either a date
-// expression or a document of the form `{date: <expr>, timezone: <expr>}`.
-//
-// It returns the date shifted into the requested timezone. When the date or
-// timezone resolves to null it reports isNull true so the caller can tolerate
-// the `$project` dry-run and MongoDB null semantics.
-func resolveDate(name string, arg any, doc *types.Document) (t time.Time, isNull bool, err error) {
-	var dateExpr, tzExpr any
+func isDateExtraction(name string) bool {
+	switch name {
+	case "$year", "$month", "$dayOfMonth", "$dayOfWeek", "$dayOfYear", "$hour", "$minute", "$second", "$millisecond", "$week", "$isoDayOfWeek", "$isoWeek", "$isoWeekYear":
+		return true
+	}
+	return false
+}
 
+// parseDateExtraction normalizes the scalar and one-element array forms.
+// A document inside an argument array is a date expression, not an option list.
+func parseDateExtraction(name string, arg any) (*types.Document, error) {
+	spec, ok := arg.(*types.Document)
+	if !ok || IsOperator(spec) {
+		if arr, ok := arg.(*types.Array); ok {
+			if arr.Len() != 1 {
+				return nil, handlererrors.NewCommandErrorMsg(40536, fmt.Sprintf("%s accepts exactly one argument if given an array, but was given %d", name, arr.Len()))
+			}
+			arg = must.NotFail(arr.Get(0))
+		}
+		spec = must.NotFail(types.NewDocument("date", arg))
+	}
+	for _, key := range spec.Keys() {
+		if key != "date" && key != "timezone" {
+			return nil, handlererrors.NewCommandErrorMsg(40535, fmt.Sprintf("unrecognized option to %s: %q", name, key))
+		}
+		if err := validateUnfoldedExpression(must.NotFail(spec.Get(key))); err != nil {
+			return nil, err
+		}
+	}
+	if !spec.Has("date") {
+		return nil, handlererrors.NewCommandErrorMsg(40539, fmt.Sprintf("missing 'date' argument to %s, provided: %s: %s", name, name, types.FormatAnyValue(spec)))
+	}
+	return spec, nil
+}
+
+func extractionZone(name string, v any) (*time.Location, error) {
+	if _, ok := v.(string); !ok {
+		return nil, handlererrors.NewCommandErrorMsg(40533, fmt.Sprintf("%s requires a string for the timezone argument, but was given a %s (%s)", name, handlerparams.AliasFromType(v), types.FormatAnyValue(v)))
+	}
+	return dateArithmeticZone(v)
+}
+
+func resolveDate(name string, arg any, doc *types.Document) (t time.Time, isNull bool, err error) {
+	dateExpr := arg
+	var tzExpr any
 	if d, ok := arg.(*types.Document); ok && !IsOperator(d) && d.Has("date") {
 		dateExpr = must.NotFail(d.Get("date"))
-
-		if d.Has("timezone") {
-			tzExpr = must.NotFail(d.Get("timezone"))
-		}
-	} else {
-		dateExpr = arg
+		tzExpr, _ = d.Get("timezone")
 	}
-
 	dv, err := evaluateExpression(dateExpr, doc)
 	if err != nil {
 		return t, false, err
 	}
-
 	if isNullValue(dv) {
 		return t, true, nil
 	}
-
-	if t, err = asDate(name, dv); err != nil {
+	switch dv.(type) {
+	case time.Time, types.ObjectID, types.Timestamp:
+	default:
+		return t, false, handlererrors.NewCommandErrorMsg(16006, "can't convert from BSON type "+handlerparams.AliasFromType(dv)+" to Date")
+	}
+	converted, err := toDateValueConv(dv)
+	if err != nil {
 		return t, false, err
 	}
-
 	loc := time.UTC
-
 	if tzExpr != nil {
-		tz, tzNull, tzErr := evalString(name, "timezone", tzExpr, doc)
-		if tzErr != nil {
-			return t, false, tzErr
+		tz, err := evaluateExpression(tzExpr, doc)
+		if err != nil {
+			return t, false, err
 		}
-
-		if tzNull {
+		if isNullValue(tz) {
 			return t, true, nil
 		}
-
-		if loc, err = loadLocation(tz); err != nil {
-			return t, false, dateError(name, err.Error())
+		loc, err = extractionZone(name, tz)
+		if err != nil {
+			return t, false, err
 		}
 	}
-
-	return t.In(loc), false, nil
+	return converted.(time.Time).In(loc), false, nil
 }
 
 // weekNumber returns the MongoDB `$week` number: weeks start on Sunday and week

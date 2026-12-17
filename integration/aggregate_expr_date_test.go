@@ -720,3 +720,69 @@ func TestAggregateDatePartsValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateDateExtraction(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	// January 1, 2021 UTC belongs to ISO week 53 of 2020.
+	stamp := primitive.Timestamp{T: 1609459200, I: 123}
+	id := primitive.NewObjectIDFromTimestamp(time.Unix(1609459200, 0))
+	_, err := c.InsertOne(ctx, bson.D{{"_id", id}, {"ts", stamp}, {"zone", "-01:00"}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		op        string
+		utc, west any
+	}{
+		{"$year", int32(2021), int32(2020)}, {"$month", int32(1), int32(12)},
+		{"$dayOfMonth", int32(1), int32(31)}, {"$dayOfWeek", int32(6), int32(5)},
+		{"$dayOfYear", int32(1), int32(366)}, {"$hour", int32(0), int32(23)},
+		{"$minute", int32(0), int32(0)}, {"$second", int32(0), int32(0)},
+		{"$millisecond", int32(0), int32(0)}, {"$week", int32(0), int32(52)},
+		{"$isoDayOfWeek", int32(5), int32(4)}, {"$isoWeek", int32(53), int32(53)},
+		{"$isoWeekYear", int64(2020), int64(2020)},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			projection := bson.D{{"_id", 0}, {"timestamp", bson.D{{tc.op, "$ts"}}}, {"id", bson.D{{tc.op, bson.D{{"date", "$_id"}, {"timezone", "$zone"}}}}}, {"literal", bson.D{{tc.op, bson.A{bson.D{{"$literal", id}}}}}}, {"missing", bson.D{{tc.op, "$absent"}}}}
+			cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$project", projection}}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Equal(t, []bson.M{{"timestamp": tc.utc, "id": tc.west, "literal": tc.utc, "missing": nil}}, rows)
+		})
+	}
+}
+
+func TestAggregateDateExtractionValidation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		arg  any
+		code int32
+	}{
+		{"EmptyArray", bson.A{}, 40536},
+		{"TwoArgs", bson.A{1, 2}, 40536},
+		{"ArrayObject", bson.A{bson.D{{"date", time.UnixMilli(0)}}}, 16006},
+		{"MissingDate", bson.D{{"timezone", "UTC"}}, 40539},
+		{"Unknown", bson.D{{"date", "$x"}, {"other", 1}}, 40535},
+		{"NestedSyntax", bson.D{{"date", bson.D{{"$divide", 1}}}, {"other", 1}}, 16020},
+		{"TimezoneSyntax", bson.D{{"timezone", bson.D{{"$divide", 1}}}}, 16020},
+		{"InvalidDate", bson.D{{"date", 1}, {"timezone", "bad"}}, 16006},
+		{"InvalidTimezone", bson.D{{"date", "$d"}, {"timezone", "bad"}}, 40485},
+		{"TimezoneType", bson.D{{"date", "$d"}, {"timezone", 1}}, 40533},
+		{"FoldDateFirst", bson.D{{"timezone", bson.D{{"$pow", bson.A{0, -1}}}}, {"date", bson.D{{"$divide", bson.A{1, 0}}}}}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$match", bson.D{{"_id", 0}}}}, bson.D{{"$project", bson.D{{"v", bson.D{{"$year", tc.arg}}}}}}})
+			if err == nil {
+				var rows []bson.D
+				err = cur.All(ctx, &rows)
+			}
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+		})
+	}
+}

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Accept timestamps and ObjectIds in all 13 date extraction operators.
+  Validate argument forms and constant time zones even on empty input.
+
 - Validate calendar and ISO week fields in `$dateFromParts`. Accept
   integral Decimal128 parts, normalize large millisecond values and
   resolve skipped and repeated local times. Extract calendar and ISO

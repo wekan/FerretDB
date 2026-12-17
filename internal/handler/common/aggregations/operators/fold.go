@@ -127,6 +127,19 @@ func foldConstantValue(value any) (any, bool, error) {
 
 func foldConstantOperator(value *types.Document) (any, bool, error) {
 	name := value.Command()
+	if isDateExtraction(name) {
+		spec, err := parseDateExtraction(name, must.NotFail(value.Get(name)))
+		if err != nil {
+			return nil, false, err
+		}
+		ordered := types.MakeDocument(spec.Len())
+		for _, key := range []string{"date", "timezone"} {
+			if arg, err := spec.Get(key); err == nil {
+				ordered.Set(key, arg)
+			}
+		}
+		value = must.NotFail(types.NewDocument(name, ordered))
+	}
 	switch name {
 	case "$getField", "$setField", "$unsetField", "$toHashedIndexKey":
 		// MongoDB parses these operands without optimizing them, so an
@@ -301,7 +314,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	case "$regexFind", "$regexFindAll", "$regexMatch":
 		return folded, false, prepareConstantRegex(folded, operand.(*types.Document))
 	}
-	if !constant && (name == "$dateToParts" || name == "$dateFromParts" || name == "$dateTrunc" || name == "$dateDiff" || name == "$dateAdd" || name == "$dateSubtract") {
+	if !constant && (isDateExtraction(name) || name == "$dateToParts" || name == "$dateFromParts" || name == "$dateTrunc" || name == "$dateDiff" || name == "$dateAdd" || name == "$dateSubtract") {
 		spec := operand.(*types.Document)
 		for _, key := range []string{"unit", "startOfWeek", "timezone", "binSize"} {
 			arg, err := spec.Get(key)
@@ -328,6 +341,8 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 				_, err = dateWeekday(name, v)
 			} else if key == "binSize" {
 				_, err = dateBinSize(v)
+			} else if isDateExtraction(name) {
+				_, err = extractionZone(name, v)
 			} else {
 				_, err = dateArithmeticZone(v)
 			}
@@ -538,6 +553,9 @@ func validateUnfoldedExpression(expr any) error {
 				return processExprOperatorErrors(err, value.Command())
 			}
 			// These operators validate their operands during construction.
+			if isDateExtraction(value.Command()) {
+				return nil
+			}
 			switch value.Command() {
 			case "$dateFromParts", "$dateToParts", "$dateTrunc", "$dateDiff", "$dateAdd", "$dateSubtract", "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll",
 				"$regexFind", "$regexFindAll", "$regexMatch":
