@@ -157,3 +157,67 @@ func TestAggregateListSessions(t *testing.T) {
 		require.Empty(t, rows)
 	}, 5*time.Second, 50*time.Millisecond)
 }
+
+// TestSessionKillPatterns runs serially because a selector-free pattern clears the registry.
+func TestSessionKillPatterns(t *testing.T) {
+	if setup.IsMongoDB(t) {
+		t.Skip("requires an isolated local session registry")
+	}
+	ctx, coll := setup.Setup(t)
+	admin := coll.Database().Client().Database("admin")
+	newID := func() primitive.Binary {
+		id := primitive.Binary{Subtype: 4, Data: make([]byte, 16)}
+		_, err := rand.Read(id.Data)
+		require.NoError(t, err)
+		return id
+	}
+	a, b := newID(), newID()
+	refresh := func() {
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"refreshSessions", bson.A{bson.M{"id": a}, bson.M{"id": b}}}}).Err())
+	}
+	list := func() []bson.M {
+		t.Helper()
+		cur, err := admin.Aggregate(ctx, bson.A{
+			bson.M{"$listLocalSessions": bson.M{}},
+			bson.M{"$match": bson.M{"_id.id": bson.M{"$in": bson.A{a, b}}}},
+		})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		return rows
+	}
+	kill := func(patterns ...any) error {
+		return admin.RunCommand(ctx, bson.D{{"killAllSessionsByPattern", bson.A(patterns)}}).Err()
+	}
+	refresh()
+	rows := list()
+	require.Len(t, rows, 2)
+	uid := rows[0]["_id"].(bson.M)["uid"].(primitive.Binary)
+	other := primitive.Binary{Data: append([]byte(nil), uid.Data...)}
+	other.Data[0] ^= 1
+	lsid := bson.M{"id": a, "uid": uid}
+	users := bson.A{bson.M{"user": "audit", "db": "admin"}}
+	require.NoError(t, kill(bson.M{"lsid": lsid, "users": users}))
+	rows = list()
+	require.Len(t, rows, 1)
+	require.Equal(t, b, rows[0]["_id"].(bson.M)["id"])
+	refresh()
+	for _, pattern := range []bson.D{
+		{{"uid", other}, {"lsid", lsid}}, {{"lsid", lsid}, {"uid", other}},
+		{{"uid", other}, {"roles", bson.A{bson.M{"role": "read", "db": "test"}}}},
+	} {
+		require.NoError(t, kill(pattern))
+		require.Len(t, list(), 2)
+	}
+	for _, bad := range []bson.M{{"roles": "read"}, {"roles": bson.A{bson.M{"role": "read"}}}, {"uid": other, "lsid": false}} {
+		require.Error(t, kill(bson.M{}, bad))
+		require.Len(t, list(), 2)
+	}
+	for _, pattern := range []bson.M{
+		{"uid": uid}, {}, {"users": users}, {"roles": bson.A{bson.M{"role": "read", "db": "test"}}},
+	} {
+		refresh()
+		require.NoError(t, kill(pattern))
+		require.Empty(t, list())
+	}
+}

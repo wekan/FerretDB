@@ -21,6 +21,7 @@ import (
 	"github.com/FerretDB/wire"
 	"github.com/google/uuid"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/session"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -215,7 +216,11 @@ func (h *Handler) MsgKillAllSessionsByPattern(connCtx context.Context, msg *wire
 					return nil, err
 				}
 
-				lsids[userID] = append(lsids[userID], sessionID)
+				// MongoDB's SessionKiller checks uid before lsid. Validate both
+				// regardless of field order, but apply only the first selector.
+				if !pattern.Has("uid") {
+					lsids[userID] = append(lsids[userID], sessionID)
+				}
 
 			case "uid":
 				userID, err := getUserIDParam(pv, command, field)
@@ -230,18 +235,37 @@ func (h *Handler) MsgKillAllSessionsByPattern(connCtx context.Context, msg *wire
 					return nil, err
 				}
 
-				// For compatibility, all sessions of all users are deleted regardless of the pattern.
-				allSessions = true
+			case "roles":
+				roles, ok := pv.(*types.Array)
+				if !ok {
+					return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch, "roles must be an array", command)
+				}
+				for j := range roles.Len() {
+					role, ok := must.NotFail(roles.Get(j)).(*types.Document)
+					if !ok {
+						return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch, "expected a role document", command)
+					}
+					if _, _, err := common.ParseRoleReference("", role); err != nil {
+						return nil, err
+					}
+				}
 
 			default:
 				msg := fmt.Sprintf("BSON field '%s.%s' is an unknown field.", field, k)
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, msg, command)
 			}
 		}
+
+		// Audit metadata does not change the selector. A selector-free
+		// pattern matches everything, but later patterns must still parse.
+		if !pattern.Has("uid") && !pattern.Has("lsid") {
+			allSessions = true
+		}
 	}
 
 	if allSessions {
 		h.sessions.DeleteAllSessions()
+		return sessionOKResponse()
 	}
 
 	if len(userIDs) > 0 {

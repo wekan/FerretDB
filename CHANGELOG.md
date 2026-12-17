@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match `killAllSessionsByPattern` by `uid` first and then `lsid`,
+  independently of BSON field order. Validate `users` and `roles` without
+  widening a targeted request. An empty pattern matches all sessions.
+
 - Restrict `killAllSessions`, `killAllSessionsByPattern`, server diagnostics,
   replica set inspection and monitoring controls to the local SCRAM setup
   account. Data users retain `killSessions` for their own sessions.

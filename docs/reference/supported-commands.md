@@ -944,6 +944,13 @@ rights. Use the setup account for the following commands.
   To close only your own sessions, run
   `db.getSiblingDB("admin").runCommand({ killSessions: [] })`.
   An empty list in `killAllSessions` instead selects every user's sessions.
+- In `killAllSessionsByPattern`, a `uid` selects the sessions of that user.
+  Without a `uid`, an `lsid` containing both `id` and `uid` selects one session.
+  FerretDB validates the entire array before closing any sessions. It accepts
+  `users` and `roles` metadata but does not impersonate those identities.
+  **An empty array or any pattern without either selector matches all sessions**,
+  including a pattern containing only `users` or `roles`. To select named users,
+  pass a nonempty array of `{ user, db }` documents to `killAllSessions`.
 - Server diagnostics include `serverStatus`, `hostInfo`, `getLog`,
   `getCmdLineOpts`, `getParameter` and `getDefaultRWConcern`.
 - Replica set inspection and monitoring include `replSetGetConfig`,
@@ -1412,7 +1419,7 @@ exact search path.
 |                            | `comment`      | ⚠️     |                                                           |
 | `endSessions`              |                | ⚠️     | Ends the selected sessions and closes their cursors. |
 | `killAllSessions`          |                | ⚠️     | Closes cursors for the sessions selected for termination. |
-| `killAllSessionsByPattern` |                | ⚠️     | A pattern containing `users` currently selects all sessions. Use `killAllSessions` to target named users. |
+| `killAllSessionsByPattern` |                | ⚠️     | Matches by `uid` or `lsid`. A pattern with neither selects all sessions. |
 | `killSessions`             |                | ⚠️     | Terminates the selected sessions and closes their cursors. |
 | `refreshSessions`          |                | ⚠️     | Refreshes local session activity and extends the session idle timeout. |
 | `startSession`             |                | ⚠️     | Creates a local logical session with a 30-minute idle timeout. |
