@@ -37,7 +37,7 @@ type IndexProjection struct {
 	matches  func([]any) bool
 	branches []projectionBranch
 	// The winning scan also identifies the key for a later projection.
-	seen map[string]int
+	seen indexUnionStore
 }
 
 type projectionBranch struct {
@@ -91,7 +91,7 @@ func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindP
 	if !ok || branches.Len() == 0 {
 		return nil, nil
 	}
-	union := &IndexProjection{seen: make(map[string]int)}
+	union := &IndexProjection{seen: indexUnionStore{limit: indexUnionMemoryLimit}}
 	for i := 0; i < branches.Len(); i++ {
 		branch, ok := must.NotFail(branches.Get(i)).(*types.Document)
 		if !ok || branch.Len() == 0 {
@@ -422,7 +422,9 @@ func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *bac
 			if err != nil {
 				return struct{}{}, nil, err
 			}
-			if _, seen := plan.seen[id]; seen {
+			if _, seen, err := plan.seen.get(ctx, id); err != nil {
+				return struct{}{}, nil, err
+			} else if seen {
 				continue
 			}
 			match, err := FilterDocumentContext(ctx, doc, branch.filter)
@@ -432,12 +434,14 @@ func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *bac
 			if !match {
 				continue
 			}
-			plan.seen[id] = pos
+			if err := plan.seen.add(ctx, id, pos); err != nil {
+				return struct{}{}, nil, err
+			}
 			return struct{}{}, doc, nil
 		}
 		return struct{}{}, nil, iterator.ErrIteratorDone
 	})
-	return &backends.QueryResult{Iter: iterator.WithClose(iter, func() { iter.Close(); closeSource() })}, nil
+	return &backends.QueryResult{Iter: iterator.WithClose(iter, func() { iter.Close(); closeSource(); plan.seen.close() })}, nil
 }
 
 // WithIndexProjection attaches the key lookup to the cursor lifetime.
@@ -458,7 +462,10 @@ func projectedIndexKey(ctx context.Context, doc *types.Document) (*types.Documen
 		if err != nil {
 			return nil, err
 		}
-		pos, ok := lookup.seen[id]
+		pos, ok, err := lookup.seen.get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
 		if !ok {
 			return nil, nil
 		}

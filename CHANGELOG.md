@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Bound memory for duplicate tracking in indexed `$or` find projections.
+  Move BSON identifiers and matching branch numbers to temporary SQLite
+  storage above an estimated 32 MiB and remove it when the cursor closes.
+
 - Run separate index scans for eligible compound and mixed-field
   `$or` branches in find key projections. Deduplicate matches by BSON
   `_id` across cursor batches and report the first matching scan's key.

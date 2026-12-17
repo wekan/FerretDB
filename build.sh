@@ -540,6 +540,7 @@ act_test_proxy() {
 
 act_test() {
   act_test_proxy || return 1
+  go test -count=1 -run '^TestIndexUnionStore' ./internal/handler/common || return 1
   go test -count=1 ./internal/handler/common/aggregations/operators || return 1
   go test -count=1 -run '^Test(Search|Fusion)Spill$' ./internal/handler/common/aggregations/stages || return 1
   go test -count=1 -run '^Test(CommandClusterTime|SearchIndexCatalogPersists)$' ./internal/handler || return 1

@@ -274,6 +274,13 @@ Otherwise the query can fall back to a collection scan. The first matching
 scan supplies the key. The cursor retains one BSON identifier per distinct
 match until it closes. Use a hint to request a single index instead.
 
+When the estimated size of this identifier map would exceed 32 MiB,
+FerretDB moves it to a private SQLite file in the server's temporary
+directory. This threshold applies only to duplicate tracking. The cursor
+uses the file across batches and removes it on close. Provide writable
+temporary storage with enough free space for large queries. If FerretDB
+cannot create or write the file, the query returns an error.
+
 For example, `db.items.find({}, { _id: 1, key: { $meta: "sortKey" } }).sort({ price: 1, _id: -1 })`
 returns `{ _id: 7, key: [2, 7] }` for a document with `_id: 7` and
 `price: [4, 2]`. The key is always an array in sort field order. Missing

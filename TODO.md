@@ -73,7 +73,7 @@ newest push, and the platforms each test image publishes from its registry.
 
 - Extend find key reporting to specialized text and geospatial plans,
   nested logical branches, sorted unions and planner choices among
-  competing indexes. Bound memory for large index unions.
+  competing indexes.
   Verify key reporting on remote SQL engines.
 
 - **Find planning:** SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL storage
