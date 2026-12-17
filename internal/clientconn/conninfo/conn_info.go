@@ -39,7 +39,8 @@ type ConnInfo struct {
 	sc *scram.ServerConversation // protected by rw
 	db string                    // protected by rw
 
-	Peer netip.AddrPort // invalid for Unix domain sockets
+	Local netip.AddrPort // invalid for Unix domain sockets
+	Peer  netip.AddrPort // invalid for Unix domain sockets
 
 	userID   string // protected by rw
 	username string // protected by rw

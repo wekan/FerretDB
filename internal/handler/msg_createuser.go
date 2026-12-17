@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 
 	"github.com/FerretDB/wire"
@@ -114,7 +115,11 @@ func (h *Handler) MsgCreateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 		return nil, err
 	}
 
-	common.Ignored(document, h.L, "authenticationRestrictions", "comment")
+	restrictions, _, err := authenticationRestrictions(document, netip.Addr{}, netip.Addr{})
+	if err != nil {
+		return nil, err
+	}
+	common.Ignored(document, h.L, "comment")
 
 	defMechanisms := must.NotFail(types.NewArray("SCRAM-SHA-256"))
 
@@ -177,11 +182,12 @@ func (h *Handler) MsgCreateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 		}
 
 		err = users.CreateUser(connCtx, h.b, &users.CreateUserParams{
-			Database:   dbName,
-			Username:   username,
-			Password:   password.WrapPassword(userPassword),
-			Mechanisms: mechanisms,
-			Roles:      roles,
+			Database:     dbName,
+			Username:     username,
+			Password:     password.WrapPassword(userPassword),
+			Mechanisms:   mechanisms,
+			Roles:        roles,
+			Restrictions: restrictions,
 		})
 		if err != nil {
 			if backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID) {

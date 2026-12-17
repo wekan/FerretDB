@@ -566,7 +566,7 @@ embedded documents and interpret `0` as a document field name.
 |                            | `roles`                          | ⚠️     | Local read and readWrite roles |
 |                            | `digestPassword`                 | ⚠️     |                                                           |
 |                            | `writeConcern`                   | ⚠️     |                                                           |
-|                            | `authenticationRestrictions`     | ⚠️     |                                                           |
+|                            | `authenticationRestrictions`     | ⚠️     | Local SCRAM clientSource and serverAddress rules          |
 |                            | `mechanisms`                     | ⚠️     |                                                           |
 |                            | `digestPassword`                 | ⚠️     |                                                           |
 |                            | `comment`                        | ⚠️     |                                                           |
@@ -589,7 +589,7 @@ embedded documents and interpret `0` as a document field name.
 |                            | `roles`                          |        |                                                           |
 |                            | `digestPassword`                 |        |                                                           |
 |                            | `writeConcern`                   |        |                                                           |
-|                            | `authenticationRestrictions`     |        |                                                           |
+|                            | `authenticationRestrictions`     | ⚠️     | Local SCRAM clientSource and serverAddress rules          |
 |                            | `mechanisms`                     |        |                                                           |
 |                            | `digestPassword`                 |        |                                                           |
 |                            | `comment`                        |        |                                                           |
@@ -660,13 +660,41 @@ explicit user selectors. On the analyst's own connection, use
 These reports describe MongoDB 8.0 built-in role definitions. Some listed
 actions and resources, including `system.js`, are unavailable locally.
 The setup account's implicit access is outside the grant list.
-Restriction arrays are empty because local authentication restrictions
-cannot yet be configured.
+Built-in roles have no inherited authentication restrictions.
 
 Coverage is partial. Administrative operations and system namespaces have
 additional restrictions. Custom roles, inheritance, complete command and
 cursor authorization, and collection-specific privileges remain unsupported.
 Do not use these checks as a tenant security boundary.
+
+#### Local SCRAM address restrictions
+
+Set `authenticationRestrictions` in `createUser` or `updateUser` to limit
+new logins by client IP and the server IP that accepted the connection.
+Replace the example addresses with your own before applying this rule.
+
+```javascript
+reports.runCommand({
+  updateUser: "analyst",
+  authenticationRestrictions: [
+    { clientSource: ["192.0.2.0/24"], serverAddress: ["198.51.100.10"] },
+    { clientSource: ["2001:db8:1::/64"] }
+  ]
+})
+reports.runCommand({ usersInfo: "analyst", showAuthenticationRestrictions: true })
+```
+
+One rule must match in full. Each field accepts any listed IPv4 or IPv6
+address or CIDR range. An empty field list matches no address. Set
+`authenticationRestrictions: []` to remove all rules. Omitting the option
+on update preserves the existing rules. FerretDB rejects malformed addresses
+and empty rule documents before saving them.
+
+Checks use the actual socket endpoints, so a proxy can change which address
+FerretDB sees. Unix sockets have no matching IP address. Existing sessions
+remain open after updates. Test a new connection before closing your
+administrative session. Restrictions apply to local users only. Role-based
+restrictions remain unsupported.
 
 ### Authentication Commands
 

@@ -68,7 +68,7 @@ newest push, and the platforms each test image publishes from its registry.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
   Extend local read/readWrite grants to other built-ins, custom roles,
-  inheritance, configurable authentication restrictions,
+  inheritance, role-based authentication restrictions,
   collection privileges, complete command and cursor
   authorization, and concurrent role changes across server processes.
 

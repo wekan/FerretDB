@@ -34,11 +34,12 @@ import (
 //
 //nolint:vet // for readability
 type CreateUserParams struct {
-	Database   string
-	Username   string
-	Password   password.Password
-	Mechanisms *types.Array
-	Roles      *types.Array
+	Database     string
+	Username     string
+	Password     password.Password
+	Mechanisms   *types.Array
+	Roles        *types.Array
+	Restrictions *types.Array
 }
 
 // CreateUser stores a new user in the given backend.
@@ -64,6 +65,9 @@ func CreateUser(ctx context.Context, b backends.Backend, params *CreateUserParam
 		"userId", types.Binary{Subtype: types.BinaryUUID, B: must.NotFail(id.MarshalBinary())},
 	))
 
+	if params.Restrictions != nil && params.Restrictions.Len() > 0 {
+		saved.Set("authenticationRestrictions", params.Restrictions)
+	}
 	db := must.NotFail(b.Database("admin"))
 	coll := must.NotFail(db.Collection("system.users"))
 

@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 
 	"github.com/FerretDB/wire"
 
@@ -102,7 +103,11 @@ func (h *Handler) MsgUpdateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 	if incremental && roles.Len() == 0 {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, document.Command()+" command requires a non-empty roles array")
 	}
-	common.Ignored(document, h.L, "authenticationRestrictions", "comment")
+	restrictions, _, err := authenticationRestrictions(document, netip.Addr{}, netip.Addr{})
+	if err != nil {
+		return nil, err
+	}
+	common.Ignored(document, h.L, "comment")
 
 	defMechanisms := must.NotFail(types.NewArray("SCRAM-SHA-256"))
 
@@ -225,6 +230,14 @@ func (h *Handler) MsgUpdateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 	// Release the reader before taking a writer on single-connection stores.
 	qr.Iter.Close()
 	var changes bool
+	if restrictions != nil {
+		changes = true
+		if restrictions.Len() == 0 {
+			saved.Remove("authenticationRestrictions")
+		} else {
+			saved.Set("authenticationRestrictions", restrictions)
+		}
+	}
 	if roles != nil {
 		if incremental {
 			raw, _ := saved.Get("roles")

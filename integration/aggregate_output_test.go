@@ -804,6 +804,48 @@ func TestAggregateRoleDestinations(t *testing.T) {
 	require.NoError(t, db.RunCommand(ctx, create).Err())
 	drop := bson.D{{"dropUser", username}}
 	defer func() { require.NoError(t, db.RunCommand(ctx, drop).Err()) }()
+	restricted := username + "_ip"
+	excluded := bson.A{"192.0.2.0/24", "2001:db8::/32"}
+	anyIP := bson.A{"0.0.0.0/0", "::/0"}
+	rules := bson.A{bson.M{"clientSource": excluded, "serverAddress": anyIP}, bson.M{"serverAddress": excluded, "clientSource": anyIP}}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"createUser", restricted}, {"pwd", "test-pass"}, {"roles", bson.A{"read"}}, {"authenticationRestrictions", rules}}).Err())
+	defer func() { require.NoError(t, db.RunCommand(ctx, bson.D{{"dropUser", restricted}}).Err()) }()
+	login := func(allow bool) {
+		t.Helper()
+		c, err := mongo.Connect(ctx, options.Client().ApplyURI(s.MongoDBURI).SetAuth(options.Credential{AuthSource: db.Name(), Username: restricted, Password: "test-pass", AuthMechanism: "SCRAM-SHA-256"}))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, c.Disconnect(ctx)) }()
+		err = c.Ping(ctx, nil)
+		if allow {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, "AuthenticationFailed")
+		}
+	}
+	login(false)
+	for _, show := range []bool{false, true} {
+		var result bson.M
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"usersInfo", restricted}, {"showAuthenticationRestrictions", show}}).Decode(&result))
+		user := result["users"].(bson.A)[0].(bson.M)
+		if show {
+			require.Equal(t, rules, user["authenticationRestrictions"])
+		} else {
+			require.NotContains(t, user, "authenticationRestrictions")
+		}
+	}
+	setRules := func(value bson.A) error {
+		return db.RunCommand(ctx, bson.D{{"updateUser", restricted}, {"authenticationRestrictions", value}}).Err()
+	}
+	require.Error(t, setRules(bson.A{bson.M{"unknown": anyIP}}))
+	if !setup.IsMongoDB(t) {
+		require.Error(t, setRules(bson.A{bson.M{"serverAddress": bson.A{"bad"}}}))
+	}
+	require.NoError(t, setRules(append(rules, bson.M{"clientSource": anyIP, "serverAddress": anyIP})))
+	login(true)
+	require.NoError(t, setRules(bson.A{bson.M{"clientSource": bson.A{}}}))
+	login(false)
+	require.NoError(t, setRules(bson.A{}))
+	login(true)
 	client, err := mongo.Connect(ctx, options.Client().ApplyURI(s.MongoDBURI).SetMaxPoolSize(1).SetAuth(options.Credential{AuthSource: db.Name(), Username: username, Password: "test-pass", AuthMechanism: "SCRAM-SHA-256"}))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, client.Disconnect(ctx)) }()

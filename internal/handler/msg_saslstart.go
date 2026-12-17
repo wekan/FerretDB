@@ -225,6 +225,11 @@ func (h *Handler) scramCredentialLookup(ctx context.Context, dbName, username, m
 	if err != nil {
 		return nil, err
 	}
+	info := conninfo.Get(ctx)
+	_, allowed, err := authenticationRestrictions(v, info.Peer.Addr(), info.Local.Addr())
+	if err != nil || !allowed {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrAuthenticationFailed, "Authentication failed.")
+	}
 	*userID = localUserID(v)
 	if *userID == "" {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrAuthenticationFailed, "Authentication failed.")

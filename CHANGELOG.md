@@ -4,9 +4,14 @@
 
 ## Upcoming FerretDB release
 
+- Store per-user `clientSource` and `serverAddress` restrictions in
+  `createUser` and `updateUser`. Check IPv4 and IPv6 addresses and CIDR
+  ranges at local SCRAM login and expose rules on explicit `usersInfo`
+  requests. Existing sessions stay connected.
+
 - Report MongoDB 8.0 read and readWrite privilege metadata through
   `rolesInfo`, exact `usersInfo` queries and `connectionStatus`. Combine
-  overlapping grants in `asUserFragment` and report empty authentication
+  overlapping grants in `asUserFragment` and report empty inherited
   restriction lists. Local enforcement remains partial.
 
 - Support `rolesInfo` for local read and readWrite roles. Account holders

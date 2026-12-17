@@ -198,6 +198,9 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 			v.Remove("credentials")
 		}
 
+		if !restrictions {
+			v.Remove("authenticationRestrictions")
+		}
 		if matches {
 			if privileges || restrictions {
 				raw, _ := v.Get("roles")
@@ -210,7 +213,7 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 					return nil, err
 				}
 				addInheritedDetails(v, roles, true)
-				if restrictions {
+				if restrictions && !v.Has("authenticationRestrictions") {
 					v.Set("authenticationRestrictions", types.MakeArray(0))
 				}
 			}

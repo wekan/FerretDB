@@ -156,6 +156,9 @@ func (c *conn) run(ctx context.Context) (err error) {
 
 	connInfo := conninfo.New()
 	if c.netConn.RemoteAddr().Network() != "unix" {
+		if addr, ok := c.netConn.LocalAddr().(*net.TCPAddr); ok {
+			connInfo.Local = addr.AddrPort()
+		}
 		connInfo.Peer, err = netip.ParseAddrPort(c.netConn.RemoteAddr().String())
 		if err != nil {
 			return
