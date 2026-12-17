@@ -219,13 +219,27 @@ func (in JSInput) construct(name string, call goja.ConstructorCall) any {
 		}
 		s := "0"
 		if n > 0 {
-			if other := bsonWrapper(a); other != nil && other.name == name {
-				return other.value
-			}
-			if str, ok := gojaString(a); ok {
+			if other := bsonWrapper(a); other != nil {
+				switch v := other.value.(type) {
+				case types.Decimal128:
+					return v
+				case int32, int64:
+					// Keep all digits even outside the safe JavaScript integer range.
+					s = fmt.Sprint(v)
+				default:
+					bsonFailure(vm, 2, "Unable to write Decimal128 value.")
+				}
+			} else if str, ok := gojaString(a); ok {
 				s = str
+			} else if goja.IsNumber(a) {
+				f := a.ToFloat()
+				if f == 0 {
+					s = strconv.FormatFloat(f, 'f', 0, 64)
+				} else {
+					s = strconv.FormatFloat(f, 'e', 14, 64)
+				}
 			} else {
-				s = strconv.FormatFloat(a.ToFloat(), 'e', 14, 64)
+				bsonFailure(vm, 2, "Unable to write Decimal128 value.")
 			}
 		}
 		d, err := primitive.ParseDecimal128(s)
@@ -290,7 +304,7 @@ func (in JSInput) bsonMethod(b *jsBSON, method string, arg goja.Value) goja.Valu
 			return must.NotFail(in.Value(time.Unix(int64(binary.BigEndian.Uint32(v[:4])), 0)))
 		}
 		text = fmt.Sprintf("ObjectId(%q)", s)
-		json = map[string]any{"$oid": s}
+		json = must.NotFail(types.NewDocument("$oid", s))
 	case types.Binary:
 		switch method {
 		case "hex":
@@ -305,7 +319,7 @@ func (in JSInput) bsonMethod(b *jsBSON, method string, arg goja.Value) goja.Valu
 			return vm.ToValue(s)
 		}
 		text = fmt.Sprintf("BinData(%d,%q)", v.Subtype, s)
-		json = map[string]any{"$binary": s, "$type": fmt.Sprintf("%02d", v.Subtype)}
+		json = must.NotFail(types.NewDocument("$binary", s, "$type", fmt.Sprintf("%02d", v.Subtype)))
 	case types.Timestamp:
 		switch method {
 		case "getTime":
@@ -314,7 +328,7 @@ func (in JSInput) bsonMethod(b *jsBSON, method string, arg goja.Value) goja.Valu
 			return b.Get("i")
 		}
 		text = fmt.Sprintf("Timestamp(%d, %d)", v.Time().Unix(), v.Increment())
-		json = map[string]any{"$timestamp": map[string]any{"t": v.Time().Unix(), "i": v.Increment()}}
+		json = must.NotFail(types.NewDocument("$timestamp", must.NotFail(types.NewDocument("t", float64(v.Time().Unix()), "i", float64(v.Increment())))))
 	case int64:
 		switch method {
 		case "valueOf", "toNumber":
@@ -327,7 +341,7 @@ func (in JSInput) bsonMethod(b *jsBSON, method string, arg goja.Value) goja.Valu
 			return vm.ToValue(stdcmp.Compare(v, other.value.(int64)))
 		}
 		s := strconv.FormatInt(v, 10)
-		json = map[string]any{"$numberLong": s}
+		json = must.NotFail(types.NewDocument("$numberLong", s))
 		if v <= math.MinInt32 || v > math.MaxInt32 {
 			s = strconv.Quote(s)
 		}
@@ -344,10 +358,10 @@ func (in JSInput) bsonMethod(b *jsBSON, method string, arg goja.Value) goja.Valu
 			return vm.ToValue(other != nil && other.name == b.name && types.CompareForAggregation(v, other.value) == types.Equal)
 		}
 		text = fmt.Sprintf("NumberDecimal(%q)", v.String())
-		json = map[string]any{"$numberDecimal": v.String()}
+		json = must.NotFail(types.NewDocument("$numberDecimal", v.String()))
 	}
 	if method == "toJSON" {
-		return vm.ToValue(json)
+		return must.NotFail(in.Value(json))
 	}
 	return vm.ToValue(text)
 }

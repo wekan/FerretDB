@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Preserve exact integer wrapper values and signed zero in JavaScript
+  `NumberDecimal`. Reject unsupported inputs and serialize binary and
+  timestamp fields in MongoDB order. Add constructor and JSON tests.
 - Preserve ObjectId, BinData, Timestamp, NumberLong and NumberDecimal
   values through JavaScript functions, predicates and accumulator state.
   Add BSON constructors including NumberInt, binary subtype and timestamp

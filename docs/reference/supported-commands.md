@@ -837,6 +837,16 @@ construction. Converting a long with `.toNumber()` can lose precision.
 Code that previously compared an ObjectId or binary argument directly
 to a hexadecimal string should use `.str` or `.hex()` respectively.
 
+`NumberDecimal(NumberLong("9007199254740993"))` keeps every digit.
+Passing a JavaScript number uses 15 significant digits for finite nonzero
+values. Signed zero, NaN and infinities retain their special values.
+Null, booleans and plain objects raise error 2.
+
+Use `.tojson()` for shell text and `.toJSON()` for the value used by
+`JSON.stringify()`. For example, `JSON.stringify(Timestamp(42, 7))`
+returns `{"$timestamp":{"t":42,"i":7}}`. A `NumberInt` serializes as
+a plain number.
+
 **Parsing dates**
 
 Without a format, `$dateFromString` uses the same parser as `$toDate` and
