@@ -453,3 +453,29 @@ func (p *Pool) OpenDeployment(memoryURI string) (*fsql.DB, error) {
 	u.Opaque = u.Path
 	return openDB("deployment", u.String(), false, false, p.shortNames, p.l, p.sp)
 }
+
+// LockCommit serializes the final session marker check and storage commit
+// across processes. The coordination file contains no application data.
+// Use a dedicated connection so cancellation cannot unlock it mid-commit.
+func (p *Pool) LockCommit(ctx context.Context) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(p.uri.Path, "fcommit.fdb")
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("invalid commit lock file")
+	} else if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	u := url.URL{Scheme: "file", OmitHost: true, Path: filepath.ToSlash(path), RawQuery: "_txlock=immediate&_pragma=busy_timeout(0)"}
+	db, err := openSQLite(u.String(), p.shortNames)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := db.BeginTx(context.WithoutCancel(ctx), nil)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return func() { _ = lock.Rollback(); _ = db.Close() }, nil
+}

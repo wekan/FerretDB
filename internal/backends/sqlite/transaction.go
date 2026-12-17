@@ -22,12 +22,15 @@ import (
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata/pool"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 )
 
 type sqliteTransaction struct {
 	*fsql.Tx
+	registry       *metadata.Registry
+	unlock         func()
 	lifetime       context.Context
 	key            backends.CommitIdentity
 	initialChanges int64
@@ -56,6 +59,11 @@ func classifyWriteError(ctx context.Context, err *error) {
 func (tx *sqliteTransaction) Commit() error {
 	var prepare func() error
 	if tx.lifetime != nil {
+		defer func() {
+			if tx.unlock != nil {
+				tx.unlock()
+			}
+		}()
 		prepare = tx.recordCommit
 	}
 	submitted, err := tx.Tx.CommitWithStatus(prepare)
@@ -96,7 +104,7 @@ func (tx *sqliteTransaction) RequireDurableCommit(ctx context.Context) error {
 
 // SQLite locks synchronous at BEGIN, but the client sends writeConcern at
 // commit. Prepare explicit transactions only, preserving ordinary write policy.
-func beginSQLiteTransaction(ctx context.Context, db *fsql.DB) (backends.Transaction, error) {
+func beginSQLiteTransaction(ctx context.Context, db *fsql.DB, r *metadata.Registry) (backends.Transaction, error) {
 	tx, err := db.BeginConfiguredTransaction(ctx, func(conn *sql.Conn) (func(error), error) {
 		var original int
 		if err := conn.QueryRowContext(ctx, "PRAGMA main.synchronous").Scan(&original); err != nil {
@@ -131,7 +139,7 @@ func beginSQLiteTransaction(ctx context.Context, db *fsql.DB) (backends.Transact
 	if err != nil {
 		return nil, transactionConflict(err)
 	}
-	storage := &sqliteTransaction{Tx: tx}
+	storage := &sqliteTransaction{Tx: tx, registry: r}
 	if key, ok := backends.TransactionIdentity(ctx); ok {
 		var path string
 		if err := tx.QueryRowContext(ctx, "SELECT file,total_changes() FROM pragma_database_list WHERE name='main'").Scan(&path, &storage.initialChanges); err != nil {
@@ -164,7 +172,7 @@ func (tx *pendingTransaction) PrepareWrite(ctx context.Context) error {
 	if err != nil {
 		return transactionConflict(err)
 	}
-	active, err := beginSQLiteTransaction(tx.lifetime, storage)
+	active, err := beginSQLiteTransaction(tx.lifetime, storage, tx.db.r)
 	if err != nil {
 		return err
 	}

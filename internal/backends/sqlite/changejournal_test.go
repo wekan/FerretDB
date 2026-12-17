@@ -15,10 +15,13 @@
 package sqlite
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"runtime"
 	"testing"
 	"time"
@@ -416,7 +419,7 @@ func TestTransactionDurability(t *testing.T) {
 				require.Equal(t, 1, level)
 			}
 			for _, commit := range []bool{false, true} {
-				tx, err := beginSQLiteTransaction(ctx, db)
+				tx, err := beginSQLiteTransaction(ctx, db, nil)
 				require.NoError(t, err)
 				err = tx.(backends.DurableTransaction).RequireDurableCommit(ctx)
 				if mode == "memory" || mode == "off" {
@@ -433,7 +436,7 @@ func TestTransactionDurability(t *testing.T) {
 			}
 			failure := errors.New("enlistment failed")
 			db.OnBegin = func(context.Context, *fsql.Tx) (func() error, error) { return nil, failure }
-			_, err = beginSQLiteTransaction(ctx, db)
+			_, err = beginSQLiteTransaction(ctx, db, nil)
 			require.ErrorIs(t, err, failure)
 			restored()
 		})
@@ -547,7 +550,7 @@ func TestTransactionDurabilityBusy(t *testing.T) {
 			defer reader.Rollback()
 			var count int
 			require.NoError(t, reader.QueryRowContext(ctx, "SELECT count(*) FROM items").Scan(&count))
-			tx, err := beginSQLiteTransaction(ctx, db)
+			tx, err := beginSQLiteTransaction(ctx, db, nil)
 			require.NoError(t, err)
 			_, err = db.ExecContext(tx.Context(ctx), "INSERT INTO items VALUES(2)")
 			require.NoError(t, err)
@@ -582,7 +585,7 @@ func TestTransactionDurabilityConstraint(t *testing.T) {
 				_, err = raw.ExecContext(ctx, q)
 				require.NoError(t, err)
 			}
-			tx, err := beginSQLiteTransaction(ctx, db)
+			tx, err := beginSQLiteTransaction(ctx, db, nil)
 			require.NoError(t, err)
 			_, err = db.ExecContext(tx.Context(ctx), "INSERT INTO child VALUES (1)")
 			require.NoError(t, err)
@@ -627,7 +630,7 @@ func TestTransactionDurabilityFull(t *testing.T) {
 						return full
 					}, nil
 				}
-				tx, err := beginSQLiteTransaction(ctx, db)
+				tx, err := beginSQLiteTransaction(ctx, db, nil)
 				require.NoError(t, err)
 				_, err = db.ExecContext(tx.Context(ctx), "INSERT INTO items VALUES (1)")
 				require.NoError(t, err)
@@ -668,7 +671,7 @@ func TestTransactionDurabilityJournalIO(t *testing.T) {
 			require.NoError(t, err)
 			_, err = raw.ExecContext(ctx, "CREATE TABLE items (id INTEGER PRIMARY KEY)")
 			require.NoError(t, err)
-			tx, err := beginSQLiteTransaction(ctx, db)
+			tx, err := beginSQLiteTransaction(ctx, db, nil)
 			require.NoError(t, err)
 			_, err = db.ExecContext(tx.Context(ctx), "INSERT INTO items VALUES (1)")
 			require.NoError(t, err)
@@ -686,7 +689,7 @@ func TestTransactionDurabilityJournalIO(t *testing.T) {
 			var integrity string
 			require.NoError(t, raw.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity))
 			require.Equal(t, "ok", integrity)
-			tx, err = beginSQLiteTransaction(ctx, db)
+			tx, err = beginSQLiteTransaction(ctx, db, nil)
 			require.NoError(t, err)
 			_, err = db.ExecContext(tx.Context(ctx), "INSERT INTO items VALUES (2)")
 			require.NoError(t, err)
@@ -783,4 +786,117 @@ func TestTransactionDurabilityRecovery(t *testing.T) {
 	check(5, false)
 	require.NoError(t, catalog.RefreshSessions(ctx, nil, cutoff.Add(time.Hour)))
 	check(0, false)
+}
+
+func TestTransactionDurabilityOrdering(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	root, child := os.LookupEnv("FERRETDB_TEST_COMMIT_LOCK_DIR")
+	if !child {
+		root = t.TempDir()
+	}
+	open := func() backends.Backend {
+		b := must.NotFail(NewBackend(&NewBackendParams{URI: "file:" + root + "/", L: testutil.Logger(t), P: must.NotFail(state.NewProvider("")), BatchSize: 1}))
+		t.Cleanup(b.Close)
+		return b
+	}
+	left := open()
+	key := backends.CommitIdentity{ID: [16]byte{1}, User: [32]byte{2}}
+	start := func(b backends.Backend, name string, n int64) backends.Transaction {
+		t.Helper()
+		key.Number = n
+		db := must.NotFail(b.Database(name))
+		tx := must.NotFail(db.(backends.TransactionDatabase).BeginTransaction(backends.WithCommitIdentity(ctx, key)))
+		if lazy, ok := tx.(backends.WriteTransaction); ok {
+			require.NoError(t, lazy.PrepareWrite(ctx))
+		}
+		coll := must.NotFail(db.Collection("items"))
+		doc := must.NotFail(types.NewDocument("_id", n))
+		_, err := coll.InsertAll(tx.Context(ctx), &backends.InsertAllParams{Docs: []*types.Document{doc}})
+		require.NoError(t, err)
+		return tx
+	}
+	if child {
+		pending := start(left, "beta", 5)
+		_, err := os.Stdout.WriteString("ready\n")
+		require.NoError(t, err)
+		_, err = io.ReadFull(os.Stdin, make([]byte, 1))
+		require.NoError(t, err)
+		require.ErrorIs(t, pending.Commit(), backends.ErrTransactionConflict)
+		return
+	}
+	right := open()
+	a, b := start(left, "alpha", 1), start(right, "beta", 1)
+	require.NoError(t, a.Commit())
+	require.ErrorIs(t, b.Commit(), backends.ErrAlreadyCommitted)
+	a, b = start(left, "alpha", 2), start(right, "beta", 3)
+	require.NoError(t, b.Commit())
+	require.ErrorIs(t, a.Commit(), backends.ErrOlderTransaction)
+	for _, name := range []string{"alpha", "beta"} {
+		coll := must.NotFail(must.NotFail(left.Database(name)).Collection("items"))
+		count, err := coll.CountAll(ctx, new(backends.CountAllParams))
+		require.NoError(t, err)
+		require.EqualValues(t, 1, count.Count)
+	}
+	// Stall after the final number check, before SQL COMMIT. A separate
+	// process must not be able to publish another marker in this window.
+	db := left.(backends.SessionCatalogBackend).SessionCatalog().(*backend).r.DatabaseGetExisting(ctx, "alpha")
+	before := db.OnBegin
+	timeout, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(timeout, os.Args[0], "-test.run=^TestTransactionDurabilityOrdering$")
+	cmd.Env = append(os.Environ(), "FERRETDB_TEST_COMMIT_LOCK_DIR="+root)
+	input := must.NotFail(cmd.StdinPipe())
+	output := bufio.NewReader(must.NotFail(cmd.StdoutPipe()))
+	require.NoError(t, cmd.Start())
+	defer func() {
+		if cmd.ProcessState == nil {
+			cancel()
+			_ = cmd.Wait()
+		}
+	}()
+	line, err := output.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "ready\n", line)
+	var result []byte
+	db.OnBegin = func(context.Context, *fsql.Tx) (func() error, error) {
+		return func() error {
+			if _, err := input.Write([]byte{1}); err != nil {
+				return err
+			}
+			var err error
+			result, err = io.ReadAll(output)
+			if err != nil {
+				return err
+			}
+			return cmd.Wait()
+		}, nil
+	}
+	a = start(left, "alpha", 4)
+	db.OnBegin = before
+	err = a.Commit()
+	require.NoError(t, err, string(result))
+	require.Contains(t, string(result), "PASS")
+	require.NoError(t, start(right, "beta", 5).Commit())
+}
+
+func TestTransactionDurabilityExclusive(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	uri := "file:" + t.TempDir() + "/?_txlock=exclusive&_pragma=journal_mode(delete)&_pragma=busy_timeout(25)"
+	b := must.NotFail(NewBackend(&NewBackendParams{URI: uri, L: testutil.Logger(t), P: must.NotFail(state.NewProvider("")), BatchSize: 1}))
+	defer b.Close()
+	db := must.NotFail(b.Database("exclusive"))
+	coll := must.NotFail(db.Collection("items"))
+	insert := func(ctx context.Context, n int64) {
+		t.Helper()
+		doc := must.NotFail(types.NewDocument("_id", n))
+		_, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
+		require.NoError(t, err)
+	}
+	insert(ctx, 1)
+	key := backends.CommitIdentity{ID: [16]byte{1}, User: [32]byte{2}, Number: 1}
+	tx := must.NotFail(db.(backends.TransactionDatabase).BeginTransaction(backends.WithCommitIdentity(ctx, key)))
+	insert(tx.Context(ctx), 2)
+	require.NoError(t, tx.Commit())
 }

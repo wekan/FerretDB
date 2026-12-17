@@ -212,6 +212,20 @@ func (b *backend) expireCommits(ctx context.Context, cutoff time.Time) error {
 	})
 }
 
+func checkCommitNumber(ctx context.Context, r *metadata.Registry, key backends.CommitIdentity) error {
+	last, _, found, err := lastCommit(ctx, r, key)
+	if err != nil {
+		return err
+	}
+	if found && key.Number == last {
+		return backends.ErrAlreadyCommitted
+	}
+	if found && key.Number < last {
+		return backends.ErrOlderTransaction
+	}
+	return nil
+}
+
 // recordCommit runs before COMMIT on the same connection as the writes.
 // A read-only transaction must never upgrade its snapshot to a writer.
 func (tx *sqliteTransaction) recordCommit() error {
@@ -222,6 +236,18 @@ func (tx *sqliteTransaction) recordCommit() error {
 	}
 	if changes == tx.initialChanges {
 		return nil
+	}
+	// A second server may have committed in another database file
+	// since BeginTransaction. Keep the lock until the driver finishes.
+	unlock, err := tx.registry.LockCommit(ctx)
+	if err != nil {
+		return err
+	}
+	tx.unlock = unlock
+	// Reuse the writer for its own file, including EXCLUSIVE transactions.
+	// Other files still use independent connections and see fresh commits.
+	if err := checkCommitNumber(tx.Tx.Context(ctx), tx.registry, tx.key); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+commitTable+` (
  uid BLOB NOT NULL,id BLOB NOT NULL,number INTEGER NOT NULL,durable INTEGER NOT NULL,

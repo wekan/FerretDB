@@ -1670,8 +1670,19 @@ If the live outcome remains uncertain, FerretDB returns `HostUnreachable`
 After restoring storage, retry the commit. If the record is unavailable,
 check application data before replaying any writes. Dropping a database,
 restoring an older backup or expiring an inactive session can remove the
-evidence of a commit. Keep a session on one server at a time. Separate
-SQLite files cannot enforce transaction ordering across concurrent servers.
+evidence of a commit.
+
+FerretDB processes using the same SQLite directory and database filename
+settings coordinate the final transaction number check through
+`fcommit.fdb`. This file holds a SQLite lock during the check and commit.
+Keep it in place while any server is running. Use a filesystem that
+supports SQLite locking and upgrade all writers together. Two simultaneous
+commits can contend even if they target different databases or sessions.
+A busy lock returns `WriteConflict` (112). Retry the entire transaction
+with a new number. If another server already committed the same or a
+higher number for this user and session, the pending writes roll back
+with `TransactionCommitted` (256) or `TransactionTooOld` (225), respectively.
+Each write transaction still targets a single database file.
 
 ### PostgreSQL transaction conflicts
 

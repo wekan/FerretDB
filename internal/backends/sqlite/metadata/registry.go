@@ -1610,3 +1610,6 @@ func (r *Registry) Collect(ch chan<- prometheus.Metric) {
 var (
 	_ prometheus.Collector = (*Registry)(nil)
 )
+
+// LockCommit coordinates file-backed session commits across registries.
+func (r *Registry) LockCommit(ctx context.Context) (func(), error) { return r.p.LockCommit(ctx) }

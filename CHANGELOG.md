@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Coordinate file-backed SQLite transaction commits across FerretDB
+  processes sharing the same database directory. Recheck session numbers
+  under a SQLite lock before committing, roll back duplicate and stale
+  writes across files and report lock contention as a write conflict.
+
 - Recover file-backed SQLite write commits after a restart or session loss.
   Store the latest number and durability request in the same transaction
   as the changes. Check visible databases for stale and duplicate starts,
