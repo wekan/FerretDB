@@ -179,6 +179,16 @@ Unicode string length, regex patterns, numeric bounds, `multipleOf`,
 `additionalProperties: false`, account for the stored `_id` field.
 Unknown keywords are rejected. This predicate filters existing documents.
 
+For `multipleOf`, use a positive finite divisor. FerretDB rounds BSON
+doubles to 15 significant decimal digits before testing divisibility.
+For example, `0.3` passes `{ multipleOf: 0.1 }` and `0.31` fails.
+BSON integers and Decimal128 values retain their full precision.
+Use Decimal128 for values that need more than 15 significant decimal digits.
+
+The rounding applies only to `multipleOf`. Numeric bounds compare the
+stored values directly. A NaN value satisfies an inclusive minimum or
+maximum only when the bound is also NaN. Exclusive bounds never match NaN.
+
 ### Collection validation
 
 On ordinary collections, store a supported match predicate or `$jsonSchema`

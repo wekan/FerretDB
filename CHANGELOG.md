@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Correct `$jsonSchema` numeric matching in queries and collection validators.
+  Use 15 significant decimal digits for double operands of `multipleOf`,
+  preserve integer and Decimal128 precision, and handle NaN range bounds.
+
 - Combine index TTL changes and collection validation in one atomic
   `collMod` on SQLite, native PostgreSQL and the shared SQL store. SQLite
   and native PostgreSQL can also change the image policy and report all

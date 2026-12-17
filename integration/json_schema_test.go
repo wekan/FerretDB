@@ -15,11 +15,13 @@
 package integration
 
 import (
+	"math"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -456,4 +458,64 @@ func TestValidationBatchDetails(t *testing.T) {
 	n, err := c.CountDocuments(ctx, bson.M{"qty": 1})
 	require.NoError(t, err)
 	require.EqualValues(t, count+1, n)
+}
+
+func TestJSONSchemaNumeric(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	decimal := func(s string) primitive.Decimal128 {
+		t.Helper()
+		n, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return n
+	}
+	schema := func(rule bson.M) bson.M { return bson.M{"$jsonSchema": bson.M{"properties": bson.M{"n": rule}}} }
+	cases := []struct {
+		value any
+		rule  bson.M
+		match bool
+	}{
+		{0.3, bson.M{"multipleOf": 0.1}, true},
+		{-0.3, bson.M{"multipleOf": decimal("0.1")}, true},
+		{decimal("0.3"), bson.M{"multipleOf": 0.1}, true},
+		{0.300000000000001, bson.M{"multipleOf": 0.1}, false},
+		{decimal("0.3000000000000000000000000000000001"), bson.M{"multipleOf": 0.1}, false},
+		{int64(9007199254740993), bson.M{"multipleOf": 2}, false},
+		{int64(9007199254740993), bson.M{"minimum": float64(9007199254740992), "exclusiveMinimum": true}, true},
+		{decimal("3E-6176"), bson.M{"multipleOf": decimal("1E-6176")}, true},
+		{math.NaN(), bson.M{"maximum": 1}, false},
+		{1, bson.M{"minimum": decimal("NaN")}, false},
+		{decimal("NaN"), bson.M{"minimum": math.NaN()}, true},
+		{math.NaN(), bson.M{"maximum": math.NaN(), "exclusiveMaximum": true}, false},
+		{math.Inf(1), bson.M{"multipleOf": 1}, false},
+		{math.Inf(-1), bson.M{"minimum": math.Inf(-1)}, true},
+	}
+	for i, tc := range cases {
+		_, err := c.InsertOne(ctx, bson.M{"_id": i, "n": tc.value})
+		require.NoError(t, err)
+		filter := schema(tc.rule)
+		filter["_id"] = i
+		n, err := c.CountDocuments(ctx, filter)
+		require.NoError(t, err, "case %d", i)
+		require.Equal(t, tc.match, n == 1, "case %d", i)
+	}
+	for _, bad := range []struct {
+		value any
+		code  int32
+	}{{0, 9}, {-1, 9}, {math.Inf(1), 2}, {decimal("NaN"), 2}} {
+		_, err := c.Find(ctx, schema(bson.M{"multipleOf": bad.value}))
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.Equal(t, bad.code, ce.Code)
+	}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", schema(bson.M{"multipleOf": 0.1})}}).Err())
+	_, err := c.InsertOne(ctx, bson.M{"n": 0.3})
+	require.NoError(t, err)
+	_, err = c.InsertOne(ctx, bson.M{"n": 0.31})
+	var write mongo.WriteException
+	require.ErrorAs(t, err, &write)
+	require.Len(t, write.WriteErrors, 1)
+	require.Equal(t, 121, write.WriteErrors[0].Code)
+	detail := write.WriteErrors[0].Details.Lookup("details", "schemaRulesNotSatisfied", "0", "propertiesNotSatisfied", "0", "details", "0").Document()
+	require.Equal(t, "multipleOf", detail.Lookup("operatorName").StringValue())
+	require.Equal(t, 0.31, detail.Lookup("consideredValue").Double())
 }

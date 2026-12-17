@@ -16,8 +16,10 @@ package common
 
 import (
 	"context"
+	"math"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -33,6 +35,34 @@ func schemaNumber(v any) bool {
 		return true
 	}
 	return false
+}
+
+func schemaNaN(v any) bool {
+	switch v := v.(type) {
+	case float64:
+		return math.IsNaN(v)
+	case types.Decimal128:
+		return v.IsNaN()
+	}
+	return false
+}
+
+// MongoDB converts both operands to Decimal128 before checking the
+// remainder. Only BSON doubles round to 15 significant decimal digits.
+// Keep integer and decimal operands exact, including subnormal decimals.
+func schemaDecimal(v any) (*big.Rat, bool) {
+	switch n := v.(type) {
+	case int32:
+		return new(big.Rat).SetInt64(int64(n)), true
+	case int64:
+		return new(big.Rat).SetInt64(n), true
+	case float64:
+		return new(big.Rat).SetString(strconv.FormatFloat(n, 'e', 14, 64))
+	case types.Decimal128:
+		return new(big.Rat).SetString(n.String())
+	default:
+		return nil, false
+	}
 }
 
 // A nil value visits the schema for syntax checks only. BSON null has its
@@ -251,6 +281,11 @@ func matchJSONSchema(ctx context.Context, raw, value any) (bool, error) {
 			}
 			if schemaNumber(value) {
 				exclusive, _ := schema.Get("exclusive" + strings.ToUpper(key[:1]) + key[1:])
+				// Range predicates only match NaN against NaN at an inclusive bound.
+				if schemaNaN(value) || schemaNaN(arg) {
+					matched = matched && exclusive != true && schemaNaN(value) && schemaNaN(arg)
+					continue
+				}
 				cmp := types.Compare(value, arg)
 				if cmp == types.Equal && exclusive == true || key == "minimum" && cmp == types.Less || key == "maximum" && cmp == types.Greater {
 					matched = false
@@ -260,12 +295,18 @@ func matchJSONSchema(ctx context.Context, raw, value any) (bool, error) {
 			if !schemaNumber(arg) {
 				return invalid(handlererrors.ErrTypeMismatch)
 			}
-			divisor, ok := new(big.Rat).SetString(types.NumericEqualityKey(arg))
-			if !ok || divisor.Sign() <= 0 {
+			divisor, ok := schemaDecimal(arg)
+			if !ok {
+				if types.Compare(arg, int32(0)) == types.Less && !schemaNaN(arg) {
+					return invalid(handlererrors.ErrFailedToParse)
+				}
+				return invalid(handlererrors.ErrBadValue)
+			}
+			if divisor.Sign() <= 0 {
 				return invalid(handlererrors.ErrFailedToParse)
 			}
 			if schemaNumber(value) {
-				n, ok := new(big.Rat).SetString(types.NumericEqualityKey(value))
+				n, ok := schemaDecimal(value)
 				matched = matched && ok && n.Quo(n, divisor).IsInt()
 			}
 		case "uniqueItems", "enum":
