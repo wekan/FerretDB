@@ -252,6 +252,15 @@ its `specifiedAs` predicate and the reason. Comparisons, `$in`, `$nin`,
 for a dotted path or array. A missing field has no considered value.
 For `$exists`, the reason indicates whether the path exists.
 
+For `$size`, `$all` and `$elemMatch`, the reported value preserves the
+whole array. For `$mod`, `$bitsAllSet`, `$bitsAnySet`, `$bitsAllClear`
+and `$bitsAnyClear`, the reported values are the individual candidates.
+If none has a compatible type, the error includes `expectedType` or
+`expectedTypes`. Type errors report one distinct BSON type in
+`consideredType` or several in `consideredTypes`. For example, an array
+containing two integers and a string fails a boolean `$type` check with
+`consideredTypes` equal to `["int", "string"]`.
+
 Inspect `clausesNotSatisfied` for `$and`, implicit conjunctions and `$or`.
 For example, if the second of three `$and` clauses fails, its entry has
 `index: 1` and nested `details`. A rejected `$nor` reports matching clauses

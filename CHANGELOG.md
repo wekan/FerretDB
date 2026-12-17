@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Include array, modulo and bitwise predicate failures in error 121.
+  Report distinct BSON types for multikey type checks and distinguish
+  incompatible values from a failed numeric or bitwise condition.
+
 - Report query validator failures in error 121 for comparisons, membership,
   existence, type, regex and logical predicates. Include clause indexes,
   field values and nested `$jsonSchema` failures where available.

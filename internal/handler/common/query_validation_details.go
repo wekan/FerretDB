@@ -16,6 +16,7 @@ package common
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/bson"
@@ -166,7 +167,44 @@ func describeField(doc, filter *types.Document, key, op string, matched bool) *t
 		return detail
 	}
 	var reason string
+	var expected []string
+	wholeArray := false
 	switch op {
+	case "$all", "$size", "$elemMatch":
+		wholeArray = true
+		if op != "$all" {
+			expected = []string{"array"}
+		}
+		switch op {
+		case "$all":
+			reason = "array did not contain all specified values"
+			if matched {
+				reason = "array did contain all specified values"
+			}
+		case "$size":
+			reason = "array length was not equal to given size"
+			if matched {
+				reason = "array length was equal to given size"
+			}
+		case "$elemMatch":
+			reason = "array did not satisfy the child predicate"
+			if matched {
+				reason = "array did satisfy the child predicate"
+			}
+		}
+	case "$mod":
+		expected = []string{"decimal", "double", "int", "long"}
+		reason = "$mod did not evaluate to expected remainder"
+		if matched {
+			reason = "$mod did evaluate to expected remainder"
+		}
+	case "$bitsAllClear", "$bitsAnyClear", "$bitsAllSet", "$bitsAnySet":
+		expected = []string{"binData", "decimal", "double", "int", "long"}
+		reason = "bitwise operator failed to match"
+		if matched {
+			reason = "bitwise operator matched successfully"
+		}
+
 	case "$gt", "$gte", "$lt", "$lte", "$eq", "$ne":
 		reason = "comparison failed"
 		if matched != (op == "$ne") {
@@ -193,7 +231,7 @@ func describeField(doc, filter *types.Document, key, op string, matched bool) *t
 	detail.Set("reason", reason)
 	considered := types.MakeArray(0)
 	for _, v := range values {
-		if array, ok := v.(*types.Array); ok {
+		if array, ok := v.(*types.Array); ok && !wholeArray {
 			for i := range array.Len() {
 				considered.Append(must.NotFail(array.Get(i)))
 			}
@@ -204,13 +242,48 @@ func describeField(doc, filter *types.Document, key, op string, matched bool) *t
 	if considered.Len() == 1 {
 		v := must.NotFail(considered.Get(0))
 		detail.Set("consideredValue", v)
-		if op == "$type" {
-			detail.Set("consideredType", handlerparams.AliasFromType(v))
-		}
 	} else {
 		detail.Set("consideredValues", considered)
 	}
+	if op == "$type" || len(expected) > 0 {
+		describeConsideredTypes(detail, considered, expected)
+	}
 	return detail
+}
+
+// A mixed array fails on the predicate itself if any candidate has a
+// compatible type. Only report a type mismatch when none are eligible.
+func describeConsideredTypes(detail *types.Document, values *types.Array, expected []string) {
+	if values.Len() == 0 {
+		return
+	}
+	aliases := make([]string, 0, 4)
+	for i := range values.Len() {
+		alias := handlerparams.AliasFromType(must.NotFail(values.Get(i)))
+		if slices.Contains(expected, alias) {
+			return
+		}
+		if !slices.Contains(aliases, alias) {
+			aliases = append(aliases, alias)
+		}
+	}
+	setTypes := func(key string, names []string) {
+		if len(names) == 1 {
+			detail.Set(key, names[0])
+			return
+		}
+		list := types.MakeArray(len(names))
+		for _, name := range names {
+			list.Append(name)
+		}
+		detail.Set(key+"s", list)
+	}
+	slices.Sort(aliases)
+	setTypes("consideredType", aliases)
+	if len(expected) > 0 {
+		detail.Set("reason", "type did not match")
+		setTypes("expectedType", expected)
+	}
 }
 
 // Diagnostic evaluation must not sample a second time or execute an

@@ -328,4 +328,42 @@ func TestQueryValidationDetails(t *testing.T) {
 	require.Equal(t, "i", r.Lookup("clausesNotSatisfied", "0", "details", "specifiedAs", "x", "$options").StringValue())
 	r = failure(bson.M{"$and": bson.A{bson.M{"x": true}, bson.M{"y": true}}}, bson.M{"x": true})
 	require.Equal(t, int32(1), r.Lookup("clausesNotSatisfied", "0", "index").Int32())
+
+	for _, tc := range []struct {
+		op     string
+		arg    any
+		reason string
+	}{
+		{"$size", 3, "array length was not equal to given size"},
+		{"$all", bson.A{1, 3}, "array did not contain all specified values"},
+		{"$elemMatch", bson.M{"$gt": 3}, "array did not satisfy the child predicate"},
+	} {
+		r = failure(bson.M{"x": bson.M{tc.op: tc.arg}}, bson.M{"x": bson.A{1, 2}})
+		require.Equal(t, tc.reason, r.Lookup("reason").StringValue())
+		require.Equal(t, int32(2), r.Lookup("consideredValue", "1").Int32())
+		require.Zero(t, r.Lookup("consideredValues").Type)
+	}
+	r = failure(bson.M{"x": bson.M{"$all": bson.A{1, 2}}}, bson.M{"x": 1})
+	require.Equal(t, "array did not contain all specified values", r.Lookup("reason").StringValue())
+	require.Zero(t, r.Lookup("expectedType").Type)
+	r = failure(bson.M{"x": bson.M{"$size": 2}}, bson.M{"x": 1})
+	require.Equal(t, "array", r.Lookup("expectedType").StringValue())
+	require.Equal(t, "int", r.Lookup("consideredType").StringValue())
+	r = failure(bson.M{"x": bson.M{"$not": bson.M{"$size": 2}}}, bson.M{"x": bson.A{1, 2}})
+	require.Equal(t, "array length was equal to given size", r.Lookup("details", "reason").StringValue())
+	for op, v := range map[string]int{"$bitsAllSet": 1, "$bitsAnySet": 0, "$bitsAllClear": 1, "$bitsAnyClear": 3} {
+		r = failure(bson.M{"x": bson.M{op: 3}}, bson.M{"x": v})
+		require.Equal(t, "bitwise operator failed to match", r.Lookup("reason").StringValue())
+	}
+	r = failure(bson.M{"x": bson.M{"$bitsAllSet": 3}}, bson.M{"x": "text"})
+	require.Equal(t, "binData", r.Lookup("expectedTypes", "0").StringValue())
+	r = failure(bson.M{"x": bson.M{"$mod": bson.A{2, 1}}}, bson.M{"x": bson.A{2, 4, "text"}})
+	require.Equal(t, "$mod did not evaluate to expected remainder", r.Lookup("reason").StringValue())
+	require.Equal(t, "text", r.Lookup("consideredValues", "2").StringValue())
+	r = failure(bson.M{"x": bson.M{"$mod": bson.A{2, 1}}}, bson.M{"x": "text"})
+	require.Equal(t, "decimal", r.Lookup("expectedTypes", "0").StringValue())
+	r = failure(bson.M{"x": bson.M{"$type": "bool"}}, bson.M{"x": bson.A{"v", 1, 2}})
+	require.Equal(t, "int", r.Lookup("consideredTypes", "0").StringValue())
+	require.Equal(t, "string", r.Lookup("consideredTypes", "1").StringValue())
+	require.Zero(t, r.Lookup("consideredTypes", "2").Type)
 }
