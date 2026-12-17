@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Add `lucene.galician` and `lucene.sorani` search analyzers. Support
+  Galician suffix exceptions, Sorani spelling variants and noun endings,
+  and stopword filtering. Check both Lucene vocabularies in the test suite.
+
 - Add `lucene.brazilian` and `lucene.persian` search analyzers. Support
   Brazilian Portuguese accent folding and stemming, Persian spelling
   variants, decimal digits, stopwords and suffix removal.

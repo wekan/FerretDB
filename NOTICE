@@ -328,3 +328,11 @@ analysis/common (analysis/br and fa). The Brazilian Portuguese stopword
 list comes from analysis/br/stopwords.txt.
 Copyright The Apache Software Foundation. Licensed under the Apache
 License, Version 2.0. See LICENSE.
+
+The Galician and Sorani analysis rules and tests in internal/handler/common
+are Go adaptations of Apache Lucene analysis/common (analysis/gl and ckb).
+The stopword lists and test vocabularies come from those packages.
+testdata/galician.zip and testdata/sorani.zip are the original Lucene
+gltestdata.zip and ckbtestdata.zip archives, respectively.
+Copyright The Apache Software Foundation. Licensed under the Apache
+License, Version 2.0. See LICENSE.

@@ -55,7 +55,7 @@ var languageAnalyzers = func() analyzerRegistry {
 		tokenizer := "standard"
 		if name == "hindi" || name == "bengali" {
 			tokenizer = "indic"
-		} else if name == "irish" || name == "catalan" {
+		} else if name == "sorani" || name == "irish" || name == "catalan" {
 			tokenizer = name
 		}
 		registry["lucene."+name] = &textAnalyzer{tokenizer: tokenizer, limit: 255, filters: []tokenExpansion{singleToken(filter)}}
@@ -367,8 +367,11 @@ func (a *textAnalyzer) analyze(value string, visit func(string)) int {
 				}
 				return r != '\'' && r != '’' && !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
 			}
-		} else if a.tokenizer == "standard" || a.tokenizer == "indic" {
+		} else if a.tokenizer == "standard" || a.tokenizer == "indic" || a.tokenizer == "sorani" {
 			separator = func(r rune) bool {
+				if a.tokenizer == "sorani" && unicode.Is(unicode.Cf, r) {
+					return false
+				}
 				if a.tokenizer == "indic" && (r == '\u200d' || r == '\u200c') {
 					return false
 				}
