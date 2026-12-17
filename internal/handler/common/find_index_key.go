@@ -32,11 +32,12 @@ type indexProjectionKey struct{}
 
 // IndexProjection carries the same key predicate through ordering and projection.
 type IndexProjection struct {
-	spatial  bool
-	bounds   *indexbounds.Bounds
-	reverse  bool
-	matches  func([]any) bool
-	branches []projectionBranch
+	spatial    bool
+	bounds     *indexbounds.Bounds
+	reverse    bool
+	matches    func([]any) bool
+	branches   []projectionBranch
+	candidates [][]projectionBranch
 	// The winning scan also identifies the key for a later projection.
 	seen indexUnionStore
 }
@@ -90,10 +91,48 @@ func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindP
 	if err != nil || plan != nil || p.Hint != nil {
 		return plan, err
 	}
-	branches, _ := indexCondition(p.Filter, "$or").(*types.Array)
-	if branches == nil || branches.Len() == 0 {
-		return nil, nil
+	for _, branches := range conjunctiveUnions(p.Filter, nil) {
+		candidate, err := planUnion(p, list.Indexes, branches)
+		if err != nil {
+			return nil, err
+		}
+		if candidate == nil {
+			continue
+		}
+		if plan == nil {
+			plan = candidate
+			continue
+		}
+		plan.candidates = append(plan.candidates, candidate.branches)
 	}
+	return plan, nil
+}
+
+// Only descend through conjunctions. An optional nested union cannot
+// supply every document matching the outer filter.
+func conjunctiveUnions(filter *types.Document, out []*types.Array) []*types.Array {
+	if filter == nil {
+		return out
+	}
+	if _, dup := filter.DuplicateKey(); dup {
+		return out
+	}
+	if v, err := filter.Get("$or"); err == nil {
+		if branches, ok := v.(*types.Array); ok && branches.Len() > 0 {
+			out = append(out, branches)
+		}
+	}
+	v, _ := filter.Get("$and")
+	if children, ok := v.(*types.Array); ok {
+		for i := 0; i < children.Len(); i++ {
+			child, _ := must.NotFail(children.Get(i)).(*types.Document)
+			out = conjunctiveUnions(child, out)
+		}
+	}
+	return out
+}
+
+func planUnion(p *FindParams, indexes []backends.IndexInfo, branches *types.Array) (*IndexProjection, error) {
 	union := &IndexProjection{seen: indexUnionStore{limit: indexUnionMemoryLimit}}
 	filters, ok := unionFilters(branches, nil)
 	if !ok {
@@ -104,7 +143,7 @@ func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindP
 		child.Filter = branch
 		child.Sort = nil
 		child.ReturnKey = true
-		scan, err := singleIndexProjection(&child, list.Indexes)
+		scan, err := singleIndexProjection(&child, indexes)
 		if err != nil || scan == nil {
 			return nil, err
 		}
@@ -298,10 +337,15 @@ func keyCondition(filter *types.Document, field string) (any, string) {
 // branch or a compound branch needs a different plan, not a union of
 // independently chosen values for each component.
 func indexKeyAlternatives(filter *types.Document, field string) *types.Document {
-	branches, _ := indexCondition(filter, "$or").(*types.Array)
-	if branches == nil || branches.Len() == 0 {
-		return nil
+	for _, branches := range conjunctiveUnions(filter, nil) {
+		if tests := sameFieldAlternatives(branches, field); tests != nil {
+			return tests
+		}
 	}
+	return nil
+}
+
+func sameFieldAlternatives(branches *types.Array, field string) *types.Document {
 	tests := types.MakeArray(branches.Len())
 	for i := 0; i < branches.Len(); i++ {
 		branch, _ := must.NotFail(branches.Get(i)).(*types.Document)
@@ -409,6 +453,51 @@ func projectionIdentity(doc *types.Document) (string, error) {
 	return string(raw), err
 }
 
+// chooseUnion estimates branch work from one bounded sample shared by
+// all candidate unions. Count overlap twice because each scan visits it.
+// The sample never supplies results or limits the actual cursor.
+func (plan *IndexProjection) chooseUnion(ctx context.Context, coll backends.Collection, qp *backends.QueryParams) error {
+	const sampleSize = 101
+	groups := append(plan.candidates, plan.branches)
+	plan.candidates = nil
+	scores := make([]int, len(groups))
+	res, err := coll.Query(ctx, &backends.QueryParams{Limit: sampleSize, Operation: qp.Operation, MatchCollectionUUID: qp.MatchCollectionUUID})
+	if err != nil {
+		return err
+	}
+	defer res.Iter.Close()
+	for n := 0; n < sampleSize; n++ {
+		_, doc, err := res.Iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		for i, group := range groups {
+			for _, branch := range group {
+				match, err := FilterDocumentContext(ctx, doc, branch.filter)
+				if err != nil {
+					// A sample can include rows the real query never visits.
+					// Only propagate cancellation and leave validation to the cursor.
+					return ctx.Err()
+				}
+				if match {
+					scores[i]++
+				}
+			}
+		}
+	}
+	best := 0
+	for i, score := range scores {
+		if score < scores[best] || score == scores[best] && groups[i][0].field < groups[best][0].field {
+			best = i
+		}
+	}
+	plan.branches = groups[best]
+	return nil
+}
+
 // QueryIndexProjection opens one ordered scan at a time so a branch
 // never holds a database connection while waiting for the next one.
 func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *backends.QueryParams, plan *IndexProjection, closer *iterator.MultiCloser) (*backends.QueryResult, error) {
@@ -428,6 +517,11 @@ func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *bac
 	}
 	if plan == nil || len(plan.branches) == 0 {
 		return coll.Query(ctx, qp)
+	}
+	if len(plan.candidates) > 0 {
+		if err := plan.chooseUnion(ctx, coll, qp); err != nil {
+			return nil, err
+		}
 	}
 	// Sorting can close its input before the final metadata projection.
 	closer.Add(iterator.CloserFunc(plan.seen.close))

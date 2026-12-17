@@ -71,8 +71,8 @@ newest push, and the platforms each test image publishes from its registry.
   Implement the role catalog, authenticated role lookup and enforcement.
   Populate `$$USER_ROLES` and connection status for nonempty role assignments.
 
-- Extend find key reporting to intersections of multiple indexed disjunctions and planner choices
-  among competing indexes.
+- Improve find key reporting for planner choices among competing indexes,
+  including ties and skewed distributions across indexed disjunctions.
   Verify key reporting on remote SQL engines.
 
 - **Find planning:** SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL storage

@@ -357,6 +357,27 @@ Otherwise the query can fall back to a collection scan. The first matching
 scan supplies the key. The cursor retains one BSON identifier per distinct
 match until it closes. Use a hint to request a single index instead.
 
+For multiple `$or` groups joined by `$and`, a fully indexed group can
+supply keys even when another group has an unindexed branch. For example,
+with separate indexes on `sku` and `barcode`, the second group below
+supplies the keys even if neither status field is indexed.
+
+```js
+db.items.find({
+  $and: [
+    { $or: [{ active: true }, { pending: true }] },
+    { $or: [{ sku: 42 }, { barcode: "A42" }] }
+  ]
+}).returnKey()
+```
+
+If several groups qualify for separate branch scans, FerretDB reads up
+to 101 documents once and favors the group with the fewest branch hits.
+A document matching two branches counts twice for this estimate. The
+actual cursor checks all groups and returns each matching document once,
+including matches beyond the sample. This estimate can select a different
+index from MongoDB, especially when data is unevenly distributed.
+
 When a single index can provide the requested sort, the planner can
 choose that index instead of combining scans. Otherwise FerretDB
 removes duplicates before applying the sort, skip and limit. For example,

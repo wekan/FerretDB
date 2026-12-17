@@ -1779,3 +1779,63 @@ func TestQueryIndexKeyLegacySphere(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryIndexKeyConjoinedUnions(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"a", 1}, {"c", 1}}, bson.D{{"_id", 2}, {"b", 2}, {"d", 2}},
+		bson.D{{"_id", 3}, {"a", 1}, {"b", 2}, {"c", 1}, {"d", 2}}, bson.D{{"_id", 4}, {"a", 1}},
+	})
+	require.NoError(t, err)
+	for _, field := range []string{"a", "b", "c", "d"} {
+		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{field, 1}}})
+		require.NoError(t, err)
+	}
+	union := func(a, b string) bson.D { return bson.D{{"$or", bson.A{bson.D{{a, 1}}, bson.D{{b, 2}}}}} }
+	ab, cd, partial := union("a", "b"), union("c", "d"), union("c", "u")
+	for _, tc := range []struct {
+		name          string
+		first, second bson.D
+		field         string
+		third         bool
+	}{
+		{"Selective", ab, cd, "c", true}, {"Reverse", cd, ab, "c", true}, {"Incomplete", partial, ab, "a", false}, {"SameField", ab, union("c", "c"), "c", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.D{{"$and", bson.A{tc.first, tc.second}}}
+			key := bson.M{tc.field: int32(1)}
+			want := []bson.M{{"_id": int32(1), "k": key}, {"_id": int32(3), "k": key}}
+			keys := []bson.M{key, key}
+			if tc.third {
+				d := bson.M{"d": int32(2)}
+				want = append(want, bson.M{"_id": int32(2), "k": d})
+				keys = append(keys, d)
+			}
+			cur, err := c.Find(ctx, filter, options.Find().SetProjection(bson.D{{"_id", 1}, {"k", bson.D{{"$meta", "indexKey"}}}}).SetBatchSize(1))
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.ElementsMatch(t, want, rows)
+			cur, err = c.Find(ctx, filter, options.Find().SetReturnKey(true))
+			require.NoError(t, err)
+			rows = nil
+			require.NoError(t, cur.All(ctx, &rows))
+			require.ElementsMatch(t, keys, rows)
+		})
+	}
+
+	// Documents outside the planning sample must still reach the cursor.
+	var extra []any
+	for i := 0; i < 110; i++ {
+		extra = append(extra, bson.D{{"a", 1}})
+	}
+	extra = append(extra, bson.D{{"b", 2}, {"d", 2}})
+	_, err = c.InsertMany(ctx, extra)
+	require.NoError(t, err)
+	cur, err := c.Find(ctx, bson.D{{"$and", bson.A{ab, cd}}}, options.Find().SetReturnKey(true).SetBatchSize(1))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.ElementsMatch(t, []bson.M{{"c": int32(1)}, {"c": int32(1)}, {"d": int32(2)}, {"d": int32(2)}}, rows)
+}
