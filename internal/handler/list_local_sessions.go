@@ -214,24 +214,58 @@ func diagnosticPipeline(doc *types.Document) bool {
 	}
 	raw, _ := doc.Get("pipeline")
 	pipeline, _ := raw.(*types.Array)
-	for i := range pipeline.Len() {
+	if pipeline.Len() == 0 {
+		return false
+	}
+	first, _ := pipeline.Get(0)
+	source, ok := first.(*types.Document)
+	if !ok || source.Len() != 1 {
+		return false
+	}
+	switch source.Command() {
+	case "$listLocalSessions", "$currentOp":
+		if !collectionless || db != "admin" {
+			return false
+		}
+	case "$listSessions":
+		if db != "config" || collection != "system.sessions" {
+			return false
+		}
+	default:
+		return false
+	}
+	return diagnosticTransforms(pipeline, 1, true)
+}
+
+// Each facet branch inherits only the already authorized input documents.
+// Reject nested facets and require an explicit allowlist at every stage.
+func diagnosticTransforms(pipeline *types.Array, start int, allowFacet bool) bool {
+	for i := start; i < pipeline.Len(); i++ {
 		item, _ := pipeline.Get(i)
 		stage, ok := item.(*types.Document)
 		if !ok || stage.Len() != 1 {
 			return false
 		}
-		name := stage.Command()
-		if i == 0 {
-			if !((name == "$listLocalSessions" || name == "$currentOp") && collectionless && db == "admin" || name == "$listSessions" && db == "config" && collection == "system.sessions") {
+		switch stage.Command() {
+		case "$match", "$project", "$sort", "$skip", "$limit", "$group", "$count",
+			"$unset", "$set", "$addFields", "$unwind", "$sortByCount", "$replaceWith",
+			"$replaceRoot", "$sample", "$redact", "$setWindowFields":
+		case "$facet":
+			raw, _ := stage.Get("$facet")
+			branches, ok := raw.(*types.Document)
+			if !allowFacet || !ok {
 				return false
 			}
-			continue
-		}
-		switch name {
-		case "$match", "$project", "$sort", "$skip", "$limit", "$group", "$count", "$unset", "$set", "$addFields", "$unwind", "$sortByCount", "$replaceWith", "$replaceRoot":
+			for _, key := range branches.Keys() {
+				value, _ := branches.Get(key)
+				branch, ok := value.(*types.Array)
+				if !ok || !diagnosticTransforms(branch, 0, false) {
+					return false
+				}
+			}
 		default:
 			return false
 		}
 	}
-	return pipeline.Len() > 0
+	return true
 }

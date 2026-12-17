@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support `$facet`, `$sample`, `$redact` and `$setWindowFields` on local
+  SCRAM session and operation listings. Check every facet branch before
+  executing it and preserve the caller's visibility restrictions.
+
 - Allow local SCRAM users with `clusterMonitor` on admin to inspect
   other users' operations through `inprog`. Support legacy `$ownOps`
   and recheck cross-user aggregation cursors on each batch. Grant

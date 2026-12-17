@@ -255,8 +255,9 @@ func TestSessionListingPrivileges(t *testing.T) {
 		ids = append(ids, wireID)
 		require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{{"refreshSessions", bson.A{bson.D{{"id", wireID}}}}}).Err())
 	}
-	list := func(stage string, spec bson.M) (*mongo.Cursor, error) {
+	list := func(stage string, spec bson.M, extra ...bson.D) (*mongo.Cursor, error) {
 		pipeline := mongo.Pipeline{{{stage, spec}}, {{"$match", bson.M{"_id.id": bson.M{"$in": ids}}}}}
+		pipeline = append(pipeline, extra...)
 		opts := options.Aggregate().SetBatchSize(1)
 		if stage == "$listSessions" {
 			return config.Aggregate(ctx, pipeline, opts)
@@ -299,6 +300,36 @@ func TestSessionListingPrivileges(t *testing.T) {
 				require.Len(t, rows, tc.want)
 			}, 4*time.Second, 100*time.Millisecond)
 		}
+		facet := func(branch bson.A) bson.D {
+			return bson.D{{"$facet", bson.D{
+				{"totals", bson.A{bson.M{"$count": "n"}}},
+				{"rows", branch},
+			}}}
+		}
+		for _, unsafe := range []any{
+			bson.M{"$lookup": bson.M{"from": "private", "pipeline": bson.A{}, "as": "data"}},
+			bson.M{"$unionWith": "private"}, bson.M{"$out": "copy"}, bson.M{"$merge": "copy"},
+			bson.M{"$listSessions": all}, bson.M{"$currentOp": all},
+		} {
+			_, err := list(stage, all, facet(bson.A{bson.M{"$limit": 1}, unsafe}))
+			denied(err)
+		}
+		summary, err := list(stage, all, facet(bson.A{
+			bson.M{"$redact": "$$KEEP"},
+			bson.M{"$setWindowFields": bson.M{"sortBy": bson.M{"lastUse": 1}, "output": bson.M{"number": bson.M{"$documentNumber": bson.M{}}}}},
+			bson.M{"$sample": bson.M{"size": 1}},
+		}))
+		require.NoError(t, err)
+		var results []struct {
+			Totals []struct{ N int }
+			Rows   []struct{ Number int }
+		}
+		require.NoError(t, summary.All(ctx, &results))
+		require.Len(t, results, 1)
+		require.Len(t, results[0].Totals, 1)
+		require.Equal(t, 2, results[0].Totals[0].N)
+		require.Len(t, results[0].Rows, 1)
+		require.Contains(t, []int{1, 2}, results[0].Rows[0].Number)
 		c, err := list(stage, all)
 		require.NoError(t, err)
 		require.True(t, c.Next(ctx))

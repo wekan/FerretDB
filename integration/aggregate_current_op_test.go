@@ -496,6 +496,21 @@ func TestOperationPrivileges(t *testing.T) {
 	idle := bson.M{"type": "idleCursor", "cursor.cursorId": id}
 	require.Empty(t, list(false, idle))
 	require.Len(t, list(true, idle), 1)
+	for _, all := range []bool{false, true} {
+		c, err := admin.Aggregate(ctx, bson.A{
+			bson.M{"$currentOp": bson.M{"allUsers": all, "idleCursors": true}},
+			bson.M{"$facet": bson.M{"visible": bson.A{bson.M{"$match": idle}}}},
+		})
+		require.NoError(t, err)
+		var rows []struct{ Visible []bson.Raw }
+		require.NoError(t, c.All(ctx, &rows))
+		require.Len(t, rows, 1)
+		if all {
+			require.Len(t, rows[0].Visible, 1)
+		} else {
+			require.Empty(t, rows[0].Visible)
+		}
+	}
 	wait, cancel := context.WithTimeout(tx, 12*time.Second)
 	defer cancel()
 	result := make(chan error, 1)

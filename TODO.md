@@ -286,8 +286,7 @@ newest push, and the platforms each test image publishes from its registry.
   Investigate interrupting PCRE2 matches when automatic callouts cannot
   be compiled or an engine optimization runs between callouts.
 - **Session listing parity:** verify HANA DocStore and hosted shared SQL
-  dialects. Extend cluster privileges to custom roles and verify additional
-  pipeline stages for local SCRAM session listings.
+  dialects. Extend cluster privileges to custom roles.
   Sessionless cursors use a ten-minute idle timeout and honor `noCursorTimeout`.
 - **Time-series collections:** add physical bucket storage,
   MongoDB-compatible columnar size accounting, and

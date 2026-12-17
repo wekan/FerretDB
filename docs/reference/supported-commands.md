@@ -1030,7 +1030,7 @@ db.getSiblingDB("reports").runCommand({
 
 Sign in as the analyst. To list live sessions for one account, specify
 both the username and its authentication database. To count all refreshed
-sessions, query the persistent catalog.
+sessions and sample up to three session IDs in one query, use the persistent catalog.
 
 ```javascript
 db.getSiblingDB("admin").aggregate([
@@ -1039,7 +1039,10 @@ db.getSiblingDB("admin").aggregate([
 ])
 db.getSiblingDB("config").getCollection("system.sessions").aggregate([
   { $listSessions: { allUsers: true } },
-  { $count: "sessions" }
+  { $facet: {
+    totals: [{ $count: "sessions" }],
+    examples: [{ $sample: { size: 3 } }, { $project: { "_id.id": 1 } }]
+  } }
 ])
 ```
 
@@ -1047,8 +1050,11 @@ Both stages default to the caller's own sessions, including for monitors.
 Local SCRAM users can list their own sessions without this grant.
 Use either `users` or `allUsers: true`. FerretDB checks the grant again
 on each `getMore`. Session listings on these protected namespaces support
-filtering, projection, sorting, grouping, and counting. Joins, unions and
-write stages are unavailable through this grant.
+filtering, projection, sorting, grouping, counting, `$sample`, `$redact`,
+`$setWindowFields` and `$facet`. The same rules apply to `$currentOp`.
+Each facet branch sees only the input visible to the caller. A join,
+union, write, nested facet or new diagnostic source in any branch
+disqualifies the entire pipeline from this grant.
 
 
 #### Validation bypass on writes
