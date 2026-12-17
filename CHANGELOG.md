@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Label commit and abort requests for a transaction number above the live
+  session history with `TransientTransactionError`. Let a newer retryable
+  write roll back an unfinished transaction on the same session before
+  waiting for write access. Reject stale finish requests with
+  `TransactionTooOld`.
+
 - Return `NoSuchTransaction` (251) with `TransientTransactionError` on
   statements that continue an unrecorded transaction. Preserve the active
   transaction and keep uncertain commit outcomes separate.

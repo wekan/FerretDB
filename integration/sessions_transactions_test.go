@@ -649,6 +649,25 @@ func TestTransactionMissingHistory(t *testing.T) {
 		require.Equal(t, name == "insert" || name == "find", ce.HasErrorLabel("TransientTransactionError"), name)
 		require.False(t, ce.HasErrorLabel("RetryableWriteError"), name)
 	}
+	// A lower, live transaction record distinguishes a newer unstarted
+	// transaction from an entirely lost session history.
+	admin := db.Client().Database("admin")
+	start := bson.D{{"insert", coll.Name()}, {"documents", bson.A{bson.D{{"_id", 2}}}}, {"txnNumber", int64(2)}, {"startTransaction", true}, {"autocommit", false}}
+	require.NoError(t, db.RunCommand(txCtx, start).Err())
+	finish := func(name string, number int64) error {
+		return admin.RunCommand(txCtx, bson.D{{name, 1}, {"txnNumber", number}, {"autocommit", false}}).Err()
+	}
+	defer func() { _ = finish("abortTransaction", 2) }()
+	for _, name := range []string{"commitTransaction", "abortTransaction"} {
+		var ce mongo.CommandError
+		require.ErrorAs(t, finish(name, 3), &ce)
+		require.EqualValues(t, 251, ce.Code)
+		require.True(t, ce.HasErrorLabel("TransientTransactionError"), name)
+		require.ErrorAs(t, finish(name, 1), &ce)
+		require.EqualValues(t, 225, ce.Code)
+		require.False(t, ce.HasErrorLabel("TransientTransactionError"), name)
+	}
+	require.NoError(t, finish("abortTransaction", 2))
 	n, err := coll.CountDocuments(ctx, bson.D{})
 	require.NoError(t, err)
 	require.Zero(t, n)
@@ -2097,4 +2116,39 @@ func TestTransactionReplicaWriteConcern(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestRetryableWriteSupersedesTransaction(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local transaction support")
+	}
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{ReplSetName: "integration"}})
+	ctx, coll := s.Ctx, s.Collection
+	db := coll.Database()
+	require.NoError(t, db.CreateCollection(ctx, coll.Name()))
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, sess)
+	insert := func(n int64) bson.D {
+		return bson.D{{"insert", coll.Name()}, {"documents", bson.A{bson.D{{"_id", n}}}}, {"txnNumber", n}}
+	}
+	first := insert(10)
+	if setup.IsSQLite(t) {
+		// SQLite replica mode supports read-only transactions.
+		first = bson.D{{"find", coll.Name()}, {"txnNumber", int64(10)}}
+	}
+	start := append(first, bson.E{Key: "startTransaction", Value: true}, bson.E{Key: "autocommit", Value: false})
+	require.NoError(t, db.RunCommand(tx, start).Err())
+	for range 2 {
+		require.NoError(t, db.RunCommand(tx, insert(11)).Err())
+	}
+	admin := db.Client().Database("admin")
+	for _, name := range []string{"commitTransaction", "abortTransaction"} {
+		var ce mongo.CommandError
+		require.ErrorAs(t, admin.RunCommand(tx, bson.D{{name, 1}, {"txnNumber", int64(10)}, {"autocommit", false}}).Err(), &ce)
+		require.EqualValues(t, 225, ce.Code)
+	}
+	require.ErrorIs(t, coll.FindOne(ctx, bson.D{{"_id", 10}}).Err(), mongo.ErrNoDocuments)
+	require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", 11}}).Err())
 }

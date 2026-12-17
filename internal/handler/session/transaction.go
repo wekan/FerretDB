@@ -31,7 +31,7 @@ var (
 	ErrTransactionTooOld           = errors.New("transaction number is older than the session's last transaction")
 	ErrTransactionCommitted        = errors.New("transaction has already been committed")
 	ErrNoSuchTransaction           = errors.New("no active transaction with that number")
-	ErrTransactionNotStarted       = fmt.Errorf("%w: statement without startTransaction", ErrNoSuchTransaction)
+	ErrTransactionNotStarted       = fmt.Errorf("%w: transaction was not started", ErrNoSuchTransaction)
 	ErrTransactionRolledBack       = fmt.Errorf("%w: transaction rolled back", ErrNoSuchTransaction)
 	ErrTransactionDatabaseMismatch = errors.New("transaction operations must use the same database")
 	ErrTransactionAlreadyStarted   = errors.New("transaction already started")
@@ -215,8 +215,18 @@ func (r *Registry) FinishTransaction(ctx context.Context, request *types.Documen
 		return err
 	}
 	tx := s.txn
-	if tx == nil || number > tx.number || s.ctx.Err() != nil {
+	if s.ctx.Err() != nil {
 		return ErrNoSuchTransaction
+	}
+	if s.retry != nil && number <= s.retry.number {
+		return ErrTransactionTooOld
+	}
+	if tx == nil && s.retry == nil {
+		// Expiry or a restart can erase the outcome of an earlier commit.
+		return ErrNoSuchTransaction
+	}
+	if tx == nil || number > tx.number {
+		return ErrTransactionNotStarted
 	}
 	if number < tx.number {
 		return ErrTransactionTooOld
@@ -347,6 +357,43 @@ type RetryResult struct {
 	Modified           int32
 	Upsert             *types.Document
 	Image              *types.Document
+}
+
+// PrepareRetryableWrite releases the previous transaction's mutation gate
+// before a newer write waits on it. Check the bound session generation so
+// a queued write cannot abort a replacement session's transaction.
+func (r *Registry) PrepareRetryableWrite(ctx, bound context.Context, lsid any, number int64) error {
+	id, err := parseSessionUUID(lsid)
+	if err != nil {
+		return err
+	}
+	user := getUserID(ctx)
+	r.rw.RLock()
+	s := r.sessions[user][id]
+	r.rw.RUnlock()
+	if s == nil || s.ctx != bound {
+		return context.Canceled
+	}
+	if !s.txnMu.TryLock() {
+		return backends.ErrTransactionConflict
+	}
+	defer s.txnMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := bound.Err(); err != nil {
+		return err
+	}
+	if s.txn == nil {
+		return nil
+	}
+	if number <= s.txn.number {
+		return ErrTransactionTooOld
+	}
+	if s.txn.storage != nil {
+		return s.txn.abort()
+	}
+	return nil
 }
 
 // RetryableWrite gets the session history while the handler owns the mutation

@@ -1704,8 +1704,16 @@ the session has no transaction record or the statement names a newer
 transaction number. The statement does not run or replace an active
 transaction. An older number returns `TransactionTooOld` (225).
 
-For `commitTransaction` and `abortTransaction` with missing session history,
-FerretDB omits the label. It also omits it for a continuation after an
+When a live session has a transaction or retryable write record,
+`commitTransaction` and `abortTransaction` for a number above both records
+return `NoSuchTransaction` with `TransientTransactionError`. Neither command
+ends the existing transaction. In replica set mode, a retryable write with
+a higher number rolls back an unfinished transaction on the same session
+before acquiring write access. A subsequent commit or abort at or below
+the retryable write number returns `TransactionTooOld`.
+
+If the entire session history is missing, FerretDB omits the label on
+commit and abort. It also omits it for a continuation after an
 uncertain commit or failed rollback. In these cases a missing transaction
 alone cannot confirm that writes were discarded.
 

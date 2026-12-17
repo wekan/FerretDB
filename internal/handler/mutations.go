@@ -77,6 +77,20 @@ func (h *Handler) serializeMutationCommands() {
 				}
 				defer done()
 				defer watchOperationSession(ctx, sessionCtx)()
+				if h.ReplSetName != "" {
+					switch name {
+					case "insert", "update", "delete", "findAndModify", "findandmodify":
+						doc, _, _, err := msg.Sections()
+						if err != nil {
+							return nil, err
+						}
+						if number, ok := doc.Get("txnNumber").(int64); ok && number >= 0 {
+							if err := h.sessions.PrepareRetryableWrite(ctx, sessionCtx, op.lsid, number); err != nil {
+								return nil, transactionError(err)
+							}
+						}
+					}
+				}
 			}
 			release, err := h.lockMutation(ctx)
 			if err != nil {

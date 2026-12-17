@@ -195,6 +195,25 @@ func TestTransactionLifecycle(t *testing.T) {
 	require.Error(t, r.TouchCursorSession(ctx, request, cursorSession))
 	number++
 	require.NoError(t, r.RunTransaction(ctx, request, number, "db", begin, run))
+	lsid, err := request.Get("lsid")
+	require.NoError(t, err)
+	bound, done, err := r.BeginWrite(ctx, lsid)
+	require.NoError(t, err)
+	require.ErrorIs(t, r.PrepareRetryableWrite(ctx, context.Background(), lsid, number+1), context.Canceled)
+	require.ErrorIs(t, r.PrepareRetryableWrite(ctx, bound, lsid, number), ErrTransactionTooOld)
+	require.Empty(t, tx.ended)
+	require.NoError(t, r.PrepareRetryableWrite(ctx, bound, lsid, number+1))
+	done()
+	_, err = r.RetryableWrite(ctx, request, number+1)
+	require.NoError(t, err)
+	require.Equal(t, "rollback", <-tx.ended)
+	for _, commit := range []bool{false, true} {
+		require.ErrorIs(t, r.FinishTransaction(ctx, request, number, commit), ErrTransactionTooOld)
+		require.ErrorIs(t, r.FinishTransaction(ctx, request, number+1, commit), ErrTransactionTooOld)
+		require.ErrorIs(t, r.FinishTransaction(ctx, request, number+2, commit), ErrTransactionNotStarted)
+	}
+	number += 2
+	require.NoError(t, r.RunTransaction(ctx, request, number, "db", begin, run))
 	r.EndSessions(ctx, []uuid.UUID{id})
 	select {
 	case outcome := <-tx.ended:
