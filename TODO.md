@@ -345,7 +345,8 @@ newest push, and the platforms each test image publishes from its registry.
   remaining language analyzers beyond the documented set, including
   Ukrainian. Verify overlapping
   synonym rules and position gaps against Atlas.
-- **Search fusion stages:** extend spilling to large search term dictionaries.
+- **Search fusion stages:** extend spilling to large synonym mappings and
+  per-document match counters.
 - **Indexed vector search:** PostgreSQL supports filtered and unfiltered HNSW queries
   through pgvector. Ordinary prefilter pushdown retains eligible conjuncts
   alongside conditions evaluated in BSON. Shared SQL primary-key lookups

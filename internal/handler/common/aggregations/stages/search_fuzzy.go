@@ -15,6 +15,7 @@
 package stages
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -100,27 +101,41 @@ type fuzzyTerm struct {
 	query    string
 	chars    []rune
 	variants map[string]float64
+	limit    int
+	cutoff   string
+	minimum  float64
 }
 
-func (q *fuzzyTerm) consider(token string, opts *fuzzyOptions) {
-	if _, seen := q.variants[token]; seen {
-		return
-	}
+func (q *fuzzyTerm) weight(token string, opts *fuzzyOptions) float64 {
 	n := utf8.RuneCountInString(token)
 	if n > len(q.chars)+opts.edits || n < len(q.chars)-opts.edits {
-		return
+		return 0
 	}
 	chars := []rune(token)
 	prefix := min(opts.prefix, len(q.chars))
 	if n < prefix || string(chars[:prefix]) != string(q.chars[:prefix]) {
-		return
+		return 0
 	}
 	edits := fuzzyDistance(q.chars[prefix:], chars[prefix:], opts.edits)
 	size := min(n, len(q.chars))
 	if edits > opts.edits || edits >= size {
-		return
+		return 0
 	}
-	weight := 1 - float64(edits)/float64(size)
+	return 1 - float64(edits)/float64(size)
+}
+
+// consider keeps the local top expansions. A discarded token already
+// has limit distinct better tokens, so cannot qualify after merging.
+func (q *fuzzyTerm) consider(token string, opts *fuzzyOptions) int64 {
+	if _, seen := q.variants[token]; seen {
+		return 0
+	}
+	weight := q.weight(token, opts)
+	if weight == 0 {
+		return 0
+	}
+	// Include both the candidate and the eventual reverse lookup entry.
+	delta := int64(len(token)) + 192
 	if len(q.variants) == opts.limit {
 		worst, low := token, weight
 		for term, w := range q.variants {
@@ -129,20 +144,79 @@ func (q *fuzzyTerm) consider(token string, opts *fuzzyOptions) {
 			}
 		}
 		if worst == token {
-			return
+			return 0
 		}
+		delta -= int64(len(worst)) + 192
 		delete(q.variants, worst)
 	}
 	q.variants[strings.Clone(token)] = weight
+	return delta
+}
+
+// Sort by query ordinal, decreasing similarity and finally lexical
+// order. Repeated occurrences of a variant are adjacent across runs.
+func compareFuzzyKeys(a, b fusionHit) int {
+	return cmp.Or(cmp.Compare(a.branch, b.branch), cmp.Compare(b.score, a.score), cmp.Compare(a.id.(string), b.id.(string)))
+}
+
+func flushFuzzyTerms(ctx context.Context, sorter *fusionSorter, queries []*fuzzyTerm) error {
+	for i, q := range queries {
+		for token, weight := range q.variants {
+			if err := sorter.add(ctx, fusionHit{branch: i, id: token, score: weight}); err != nil {
+				return err
+			}
+		}
+		q.variants = make(map[string]float64)
+	}
+	if len(sorter.batch) > 0 {
+		return sorter.flush(ctx)
+	}
+	return nil
+}
+
+// Replay visits the same corpus. The last selected (weight, token)
+// therefore determines membership without retaining every expansion.
+func fuzzyCutoffs(ctx context.Context, sorter *fusionSorter, queries []*fuzzyTerm) error {
+	if err := sorter.finish(ctx); err != nil {
+		return err
+	}
+	previous := -1
+	count := 0
+	for {
+		h, err := sorter.next(ctx)
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		q := queries[h.branch]
+		if previous != h.branch {
+			previous = h.branch
+			count = 0
+		}
+		token := h.id.(string)
+		if count >= q.limit || token == q.cutoff {
+			continue
+		}
+		q.cutoff, q.minimum = token, h.score
+		count++
+	}
 }
 
 // Select expansions across the entire input before producing hits, so a
 // later exact match can displace an earlier typo even in a negated clause.
 func (s *textSearch) expandFuzzy(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser, source *fusionPayloads, state *searchState) (types.DocumentsIterator, error) {
 	terms := map[*textClause][]*fuzzyTerm{}
+	var queries []*fuzzyTerm
+	sorter := &fusionSorter{policy: s.disk, stats: source.stats, compareKeys: compareFuzzyKeys}
+	defer sorter.Close()
+	var retained int64
 	for _, clause := range s.fuzzy {
 		for query := range clause.terms {
-			terms[clause] = append(terms[clause], &fuzzyTerm{query, []rune(query), map[string]float64{}})
+			q := &fuzzyTerm{query: query, chars: []rune(query), variants: map[string]float64{}, limit: clause.fuzzy.limit}
+			queries = append(queries, q)
+			terms[clause] = append(terms[clause], q)
 		}
 	}
 	for {
@@ -159,28 +233,53 @@ func (s *textSearch) expandFuzzy(ctx context.Context, input types.DocumentsItera
 		if _, err = source.add(ctx, doc); err != nil {
 			return nil, err
 		}
-		for clause, queries := range terms {
+		for clause, group := range terms {
 			for _, path := range clause.paths {
 				clause.scan(doc, path, func(token string) {
-					for _, q := range queries {
-						q.consider(token, clause.fuzzy)
+					if err != nil {
+						return
+					}
+					for _, q := range group {
+						retained += q.consider(token, clause.fuzzy)
+						if retained > sorter.policy.memoryLimit {
+							err = flushFuzzyTerms(ctx, sorter, queries)
+							if err != nil {
+								return
+							}
+							retained = 0
+						}
 					}
 				})
+				if err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
-	state.expanded = map[*textClause]map[string]map[string]float64{}
-	for clause, queries := range terms {
-		index := map[string]map[string]float64{}
-		for _, q := range queries {
-			for token, weight := range q.variants {
-				if index[token] == nil {
-					index[token] = map[string]float64{}
-				}
-				index[token][q.query] = weight
+	if len(sorter.levels) > 0 {
+		if retained > 0 {
+			if err := flushFuzzyTerms(ctx, sorter, queries); err != nil {
+				return nil, err
 			}
 		}
-		state.expanded[clause] = index
+		if err := fuzzyCutoffs(ctx, sorter, queries); err != nil {
+			return nil, err
+		}
+		state.cutoffs = terms
+	} else {
+		state.expanded = map[*textClause]map[string]map[string]float64{}
+		for clause, queries := range terms {
+			index := map[string]map[string]float64{}
+			for _, q := range queries {
+				for token, weight := range q.variants {
+					if index[token] == nil {
+						index[token] = map[string]float64{}
+					}
+					index[token][q.query] = weight
+				}
+			}
+			state.expanded[clause] = index
+		}
 	}
 	replay := source.iterator(ctx)
 	closer.Add(replay)

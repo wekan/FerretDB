@@ -241,7 +241,11 @@ func TestSearchSpill(t *testing.T) {
 			result, err := search.ProcessWithStats(ctx, input, closer, stats)
 			if allow {
 				require.NoError(t, err)
-				require.EqualValues(t, 3, stats.Spills, "one document buffer and two score runs")
+				expected := 4 // documents, frequencies and two score runs
+				if fuzzy {
+					expected += 3
+				} // one expansion run per input token
+				require.EqualValues(t, expected, stats.Spills)
 				_, hit, err := result.Next()
 				require.NoError(t, err)
 				require.Equal(t, int32(2), must.NotFail(hit.Get("_id")))

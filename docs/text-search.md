@@ -554,8 +554,10 @@ compound filters. Other tenants' documents can influence relevance even
 when results and counts are filtered. Input documents can spill to disk
 with `allowDiskUse: true`. The offset table spills with the documents. The score
 sort spills separately when its estimated size exceeds 100 MiB. Equal
-scores retain input order across sorted batches. Term statistics stay in
-memory.
+scores retain input order across sorted batches. BM25 document frequencies
+also spill separately at an estimated 100 MiB. FerretDB stores counters
+by field and query term in a temporary file. Field totals, query terms,
+synonym mappings and per-document match counts stay in memory.
 Exact `$searchMeta` queries skip this buffering and ranking pass.
 
 ### Match synonyms
@@ -632,7 +634,14 @@ also weights term frequencies.
 
 Fuzzy queries buffer the input, including for counts, then replay it to
 apply the selected variants. Input documents can spill with `allowDiskUse`.
-The expansion dictionary stays in memory. Expansion selection spans the
+When the expansion dictionary exceeds an estimated 100 MiB, FerretDB
+sorts batches on disk by query term, similarity and spelling. The merge
+counts duplicate variants only once. During replay, FerretDB recomputes
+similarity against the cutoff for each term. This can take more CPU than
+an in-memory lookup. Pass `allowDiskUse: false` to return a memory-limit
+error when any buffer exceeds its limit.
+
+Expansion selection spans the
 collection before compound filters, so terms outside a tenant can affect
 which variants qualify.
 

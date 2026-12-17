@@ -55,18 +55,22 @@ func rankedOutput(ctx context.Context, closer *iterator.MultiCloser, order *fusi
 // fusionSorter uses stable runs for both the branch join and the final
 // descending score order. In each pass the earlier input wins ties.
 type fusionSorter struct {
-	policy   fusionDiskPolicy
-	stats    *aggregations.StageExecutionStats
-	byScore  bool
-	spec     *common.DocumentSort
-	batch    []fusionHit
-	retained int64
-	levels   []*fusionPayloads
-	result   *fusionPayloads
-	index    int
+	policy      fusionDiskPolicy
+	stats       *aggregations.StageExecutionStats
+	byScore     bool
+	compareKeys func(fusionHit, fusionHit) int
+	spec        *common.DocumentSort
+	batch       []fusionHit
+	retained    int64
+	levels      []*fusionPayloads
+	result      *fusionPayloads
+	index       int
 }
 
 func (s *fusionSorter) compare(a, b fusionHit) int {
+	if s.compareKeys != nil {
+		return s.compareKeys(a, b)
+	}
 	if s.byScore {
 		return cmp.Compare(b.score, a.score)
 	}

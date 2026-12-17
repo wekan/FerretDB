@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Spill fuzzy search expansions and BM25 document frequencies to disk
+  in local search and fusion branches. Preserve per-term expansion limits,
+  lexical tie breaks, score weighting and `$searchMeta` counts.
+
 - Stream PostgreSQL HNSW candidates into the vector ranker for filtered
   and unfiltered queries. Stop reading on ranking errors and apply the
   candidate limit after filtering.

@@ -242,7 +242,7 @@ func (stage *textSearch) compileText(spec *textClause, paths []searchPath) (sear
 		}
 		clause := groups[pair]
 		if clause == nil {
-			clause = &textClause{phrase: spec.phrase, synonym: spec.synonym, terms: map[string]string{}, queries: spec.queries, analyzer: pair.field, all: spec.all, fuzzy: spec.fuzzy}
+			clause = &textClause{phrase: spec.phrase, synonym: spec.synonym, terms: map[string]searchQueryTerm{}, queries: spec.queries, analyzer: pair.field, all: spec.all, fuzzy: spec.fuzzy}
 			clause.analyzeQuery(pair.query)
 			groups[pair] = clause
 			clauses = append(clauses, clause)
@@ -272,7 +272,11 @@ func (stage *textSearch) compileText(spec *textClause, paths []searchPath) (sear
 func (s *textClause) analyzeQuery(analyzer *textAnalyzer) {
 	clear(s.terms)
 	for _, q := range s.queries {
-		analyzer.analyze(q, func(term string) { s.terms[term] = term })
+		analyzer.analyze(q, func(term string) {
+			if _, seen := s.terms[term]; !seen {
+				s.terms[term] = searchQueryTerm{word: term, slot: int64(len(s.terms))}
+			}
+		})
 	}
 }
 
