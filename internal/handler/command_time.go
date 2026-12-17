@@ -207,7 +207,11 @@ func cursorExecutionLimit(ctx context.Context, ms int64) time.Duration {
 // satisfy the requested time. A local write already published its storage
 // changes before exposing its timestamp, even if a later transaction is open.
 func (h *Handler) causalRead(ctx context.Context, msg *wire.OpMsg, header *wirebson.Document, name string, next func(context.Context, *wire.OpMsg) (*wire.OpMsg, error)) (*wire.OpMsg, error) {
-	raw, ok := header.Get("readConcern").(wirebson.AnyDocument)
+	concern := header.Get("readConcern")
+	if _, null := concern.(wirebson.NullType); null && name != "distinct" {
+		return next(ctx, msg)
+	}
+	raw, ok := concern.(wirebson.AnyDocument)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "readConcern must be an object")
 	}

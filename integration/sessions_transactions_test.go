@@ -1668,3 +1668,61 @@ func TestSessionReadConcernLevels(t *testing.T) {
 		require.NoError(t, out.FindOne(ctx, bson.D{{"_id", 2}}).Err())
 	}
 }
+
+func TestSessionReadConcernExplain(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	_, err := coll.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	check := func(cmd bson.D, code int32) {
+		t.Helper()
+		err := db.RunCommand(ctx, cmd).Err()
+		if code == 0 {
+			require.NoError(t, err, "%v", cmd)
+			return
+		}
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce, "%v", cmd)
+		require.Equal(t, code, ce.Code, "%v: %v", cmd, err)
+	}
+	find := bson.D{{"find", coll.Name()}}
+	for _, tc := range []struct {
+		rc   any
+		code int32
+	}{
+		{nil, 0}, {"bad", 14}, {bson.D{{"level", "bad"}}, 2}, {bson.D{{"extra", 1}}, 40415},
+		{bson.D{{"provenance", nil}}, 0}, {bson.D{{"provenance", 1}}, 14}, {bson.D{{"provenance", "unknown"}}, 2},
+	} {
+		for _, cmd := range []bson.D{find, {{"explain", find}}} {
+			check(append(cmd, bson.E{Key: "readConcern", Value: tc.rc}), tc.code)
+		}
+	}
+	for _, source := range []string{"clientSupplied", "implicitDefault", "customDefault", "getLastErrorDefaults"} {
+		rc := bson.D{{"level", "majority"}, {"provenance", source}}
+		check(bson.D{{"find", coll.Name()}, {"readConcern", rc}}, 0)
+		check(bson.D{{"explain", find}, {"readConcern", rc}}, 0)
+	}
+	for _, cmd := range []bson.D{find, {{"count", coll.Name()}}, {{"distinct", coll.Name()}, {"key", "_id"}}, {{"aggregate", coll.Name()}, {"pipeline", bson.A{}}, {"cursor", bson.D{}}}} {
+		var nullCode int32
+		if cmd[0].Key == "distinct" {
+			nullCode = 14
+		}
+		check(append(cmd, bson.E{Key: "readConcern", Value: nil}), nullCode)
+		for _, verbosity := range []string{"queryPlanner", "executionStats"} {
+			explain := func(nested any) bson.D {
+				inner := append(cmd, bson.E{Key: "readConcern", Value: nested})
+				return bson.D{{"explain", inner}, {"verbosity", verbosity}, {"readConcern", bson.D{{"level", "snapshot"}}}}
+			}
+			check(explain("bad"), 14)
+			check(explain(nil), nullCode)
+			check(explain(bson.D{{"level", "bad"}, {"extra", 1}}), 0)
+		}
+	}
+
+	future := bson.D{{"afterClusterTime", primitive.Timestamp{T: uint32(time.Now().Unix() + 3600)}}}
+	check(bson.D{{"explain", bson.D{{"find", coll.Name()}, {"readConcern", future}}}, {"maxTimeMS", 1000}}, 0)
+	if !setup.IsMongoDB(t) {
+		check(bson.D{{"explain", find}, {"readConcern", future}, {"maxTimeMS", 50}}, 50)
+	}
+}

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate read concern provenance and apply the outer read concern to
+  explain commands. Match nested BSON type checks and null handling for
+  find, count, distinct and aggregate.
+
 - Enforce read concern levels for count, catalog and statistics commands
   and pipelines that watch changes or write results. Reject duplicate fields
   in readConcern and afterOpTime with MongoDB error 40413.

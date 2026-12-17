@@ -224,7 +224,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	}
 	var readLevel string
 	rawConcern, _ := document.Get("readConcern")
-	if rc, ok := rawConcern.(*types.Document); ok {
+	if rc, ok := rawConcern.(*types.Document); ok && !explainExecution {
 		if _, dup := rc.FindDuplicateKey(); dup {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(40413), "Duplicate readConcern field")
 		}

@@ -98,6 +98,13 @@ func GetExplainParams(document *types.Document, l *slog.Logger) (*ExplainParams,
 		return nil, lazyerrors.Error(err)
 	}
 
+	// Only the outer read concern controls explain execution. MongoDB
+	// checks the nested field's BSON type without parsing its options.
+	if value, _ := cmd.Get("readConcern"); value != nil && (value != types.Null || cmd.Command() == "distinct") {
+		if _, ok := value.(*types.Document); !ok {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "readConcern must be an object")
+		}
+	}
 	collectionless := false
 	if cmd.Command() == "aggregate" {
 		collection, collectionless, err = AggregateCollection(cmd)

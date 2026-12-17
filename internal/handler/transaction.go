@@ -211,6 +211,9 @@ func validateTransactionReadConcern(doc *types.Document, start bool) error {
 		return nil
 	}
 	raw, _ := doc.Get("readConcern")
+	if raw == types.Null {
+		return nil
+	}
 	rc, ok := raw.(*types.Document)
 	if !ok {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "readConcern must be an object")
@@ -232,6 +235,20 @@ func validateReadConcern(rc *types.Document, transaction bool, command string) e
 	for _, key := range rc.Keys() {
 		switch key {
 		case "level", "afterClusterTime", "atClusterTime", "afterOpTime":
+		case "provenance":
+			value, _ := rc.Get(key)
+			if value == types.Null {
+				continue
+			}
+			source, ok := value.(string)
+			if !ok {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "readConcern.provenance must be a string")
+			}
+			switch source {
+			case "clientSupplied", "implicitDefault", "customDefault", "getLastErrorDefaults":
+			default:
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Unknown readConcern provenance: "+source)
+			}
 		default:
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParseInput, "Unknown readConcern field: "+key)
 		}
@@ -403,7 +420,7 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 	finish := name == "commitTransaction" || name == "abortTransaction"
 	if !finish && header.Get("autocommit") == nil && header.Get("startTransaction") == nil {
 		switch name {
-		case "find", "aggregate", "distinct", "count", "listCollections", "listDatabases", "listIndexes", "collStats", "dbStats":
+		case "find", "aggregate", "distinct", "count", "explain", "listCollections", "listDatabases", "listIndexes", "collStats", "dbStats":
 			if header.Get("readConcern") != nil {
 				return h.causalRead(ctx, msg, header, name, next)
 			}

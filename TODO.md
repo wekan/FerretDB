@@ -324,8 +324,8 @@ newest push, and the platforms each test image publishes from its registry.
   replicated write acknowledgments with timeout handling.
   Extend local session `afterClusterTime` waits to replicated and
   cross-process operation times. Implement historical snapshots for
-  `atClusterTime` and replica operation waits for `afterOpTime`. Check internal
-  read concern metadata and restrictions for explain.
+  `atClusterTime` and replica operation waits for `afterOpTime`.
+  Compare future cluster time rejection with replica set clock advancement.
 - **Text index parity:** add native inverted-index execution. Verify remaining
   phrase matching cases, legacy version 1 field traversal and scoring, and
   accent folding, stop-word lists, and tokenizer behavior against MongoDB.

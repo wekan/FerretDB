@@ -790,6 +790,18 @@ or use `local` for catalog and statistics queries.
 | `aggregate` with `$changeStream` | Omit the level or request `majority`. |
 | `aggregate` with `$out` or `$merge` | `linearizable` is rejected before the target collection is modified. |
 
+For `explain`, put `readConcern` and `maxTimeMS` on the outer command.
+Only the outer concern controls the causal wait. In the nested `find`,
+`count`, `distinct` or `aggregate`, the server checks the BSON type of
+`readConcern` without applying its options. For these four commands,
+`distinct` rejects an explicit null with error 14. The other three treat
+it as omitted.
+
+The optional `readConcern.provenance` field identifies the source of the
+setting. FerretDB accepts `clientSupplied`, `implicitDefault`,
+`customDefault` and `getLastErrorDefaults`. This metadata does not change
+the level or configure a server default.
+
 A historical snapshot (`level: "snapshot"` with `atClusterTime`) or a
 replication wait (`afterOpTime`) returns `NotImplemented` (238) outside
 transactions. FerretDB cannot satisfy either request from current data.
