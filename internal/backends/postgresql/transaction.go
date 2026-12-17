@@ -67,7 +67,21 @@ func (db *database) BeginTransaction(ctx context.Context) (backends.Transaction,
 }
 
 func (tx *transaction) Context(ctx context.Context) context.Context {
-	return tx.catalog.Context(context.WithValue(ctx, transactionKey{}, tx))
+	return tx.catalog.Context(context.WithValue(ctx, transactionKey{}, &transactionBinding{transaction: tx, db: tx.db}))
+}
+
+type transactionBinding struct {
+	*transaction
+	db string
+}
+
+// ContextForDatabase scopes this command without retargeting any open cursor.
+func (tx *transaction) ContextForDatabase(ctx context.Context, db string) (context.Context, error) {
+	catalog, err := tx.catalog.ForDatabase(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	return catalog.Context(context.WithValue(ctx, transactionKey{}, &transactionBinding{transaction: tx, db: db})), nil
 }
 
 // RequireDurableCommit upgrades asynchronous commits only for this transaction.
@@ -118,8 +132,8 @@ func (tx *transaction) rollback() error {
 	return tx.tx.Rollback(ctx)
 }
 
-func boundTransaction(ctx context.Context) *transaction {
-	tx, _ := ctx.Value(transactionKey{}).(*transaction)
+func boundTransaction(ctx context.Context) *transactionBinding {
+	tx, _ := ctx.Value(transactionKey{}).(*transactionBinding)
 	return tx
 }
 

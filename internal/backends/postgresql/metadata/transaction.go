@@ -30,17 +30,40 @@ type catalogKey struct{}
 // transaction. The registry lock protects created and the shared catalog.
 // mu serializes DDL with cursor operations on the same pgx connection.
 type TransactionCatalog struct {
-	registry *Registry
-	pool     *pgxpool.Pool
-	db       string
-	tx       pgx.Tx
-	mu       *sync.Mutex
-	created  map[string]*Collection
+	registry  *Registry
+	pool      *pgxpool.Pool
+	db        string
+	tx        pgx.Tx
+	mu        *sync.Mutex
+	created   map[string]*Collection
+	databases map[string]map[string]*Collection
 }
 
 // NewTransactionCatalog binds catalog writes to the caller's storage transaction.
 func (r *Registry) NewTransactionCatalog(db string, p *pgxpool.Pool, tx pgx.Tx, mu *sync.Mutex) *TransactionCatalog {
-	return &TransactionCatalog{registry: r, pool: p, db: db, tx: tx, mu: mu, created: make(map[string]*Collection)}
+	created := make(map[string]*Collection)
+	return &TransactionCatalog{registry: r, pool: p, db: db, tx: tx, mu: mu, created: created, databases: map[string]map[string]*Collection{db: created}}
+}
+
+// ForDatabase returns a separate schema binding while retaining the shared
+// connection, mutex and pending registrations for atomic publication.
+func (c *TransactionCatalog) ForDatabase(ctx context.Context, db string) (*TransactionCatalog, error) {
+	p, err := c.registry.DatabaseGetExisting(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	if p != c.pool {
+		return nil, backends.ErrTransactionsUnsupported
+	}
+	c.registry.rw.Lock()
+	defer c.registry.rw.Unlock()
+	if c.databases[db] == nil {
+		c.databases[db] = make(map[string]*Collection)
+	}
+	bound := *c
+	bound.db = db
+	bound.created = c.databases[db]
+	return &bound, nil
 }
 
 // Context exposes pending registrations to this transaction's commands.
@@ -69,9 +92,11 @@ func (c *TransactionCatalog) Publish() {
 	r := c.registry
 	r.rw.Lock()
 	defer r.rw.Unlock()
-	if db := r.colls[c.db]; db != nil {
-		for name, coll := range c.created {
-			db[name] = coll
+	for dbName, created := range c.databases {
+		if db := r.colls[dbName]; db != nil {
+			for name, coll := range created {
+				db[name] = coll
+			}
 		}
 	}
 }

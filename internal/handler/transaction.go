@@ -153,6 +153,14 @@ type gatedTransaction struct {
 	release func()
 }
 
+func (tx *gatedTransaction) ContextForDatabase(ctx context.Context, db string) (context.Context, error) {
+	multi, ok := tx.Transaction.(backends.MultiDatabaseTransaction)
+	if !ok {
+		return nil, session.ErrTransactionDatabaseMismatch
+	}
+	return multi.ContextForDatabase(ctx, db)
+}
+
 func (tx *gatedTransaction) RequireDurableCommit(ctx context.Context) error {
 	d, ok := tx.Transaction.(backends.DurableTransaction)
 	if !ok {

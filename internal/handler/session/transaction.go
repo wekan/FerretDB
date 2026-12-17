@@ -138,16 +138,21 @@ func (r *Registry) RunTransaction(ctx context.Context, request *types.Document, 
 	}
 
 	defer func() { tx.active += time.Since(started) }()
-	if database != tx.database {
-		_ = tx.abort()
-		return ErrTransactionDatabaseMismatch
-	}
-
 	opCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(tx.ctx, cancel)
 	defer stop()
-	err = run(tx.storage.Context(context.WithValue(opCtx, transactionLifetimeKey{}, tx.ctx)))
+	bound := context.WithValue(opCtx, transactionLifetimeKey{}, tx.ctx)
+	if database == tx.database {
+		bound = tx.storage.Context(bound)
+	} else if multi, ok := tx.storage.(backends.MultiDatabaseTransaction); ok {
+		bound, err = multi.ContextForDatabase(bound, database)
+	} else {
+		err = ErrTransactionDatabaseMismatch
+	}
+	if err == nil {
+		err = run(bound)
+	}
 	// A buffered result may be ready without another storage call. Recheck
 	// both lifetimes before accepting it, while we still hold the transaction lock.
 	if err == nil {

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support transactions across existing FerretDB databases on one native
+  PostgreSQL connection. Keep collection registrations separate by schema
+  and publish them together after commit. Verify cursor continuation across
+  database switches and rollback of all writes after a duplicate key.
+
 - Support explicit collection creation, first inserts and upserts in a
   native PostgreSQL transaction within one existing database. Publish
   pending collection metadata only after commit. Verify rollback, unique

@@ -818,3 +818,98 @@ func TestTransactionCreateByUpsert(t *testing.T) {
 		require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
 	}
 }
+
+func TestTransactionCrossDatabase(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local transactions")
+	}
+	ctx, first := setup.Setup(t)
+	db := first.Database()
+	other := db.Client().Database("tx_" + primitive.NewObjectID().Hex())
+	require.NoError(t, db.CreateCollection(ctx, first.Name()))
+	require.NoError(t, other.CreateCollection(ctx, first.Name()))
+	t.Cleanup(func() { _ = other.Drop(ctx) })
+	second := other.Collection(first.Name())
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, sess)
+	key := bson.D{{"_id", 1}}
+	for _, commit := range []bool{false, true} {
+		require.NoError(t, sess.StartTransaction())
+		_, err = first.InsertOne(tx, key)
+		require.NoError(t, err)
+		_, err = second.InsertOne(tx, key)
+		if setup.IsSQLite(t) {
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce)
+			require.EqualValues(t, 263, ce.Code)
+			require.NoError(t, sess.AbortTransaction(ctx))
+			require.ErrorIs(t, first.FindOne(ctx, key).Err(), mongo.ErrNoDocuments)
+			require.ErrorIs(t, second.FindOne(ctx, key).Err(), mongo.ErrNoDocuments)
+			return
+		}
+		require.NoError(t, err)
+		a, b := db.Collection("new_"+first.Name()), other.Collection("new_"+first.Name())
+		if commit {
+			t.Cleanup(func() { _ = a.Drop(ctx) })
+		}
+		for _, c := range []*mongo.Collection{a, b} {
+			_, err = c.InsertOne(tx, bson.D{{"_id", c.Database().Name()}})
+			require.NoError(t, err)
+		}
+		for _, c := range []*mongo.Collection{a, b} {
+			require.NoError(t, c.FindOne(tx, bson.D{{"_id", c.Database().Name()}}).Err())
+			require.ErrorIs(t, c.FindOne(ctx, bson.D{}).Err(), mongo.ErrNoDocuments)
+		}
+		for _, c := range []*mongo.Collection{first, second} {
+			require.NoError(t, c.FindOne(tx, key).Err())
+			require.ErrorIs(t, c.FindOne(ctx, key).Err(), mongo.ErrNoDocuments)
+		}
+		if commit {
+			require.NoError(t, sess.CommitTransaction(ctx))
+		} else {
+			require.NoError(t, sess.AbortTransaction(ctx))
+		}
+		for _, c := range []*mongo.Collection{first, second, a, b} {
+			err = c.FindOne(ctx, bson.D{}).Err()
+			if commit {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, mongo.ErrNoDocuments)
+			}
+		}
+	}
+
+	// Continue a cursor from the second database after a write to the first.
+	// Fetch beyond the PostgreSQL cursor's initial eight-row buffer.
+	require.NoError(t, sess.StartTransaction())
+	var docs []any
+	for i := 2; i <= 12; i++ {
+		docs = append(docs, bson.D{{"_id", i}})
+	}
+	_, err = first.InsertOne(tx, bson.D{{"_id", 2}})
+	require.NoError(t, err)
+	_, err = second.InsertMany(tx, docs)
+	require.NoError(t, err)
+	cursor, err := second.Find(tx, bson.D{}, options.Find().SetBatchSize(2))
+	require.NoError(t, err)
+	require.NotZero(t, cursor.ID())
+	_, err = first.UpdateOne(tx, key, bson.D{{"$set", bson.D{{"changed", true}}}})
+	require.NoError(t, err)
+	var rows []bson.D
+	require.NoError(t, cursor.All(tx, &rows))
+	require.Len(t, rows, 12)
+	_, err = second.InsertOne(tx, key)
+	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+	var ce mongo.CommandError
+	require.ErrorAs(t, sess.CommitTransaction(ctx), &ce)
+	require.EqualValues(t, 251, ce.Code)
+	for _, c := range []*mongo.Collection{first, second} {
+		n, err := c.CountDocuments(ctx, bson.D{})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+	}
+	require.ErrorIs(t, first.FindOne(ctx, bson.D{{"changed", true}}).Err(), mongo.ErrNoDocuments)
+}

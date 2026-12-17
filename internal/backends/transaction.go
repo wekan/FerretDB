@@ -38,7 +38,13 @@ type DurableTransaction interface {
 
 var ErrDurableCommitUnsupported = errors.New("backend cannot guarantee a durable transaction commit")
 
-// TransactionDatabase supports ordinary collections in one existing database.
+// MultiDatabaseTransaction binds another database to the same atomic transaction.
+// The returned binding must remain valid for cursors between commands.
+type MultiDatabaseTransaction interface {
+	ContextForDatabase(context.Context, string) (context.Context, error)
+}
+
+// TransactionDatabase starts a transaction in an existing database.
 // The begin context owns the lifetime and must stay live between commands.
 // Creation requires a storage binding marked with WithTransactionalDDL.
 type TransactionDatabase interface {

@@ -672,8 +672,30 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/8).
 Related [issue](https://github.com/FerretDB/FerretDB/issues/153).
 
 SQLite and native PostgreSQL support transactions on ordinary collections
-in one existing database when the legacy oplog is disabled. Within that
-database a missing collection acts like an empty input for reads, including
+when the legacy oplog is disabled. SQLite transactions stay within one
+existing database. Native PostgreSQL can include several existing FerretDB
+databases mapped to schemas on the same PostgreSQL connection. All writes
+and newly created collections commit or roll back together. Open cursors
+stay bound to their original namespace.
+
+For example, with the Node.js MongoDB driver and an already connected
+`client`, use one session for both databases on native PostgreSQL.
+Create the `sales` and `shipping` databases before running this example.
+
+```js
+await client.withSession(async session => {
+  await session.withTransaction(async () => {
+    await client.db("sales").collection("orders").insertOne(
+      { _id: "A101", status: "paid" }, { session }
+    )
+    await client.db("shipping").collection("queue").insertOne(
+      { orderId: "A101" }, { session }
+    )
+  })
+})
+```
+
+Within an existing database a missing collection acts like an empty input for reads, including
 `distinct`, `countDocuments()` and `$lookup`. Deletes and updates without
 upsert match nothing and leave the collection absent. On both backends, use
 `create` inside the transaction or let an insert or upsert create an ordinary
