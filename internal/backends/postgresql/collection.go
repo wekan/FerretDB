@@ -249,6 +249,9 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		DBName: c.dbName,
 		Name:   c.name,
 	}); err != nil {
+		if boundTransaction(ctx) != nil {
+			err = transactionConflict(err)
+		}
 		return nil, lazyerrors.Error(err)
 	}
 

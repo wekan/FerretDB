@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Preserve PostgreSQL write conflicts during transactional collection
+  creation. An insert that hits a deadlock now returns the retryable
+  error immediately. Live tests verify rollback and retry through
+  create, insert, update with upsert and findAndModify with upsert.
+
 - Return WriteConflict (112) with TransientTransactionError for native
   PostgreSQL serialization failures and deadlocks during transactional
   data writes and commit. Test automatic driver retries and lost commit

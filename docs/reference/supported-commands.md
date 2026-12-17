@@ -824,13 +824,18 @@ session, transaction number and write concern succeeds. Continuing the
 transaction or calling `abortTransaction` returns `TransactionCommitted`
 (code 256) without a retry label.
 
-Native PostgreSQL can reject a transactional write or commit because
+Native PostgreSQL can reject a transactional write, collection creation or commit because
 another writer changed a row after the snapshot was taken or because
 PostgreSQL detected a deadlock. FerretDB maps SQLSTATE `40001` and
 `40P01` on these paths to `WriteConflict` (112) with the
 `TransientTransactionError` label. Retry the whole transaction with a
 fresh snapshot. Drivers can do this automatically with `withTransaction`.
 Keep external effects such as sending email outside the retry callback.
+
+This applies both to explicit `create` and to creating a collection
+implicitly through `insert` or an upsert with `update` or `findAndModify`.
+If a deadlock interrupts creation, the collection remains absent. Retry
+the original operation as part of the new transaction.
 
 If native PostgreSQL loses the connection while waiting for a commit
 reply, FerretDB returns `HostUnreachable` (code 6) with `RetryableWriteError`.

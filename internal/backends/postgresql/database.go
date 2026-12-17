@@ -116,6 +116,9 @@ func (db *database) CreateCollection(ctx context.Context, params *backends.Creat
 		ChangeStreamImages: params.ChangeStreamImages,
 	})
 	if err != nil {
+		if boundTransaction(ctx) != nil {
+			err = transactionConflict(err)
+		}
 		return lazyerrors.Error(err)
 	}
 

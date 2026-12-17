@@ -168,6 +168,12 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 			continue
 		}
 
+		// A conflict requires a new transaction. Replaying a failed batch in
+		// the aborted transaction would mask the original retryable error.
+		if errors.Is(err, backends.ErrTransactionConflict) {
+			return nil, err
+		}
+
 		// insert doc one by one upon failing on batch insertion
 		for j, doc := range docs {
 			if _, err = c.InsertAll(connCtx, &backends.InsertAllParams{

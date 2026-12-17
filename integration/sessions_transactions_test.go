@@ -1154,6 +1154,9 @@ func TestTransactionWriteConflict(t *testing.T) {
 	var table string
 	require.NoError(t, conn.QueryRow(ctx, "SELECT table_name FROM information_schema.columns WHERE table_schema=$1 AND column_name='_jsonb' AND starts_with(table_name,lower($2))", coll.Database().Name(), coll.Name()).Scan(&table))
 	target := pgx.Identifier{coll.Database().Name(), table}.Sanitize()
+	for _, op := range []string{"create", "insert", "upsert", "findAndModify"} {
+		t.Run("deadlock-"+op, func(t *testing.T) { checkCreateDeadlock(t, ctx, coll, conn, target, op) })
+	}
 	interfere := func() {
 		t.Helper()
 		tag, err := conn.Exec(ctx, "UPDATE "+target+" SET _jsonb=_jsonb WHERE _jsonb->>'_id'='original'")
@@ -1200,4 +1203,93 @@ func TestTransactionWriteConflict(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, attempts)
 	require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", "original"}, {"count", 1}}).Err())
+}
+
+// checkCreateDeadlock takes locks in opposite order on two connections.
+// The transaction reads the original collection and needs a catalog write.
+// The competing connection holds the catalog lock and needs the data table.
+func checkCreateDeadlock(t *testing.T, parent context.Context, coll *mongo.Collection, conn *pgx.Conn, target, op string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	defer cancel()
+	db := coll.Database()
+	pending := db.Collection("pending_" + op)
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, sess)
+	require.NoError(t, sess.StartTransaction())
+	require.NoError(t, coll.FindOne(tx, bson.D{}).Err())
+	catalog := pgx.Identifier{db.Name(), "_ferretdb_database_metadata"}.Sanitize()
+	blocker, err := conn.Begin(ctx)
+	require.NoError(t, err)
+	defer blocker.Rollback(parent)
+	_, err = blocker.Exec(ctx, "LOCK TABLE "+catalog+" IN SHARE MODE")
+	require.NoError(t, err)
+	result := make(chan error, 1)
+	go func() {
+		// Let the server start its deadlock timer on the catalog wait first.
+		// Wait for that specific lock request before closing the cycle.
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			var waiting bool
+			const blocked = "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation=$1::regclass " +
+				"AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))"
+			err := blocker.QueryRow(ctx, blocked, catalog).Scan(&waiting)
+			if err != nil {
+				result <- err
+				return
+			}
+			if waiting {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				result <- ctx.Err()
+				return
+			case <-ticker.C:
+			}
+		}
+		_, err := blocker.Exec(ctx, "LOCK TABLE "+target+" IN ACCESS EXCLUSIVE MODE")
+		result <- err
+	}()
+	doc := bson.D{{"_id", "new"}}
+	update := bson.D{{"$set", bson.D{{"v", 1}}}}
+	create := func() error {
+		switch op {
+		case "create":
+			return db.CreateCollection(tx, pending.Name())
+		case "insert":
+			_, err := pending.InsertOne(tx, doc)
+			return err
+		case "upsert":
+			_, err := pending.UpdateOne(tx, doc, update, options.Update().SetUpsert(true))
+			return err
+		case "findAndModify":
+			return pending.FindOneAndUpdate(tx, doc, update, options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After)).Err()
+		default:
+			panic(op)
+		}
+	}
+	err = create()
+	require.NoError(t, <-result)
+	require.NoError(t, blocker.Rollback(ctx))
+	var ce mongo.CommandError
+	require.ErrorAs(t, err, &ce)
+	require.EqualValues(t, 112, ce.Code)
+	require.True(t, ce.HasErrorLabel("TransientTransactionError"))
+	require.False(t, ce.HasErrorLabel("UnknownTransactionCommitResult"))
+	require.NoError(t, sess.AbortTransaction(ctx))
+	names, err := db.ListCollectionNames(ctx, bson.D{{"name", pending.Name()}})
+	require.NoError(t, err)
+	require.Empty(t, names)
+	require.NoError(t, sess.StartTransaction())
+	require.NoError(t, create())
+	if op == "create" {
+		_, err = pending.InsertOne(tx, doc)
+		require.NoError(t, err)
+	}
+	require.NoError(t, sess.CommitTransaction(ctx))
+	require.NoError(t, pending.FindOne(ctx, doc).Err())
 }
