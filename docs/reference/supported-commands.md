@@ -1586,6 +1586,16 @@ acknowledgment accepts `w: 1` or `w: "majority"`. Numeric `j` and `fsync`
 flags have the same effect as booleans. Aborting discards pending changes
 without requesting a durable commit.
 
+When checking `j: true` or `fsync: true`, FerretDB watches both the commit
+request and the transaction lifetime. If cancellation is detected before
+submission, FerretDB requests rollback even if the durability check returned
+success. A session ending or timing out can discard its transaction history.
+
+Once the backend receives the commit, cancellation alone cannot establish
+whether it succeeded. Retrying the commit in the same live session returns
+the recorded success or uncertain outcome without submitting a second
+storage commit. Missing session history does not prove rollback.
+
 In single-member replica set mode, an unsatisfied acknowledgment follows
 the local commit or abort. For example, a commit with `w: 2` returns
 `writeConcernError` 100 even though the data is visible. Retry the commit

@@ -332,7 +332,8 @@ newest push, and the platforms each test image publishes from its registry.
   responses against MongoDB. Implement backend journal and fsync overrides and
   replicated write acknowledgments with timeout handling.
   Verify session termination during backend-specific blocking calls,
-  remote SQL batch rollback and durable commit acknowledgment.
+  remote SQL batch rollback and crash recovery beyond the PostgreSQL
+  lost durable commit reply test.
   Run the DocStore batch rollback test against a live SAP HANA instance.
   Implement audit impersonation for session termination metadata.
   Extend local session `afterClusterTime` waits to replicated and

@@ -124,6 +124,19 @@ func TestLiveTransactionOutcome(t *testing.T) {
 	_, err = raw.Exec(ctx, "INSERT INTO public.commit_probe VALUES (1)")
 	require.NoError(t, err)
 	tx := transaction{tx: raw, lifetime: ctx}
+	// Lose the reply only after requesting a durable commit. Keep the
+	// original lost-reply coverage on servers configured without fsync.
+	var fsync string
+	require.NoError(t, raw.QueryRow(ctx, "SHOW fsync").Scan(&fsync))
+	if fsync == "on" {
+		_, err = raw.Exec(ctx, "SET LOCAL synchronous_commit = off")
+		require.NoError(t, err)
+		require.NoError(t, tx.RequireDurableCommit(ctx))
+		var mode string
+		require.NoError(t, raw.QueryRow(ctx, "SHOW synchronous_commit").Scan(&mode))
+		require.Equal(t, "local", mode)
+		t.Log("durable commit prepared")
+	}
 	stream.armed.Store(true)
 	require.ErrorIs(t, tx.Commit(), backends.ErrCommitResultUnknown)
 	require.False(t, stream.armed.Load())

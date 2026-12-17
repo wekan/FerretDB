@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Cancel pending transaction durability checks when the request, session
+  or transaction ends. Recheck cancellation before submitting the commit.
+  Preserve the storage outcome for retries after submission. Verify a
+  lost durable commit reply with a live PostgreSQL server.
+
 - Wrap SAP HANA DocStore insert, update and delete batches in a SQL
   transaction. Check cancellation while preparing native SQL batches and
   processing shared SQL rows. Cover interrupted bulk deletes with TTL

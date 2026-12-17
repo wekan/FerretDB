@@ -189,3 +189,111 @@ func TestTransactionLifecycle(t *testing.T) {
 	}
 	require.ErrorIs(t, r.FinishTransaction(ctx, request, number, true), ErrNoSuchTransaction)
 }
+
+type durableProbe struct {
+	*testStorageTransaction
+	prepare  func(context.Context) error
+	onCommit func()
+}
+
+func (p *durableProbe) RequireDurableCommit(ctx context.Context) error {
+	return p.prepare(ctx)
+}
+
+func (p *durableProbe) Commit() error {
+	if p.onCommit != nil {
+		p.onCommit()
+	}
+	return p.testStorageTransaction.Commit()
+}
+
+func TestDurableCommitCancellation(t *testing.T) {
+	for _, mode := range []string{"request", "end", "kill", "timeout", "unsupported", "committed", "unknown"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+			r := NewRegistry(time.Minute, testutil.Logger(t))
+			t.Cleanup(r.Stop)
+			id := uuid.New()
+			request := must.NotFail(types.NewDocument("lsid",
+				must.NotFail(types.NewDocument("id", types.Binary{Subtype: types.BinaryUUID, B: id[:]}))))
+			probe := &durableProbe{testStorageTransaction: &testStorageTransaction{ended: make(chan string, 4)}}
+			var lifetime context.Context
+			begin := func(c context.Context) (backends.Transaction, error) {
+				lifetime = c
+				return probe, nil
+			}
+			require.NoError(t, r.RunTransaction(ctx, request, 1, "db", begin, func(context.Context) error { return nil }))
+			request.Set("writeConcern", must.NotFail(types.NewDocument("j", true)))
+			commitCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			probes := 0
+			probe.prepare = func(c context.Context) error {
+				probes++
+				switch mode {
+				case "request":
+					cancel()
+				case "end":
+					r.EndSessions(ctx, []uuid.UUID{id})
+				case "kill":
+					r.DeleteSessionsByIDs(getUserID(ctx), []uuid.UUID{id})
+				case "timeout":
+					s, err := r.transactionSession(ctx, request)
+					require.NoError(t, err)
+					s.txn.cancel()
+				case "unsupported":
+					return backends.ErrDurableCommitUnsupported
+				case "committed", "unknown":
+					// Cancellation during storage commit cannot prove rollback.
+					probe.onCommit = cancel
+					if mode == "unknown" {
+						probe.commitErr = backends.ErrCommitResultUnknown
+					}
+					return nil
+				}
+				select {
+				case <-c.Done():
+				case <-time.After(time.Second):
+					t.Error("durability probe outlived cancellation")
+				}
+				// A buffered backend result can still report success.
+				return nil
+			}
+			err := r.FinishTransaction(commitCtx, request, 1, true)
+			switch mode {
+			case "unsupported":
+				require.ErrorIs(t, err, backends.ErrDurableCommitUnsupported)
+				require.NoError(t, lifetime.Err())
+				require.Empty(t, probe.ended)
+				request.Set("writeConcern", types.MakeDocument(0))
+				require.NoError(t, r.FinishTransaction(ctx, request, 1, true))
+				require.Len(t, probe.ended, 1)
+				require.Equal(t, "commit", <-probe.ended)
+			case "committed":
+				require.ErrorIs(t, commitCtx.Err(), context.Canceled)
+				require.NoError(t, err)
+				require.NoError(t, r.FinishTransaction(ctx, request, 1, true))
+				require.Len(t, probe.ended, 1)
+				require.Equal(t, "commit", <-probe.ended)
+			case "unknown":
+				require.ErrorIs(t, commitCtx.Err(), context.Canceled)
+				require.ErrorIs(t, err, backends.ErrCommitResultUnknown)
+				require.ErrorIs(t, r.FinishTransaction(ctx, request, 1, true), backends.ErrCommitResultUnknown)
+				require.Len(t, probe.ended, 1)
+				require.Equal(t, "commit", <-probe.ended)
+			default:
+				require.Error(t, err)
+				require.Len(t, probe.ended, 1)
+				require.Equal(t, "rollback", <-probe.ended)
+				retry := r.FinishTransaction(ctx, request, 1, true)
+				if mode == "request" || mode == "timeout" {
+					require.ErrorIs(t, retry, ErrTransactionRolledBack)
+				} else {
+					require.ErrorIs(t, retry, ErrNoSuchTransaction)
+					require.NotErrorIs(t, retry, ErrTransactionRolledBack)
+				}
+			}
+			require.Equal(t, 1, probes)
+			require.Empty(t, probe.ended)
+		})
+	}
+}

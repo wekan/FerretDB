@@ -255,14 +255,30 @@ func (r *Registry) FinishTransaction(ctx context.Context, request *types.Documen
 		if !ok {
 			return backends.ErrDurableCommitUnsupported
 		}
-		if err = d.RequireDurableCommit(ctx); err != nil {
-			if !errors.Is(err, backends.ErrDurableCommitUnsupported) {
-				_ = tx.abort()
-			}
-			return err
-		}
-		tx.durable = true
+		// Expiry and explicit session termination cancel the transaction
+		// independently of the connection running commitTransaction.
+		prepareCtx, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(tx.ctx, cancel)
+		err = d.RequireDurableCommit(prepareCtx)
+		stop()
+		cancel()
 	}
+
+	// A buffered durability check can succeed after cancellation. Only
+	// abort before handing off to Commit. Once submitted, the storage
+	// outcome determines what a repeated commit must report.
+	if cause := context.Cause(ctx); cause != nil {
+		err = cause
+	} else if tx.ctx.Err() != nil {
+		err = ErrNoSuchTransaction
+	}
+	if err != nil {
+		if !errors.Is(err, backends.ErrDurableCommitUnsupported) {
+			_ = tx.abort()
+		}
+		return err
+	}
+	tx.durable = durable
 	tx.storage = nil
 	defer tx.cancel()
 	err = storage.Commit()
