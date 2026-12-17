@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Discard affected file-backed SQLite connections after transaction
+  completion reports a disk-full or I/O error. Test database integrity and
+  subsequent writes after a journal failure, and preserve in-memory data
+  when a transaction exceeds the page limit.
+
 - Distinguish SQLite disk-full failures before commit from uncertain
   storage errors during commit. Return `OutOfDiskSpace` (14031) for a
   pre-commit capacity failure and preserve the result on a commit retry.

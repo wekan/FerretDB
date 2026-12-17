@@ -176,26 +176,26 @@ func (db *DB) BeginTransaction(ctx context.Context) (*Tx, error) {
 }
 
 // BeginConfiguredTransaction reserves one connection through commit or rollback.
-// prepare returns a cleanup function even if setup only partially succeeds.
-func (db *DB) BeginConfiguredTransaction(ctx context.Context, prepare func(*sql.Conn) (func(), error)) (*Tx, error) {
+// The cleanup function receives the setup, commit or rollback error before the connection returns to the pool.
+func (db *DB) BeginConfiguredTransaction(ctx context.Context, prepare func(*sql.Conn) (func(error), error)) (*Tx, error) {
 	conn, err := db.sqlDB.Conn(ctx)
 	if err != nil {
 		return nil, err
 	}
 	restore, err := prepare(conn)
-	release := func() {
+	release := func(cause error) {
 		if restore != nil {
-			restore()
+			restore(cause)
 		}
 		_ = conn.Close()
 	}
 	if err != nil {
-		release()
+		release(err)
 		return nil, err
 	}
 	tx, err := db.begin(ctx, conn.BeginTx)
 	if err != nil {
-		release()
+		release(err)
 		return nil, err
 	}
 	tx.release = release

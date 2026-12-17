@@ -88,21 +88,33 @@ func (tx *sqliteTransaction) RequireDurableCommit(ctx context.Context) error {
 // SQLite locks synchronous at BEGIN, but the client sends writeConcern at
 // commit. Prepare explicit transactions only, preserving ordinary write policy.
 func beginSQLiteTransaction(ctx context.Context, db *fsql.DB) (backends.Transaction, error) {
-	tx, err := db.BeginConfiguredTransaction(ctx, func(conn *sql.Conn) (func(), error) {
+	tx, err := db.BeginConfiguredTransaction(ctx, func(conn *sql.Conn) (func(error), error) {
 		var original int
 		if err := conn.QueryRowContext(ctx, "PRAGMA main.synchronous").Scan(&original); err != nil {
 			return nil, err
 		}
-		if original == 3 {
-			return nil, nil
-		}
-		restore := func() {
+		restore := func(cause error) {
 			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
+			if cause != nil && (pool.IsIOError(cause) || pool.IsFull(cause)) {
+				// Closing the last connection to an in-memory database destroys it.
+				var path string
+				err := conn.QueryRowContext(cleanup, "SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path)
+				if err != nil || path != "" {
+					_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+					return
+				}
+			}
+			if original == 3 {
+				return
+			}
 			if _, err := conn.ExecContext(cleanup, fmt.Sprintf("PRAGMA main.synchronous = %d", original)); err != nil {
 				// Never return a connection with uncertain settings to the pool.
 				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 			}
+		}
+		if original == 3 {
+			return restore, nil
 		}
 		_, err := conn.ExecContext(ctx, "PRAGMA main.synchronous = EXTRA")
 		return restore, err

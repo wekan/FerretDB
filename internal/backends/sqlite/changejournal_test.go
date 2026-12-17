@@ -609,33 +609,40 @@ func TestTransactionDurabilityFull(t *testing.T) {
 		}
 		t.Run(driver, func(t *testing.T) {
 			ctx := testutil.Ctx(t)
-			raw, err := sql.Open(driver, t.TempDir()+"/full.sqlite")
-			require.NoError(t, err)
-			raw.SetMaxOpenConns(1)
-			db := fsql.WrapDB(raw, "sqlite", testutil.Logger(t))
-			defer db.Close()
-			_, err = raw.ExecContext(ctx, "CREATE TABLE items (data BLOB)")
-			require.NoError(t, err)
-			_, err = raw.ExecContext(ctx, "PRAGMA max_page_count=2")
-			require.NoError(t, err)
-			var full error
-			db.OnBegin = func(ctx context.Context, tx *fsql.Tx) (func() error, error) {
-				return func() error {
-					_, full = tx.ExecContext(ctx, "INSERT INTO items VALUES (zeroblob(1048576))")
-					return full
-				}, nil
+			for _, path := range []string{t.TempDir() + "/full.sqlite", ":memory:"} {
+				raw, err := sql.Open(driver, path)
+				require.NoError(t, err)
+				raw.SetMaxOpenConns(1)
+				db := fsql.WrapDB(raw, "sqlite", testutil.Logger(t))
+				defer db.Close()
+				_, err = raw.ExecContext(ctx, "CREATE TABLE items (data BLOB)")
+				require.NoError(t, err)
+				_, err = raw.ExecContext(ctx, "PRAGMA max_page_count=2")
+				require.NoError(t, err)
+				var full error
+				db.OnBegin = func(ctx context.Context, tx *fsql.Tx) (func() error, error) {
+					return func() error {
+						_, full = tx.ExecContext(ctx, "INSERT INTO items VALUES (zeroblob(1048576))")
+						return full
+					}, nil
+				}
+				tx, err := beginSQLiteTransaction(ctx, db)
+				require.NoError(t, err)
+				_, err = db.ExecContext(tx.Context(ctx), "INSERT INTO items VALUES (1)")
+				require.NoError(t, err)
+				err = tx.Commit()
+				require.ErrorIs(t, err, backends.ErrOutOfDiskSpace)
+				require.NotErrorIs(t, err, backends.ErrCommitResultUnknown)
+				require.ErrorIs(t, commitError(true, full), backends.ErrCommitResultUnknown)
+				if path != ":memory:" {
+					require.Zero(t, raw.Stats().OpenConnections)
+				}
+				var count int
+				require.NoError(t, raw.QueryRowContext(ctx, "SELECT count(*) FROM items").Scan(&count))
+				require.Zero(t, count)
+				_, err = raw.ExecContext(ctx, "INSERT INTO items VALUES (2)")
+				require.NoError(t, err)
 			}
-			tx, err := beginSQLiteTransaction(ctx, db)
-			require.NoError(t, err)
-			_, err = db.ExecContext(tx.Context(ctx), "INSERT INTO items VALUES (1)")
-			require.NoError(t, err)
-			err = tx.Commit()
-			require.ErrorIs(t, err, backends.ErrOutOfDiskSpace)
-			require.NotErrorIs(t, err, backends.ErrCommitResultUnknown)
-			require.ErrorIs(t, commitError(true, full), backends.ErrCommitResultUnknown)
-			var count int
-			require.NoError(t, raw.QueryRowContext(ctx, "SELECT count(*) FROM items").Scan(&count))
-			require.Zero(t, count)
 		})
 	}
 }
@@ -671,6 +678,21 @@ func TestTransactionDurabilityJournalIO(t *testing.T) {
 			err = tx.Commit()
 			require.ErrorIs(t, err, backends.ErrCommitResultUnknown)
 			require.NotErrorIs(t, err, backends.ErrTransactionConflict)
+			require.Zero(t, raw.Stats().OpenConnections)
+			// Undo only the fault injected above. Let SQLite recover on reopen.
+			require.NoError(t, os.Remove(journal))
+			require.NoError(t, os.Rename(journal+".saved", journal))
+			var integrity string
+			require.NoError(t, raw.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity))
+			require.Equal(t, "ok", integrity)
+			tx, err = beginSQLiteTransaction(ctx, db)
+			require.NoError(t, err)
+			_, err = db.ExecContext(tx.Context(ctx), "INSERT INTO items VALUES (2)")
+			require.NoError(t, err)
+			require.NoError(t, tx.Commit())
+			var count int
+			require.NoError(t, raw.QueryRowContext(ctx, "SELECT count(*) FROM items WHERE id=2").Scan(&count))
+			require.Equal(t, 1, count)
 		})
 	}
 }

@@ -1655,6 +1655,13 @@ as for a lost PostgreSQL commit reply below. In this case
 health and reconcile the affected records before replaying writes.
 Repeating the commit in the same live session returns the recorded outcome.
 
+For file-backed SQLite databases, FerretDB discards the affected connection
+when transaction cleanup detects a disk-full or I/O error. Once storage is
+available again, SQLite can recover its journal when the database reopens.
+A successful new write does not establish whether an earlier uncertain
+commit took effect. Check application data before replaying that work,
+especially after a server restart.
+
 Native PostgreSQL can reject a transactional write, collection creation or commit because
 another writer changed a row after the snapshot was taken or because
 PostgreSQL detected a deadlock. FerretDB maps SQLSTATE `40001` and

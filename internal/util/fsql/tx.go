@@ -30,7 +30,7 @@ import (
 // It exposes the subset of *sql.Tx methods we use.
 type Tx struct {
 	beforeCommit func() error
-	release      func()
+	release      func(error)
 	db           *DB
 	sqlTx        *sql.Tx
 	l            *slog.Logger
@@ -84,9 +84,10 @@ func (tx *Tx) Commit() error {
 // CommitWithStatus reports whether database/sql Commit was invoked.
 // A false result distinguishes a failed pre-commit hook from a driver
 // error that could have occurred after publishing the transaction.
-func (tx *Tx) CommitWithStatus() (bool, error) {
+func (tx *Tx) CommitWithStatus() (submitted bool, err error) {
 	if tx.release != nil {
-		defer tx.release()
+		release := tx.release
+		defer func() { release(err) }()
 		tx.release = nil
 	}
 	resource.Untrack(tx, tx.token)
@@ -100,9 +101,10 @@ func (tx *Tx) CommitWithStatus() (bool, error) {
 }
 
 // Rollback calls [*sql.Tx.Rollback].
-func (tx *Tx) Rollback() error {
+func (tx *Tx) Rollback() (err error) {
 	if tx.release != nil {
-		defer tx.release()
+		release := tx.release
+		defer func() { release(err) }()
 		tx.release = nil
 	}
 	resource.Untrack(tx, tx.token)
