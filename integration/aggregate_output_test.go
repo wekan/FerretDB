@@ -984,6 +984,25 @@ func TestAggregateRoleDestinations(t *testing.T) {
 		}
 		return reader.RunCommand(ctx, cmd).Err()
 	}
+	if !setup.IsMongoDB(t) {
+		lookup := bson.M{"from": "system.private", "as": "joined", "localField": "_id", "foreignField": "_id"}
+		for _, explain := range []bool{false, true} {
+			denied(run("$lookup", lookup, explain))
+			denied(run("$graphLookup", bson.M{"from": "system.private", "as": "path", "startWith": "$_id", "connectFromField": "_id", "connectToField": "_id"}, explain))
+			denied(run("$unionWith", "system.private", explain))
+			denied(run("$unionWith", bson.M{"coll": "system.private"}, explain))
+			denied(run("$facet", bson.M{"branch": bson.A{bson.M{"$lookup": lookup}}}, explain))
+			for _, fusion := range []string{"$rankFusion", "$scoreFusion"} {
+				branches := bson.M{"branch": bson.A{bson.M{"$unionWith": "system.private"}}}
+				denied(run(fusion, bson.M{"input": bson.M{"pipelines": branches}}, explain))
+			}
+			denied(run("$unionWith", bson.M{"coll": "empty", "pipeline": bson.A{bson.M{"$lookup": lookup}}}, explain))
+			denied(run("$lookup", bson.M{"from": "empty", "as": "nested", "pipeline": bson.A{bson.M{"$unionWith": "system.private"}}}, explain))
+			require.NoError(t, run("$lookup", bson.M{"from": "ordinary", "as": "joined", "localField": "_id", "foreignField": "_id"}, explain))
+			require.NoError(t, run("$project", bson.M{"data": bson.M{"$literal": bson.M{"$unionWith": "system.private"}}}, explain))
+		}
+		denied(reader.RunCommand(ctx, bson.D{{"explain", bson.D{{"find", "system.private"}}}, {"verbosity", "queryPlanner"}}).Err())
+	}
 	for _, stage := range []string{"$out", "$merge"} {
 		denied(run(stage, "forbidden", false))
 		denied(run(stage, "forbidden", true))
@@ -1109,6 +1128,16 @@ func TestAggregateRoleDestinations(t *testing.T) {
 	require.Empty(t, list(nameOnly)["databases"])
 	denied(reader.RunCommand(ctx, bson.D{{"find", source.Name()}, {"filter", bson.M{}}}).Err())
 	if !setup.IsMongoDB(t) {
+		require.NoError(t, change("grantRolesToUser", bson.A{"read"}))
+		joined := details(reader, bson.D{{"aggregate", source.Name()}, {"pipeline", bson.A{
+			bson.M{"$unionWith": source.Name()},
+		}}, {"cursor", bson.M{"batchSize": 0}}})
+		joinedID := joined["cursor"].(bson.M)["id"].(int64)
+		require.NotZero(t, joinedID)
+		require.NoError(t, change("revokeRolesFromUser", bson.A{"read"}))
+		denied(reader.RunCommand(ctx, bson.D{{"getMore", joinedID}, {"collection", source.Name()}}).Err())
+		closed := details(reader, bson.D{{"killCursors", source.Name()}, {"cursors", bson.A{joinedID}}})
+		require.Equal(t, bson.A{joinedID}, closed["cursorsKilled"])
 		require.NoError(t, change("grantRolesToUser", bson.A{"read"}))
 		first := details(reader, bson.D{{"find", source.Name()}, {"batchSize", 0}})
 		id := first["cursor"].(bson.M)["id"].(int64)

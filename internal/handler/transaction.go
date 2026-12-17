@@ -562,68 +562,22 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 	return response, nil
 }
 
-// validateTransactionPipeline checks stage names in pipeline positions only.
-// Expression documents and values may contain the same keys as stage names.
 func validateTransactionPipeline(ctx context.Context, db backends.Database, pipeline *types.Array) error {
-	iter := pipeline.Iterator()
-	defer iter.Close()
-	for {
-		_, value, err := iter.Next()
-		if errors.Is(err, iterator.ErrIteratorDone) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		stage, ok := value.(*types.Document)
-		if !ok || stage.Len() != 1 {
-			continue // the aggregation parser reports malformed stages
-		}
-		name := stage.Command()
-		var branches *types.Document
-		value, _ = stage.Get(name)
-		fields, _ := value.(*types.Document)
-
-		switch name {
+	return walkPipelineSources(ctx, pipeline, func(stage, collection string) error {
+		switch stage {
 		case "$changeStream", "$collStats", "$currentOp", "$indexStats", "$listLocalSessions",
 			"$listSessions", "$listSearchIndexes", "$merge", "$out", "$planCacheStats", "$unionWith":
-			return unsupportedTransaction(name + " cannot be used in a transaction")
+			return unsupportedTransaction(stage + " cannot be used in a transaction")
 		case "$lookup", "$graphLookup":
-			from, _ := fields.Get("from")
-			if collection, ok := from.(string); ok {
-				if strings.HasPrefix(collection, "system.") {
-					return unsupportedTransaction("Transactions require an ordinary user collection")
-				}
-				if err := checkTransactionCollection(ctx, db, collection, true, true); err != nil {
-					return err
-				}
+			if strings.HasPrefix(collection, "system.") {
+				return unsupportedTransaction("Transactions require an ordinary user collection")
 			}
-			if name == "$graphLookup" {
-				continue
-			}
-			value, _ = fields.Get("pipeline")
-			if nested, ok := value.(*types.Array); ok {
-				if err = validateTransactionPipeline(ctx, db, nested); err != nil {
-					return err
-				}
-			}
-		case "$facet":
-			branches = fields
-		case "$rankFusion", "$scoreFusion":
-			value, _ = fields.Get("input")
-			input, _ := value.(*types.Document)
-			value, _ = input.Get("pipelines")
-			branches, _ = value.(*types.Document)
-		}
-		for _, key := range branches.Keys() {
-			value, _ = branches.Get(key)
-			if nested, ok := value.(*types.Array); ok {
-				if err = validateTransactionPipeline(ctx, db, nested); err != nil {
-					return err
-				}
+			if collection != "" {
+				return checkTransactionCollection(ctx, db, collection, true, true)
 			}
 		}
-	}
+		return nil
+	})
 }
 
 func (tx *gatedTransaction) PrepareWrite(ctx context.Context) error {

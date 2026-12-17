@@ -926,6 +926,16 @@ of `$out` or `$merge`, including when explaining those stages. Changes apply
 to subsequent commands on existing connections. An empty list denies ordinary
 data access. Review existing users before upgrading.
 
+For restricted local accounts, FerretDB rejects reads from `system.*`
+collections in `$lookup`, `$graphLookup` and `$unionWith` before execution.
+The check covers `explain` and nested pipelines, including branches of
+`$facet`, `$rankFusion` and `$scoreFusion` that may receive no input.
+Documents in literal expressions do not count as stages.
+
+These joins read from the same database. Each `getMore` checks the current
+database-wide read grant. After revocation, the cursor owner can still
+release the cursor with `killCursors`.
+
 Use `reports.runCommand({ rolesInfo: "read" })` to inspect a direct grant.
 A selector can also be a `{ role, db }` document or an array mixing both
 forms. If any requested grant is missing from an ordinary account, the

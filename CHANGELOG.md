@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Check protected collections in local SCRAM aggregation sources and
+  explain plans, including nested branches. Verify read revocation on
+  open aggregation cursors.
+
 - Bind cursors, operation diagnostics and interruption to the local SCRAM
   account ID. Recreating a user with the same name and authentication
   database no longer transfers ownership of existing cursors or operations.

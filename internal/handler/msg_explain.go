@@ -50,6 +50,9 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 
 	raw, _ := document.Get("explain")
 	inner, _ := raw.(*types.Document)
+	if err := authorizeReadSources(connCtx, inner); err != nil {
+		return nil, err
+	}
 	switch inner.Command() {
 	case "insert", "delete", "update", "findAndModify", "findandmodify", "aggregate":
 		write := inner.Command() != "aggregate"

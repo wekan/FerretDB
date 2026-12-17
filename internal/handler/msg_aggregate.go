@@ -51,6 +51,9 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		return nil, lazyerrors.Error(err)
 	}
 
+	if err := authorizeReadSources(connCtx, document); err != nil {
+		return nil, err
+	}
 	return h.runAggregate(connCtx, document, false, msg.Flags.FlagSet(wire.OpMsgMoreToCome))
 }
 
