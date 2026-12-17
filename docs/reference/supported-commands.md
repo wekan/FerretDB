@@ -234,9 +234,20 @@ schema lists failing positions in `details`. With `additionalItems: false`,
 the error lists the extra values. With a schema for `additionalItems`,
 the first failing index counts from the beginning of the original array.
 
+For `dependencies`, each entry in `failingDependencies` identifies the
+`conditionalProperty` that triggered the rule. A list dependency reports
+`missingProperties`. A schema dependency reports nested `details` for the
+containing object. A present field triggers its dependency even when null.
+
+For `patternProperties`, each failing field and pattern pair appears in
+`details` with `propertyName` and `regexMatched`. Fields covered by a
+pattern or explicitly named in `properties` are exempt from
+`additionalProperties`. If that setting is false, the error lists all
+unexpected names in `additionalProperties`. If it is a schema, inspect
+`failingProperty` and its nested `details` for the first failure.
+
 Diagnostics cover up to 16 schema levels and omit the details object
-when it exceeds 64 KiB. Query predicates, dependencies and some
-property rules may report only the document ID. Failed rules can include
+when it exceeds 64 KiB. Query predicates may report only the document ID. Failed rules can include
 field values, so treat error logs as potentially sensitive.
 
 ### Random sampling predicate

@@ -144,7 +144,7 @@ func matchJSONSchema(ctx context.Context, raw, value any) (bool, error) {
 			if key == "additionalProperties" && schema.Has("patternProperties") {
 				continue
 			}
-			pass, err := matchSchemaExtraProperties(ctx, schema, obj)
+			pass, err := matchSchemaExtraProperties(ctx, schema, obj, nil)
 			if err != nil {
 				return false, err
 			}
@@ -361,7 +361,10 @@ func schemaOrderedValue(value any) any {
 
 // All matching patterns apply, including to explicitly named properties.
 // Only unmatched, unnamed fields are subject to additionalProperties.
-func matchSchemaExtraProperties(ctx context.Context, schema, obj *types.Document) (bool, error) {
+// When provided, report receives each failed constraint in schema order.
+func matchSchemaExtraProperties(ctx context.Context, schema, obj *types.Document,
+	report func(name string, pattern *string, sub *types.Document),
+) (bool, error) {
 	props, _ := schema.Get("properties")
 	known, _ := props.(*types.Document)
 	extra, _ := schema.Get("additionalProperties")
@@ -401,6 +404,9 @@ func matchSchemaExtraProperties(ctx context.Context, schema, obj *types.Document
 				if err != nil {
 					return false, err
 				}
+				if !pass && report != nil {
+					report(name, &pattern, sub.(*types.Document))
+				}
 				matched = matched && pass
 			}
 		}
@@ -413,11 +419,19 @@ func matchSchemaExtraProperties(ctx context.Context, schema, obj *types.Document
 			continue
 		}
 		if isBool {
-			return false, nil
+			if report == nil {
+				return false, nil
+			}
+			report(name, nil, nil)
+			matched = false
+			continue
 		}
 		pass, err := matchJSONSchema(ctx, extra, must.NotFail(obj.Get(name)))
 		if err != nil {
 			return false, err
+		}
+		if !pass && report != nil {
+			report(name, nil, extra.(*types.Document))
 		}
 		matched = matched && pass
 	}

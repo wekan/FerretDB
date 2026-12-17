@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -242,4 +243,37 @@ func TestSchemaFailureDetails(t *testing.T) {
 	require.Contains(t, r.Lookup("reason").StringValue(), "additional item")
 	require.Equal(t, int32(3), r.Lookup("itemIndex").Int32())
 	require.Equal(t, "maximum", r.Lookup("details", "0", "operatorName").StringValue())
+
+	r = failure(bson.M{"dependencies": bson.M{"x": bson.A{"a", "b"}, "inactive": bson.A{"c"}}}, bson.M{"x": nil, "a": 1})
+	require.Equal(t, "x", r.Lookup("failingDependencies", "0", "conditionalProperty").StringValue())
+	require.Equal(t, "b", r.Lookup("failingDependencies", "0", "missingProperties", "0").StringValue())
+	require.Zero(t, r.Lookup("failingDependencies", "1").Type)
+	r = failure(bson.M{"dependencies": bson.M{"x": bson.M{"required": bson.A{"a"}}}}, bson.M{"x": true})
+	require.Equal(t, "a", r.Lookup("failingDependencies", "0", "details", "0", "missingProperties", "0").StringValue())
+	patterns := bson.M{"^a": bson.M{"minimum": 5}, "b$": bson.M{"maximum": 1}}
+	r = failure(bson.M{"patternProperties": patterns, "additionalProperties": false}, bson.M{"ab": 3})
+	require.Equal(t, "patternProperties", r.Lookup("operatorName").StringValue())
+	require.Equal(t, "ab", r.Lookup("details", "0", "propertyName").StringValue())
+	require.ElementsMatch(t, []string{"^a", "b$"}, []string{r.Lookup("details", "0", "regexMatched").StringValue(), r.Lookup("details", "1", "regexMatched").StringValue()})
+	r = failure(bson.M{"properties": bson.M{"known": bson.M{}}, "patternProperties": patterns, "additionalProperties": false}, bson.D{{"known", true}, {"a", 6}, {"extra", 1}, {"other", 2}})
+	require.Equal(t, "extra", r.Lookup("additionalProperties", "0").StringValue())
+	require.Equal(t, "other", r.Lookup("additionalProperties", "1").StringValue())
+	require.Zero(t, r.Lookup("additionalProperties", "2").Type)
+	r = failure(bson.M{"additionalProperties": bson.M{"minimum": 3}}, bson.D{{"ok", 4}, {"low", 1}})
+	require.Equal(t, "low", r.Lookup("failingProperty").StringValue())
+	require.Equal(t, "minimum", r.Lookup("details", "0", "operatorName").StringValue())
+
+	// Multiple matching patterns can produce a diagnostic larger than
+	// the document itself. Retain the ID when omitting oversized details.
+	rule := bson.M{"bsonType": "int"}
+	validator := bson.M{"$jsonSchema": bson.M{"patternProperties": bson.M{"^ab": rule, "ab$": rule, "^ab$": rule}}}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", validator}}).Err())
+	_, err = c.InsertOne(ctx, bson.M{"_id": 1, "ab": strings.Repeat("x", 33*1024)})
+	var write mongo.WriteException
+	require.ErrorAs(t, err, &write)
+	require.Len(t, write.WriteErrors, 1)
+	require.Equal(t, 121, write.WriteErrors[0].Code)
+	info := write.WriteErrors[0].Details
+	require.Equal(t, int32(1), info.Lookup("failingDocumentId").Int32())
+	require.Zero(t, info.Lookup("details").Type)
 }

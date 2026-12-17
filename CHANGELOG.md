@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Include failed property and schema dependencies, matching regular
+  expressions, and unexpected field names in validation error 121 for
+  `dependencies`, `patternProperties` and `additionalProperties`.
+
 - Report failed schema branches and array positions in error 121 for
   `allOf`, `anyOf`, `oneOf`, `not`, `items` and `additionalItems`. Include
   matching branch indexes when several alternatives satisfy `oneOf`.

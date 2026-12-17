@@ -24,6 +24,8 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
+const maxValidationDetailsSize = 64 * 1024
+
 func validationFailure(ctx context.Context, filter, doc *types.Document) error {
 	info := types.MakeDocument(2)
 	if id, err := doc.Get("_id"); err == nil {
@@ -40,7 +42,7 @@ func validationFailure(ctx context.Context, filter, doc *types.Document) error {
 	rules := failedSchemaRules(ctx, schema, doc, 0)
 	if rules.Len() > 0 {
 		details.Set("schemaRulesNotSatisfied", rules)
-		if bson.DocumentSize(details) <= 64*1024 {
+		if bson.DocumentSize(details) <= maxValidationDetailsSize {
 			info.Set("details", details)
 		}
 	}
@@ -84,18 +86,47 @@ func failedSchemaRules(ctx context.Context, schema *types.Document, value any, d
 			if !ok || !describeItems(ctx, detail, schema, key, array, depth) {
 				continue
 			}
+		case "dependencies":
+			if obj == nil {
+				continue
+			}
+			failed := types.MakeArray(0)
+			deps := arg.(*types.Document)
+			for _, name := range deps.Keys() {
+				if !obj.Has(name) {
+					continue
+				}
+				entry := must.NotFail(types.NewDocument("conditionalProperty", name))
+				switch dep := must.NotFail(deps.Get(name)).(type) {
+				case *types.Array:
+					missing := missingProperties(obj, dep)
+					if missing.Len() == 0 {
+						continue
+					}
+					entry.Set("missingProperties", missing)
+				case *types.Document:
+					nested := failedSchemaRules(ctx, dep, obj, depth+1)
+					if nested.Len() == 0 {
+						continue
+					}
+					entry.Set("details", nested)
+				}
+				failed.Append(entry)
+			}
+			if failed.Len() == 0 {
+				continue
+			}
+			detail.Set("failingDependencies", failed)
+		case "patternProperties", "additionalProperties":
+			if obj != nil && (key == "patternProperties" || !schema.Has("patternProperties")) {
+				describeExtraProperties(ctx, schema, obj, depth, rules)
+			}
+			continue
 		case "required":
 			if obj == nil {
 				continue
 			}
-			missing := types.MakeArray(0)
-			list := arg.(*types.Array)
-			for i := 0; i < list.Len(); i++ {
-				name := must.NotFail(list.Get(i)).(string)
-				if !obj.Has(name) {
-					missing.Append(name)
-				}
-			}
+			missing := missingProperties(obj, arg.(*types.Array))
 			if missing.Len() == 0 {
 				continue
 			}
@@ -276,4 +307,62 @@ func describeItems(ctx context.Context, detail, schema *types.Document, key stri
 	}
 	detail.Set("details", bad)
 	return true
+}
+
+func missingProperties(obj *types.Document, list *types.Array) *types.Array {
+	missing := types.MakeArray(0)
+
+	for i := 0; i < list.Len(); i++ {
+		name := must.NotFail(list.Get(i)).(string)
+		if !obj.Has(name) {
+			missing.Append(name)
+		}
+	}
+	return missing
+}
+
+// Collect both kinds of errors in one matcher pass. An empty regex is a
+// valid pattern, so only a nil pattern denotes an additional property.
+func describeExtraProperties(ctx context.Context, schema, obj *types.Document, depth int, rules *types.Array) {
+	// One field may fail every pattern. Stop expanding the cross product
+	// once the resulting details would exceed the reply limit.
+	var patternBytes int64
+	patterns := types.MakeArray(0)
+	extras := types.MakeArray(0)
+	var additional *types.Document
+	_, err := matchSchemaExtraProperties(ctx, schema, obj, func(name string, pattern *string, sub *types.Document) {
+		if sub == nil {
+			extras.Append(name)
+			return
+		}
+		if patternBytes > maxValidationDetailsSize || pattern == nil && additional != nil {
+			return
+		}
+		child := must.NotFail(obj.Get(name))
+		nested := failedSchemaRules(ctx, sub, child, depth+1)
+		if pattern != nil {
+			entry := must.NotFail(types.NewDocument("propertyName", name, "regexMatched", *pattern, "details", nested))
+			copySchemaAnnotations(sub, entry)
+			patternBytes += bson.DocumentSize(entry)
+			patterns.Append(entry)
+			return
+		}
+		additional = must.NotFail(types.NewDocument("operatorName", "additionalProperties",
+			"reason", "at least one additional property did not match the subschema",
+			"failingProperty", name, "details", nested))
+		copySchemaAnnotations(sub, additional)
+	})
+	if err != nil {
+		return
+	}
+	if patterns.Len() > 0 {
+		rules.Append(must.NotFail(types.NewDocument("operatorName", "patternProperties", "details", patterns)))
+	}
+	if extras.Len() > 0 {
+		spec := must.NotFail(types.NewDocument("additionalProperties", false))
+		additional = must.NotFail(types.NewDocument("operatorName", "additionalProperties", "specifiedAs", spec, "additionalProperties", extras))
+	}
+	if additional != nil {
+		rules.Append(additional)
+	}
 }
