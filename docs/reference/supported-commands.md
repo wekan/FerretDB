@@ -2598,6 +2598,18 @@ The search variant `ru@collation=search` uses a different order.
 | `sr_Latn` | Latin, Cyrillic, other letters |
 | `ar`, `fa`, `ur` | Arabic, other letters |
 | `el` | Greek, other letters |
+| `hi`, `mr`, `kok` | Devanagari, other Indic scripts, Latin |
+| `bn`, `as` | Bengali, Devanagari, remaining Indic scripts, Latin |
+| `gu`, `or`, `ta`, `te`, `kn`, `si` | Local script, Devanagari, remaining Indic scripts, Latin |
+| `pa` | Gurmukhi, other Indic scripts, Arabic, Latin |
+| `ml` | Malayalam, Latin, Devanagari, Arabic, Tamil, Kannada, Telugu, Bengali, Gurmukhi, Gujarati, Odia, Sinhala |
+
+For Japanese indexes, the fullwidth prolonged sound mark `ー` takes the
+preceding kana's vowel at strengths 1 and 2. For example, `カー` conflicts
+with `カア`, and `コー` conflicts with `コオ` but remains distinct from
+`コウ`. Strength 3 distinguishes `カー` from `カア`. The halfwidth mark
+`ｰ` does not expand. These comparisons also determine membership in a
+partial index with a string range filter.
 
 Combining marks stay with their base letters. For example, primary-strength
 Greek comparisons treat a decomposed accented alpha as Greek even after a

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Compare Japanese prolonged vowels and apply Indic script priorities
+  in SQLite unique indexes and partial filters. Rebuild persisted
+  collation keys once on upgrade.
+
 - Compare mixed-script SQLite index ranges using locale-specific script
   priorities, including Japanese, Korean, Arabic, Cyrillic and Greek.
   Preserve shared prefixes, combining marks and equivalent enclosed letters.

@@ -36,7 +36,7 @@ import (
 
 // CollationKeyVersion identifies the tables used by every persisted comparison.
 // Bump the encoding revision when key generation changes independently of them.
-const CollationKeyVersion = "5/" + collate.UnicodeVersion + "/" + collate.CLDRVersion + "/" + norm.Version + "/" + cases.UnicodeVersion + "/" + unicode.Version
+const CollationKeyVersion = "6/" + collate.UnicodeVersion + "/" + collate.CLDRVersion + "/" + norm.Version + "/" + cases.UnicodeVersion + "/" + unicode.Version
 
 // CollatedKeysFunction is persisted in triggers alongside the key format version.
 const CollatedKeysFunction = "ferret_collated_index_keys_v1"
@@ -45,6 +45,8 @@ const CollatedKeysFunction = "ferret_collated_index_keys_v1"
 const CollatedSparseKeysFunction = "ferret_collated_sparse_index_keys_v1"
 
 type indexCollator struct {
+	japanese                                    bool
+	kanaSecondary                               *collate.Collator
 	scriptOrder                                 [][]*unicode.RangeTable
 	scriptPrimary                               *collate.Collator
 	austrianPrimary                             *collate.Collator
@@ -99,13 +101,17 @@ func IndexCollator(raw string) (*indexCollator, error) {
 	variable, _ := spec.Get("maxVariable")
 	result.spaceOnly = shifted && variable == "space"
 	var options []collate.Option
+	result.japanese = name == "ja"
+	tertiary := true
 	strength, _ := spec.Get("strength")
 	switch strength {
 	case int32(1), int64(1), float64(1):
+		tertiary = false
 		result.caseLevel = level == true
 		result.arabicPrimary = name == "ar"
 		options = append(options, collate.Loose)
 	case int32(2), int64(2), float64(2):
+		tertiary = false
 		result.caseLevel = level == true
 		result.arabicSecondary = name == "ar"
 		options = append(options, collate.IgnoreCase)
@@ -136,6 +142,9 @@ func IndexCollator(raw string) (*indexCollator, error) {
 		} else if tag.TypeForKey("ks") == "level4" {
 			result.spaceWeights = collate.New(shiftTag, options...)
 		}
+	}
+	if result.japanese && tertiary {
+		result.kanaSecondary = collate.New(tag, append(options, collate.IgnoreCase)...)
 	}
 	result.scriptOrder = localeScriptOrder(name)
 	if len(result.scriptOrder) > 0 {
@@ -217,12 +226,48 @@ func localeScriptOrder(name string) [][]*unicode.RangeTable {
 		first = unicode.Lao
 	case "my":
 		first = unicode.Myanmar
+	case "hi", "mr", "kok", "bn", "as", "pa", "gu", "or", "ta", "te", "kn", "ml", "si":
+		return indicScriptOrder(name)
 	case "ne":
 		first = unicode.Devanagari
 	default:
 		return nil
 	}
 	return [][]*unicode.RangeTable{{first}}
+}
+
+// Most Indic collations move the local script to the front of a
+// common sequence. Malayalam and Punjabi also prioritize other scripts.
+func indicScriptOrder(name string) [][]*unicode.RangeTable {
+	if name == "ml" {
+		return [][]*unicode.RangeTable{
+			{unicode.Malayalam}, {unicode.Latin}, {unicode.Devanagari}, {unicode.Arabic},
+			{unicode.Tamil}, {unicode.Kannada}, {unicode.Telugu}, {unicode.Bengali},
+			{unicode.Gurmukhi}, {unicode.Gujarati}, {unicode.Oriya}, {unicode.Sinhala},
+		}
+	}
+	first := map[string]*unicode.RangeTable{
+		"bn": unicode.Bengali, "as": unicode.Bengali,
+		"pa": unicode.Gurmukhi, "gu": unicode.Gujarati, "or": unicode.Oriya,
+		"ta": unicode.Tamil, "te": unicode.Telugu,
+		"kn": unicode.Kannada, "si": unicode.Sinhala,
+	}[name]
+	if first == nil {
+		first = unicode.Devanagari
+	}
+	order := [][]*unicode.RangeTable{{first}}
+	for _, script := range []*unicode.RangeTable{
+		unicode.Devanagari, unicode.Bengali, unicode.Gurmukhi, unicode.Gujarati, unicode.Oriya,
+		unicode.Tamil, unicode.Telugu, unicode.Kannada, unicode.Malayalam, unicode.Sinhala,
+	} {
+		if script != first {
+			order = append(order, []*unicode.RangeTable{script})
+		}
+	}
+	if name == "pa" {
+		order = append(order, []*unicode.RangeTable{unicode.Arabic})
+	}
+	return order
 }
 
 func (c *indexCollator) scriptRank(r rune) byte {
@@ -289,6 +334,44 @@ func (c *indexCollator) scriptKey(buf *collate.Buffer, value string) string {
 	return out.String()
 }
 
+// expandKanaVowels works on NFD text. A dakuten or handakuten does not
+// change the vowel. A second length mark has no preceding kana of its own.
+func expandKanaVowels(value string) string {
+	if !strings.ContainsRune(value, 'ー') {
+		return value
+	}
+	var vowel rune
+	return strings.Map(func(r rune) rune {
+		if r == 'ー' && vowel != 0 {
+			out := vowel
+			vowel = 0
+			return out
+		}
+		if r == '\u3099' || r == '\u309a' {
+			return r
+		}
+		k := r
+		if k >= 'ぁ' && k <= 'ゖ' {
+			k += 'ァ' - 'ぁ'
+		}
+		switch {
+		case strings.ContainsRune("ァアカサタナハマャヤラヮワヵｧｬｱｶｻﾀﾅﾊﾏﾔﾗﾜ", k):
+			vowel = 'ア'
+		case strings.ContainsRune("ィイキシチニヒミリヰｨｲｷｼﾁﾆﾋﾐﾘ", k):
+			vowel = 'イ'
+		case strings.ContainsRune("ゥウクスッツヌフムュユルｩｭｯｳｸｽﾂﾇﾌﾑﾕﾙ", k):
+			vowel = 'ウ'
+		case strings.ContainsRune("ェエケセテネヘメレヱヶｪｴｹｾﾃﾈﾍﾒﾚ", k):
+			vowel = 'エ'
+		case strings.ContainsRune("ォオコソトノホモョヨロヲｦｫｮｵｺｿﾄﾉﾎﾓﾖﾛ", k):
+			vowel = 'オ'
+		default:
+			vowel = 0
+		}
+		return r
+	}, value)
+}
+
 // Additional levels follow the hex key. The separator sorts before every
 // hex digit so a shorter primary key still sorts first.
 func (c *indexCollator) key(buf *collate.Buffer, value string) string {
@@ -327,8 +410,21 @@ func (c *indexCollator) key(buf *collate.Buffer, value string) string {
 			return r
 		}, value)
 	}
+	spelling := value
+	if c.japanese {
+		value = expandKanaVowels(value)
+	}
 	buf.Reset()
-	key := hex.EncodeToString(c.base.KeyFromString(buf, value))
+	var key string
+	if c.kanaSecondary != nil {
+		// Compare the expanded vowels through secondary strength, then
+		// distinguish the original spelling at tertiary and higher levels.
+		key = hex.EncodeToString(c.kanaSecondary.KeyFromString(buf, value)) + "!"
+		buf.Reset()
+		key += hex.EncodeToString(c.base.KeyFromString(buf, spelling))
+	} else {
+		key = hex.EncodeToString(c.base.KeyFromString(buf, value))
+	}
 	if c.scriptPrimary != nil {
 		key = c.scriptKey(buf, value) + "!" + key
 	}
@@ -381,7 +477,7 @@ func (c *indexCollator) key(buf *collate.Buffer, value string) string {
 		// Japanese compares hiragana before katakana at the fourth level.
 		// Halfwidth and fullwidth katakana share the same script weight.
 		var scripts strings.Builder
-		for _, r := range value {
+		for _, r := range spelling {
 			switch {
 			case unicode.In(r, unicode.Hiragana):
 				scripts.WriteByte('1')
