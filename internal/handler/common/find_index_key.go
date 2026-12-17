@@ -17,6 +17,7 @@ package common
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
@@ -26,11 +27,17 @@ import (
 )
 
 type indexProjectionKey struct{}
-type indexProjection func(*types.Document) (*types.Document, error)
+
+// IndexProjection carries the same key predicate through ordering and projection.
+type IndexProjection struct {
+	bounds  *indexbounds.Bounds
+	reverse bool
+	matches func([]any) bool
+}
 
 // PlanIndexProjection chooses a visible ordinary index for key requests.
 // Explicit hints retain priority and are validated by the backend.
-func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindParams) (func(*types.Document) (*types.Document, error), error) {
+func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindParams) (*IndexProjection, error) {
 	if !p.ReturnKey && p.Projection.Len() == 0 {
 		return nil, nil
 	}
@@ -84,6 +91,29 @@ func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindP
 			}
 		}
 		backwards, ordered := indexSortDirection(idx.Key, p.Sort)
+		// Equality-bound leading fields can be skipped when scanning
+		// in the order of an unrestricted suffix.
+		if !ordered && p.Sort.Len() > 0 {
+			for j, k := range idx.Key {
+				if k.Field == p.Sort.Command() {
+					if indexCondition(p.Filter, k.Field) == nil {
+						backwards, ordered = indexSortDirection(idx.Key[j:], p.Sort)
+					}
+					break
+				}
+				switch v := indexCondition(p.Filter, k.Field).(type) {
+				case nil, *types.Array, types.Regex:
+					break
+				case *types.Document:
+					if v.Len() == 1 && v.Has("$eq") {
+						continue
+					}
+				default:
+					continue
+				}
+				break
+			}
+		}
 		rank := 0
 		switch hint := p.Hint.(type) {
 		case string:
@@ -101,10 +131,10 @@ func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindP
 			if ordered {
 				rank = 1
 			}
-			if p.Filter.Has(idx.Key[0].Field) {
+			if value, _ := keyCondition(p.Filter, idx.Key[0].Field); value != nil {
 				rank = 2
 				if idx.Name == backends.DefaultIndexName {
-					if !p.ReturnKey && p.Filter.Len() == 1 && p.Sort.Len() == 0 {
+					if !p.ReturnKey && p.Filter.Has("_id") && p.Filter.Len() == 1 && p.Sort.Len() == 0 {
 						if _, complex := must.NotFail(p.Filter.Get("_id")).(*types.Document); !complex {
 							return nil, nil
 						}
@@ -127,15 +157,96 @@ func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindP
 	if p.Hint == nil {
 		p.Hint = selected.Name
 	}
-	var matches func(any) bool
-	if v, err := p.Filter.Get(selected.Key[0].Field); err == nil {
-		filter := must.NotFail(types.NewDocument("v", v))
-		matches = func(value any) bool {
-			ok, err := FilterDocument(must.NotFail(types.NewDocument("v", value)), filter)
-			return err == nil && ok
+	plan := &IndexProjection{bounds: bounds, reverse: reverse}
+	if p.Min.Len() == 0 && p.Max.Len() == 0 {
+		plan.matches = indexPredicate(selected.Key, p.Filter)
+	}
+	return plan, nil
+}
+
+// indexCondition finds conjunctive bounds without treating alternatives
+// in an $or as mandatory conditions.
+func indexCondition(filter *types.Document, field string) any {
+	if filter == nil {
+		return nil
+	}
+	if _, dup := filter.DuplicateKey(); dup {
+		return nil
+	}
+	if v, err := filter.Get(field); err == nil {
+		return v
+	}
+	v, _ := filter.Get("$and")
+	if branches, ok := v.(*types.Array); ok {
+		for i := 0; i < branches.Len(); i++ {
+			branch, _ := must.NotFail(branches.Get(i)).(*types.Document)
+			if v := indexCondition(branch, field); v != nil {
+				return v
+			}
 		}
 	}
-	return func(doc *types.Document) (*types.Document, error) { return bounds.ProjectionKey(doc, reverse, matches) }, nil
+	return nil
+}
+
+func keyCondition(filter *types.Document, field string) (any, bool) {
+	if v := indexCondition(filter, field); v != nil {
+		if expr, ok := v.(*types.Document); ok {
+			if elem := indexCondition(expr, "$elemMatch"); elem != nil {
+				return elem, true
+			}
+		}
+		return v, false
+	}
+	root, suffix, dotted := strings.Cut(field, ".")
+	if dotted {
+		outer, _ := indexCondition(filter, root).(*types.Document)
+		elem, _ := indexCondition(outer, "$elemMatch").(*types.Document)
+		return indexCondition(elem, suffix), true
+	}
+	return nil, false
+}
+
+// Compound bounds on siblings of a multikey path require a shared
+// $elemMatch. Otherwise separate array elements may satisfy the filter.
+func indexPredicate(keys []backends.IndexKeyPair, filter *types.Document) func([]any) bool {
+	var tests []*types.Document
+	roots := map[string]bool{}
+	for _, key := range keys {
+		v, elem := keyCondition(filter, key.Field)
+		if v == nil {
+			break
+		}
+		root, _, _ := strings.Cut(key.Field, ".")
+		if prior, seen := roots[root]; seen && (!prior || !elem) {
+			break
+		}
+		roots[root] = elem
+		if expr, ok := v.(*types.Document); ok && !elem && expr.Len() > 1 {
+			// Without $elemMatch two range conditions may refer to different elements.
+			for _, op := range []string{"$lt", "$lte"} {
+				if upper := indexCondition(expr, op); upper != nil {
+					v = must.NotFail(types.NewDocument(op, upper))
+					break
+				}
+			}
+		}
+		tests = append(tests, must.NotFail(types.NewDocument("v", v)))
+	}
+	if len(tests) == 0 {
+		return nil
+	}
+	return func(values []any) bool {
+		if len(values) < len(tests) {
+			return false
+		}
+		for i, test := range tests {
+			ok, err := FilterDocument(must.NotFail(types.NewDocument("v", values[i])), test)
+			if err != nil || !ok {
+				return false
+			}
+		}
+		return true
+	}
 }
 
 func indexSortDirection(keys []backends.IndexKeyPair, sort *types.Document) (bool, bool) {
@@ -163,16 +274,19 @@ func indexSortDirection(keys []backends.IndexKeyPair, sort *types.Document) (boo
 }
 
 // WithIndexProjection attaches the key lookup to the cursor lifetime.
-func WithIndexProjection(ctx context.Context, lookup indexProjection) context.Context {
+func WithIndexProjection(ctx context.Context, lookup *IndexProjection) context.Context {
+	if lookup.matches != nil {
+		ctx = indexbounds.WithKeyPredicate(ctx, lookup.matches)
+	}
 	return context.WithValue(ctx, indexProjectionKey{}, lookup)
 }
 
 func projectedIndexKey(ctx context.Context, doc *types.Document) (*types.Document, error) {
-	lookup, _ := ctx.Value(indexProjectionKey{}).(indexProjection)
+	lookup, _ := ctx.Value(indexProjectionKey{}).(*IndexProjection)
 	if lookup == nil {
 		return nil, nil
 	}
-	return lookup(doc)
+	return lookup.bounds.ProjectionKey(doc, lookup.reverse, lookup.matches)
 }
 
 // ReturnKeyIterator replaces each matching document with its scan key.

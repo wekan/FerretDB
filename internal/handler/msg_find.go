@@ -123,7 +123,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	if err != nil {
 		return nil, err
 	}
-	var lookup func(*types.Document) (*types.Document, error)
+	var lookup *common.IndexProjection
 	if near == nil && cInfo.IndexBounds && cInfo.Name != "" {
 		lookup, err = common.PlanIndexProjection(connCtx, coll, params)
 		if err != nil {
@@ -166,15 +166,15 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	if budget != nil {
 		closer.Add(budget)
 	}
+	if lookup != nil {
+		ctx = common.WithIndexProjection(ctx, lookup)
+	}
 	queryRes, err := coll.Query(ctx, qp)
 	if err != nil {
 		closer.Close()
 		return nil, handleMaxTimeMSError(indexHintError(err), params.MaxTimeMS, "find")
 	}
 
-	if lookup != nil {
-		ctx = common.WithIndexProjection(ctx, lookup)
-	}
 	iter, err := h.makeFindIterWithStage(ctx, queryRes.Iter, closer, params, queryRes.Ordered, near)
 	if err != nil {
 		return nil, handleMaxTimeMSError(indexHintError(err), params.MaxTimeMS, "find")

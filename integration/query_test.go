@@ -1150,3 +1150,68 @@ func TestQueryIndexKeyProjection(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryIndexKeyCompoundBounds(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}, {"t", 1}, {"a", bson.A{2, 4, 6}}, {"p", bson.A{
+		bson.D{{"x", 1}, {"y", 2}}, bson.D{{"x", 1}, {"y", 4}}, bson.D{{"x", 2}, {"y", 6}},
+	}}})
+	require.NoError(t, err)
+	ta := bson.D{{"t", 1}, {"a", 1}}
+	xy := bson.D{{"p.x", 1}, {"p.y", 1}}
+	for _, keys := range []bson.D{ta, xy} {
+		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: keys})
+		require.NoError(t, err)
+	}
+	for _, tc := range []struct {
+		name         string
+		hint, filter bson.D
+		want         int32
+	}{
+		{"Equality", ta, bson.D{{"t", 1}, {"a", 4}}, 4},
+		{"SuffixOnly", ta, bson.D{{"a", 4}}, 2},
+		{"Range", ta, bson.D{{"t", 1}, {"a", bson.D{{"$gt", 3}}}}, 4},
+		{"In", ta, bson.D{{"t", 1}, {"a", bson.D{{"$in", bson.A{4, 6}}}}}, 4},
+		{"And", ta, bson.D{{"$and", bson.A{bson.D{{"t", 1}}, bson.D{{"a", 4}}}}}, 4},
+		{"IndependentRanges", ta, bson.D{{"t", 1}, {"a", bson.D{{"$gt", 3}, {"$lt", 6}}}}, 2},
+		{"ElemRange", ta, bson.D{{"t", 1}, {"a", bson.D{{"$elemMatch", bson.D{{"$gt", 3}, {"$lt", 5}}}}}}, 4},
+		{"IndependentPaths", xy, bson.D{{"p.x", 1}, {"p.y", 4}}, 2},
+		{"SeparateElements", xy, bson.D{{"p.x", 1}, {"p.y", 6}}, 2},
+		{"SameElement", xy, bson.D{{"p", bson.D{{"$elemMatch", bson.D{{"x", 1}, {"y", 4}}}}}}, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var row bson.M
+			err := c.FindOne(ctx, tc.filter, options.FindOne().SetHint(tc.hint).SetReturnKey(true)).Decode(&row)
+			require.NoError(t, err)
+			require.Equal(t, bson.M{tc.hint[0].Key: int32(1), tc.hint[1].Key: tc.want}, row)
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		filter bson.D
+		opts   *options.FindOneOptions
+		want   int32
+	}{
+		{"ReverseSuffix", bson.D{{"t", 1}}, options.FindOne().SetSort(bson.D{{"a", -1}}), 6},
+		{"ExplicitMin", bson.D{{"t", 1}, {"a", 4}}, options.FindOne().SetMin(bson.D{{"t", 1}, {"a", 1}}), 2},
+		{"OtherElementInBounds", bson.D{{"t", 1}, {"a", 2}}, options.FindOne().SetMin(bson.D{{"t", 1}, {"a", 3}}), 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var row bson.M
+			err := c.FindOne(ctx, tc.filter, tc.opts.SetHint(ta).SetReturnKey(true)).Decode(&row)
+			require.NoError(t, err)
+			require.Equal(t, bson.M{"t": int32(1), "a": tc.want}, row)
+		})
+	}
+	_, err = c.InsertOne(ctx, bson.D{{"_id", 2}, {"t", 1}, {"a", bson.A{1, 5}}})
+	require.NoError(t, err)
+	cur, err := c.Find(ctx, bson.D{{"t", 1}, {"a", bson.D{{"$gte", 4}}}}, options.Find().SetHint(ta).SetProjection(bson.D{{"_id", 1}, {"k", bson.D{{"$meta", "indexKey"}}}}).SetBatchSize(1))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Equal(t, []bson.M{
+		{"_id": int32(1), "k": bson.M{"t": int32(1), "a": int32(4)}},
+		{"_id": int32(2), "k": bson.M{"t": int32(1), "a": int32(5)}},
+	}, rows)
+}

@@ -325,7 +325,8 @@ func (b *Bounds) Wrap(ctx context.Context, source types.DocumentsIterator, order
 	if b == nil {
 		return source
 	}
-	bounded := &boundedIndexIterator{DocumentsIterator: source, bounds: b}
+	matches, _ := ctx.Value(predicateContextKey{}).(func([]any) bool)
+	bounded := &boundedIndexIterator{DocumentsIterator: source, bounds: b, matches: matches}
 	if !ordered {
 		return bounded
 	}
@@ -363,7 +364,8 @@ func (b *Bounds) documentKey(doc *types.Document, firstInOrder bool) ([]any, err
 
 type boundedIndexIterator struct {
 	types.DocumentsIterator
-	bounds *Bounds
+	bounds  *Bounds
+	matches func([]any) bool
 }
 
 func (it *boundedIndexIterator) Next() (struct{}, *types.Document, error) {
@@ -377,7 +379,12 @@ func (it *boundedIndexIterator) nextMatch(firstInOrder bool) (*types.Document, [
 		if err != nil {
 			return nil, nil, err
 		}
-		key, err := it.bounds.documentKey(doc, firstInOrder)
+		var key []any
+		if firstInOrder && it.matches != nil {
+			key, err = it.bounds.preferredKey(doc, false, it.matches)
+		} else {
+			key, err = it.bounds.documentKey(doc, firstInOrder)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -496,28 +503,56 @@ func (it *orderedBoundsIterator) clear() {
 	}
 }
 
-// ProjectionKey returns the first tuple in scan order within the explicit
-// interval. Prefer tuples satisfying the leading predicate when an array
-// contributes multiple keys for the same document.
-func (b *Bounds) ProjectionKey(doc *types.Document, reverse bool, matches func(any) bool) (*types.Document, error) {
+type predicateContextKey struct{}
+
+// WithKeyPredicate lets ordered scans use the same matching tuple as the
+// projection. Document filtering remains the responsibility of the caller.
+func WithKeyPredicate(ctx context.Context, matches func([]any) bool) context.Context {
+	return context.WithValue(ctx, predicateContextKey{}, matches)
+}
+
+func (b *Bounds) preferredKey(doc *types.Document, reverse bool, matches func([]any) bool) ([]any, error) {
+	if b.hashed || matches == nil && !reverse {
+		return b.documentKey(doc, true)
+	}
 	var best []any
-	var err error
-	if b.hashed {
-		best, err = b.documentKey(doc, true)
-	} else {
-		preferred := false
-		_, err = b.walkKeys(indexPaths(doc, b.paths), false, false, func(key []any) error {
-			if b.min != nil && b.compare(key, b.min) < 0 || b.max != nil && b.compare(key, b.max) >= 0 {
+	preferred := false
+	_, err := b.walkKeys(indexPaths(doc, b.paths), false, false, func(key []any) error {
+		if b.min != nil && b.compare(key, b.min) < 0 || b.max != nil && b.compare(key, b.max) >= 0 {
+			return nil
+		}
+		match := false
+		if matches != nil {
+			values := key
+			copied := false
+			for i, v := range key {
+				if _, empty := v.(emptyArrayIndexKey); empty {
+					if !copied {
+						copied = true
+						values = slices.Clone(key)
+					}
+					values[i] = types.UndefinedType{}
+				}
+			}
+			match = matches(values)
+		}
+		if best != nil && match == preferred {
+			cmp := b.compare(key, best)
+			if reverse && cmp <= 0 || !reverse && cmp >= 0 {
 				return nil
 			}
-			_, empty := key[0].(emptyArrayIndexKey)
-			match := !empty && matches != nil && matches(key[0])
-			if best == nil || match && !preferred || match == preferred && ((!reverse && b.compare(key, best) < 0) || (reverse && b.compare(key, best) > 0)) {
-				best, preferred = key, match
-			}
-			return nil
-		})
-	}
+		}
+		if best == nil || match || !preferred {
+			best, preferred = key, match
+		}
+		return nil
+	})
+	return best, err
+}
+
+// ProjectionKey returns the first tuple within the scan bounds.
+func (b *Bounds) ProjectionKey(doc *types.Document, reverse bool, matches func([]any) bool) (*types.Document, error) {
+	best, err := b.preferredKey(doc, reverse, matches)
 	if err != nil || best == nil {
 		return nil, err
 	}

@@ -236,6 +236,17 @@ requested sort keys are retained. Automatic selection considers leading
 filter fields and compatible sorts. Use a hint for predictable key fields
 when multiple indexes qualify. Text and geospatial keys are unsupported.
 
+For a compound index `{ tenant: 1, price: 1 }`, a query on tenant 7
+with `price: { $gte: 4 }` returns the key `{ tenant: 7, price: 4 }`
+for prices `[2, 4, 6]`. With the same hint and only a price filter,
+the scan starts at the first key, so the returned price can be 2.
+Explicit `min` and `max` bounds select the scan interval independently
+of the document filter.
+
+Use `{ items: { $elemMatch: { sku: 1, price: 4 } } }` to bind both
+parts of an index on `items.sku` and `items.price` to one array element.
+Separate dotted predicates can match different elements.
+
 For example, `db.items.find({}, { _id: 1, key: { $meta: "sortKey" } }).sort({ price: 1, _id: -1 })`
 returns `{ _id: 7, key: [2, 7] }` for a document with `_id: 7` and
 `price: [4, 2]`. The key is always an array in sort field order. Missing

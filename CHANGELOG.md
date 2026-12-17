@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Use compound index bounds for find `returnKey` and `$meta: "indexKey"`
+  projections and their scan order. Handle equality prefixes, ranges,
+  `$and`, `$in`, shared array paths with `$elemMatch`, reversed suffix
+  scans and explicit `min` or `max` intervals.
+
 - Support find `returnKey` and `$meta: "indexKey"` for collection scans
   and ordinary index scans. Return compound and multikey values within
   explicit bounds and preserve requested sort metadata.
