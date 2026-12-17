@@ -1595,7 +1595,9 @@ func TestSessionReadConcernValidation(t *testing.T) {
 		{bson.D{{"level", "linearizable"}, {"afterClusterTime", ts}}, 72},
 		{bson.D{{"atClusterTime", ts}}, 72}, {bson.D{{"atClusterTime", 1}}, 14},
 		{bson.D{{"level", "snapshot"}, {"atClusterTime", primitive.Timestamp{I: 1}}}, 72},
-		{bson.D{{"afterOpTime", 1}}, 10065}, {bson.D{{"afterOpTime", bson.D{}}}, 40414},
+		{bson.D{{"afterOpTime", 1}}, 10065},
+		{bson.D{{"level", "local"}, {"level", "local"}}, 40413},
+		{bson.D{{"afterOpTime", bson.D{{"ts", ts}, {"ts", ts}}}}, 40413}, {bson.D{{"afterOpTime", bson.D{}}}, 40414},
 		{bson.D{{"afterOpTime", bson.D{{"ts", 1}}}}, 14},
 		{bson.D{{"afterOpTime", bson.D{{"ts", ts}, {"t", "bad"}}}}, 14},
 		{bson.D{{"afterOpTime", bson.D{{"ts", ts}}}, {"afterClusterTime", ts}}, 72},
@@ -1620,5 +1622,49 @@ func TestSessionReadConcernValidation(t *testing.T) {
 		var ce mongo.CommandError
 		require.ErrorAs(t, err, &ce)
 		require.Equal(t, int32(238), ce.Code)
+	}
+}
+
+func TestSessionReadConcernLevels(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	_, err := coll.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	check := func(cmd bson.D, level string, valid bool) {
+		t.Helper()
+		target := db
+		if cmd[0].Key == "listDatabases" {
+			target = db.Client().Database("admin")
+		}
+		cmd = append(cmd, bson.E{Key: "readConcern", Value: bson.D{{"level", level}}})
+		err := target.RunCommand(ctx, cmd).Err()
+		if valid {
+			require.NoError(t, err, "%v", cmd)
+			return
+		}
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce, "%v", cmd)
+		require.Equal(t, int32(72), ce.Code, "%v: %v", cmd, err)
+	}
+	for _, level := range []string{"local", "majority", "snapshot", "available", "linearizable"} {
+		for _, cmd := range []bson.D{{{"listCollections", 1}}, {{"listDatabases", 1}}, {{"listIndexes", coll.Name()}}, {{"collStats", coll.Name()}}, {{"dbStats", 1}}} {
+			check(cmd, level, level == "local")
+		}
+		check(bson.D{{"count", coll.Name()}}, level, level != "snapshot")
+		if level != "majority" {
+			check(bson.D{{"aggregate", coll.Name()}, {"pipeline", bson.A{bson.D{{"$changeStream", bson.D{}}}}}, {"cursor", bson.D{}}}, level, false)
+		}
+		check(bson.D{{"aggregate", coll.Name()}, {"pipeline", bson.A{}}, {"cursor", bson.D{}}}, level, true)
+	}
+	out := db.Collection(coll.Name() + "_output")
+	_, err = out.InsertOne(ctx, bson.D{{"_id", 2}})
+	require.NoError(t, err)
+	for _, stage := range []string{"$out", "$merge"} {
+		check(bson.D{{"aggregate", coll.Name()}, {"pipeline", bson.A{bson.D{{stage, out.Name()}}}}, {"cursor", bson.D{}}}, "linearizable", false)
+		n, err := out.CountDocuments(ctx, bson.D{})
+		require.NoError(t, err)
+		require.Equal(t, int64(1), n)
+		require.NoError(t, out.FindOne(ctx, bson.D{{"_id", 2}}).Err())
 	}
 }

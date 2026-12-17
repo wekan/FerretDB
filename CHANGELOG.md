@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Enforce read concern levels for count, catalog and statistics commands
+  and pipelines that watch changes or write results. Reject duplicate fields
+  in readConcern and afterOpTime with MongoDB error 40413.
+
 - Validate read concern fields, levels, timestamps and conflicting options
   for find, aggregate, distinct, count and transaction starts. Reject
   unavailable historical and replication reads before accessing current data.

@@ -221,13 +221,13 @@ func validateTransactionReadConcern(doc *types.Document, start bool) error {
 	if !start {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Only the first command in a transaction may specify a readConcern")
 	}
-	return validateReadConcern(rc, true)
+	return validateReadConcern(rc, true, doc.Command())
 }
 
 // validateReadConcern checks options before waiting or opening a cursor.
-func validateReadConcern(rc *types.Document, transaction bool) error {
+func validateReadConcern(rc *types.Document, transaction bool, command string) error {
 	if key, dup := rc.FindDuplicateKey(); dup {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateField, "Duplicate readConcern field: "+key)
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(40413), "Duplicate readConcern field: "+key)
 	}
 	for _, key := range rc.Keys() {
 		switch key {
@@ -257,6 +257,18 @@ func validateReadConcern(rc *types.Document, transaction bool) error {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Unknown readConcern level: "+level)
 		}
 	}
+	if !transaction {
+		switch command {
+		case "count":
+			if level == "snapshot" {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "count does not support snapshot read concern")
+			}
+		case "listCollections", "listDatabases", "listIndexes", "collStats", "dbStats":
+			if level != "local" {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, command+" supports only local read concern")
+			}
+		}
+	}
 	for _, key := range []string{"atClusterTime", "afterClusterTime"} {
 		if !rc.Has(key) {
 			continue
@@ -275,6 +287,9 @@ func validateReadConcern(rc *types.Document, transaction bool) error {
 		op, ok := raw.(*types.Document)
 		if !ok {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexesWrongType, "afterOpTime must be an object")
+		}
+		if key, dup := op.FindDuplicateKey(); dup {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(40413), "Duplicate afterOpTime field: "+key)
 		}
 		if !op.Has("ts") {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrMissingField, "afterOpTime.ts is required")
@@ -388,7 +403,7 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 	finish := name == "commitTransaction" || name == "abortTransaction"
 	if !finish && header.Get("autocommit") == nil && header.Get("startTransaction") == nil {
 		switch name {
-		case "find", "aggregate", "distinct", "count":
+		case "find", "aggregate", "distinct", "count", "listCollections", "listDatabases", "listIndexes", "collStats", "dbStats":
 			if header.Get("readConcern") != nil {
 				return h.causalRead(ctx, msg, header, name, next)
 			}

@@ -777,7 +777,18 @@ For `find`, `aggregate`, `distinct` and `count`, FerretDB validates the
 read concern document before executing the query. Use `afterClusterTime`
 with `local`, `majority` or `snapshot` for local session ordering. A level
 alone does not provide replication guarantees. Unknown fields return
-40415, invalid level names return 2 and conflicting options return 72.
+40415, duplicate fields return 40413, invalid level names return 2 and
+conflicting options return 72.
+
+The following restrictions apply outside transactions. Omit the level
+or use `local` for catalog and statistics queries.
+
+| Command | Read concern restriction |
+| --- | --- |
+| `listCollections`, `listDatabases`, `listIndexes`, `collStats`, `dbStats` | Only `local` is accepted. |
+| `count` | `snapshot` is rejected. |
+| `aggregate` with `$changeStream` | Omit the level or request `majority`. |
+| `aggregate` with `$out` or `$merge` | `linearizable` is rejected before the target collection is modified. |
 
 A historical snapshot (`level: "snapshot"` with `atClusterTime`) or a
 replication wait (`afterOpTime`) returns `NotImplemented` (238) outside

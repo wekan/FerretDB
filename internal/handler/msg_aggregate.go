@@ -222,6 +222,18 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		persistentSessions = first != nil && first.Has("$listSessions")
 		diagnosticSource = persistentSessions || first != nil && (first.Has("$listLocalSessions") || first.Has("$currentOp"))
 	}
+	var readLevel string
+	rawConcern, _ := document.Get("readConcern")
+	if rc, ok := rawConcern.(*types.Document); ok {
+		if _, dup := rc.FindDuplicateKey(); dup {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(40413), "Duplicate readConcern field")
+		}
+		value, _ := rc.Get("level")
+		readLevel, _ = value.(string)
+		if watching && readLevel != "" && readLevel != "majority" {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "$changeStream requires majority read concern")
+		}
+	}
 	for i, entry := range aggregationStages {
 		if stage, ok := entry.(*types.Document); ok {
 			if err := validateChangeStreamStage(stage, i, len(aggregationStages), watching); err != nil {
@@ -435,6 +447,9 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			return nil, err
 		}
 		if writeStage != "" {
+			if readLevel == "linearizable" {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, writeStage+" does not support linearizable read concern")
+			}
 			collation, err := parseCommandCollation(document)
 			if err != nil {
 				return nil, err

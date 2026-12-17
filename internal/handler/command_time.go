@@ -215,7 +215,7 @@ func (h *Handler) causalRead(ctx context.Context, msg *wire.OpMsg, header *wireb
 	if err != nil {
 		return nil, err
 	}
-	if err := validateReadConcern(rc, false); err != nil {
+	if err := validateReadConcern(rc, false, name); err != nil {
 		return nil, err
 	}
 	value, _ := rc.Get("afterClusterTime")

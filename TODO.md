@@ -325,7 +325,7 @@ newest push, and the platforms each test image publishes from its registry.
   Extend local session `afterClusterTime` waits to replicated and
   cross-process operation times. Implement historical snapshots for
   `atClusterTime` and replica operation waits for `afterOpTime`. Check internal
-  read concern metadata and command-specific level restrictions.
+  read concern metadata and restrictions for explain.
 - **Text index parity:** add native inverted-index execution. Verify remaining
   phrase matching cases, legacy version 1 field traversal and scoring, and
   accent folding, stop-word lists, and tokenizer behavior against MongoDB.
