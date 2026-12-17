@@ -311,6 +311,7 @@ func (h *Handler) currentOpDocuments(ctx context.Context, value any) ([]*types.D
 		return nil, err
 	}
 	var options currentOpOptions
+	idleSessions := true
 	for _, key := range spec.Keys() {
 		val := must.NotFail(spec.Get(key))
 		switch key {
@@ -329,15 +330,27 @@ func (h *Handler) currentOpDocuments(ctx context.Context, value any) ([]*types.D
 			if key == "idleCursors" {
 				options.idleCursors = enabled
 			}
-			if enabled && key == "idleSessions" {
-				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "$currentOp does not support "+key)
+			if key == "idleSessions" {
+				idleSessions = enabled
 			}
 		default:
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(40415),
 				fmt.Sprintf("BSON field '$currentOp.%s' is an unknown field.", key))
 		}
 	}
-	return h.currentOperations(user, authDB, options), nil
+	docs := h.currentOperations(user, authDB, options)
+	if idleSessions && h.sessions != nil {
+		for _, tx := range h.sessions.IdleTransactions(ctx) {
+			open, active := tx.Open.Microseconds(), tx.Active.Microseconds()
+			params := must.NotFail(types.NewDocument("txnNumber", tx.Number, "autocommit", false))
+			transaction := must.NotFail(types.NewDocument("parameters", params,
+				"startWallClockTime", tx.Started.UTC(), "expiryTime", tx.Expires.UTC(),
+				"timeOpenMicros", open, "timeActiveMicros", active, "timeInactiveMicros", open-active))
+			docs = append(docs, must.NotFail(types.NewDocument("type", "idleSession", "active", false,
+				"lsid", sessionKeyDocument(tx.ID, tx.User), "transaction", transaction)))
+		}
+	}
+	return docs, nil
 }
 
 // MsgCurrentOp implements the legacy currentOp command.

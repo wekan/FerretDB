@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Include the caller’s idle multi-document transactions in `$currentOp`
+  by default. Report the session ID, transaction number, expiry and time
+  spent active and inactive. Set `idleSessions: false` to omit them.
+
 - Spill per-document search match counters, including in fusion branches
   and all-term `$searchMeta` queries. Preserve BM25 score order and count
   distinct terms across fields. Reuse one temporary file per search stage.

@@ -68,14 +68,24 @@ func TestTransactionLifecycle(t *testing.T) {
 	}
 	run := func(ctx context.Context) error {
 		require.Same(t, tx, ctx.Value(testTransactionKey{}))
+		require.Empty(t, r.IdleTransactions(ctx))
 		return nil
 	}
 
 	first, cancel := context.WithCancel(ctx)
 	require.NoError(t, r.RunTransaction(first, request, 1, "db", begin, run))
 	cancel()
+	idle := r.IdleTransactions(ctx)
+	require.Len(t, idle, 1)
+	require.Equal(t, id, idle[0].ID)
+	require.Equal(t, int64(1), idle[0].Number)
+	require.GreaterOrEqual(t, idle[0].Open, idle[0].Active)
+	other := connection()
+	conninfo.Get(other).SetAuth("other", "", nil, "admin")
+	require.Empty(t, r.IdleTransactions(other))
 	require.NoError(t, r.RunTransaction(connection(), request, 1, "db", nil, run))
 	require.NoError(t, r.FinishTransaction(ctx, request, 1, true))
+	require.Empty(t, r.IdleTransactions(ctx))
 	require.Equal(t, "commit", <-tx.ended)
 	require.NoError(t, r.FinishTransaction(connection(), request, 1, true))
 	require.Empty(t, tx.ended)

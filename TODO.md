@@ -273,7 +273,7 @@ newest push, and the platforms each test image publishes from its registry.
   the deletion transaction. The shared SQL path is verified on Turso and DuckDB.
   SQLite matches MongoDB's rejection of index-level TTL changes on time-series
   collections, which use collection-level retention for `collMod`.
-- **Operation listing parity:** support idle transaction sessions, cross-user access through
+- **Operation listing parity:** support cross-user access through
   the `inprog` and `killop` privileges. Extend cancellation to long-running
   expressions. `$project`, `$set`, and `$addFields` can interrupt nested
   `$map`, `$filter`, and `$reduce` work through array and object expressions

@@ -130,11 +130,14 @@ func (h *Handler) listSessionDocuments(ctx context.Context, value any) ([]*types
 }
 
 func sessionDocument(id [16]byte, user [32]byte, lastUse time.Time) *types.Document {
-	key := must.NotFail(types.NewDocument(
+	return must.NotFail(types.NewDocument("_id", sessionKeyDocument(id, user), "lastUse", lastUse.UTC()))
+}
+
+func sessionKeyDocument(id [16]byte, user [32]byte) *types.Document {
+	return must.NotFail(types.NewDocument(
 		"id", types.Binary{Subtype: types.BinaryUUID, B: id[:]},
 		"uid", types.Binary{Subtype: types.BinaryGeneric, B: user[:]},
 	))
-	return must.NotFail(types.NewDocument("_id", key, "lastUse", lastUse.UTC()))
 }
 
 func (h *Handler) sessionCatalog() backends.SessionCatalog {

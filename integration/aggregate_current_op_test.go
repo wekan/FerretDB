@@ -219,3 +219,50 @@ func TestCurrentOpIdleCursors(t *testing.T) {
 	require.NoError(t, clientCursor.Close(ctx))
 	require.Empty(t, list(true))
 }
+
+func TestAggregateCurrentOpIdleSessions(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires SQLite or native PostgreSQL")
+	}
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	require.NoError(t, db.CreateCollection(ctx, coll.Name()))
+	admin := db.Client().Database("admin")
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	txCtx := mongo.NewSessionContext(ctx, sess)
+	check := func(spec bson.M, count int) {
+		t.Helper()
+		cursor, err := admin.Aggregate(ctx, bson.A{bson.M{"$currentOp": spec}, bson.M{"$match": bson.M{"type": "idleSession", "lsid.id": sess.ID().Lookup("id")}}})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, count)
+		for _, row := range rows {
+			require.Equal(t, false, row["active"])
+			tx := row["transaction"].(bson.M)
+			params := tx["parameters"].(bson.M)
+			require.Equal(t, false, params["autocommit"])
+			require.IsType(t, int64(0), params["txnNumber"])
+			require.NotNil(t, tx["startWallClockTime"])
+			require.NotNil(t, tx["expiryTime"])
+			require.Equal(t, tx["timeOpenMicros"], tx["timeActiveMicros"].(int64)+tx["timeInactiveMicros"].(int64))
+		}
+	}
+	for _, commit := range []bool{false, true} {
+		require.NoError(t, sess.StartTransaction())
+		_, err = coll.InsertOne(txCtx, bson.M{"_id": 1})
+		require.NoError(t, err)
+		check(bson.M{}, 1)
+		check(bson.M{"idleSessions": true}, 1)
+		check(bson.M{"idleSessions": false}, 0)
+		if commit {
+			require.NoError(t, sess.CommitTransaction(ctx))
+		} else {
+			require.NoError(t, sess.AbortTransaction(ctx))
+		}
+		check(bson.M{}, 0)
+	}
+}

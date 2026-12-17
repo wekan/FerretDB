@@ -43,6 +43,8 @@ func TransactionLifetime(ctx context.Context) context.Context {
 }
 
 type transaction struct {
+	started   time.Time
+	active    time.Duration
 	number    int64
 	database  string
 	ctx       context.Context
@@ -93,6 +95,7 @@ func (r *Registry) RunTransaction(ctx context.Context, request *types.Document, 
 	if s.ctx.Err() != nil {
 		return ErrNoSuchTransaction
 	}
+	started := time.Now()
 	tx := s.txn
 	if tx != nil && number < tx.number {
 		return ErrTransactionTooOld
@@ -106,7 +109,7 @@ func (r *Registry) RunTransaction(ctx context.Context, request *types.Document, 
 		}
 
 		lifetime, cancel := context.WithTimeout(s.ctx, time.Minute)
-		tx = &transaction{number: number, database: database, ctx: lifetime, cancel: cancel}
+		tx = &transaction{started: started, number: number, database: database, ctx: lifetime, cancel: cancel}
 		s.txn = tx
 		tx.storage, err = begin(lifetime)
 		if err != nil {
@@ -125,6 +128,7 @@ func (r *Registry) RunTransaction(ctx context.Context, request *types.Document, 
 		return ErrNoSuchTransaction
 	}
 
+	defer func() { tx.active += time.Since(started) }()
 	if database != tx.database {
 		_ = tx.abort()
 		return ErrTransactionDatabaseMismatch
@@ -177,4 +181,35 @@ func (r *Registry) FinishTransaction(ctx context.Context, request *types.Documen
 	err = storage.Commit()
 	tx.committed = err == nil
 	return err
+}
+
+// IdleTransaction describes an open transaction between statements.
+type IdleTransaction struct {
+	ID               uuid.UUID
+	User             UserID
+	Number           int64
+	Started, Expires time.Time
+	Open, Active     time.Duration
+}
+
+// IdleTransactions snapshots only the caller's live transactions. Never wait
+// for a statement or commit, since those transactions are active.
+func (r *Registry) IdleTransactions(ctx context.Context) []IdleTransaction {
+	user := getUserID(ctx)
+	r.rw.RLock()
+	defer r.rw.RUnlock()
+	var result []IdleTransaction
+	for id, info := range r.sessions[user] {
+		if info.ended || time.Since(info.lastUsed) > r.timeout || !info.txnMu.TryLock() {
+			continue
+		}
+		tx := info.txn
+		if tx != nil && tx.storage != nil && tx.ctx.Err() == nil && info.ctx.Err() == nil {
+			expires, _ := tx.ctx.Deadline()
+			result = append(result, IdleTransaction{ID: id, User: user, Number: tx.number,
+				Started: tx.started, Expires: expires, Open: time.Since(tx.started), Active: tx.active})
+		}
+		info.txnMu.Unlock()
+	}
+	return result
 }
