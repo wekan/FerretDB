@@ -693,3 +693,50 @@ func TestAggregateTrimCharsByteLimit(t *testing.T) {
 		}
 	}
 }
+
+// TestAggregateTrimValidation separates source-order parsing from input-first
+// constant evaluation and per-document type checks.
+func TestAggregateTrimValidation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", "present"}})
+	require.NoError(t, err)
+	invalid := bson.D{{"$divide", bson.A{1}}}
+	divide := bson.D{{"$divide", bson.A{1, 0}}}
+	power := bson.D{{"$pow", bson.A{0, -1}}}
+	for _, op := range []string{"$trim", "$ltrim", "$rtrim"} {
+		for _, stage := range []string{"$project", "$set"} {
+			for _, tc := range []struct {
+				name string
+				spec bson.D
+				code int32
+			}{
+				{"CharsBeforeUnknown", bson.D{{"chars", invalid}, {"other", 1}}, 16020},
+				{"UnknownBeforeChars", bson.D{{"other", 1}, {"chars", invalid}}, 50694},
+				{"CharsBeforeMissingInput", bson.D{{"chars", invalid}}, 16020},
+				{"UnknownBeforeFolding", bson.D{{"input", divide}, {"other", 1}}, 50694},
+				{"InputFoldsFirst", bson.D{{"chars", power}, {"input", divide}}, 2},
+				{"NullStillFoldsChars", bson.D{{"input", nil}, {"chars", divide}}, 2},
+				{"NullSkipsTypeCheck", bson.D{{"input", nil}, {"chars", 1}}, 0},
+				{"DynamicInput", bson.D{{"input", "$field"}, {"chars", 1}}, 0},
+				{"ConstantCharsType", bson.D{{"input", "x"}, {"chars", 1}}, 50700},
+			} {
+				t.Run(op+"/"+stage+"/"+tc.name, func(t *testing.T) {
+					cursor, err := c.Aggregate(ctx, bson.A{bson.D{{"$match", bson.D{{"_id", "absent"}}}}, bson.D{{stage, bson.D{{"v", bson.D{{op, tc.spec}}}}}}})
+					var rows []bson.D
+					if err == nil {
+						err = cursor.All(ctx, &rows)
+					}
+					if tc.code == 0 {
+						require.NoError(t, err)
+						require.Empty(t, rows)
+						return
+					}
+					var commandErr mongo.CommandError
+					require.ErrorAs(t, err, &commandErr)
+					require.Equal(t, tc.code, commandErr.Code)
+				})
+			}
+		}
+	}
+}

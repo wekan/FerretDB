@@ -598,7 +598,7 @@ type trim struct {
 
 // newTrimOp returns a constructor for a trim operator with the given name that
 // trims from the left and/or right.
-func newTrimOp(name string, left, right bool) newOperatorFunc {
+func newTrimOp(name string, left, right bool, validate func(any) error) newOperatorFunc {
 	return func(args ...any) (Operator, error) {
 		if len(args) != 1 {
 			return nil, newOperatorError(
@@ -617,6 +617,12 @@ func newTrimOp(name string, left, right bool) newOperatorFunc {
 			if key != "input" && key != "chars" {
 				return nil, handlererrors.NewCommandErrorMsg(50694,
 					fmt.Sprintf("%s found an unknown argument: %s", name, key))
+			}
+			if validate != nil {
+				operand, _ := spec.Get(key)
+				if err := validate(operand); err != nil {
+					return nil, err
+				}
 			}
 		}
 
@@ -637,17 +643,17 @@ func newTrimOp(name string, left, right bool) newOperatorFunc {
 
 // newTrim returns `$trim` operator.
 func newTrim(args ...any) (Operator, error) {
-	return newTrimOp("$trim", true, true)(args...)
+	return newTrimOp("$trim", true, true, nil)(args...)
 }
 
 // newLtrim returns `$ltrim` operator.
 func newLtrim(args ...any) (Operator, error) {
-	return newTrimOp("$ltrim", true, false)(args...)
+	return newTrimOp("$ltrim", true, false, nil)(args...)
 }
 
 // newRtrim returns `$rtrim` operator.
 func newRtrim(args ...any) (Operator, error) {
-	return newTrimOp("$rtrim", false, true)(args...)
+	return newTrimOp("$rtrim", false, true, nil)(args...)
 }
 
 // defaultTrimChars is MongoDB's default set of characters to trim.

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.0 parsing and constant evaluation order for `$trim`,
+  `$ltrim` and `$rtrim`. Check syntax in BSON field order, then optimize
+  `input` before `chars`, even when no documents match.
+
 - Match MongoDB 8.0 error order for `$let` in `$project` and `$set`.
   Check initializer syntax before variable names and body syntax,
   regardless of the order of `vars` and `in`.

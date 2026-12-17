@@ -194,7 +194,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			spec.Set(key, operand)
 		}
 		return must.NotFail(types.NewDocument(name, spec)), false, nil
-	case "$convert":
+	case "$convert", "$trim", "$ltrim", "$rtrim":
 		// Parse in source order, then optimize in argument order even when
 		// an earlier operand would make a fallback unreachable at runtime.
 		if _, err := NewOperator(value); err != nil {
@@ -202,7 +202,11 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		}
 		spec := must.NotFail(value.Get(name)).(*types.Document)
 		ordered := types.MakeDocument(spec.Len())
-		for _, key := range [...]string{"input", "to", "base", "format", "onError", "onNull", "byteOrder"} {
+		keys := []string{"input", "chars"}
+		if name == "$convert" {
+			keys = []string{"input", "to", "base", "format", "onError", "onNull", "byteOrder"}
+		}
+		for _, key := range keys {
 			if arg, err := spec.Get(key); err == nil {
 				ordered.Set(key, arg)
 			}
@@ -491,7 +495,7 @@ func validateUnfoldedExpression(expr any) error {
 			}
 			// These operators validate their operands during construction.
 			switch value.Command() {
-			case "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$replaceOne", "$replaceAll":
+			case "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll":
 				return nil
 			}
 		}

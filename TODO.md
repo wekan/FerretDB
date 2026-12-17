@@ -26,7 +26,8 @@ newest push, and the platforms each test image publishes from its registry.
   operators and the supported array, date extraction, arithmetic and conversion
   expressions.
   Constant string search and substring expressions fold before reading
-  documents. Hashed index key expressions defer operand evaluation. Verify
+  documents. Trim operators parse options in BSON order and fold input
+  before characters. Hashed index key expressions defer operand evaluation. Verify
   folding and error timing for remaining operators beyond the covered
   multi-input `$ifNull`, both forms of `$cond`, `$switch` branch validation and
   no-match errors, `$let` initializer and declaration validation,
