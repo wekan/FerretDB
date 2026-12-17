@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Return the conflicting IDs that fit within the 8 MiB BSON limit on
+  SQLite `collMod` unique conversion errors. Order conflicts by index key
+  direction and record order. Keep the first ID even if it exceeds the limit. Both dry runs and final conversion report error
+  359 while conflicts remain.
+
 - Support staged unique index conversion on ordinary SQLite collections.
   `collMod` with `prepareUnique` blocks new conflicts without rejecting
   existing duplicates. Check conflicts with `dryRun`, resolve the reported

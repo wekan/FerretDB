@@ -290,7 +290,14 @@ func (h *Handler) modifyIndex(ctx context.Context, doc *types.Document) (*wire.O
 
 	reply := must.NotFail(types.NewDocument("ok", float64(1)))
 	if old.Violations.Len() > 0 {
-		return documentOpMsg(must.NotFail(types.NewDocument("ok", float64(0), "code", int32(359), "codeName", "CannotConvertIndexToUnique", "errmsg", "Cannot convert the index to unique. Please resolve conflicting documents before running collMod again.", "violations", old.Violations)))
+		message := "Cannot convert the index to unique. Please resolve conflicting documents before running collMod again."
+		if old.ViolationsTruncated {
+			message = "Cannot convert the index to unique. Too many conflicting documents were detected. Please resolve them and rerun collMod."
+		}
+		return documentOpMsg(must.NotFail(types.NewDocument(
+			"ok", float64(0), "code", int32(359), "codeName", "CannotConvertIndexToUnique",
+			"errmsg", message, "violations", old.Violations,
+		)))
 	}
 	if change.DryRun {
 		return documentOpMsg(reply)

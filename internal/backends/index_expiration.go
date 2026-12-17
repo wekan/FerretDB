@@ -62,11 +62,12 @@ type IndexModification struct {
 
 // PreviousIndexOptions reports changed index options and conflicts during conversion.
 type PreviousIndexOptions struct {
-	Expiration    *int32
-	PrepareUnique *bool
-	Unique        bool
-	Violations    *types.Array
-	Hidden        *bool
+	Expiration          *int32
+	PrepareUnique       *bool
+	Unique              bool
+	Violations          *types.Array
+	ViolationsTruncated bool
+	Hidden              *bool
 }
 
 // ErrIndexVisibilityUnsupported indicates that visibility edits are unavailable.

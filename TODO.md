@@ -273,8 +273,9 @@ newest push, and the platforms each test image publishes from its registry.
   align native SQL counter lifetimes and operation counts with MongoDB, including
   externally reset PostgreSQL counters.
   Verify additional SQLite write shapes. Extend staged uniqueness conversion
-  to other backends and to partial and collated indexes. Match MongoDB's
-  large conflict report truncation and verify change event details. Extend index visibility edits to native HANA DocStore hash indexes.
+  to other backends and to partial and collated indexes. Verify change
+  event details for staged uniqueness conversion.
+  Extend index visibility edits to native HANA DocStore hash indexes.
   Verify the text index visibility lifecycle on a live HANA DocStore server.
   Verify visibility on other MySQL-compatible engines.
   Allow native PostgreSQL to plan with other visible indexes while one is hidden.

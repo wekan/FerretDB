@@ -546,3 +546,104 @@ func TestCollModUniqueKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestCollModUniqueReportLimit(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires staged uniqueness")
+	}
+	ctx, c := setup.Setup(t)
+	// A BSON string _id has ten bytes of element and string overhead.
+	// Four such elements exactly fill the 8 MiB report budget. The fourth
+	// falls inside the second group. IDs sort opposite to insertion order.
+	docs := make([]any, 5)
+	for i, key := range []int{1, 1, 2, 2, 2} {
+		id := strconv.Itoa(9-i) + strings.Repeat("x", (2<<20)-11)
+		docs[i] = bson.M{"_id": id, "value": key}
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"value", 1}}})
+	require.NoError(t, err)
+	mod := func(option string, dry bool) error {
+		cmd := bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "value_1", option: true}}}
+		if dry {
+			cmd = append(cmd, bson.E{"dryRun", true})
+		}
+		return c.Database().RunCommand(ctx, cmd).Err()
+	}
+	require.NoError(t, mod("prepareUnique", false))
+	for _, dry := range []bool{true, false} {
+		var ce mongo.CommandError
+		require.ErrorAs(t, mod("unique", dry), &ce)
+		require.EqualValues(t, 359, ce.Code)
+		require.Equal(t, "CannotConvertIndexToUnique", ce.Name)
+		require.Contains(t, ce.Message, "Too many conflicting documents")
+		var report struct{ Violations []struct{ IDs []string } }
+		require.NoError(t, bson.Unmarshal(ce.Raw, &report))
+		require.Len(t, report.Violations, 2)
+		for i, group := range report.Violations {
+			require.Len(t, group.IDs, 2)
+			for j, id := range group.IDs {
+				require.Len(t, id, (2<<20)-10)
+				require.Equal(t, strconv.Itoa(9-2*i-j), id[:1])
+			}
+		}
+	}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "value_1", "prepareUnique": false}}}).Err())
+}
+
+func TestCollModUniqueOversizedFirstID(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires staged uniqueness")
+	}
+	ctx, c := setup.Setup(t)
+	id := strings.Repeat("x", 8<<20)
+	_, err := c.InsertMany(ctx, []any{bson.M{"_id": id, "value": 1}, bson.M{"_id": 1, "value": 1}})
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"value", 1}}})
+	require.NoError(t, err)
+	mod := func(option string) error {
+		return c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "value_1", option: true}}}).Err()
+	}
+	require.NoError(t, mod("prepareUnique"))
+	var ce mongo.CommandError
+	require.ErrorAs(t, mod("unique"), &ce)
+	require.EqualValues(t, 359, ce.Code)
+	require.Contains(t, ce.Message, "Too many conflicting documents")
+	var report struct{ Violations []struct{ IDs []string } }
+	require.NoError(t, bson.Unmarshal(ce.Raw, &report))
+	require.Len(t, report.Violations, 1)
+	require.Len(t, report.Violations[0].IDs, 1)
+	require.True(t, id == report.Violations[0].IDs[0])
+	_, err = c.DeleteOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	require.NoError(t, mod("unique"))
+}
+
+func TestCollModUniqueConflictOrder(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires staged uniqueness")
+	}
+	ctx, c := setup.Setup(t)
+	var docs []any
+	for i, pair := range [][2]int{{2, 1}, {1, 1}, {1, 2}, {2, 1}, {1, 2}, {1, 1}} {
+		docs = append(docs, bson.M{"_id": 10 - i, "tenant": pair[0], "priority": pair[1]})
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"priority", -1}}, Options: options.Index().SetName("mixed")})
+	require.NoError(t, err)
+	mod := func(option string) error {
+		return c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "mixed", option: true}}}).Err()
+	}
+	require.NoError(t, mod("prepareUnique"))
+	var ce mongo.CommandError
+	require.ErrorAs(t, mod("unique"), &ce)
+	require.EqualValues(t, 359, ce.Code)
+	var report struct{ Violations []struct{ IDs []int } }
+	require.NoError(t, bson.Unmarshal(ce.Raw, &report))
+	require.Len(t, report.Violations, 3)
+	for i, want := range [][]int{{8, 6}, {9, 5}, {10, 7}} {
+		require.Equal(t, want, report.Violations[i].IDs)
+	}
+}

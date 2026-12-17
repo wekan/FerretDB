@@ -2478,8 +2478,15 @@ db.runCommand({
 Preparation rejects new conflicting keys with error 11000. You can still
 update unrelated fields on existing duplicates. If the check returns
 `CannotConvertIndexToUnique` (359), inspect each `violations[].ids` group,
-correct the conflicting records and repeat the check. Reports exceeding
-the internal 8 MiB estimate return an error without the ID list.
+correct the conflicting records and repeat the check. SQLite reports groups
+in index key order and IDs within each group in record order.
+
+SQLite counts BSON `_id` elements
+toward an 8 MiB report limit. If the error says “Too many conflicting
+documents”, the last group may be incomplete. The report includes the
+first ID even if it alone exceeds the limit. A single ID in a group still
+indicates a conflict. Resolve the visible conflicts and rerun the check
+until it succeeds.
 
 After the check succeeds, finalize the conversion in a separate command.
 
