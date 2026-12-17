@@ -26,6 +26,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/handler/session"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -216,6 +217,77 @@ func validateTransactionReadConcern(doc *types.Document, start bool) error {
 	return nil
 }
 
+// validateTransactionWriteConcern checks options before a write or finish
+// command can modify storage. Local backends have one acknowledgement source.
+func validateTransactionWriteConcern(doc *types.Document, finish bool) error {
+	if !doc.Has("writeConcern") {
+		return nil
+	}
+	raw, _ := doc.Get("writeConcern")
+	wc, ok := raw.(*types.Document)
+	if !ok {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "writeConcern must be an object")
+	}
+	var journal, syncDisk bool
+	var timeout int64
+	for _, key := range wc.Keys() {
+		v, _ := wc.Get(key)
+		switch key {
+		case "w":
+		case "j", "fsync":
+			enabled, ok := v.(bool)
+			if !ok {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "writeConcern."+key+" must be a boolean")
+			}
+			if key == "j" {
+				journal = enabled
+			} else {
+				syncDisk = enabled
+			}
+		case "wtimeout":
+			n, err := handlerparams.GetWholeNumberParam(v)
+			if err != nil || n < 0 {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "wtimeout must be a non-negative integer")
+			}
+			timeout = n
+		default:
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParseInput, "Unknown writeConcern option: "+key)
+		}
+	}
+	if journal && syncDisk {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "fsync and j options cannot be used together")
+	}
+	if !wc.Has("w") && !wc.Has("j") && !wc.Has("fsync") && timeout == 0 {
+		return nil
+	}
+	if !finish {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "writeConcern is not allowed within a multi-statement transaction")
+	}
+	if wc.Has("w") {
+		w, _ := wc.Get("w")
+		if mode, ok := w.(string); ok {
+			if mode != "majority" {
+				return unsupportedTransaction("Custom write concern modes require a replica set")
+			}
+		} else {
+			n, err := handlerparams.GetWholeNumberParam(w)
+			if err != nil || n < 0 {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "w must be a non-negative integer or a write concern mode")
+			}
+			if n == 0 {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Transactions require acknowledged writes")
+			}
+			if n > 1 {
+				return unsupportedTransaction("Multiple write acknowledgements require a replica set")
+			}
+		}
+	}
+	if journal || syncDisk {
+		return unsupportedTransaction("Per-transaction journal and fsync overrides are unavailable")
+	}
+	return nil
+}
+
 func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name string,
 	next func(context.Context, *wire.OpMsg) (*wire.OpMsg, error),
 ) (*wire.OpMsg, error) {
@@ -247,6 +319,9 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Invalid startTransaction option")
 	}
 	if err := validateTransactionReadConcern(doc, start == true); err != nil {
+		return nil, err
+	}
+	if err := validateTransactionWriteConcern(doc, finish); err != nil {
 		return nil, err
 	}
 	if finish {

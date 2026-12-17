@@ -319,7 +319,9 @@ newest push, and the platforms each test image publishes from its registry.
   behavior with cancellation and session expiry.
   Match remaining MongoDB retry labels and transaction errors, including
   uncertain commit outcomes and missing session history. Extend support to
-  other backends. Verify failure recovery and write concern against MongoDB.
+  other backends. Verify failure recovery and remaining write concern parsing
+  against MongoDB. Add backend support for journal and fsync requests and
+  replicated write acknowledgments with timeout handling.
   Implement causal waits for `afterClusterTime`, historical snapshots for
   `atClusterTime`, and verify remaining read concern parsing errors.
 - **Text index parity:** add native inverted-index execution. Verify remaining

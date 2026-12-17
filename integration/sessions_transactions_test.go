@@ -547,3 +547,66 @@ func TestTransactionReadConcern(t *testing.T) {
 	check(finish("abortTransaction", rc), 72)
 	require.NoError(t, finish("abortTransaction", nil))
 }
+
+func TestTransactionWriteConcern(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local transaction support")
+	}
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	require.NoError(t, db.CreateCollection(ctx, coll.Name()))
+	session, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer session.EndSession(ctx)
+	txCtx := mongo.NewSessionContext(ctx, session)
+	var number, attempt int64
+	run := func(name string, start bool, concern any) error {
+		target := db.Client().Database("admin")
+		cmd := bson.D{{name, 1}}
+		if name == "insert" {
+			target = db
+			attempt++
+			cmd = bson.D{{name, coll.Name()}, {"documents", bson.A{bson.D{{"_id", attempt}}}}}
+		}
+		if start {
+			number++
+			cmd = append(cmd, bson.E{Key: "startTransaction", Value: true})
+		}
+		cmd = append(cmd, bson.E{Key: "txnNumber", Value: number}, bson.E{Key: "autocommit", Value: false})
+		if concern != nil {
+			cmd = append(cmd, bson.E{Key: "writeConcern", Value: concern})
+		}
+		return target.RunCommand(txCtx, cmd).Err()
+	}
+	defer func() { _ = run("abortTransaction", false, nil) }()
+	check := func(err error, code int32) {
+		t.Helper()
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.Equal(t, code, ce.Code)
+	}
+	majority := bson.D{{"w", "majority"}, {"wtimeout", 1000}}
+	check(run("insert", true, majority), 72)
+	require.NoError(t, run("insert", true, nil))
+	check(run("insert", false, bson.D{{"w", 1}}), 72)
+	for _, name := range []string{"commitTransaction", "abortTransaction"} {
+		check(run(name, false, "majority"), 14)
+		check(run(name, false, bson.D{{"j", true}, {"fsync", true}}), 9)
+		check(run(name, false, bson.D{{"w", 0}}), 72)
+		check(run(name, false, bson.D{{"w", 2}}), 263)
+		check(run(name, false, bson.D{{"w", "region"}}), 263)
+		check(run(name, false, bson.D{{"j", true}}), 263)
+		check(run(name, false, bson.D{{"wtimeout", -1}}), 2)
+		check(run(name, false, bson.D{{"w", false}}), 2)
+		check(run(name, false, bson.D{{"fsync", "yes"}}), 14)
+		check(run(name, false, bson.D{{"unknown", true}}), 40415)
+	}
+	require.NoError(t, run("commitTransaction", false, majority))
+	require.NoError(t, run("insert", true, bson.D{}))
+	require.NoError(t, run("abortTransaction", false, bson.D{{"w", 1}}))
+	n, err := coll.CountDocuments(ctx, bson.D{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", int64(2)}}).Err())
+}

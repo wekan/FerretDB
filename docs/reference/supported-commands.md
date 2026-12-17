@@ -725,6 +725,20 @@ It checks the BSON timestamp in `afterClusterTime` but does not wait for
 replication. Historical reads with `snapshot` and `atClusterTime` return
 `OperationNotSupportedInTransaction` (263).
 
+### Transaction write concern
+
+Set write concern through the driver's transaction options. On the wire,
+send it with `commitTransaction` or `abortTransaction`. A statement with
+an explicit write concern such as `{w: 1}` fails with `InvalidOptions` (72).
+An empty document or `{wtimeout: 0}` uses the default.
+
+SQLite and native PostgreSQL accept `w: 1` and `w: "majority"` as a single
+local acknowledgment using the backend's configured durability. A nonnegative
+integer `wtimeout` adds no replication wait. FerretDB rejects `w: 0`,
+multiple acknowledgments, custom replica set modes, and requests to force
+journaling or fsync. If these options prevent a commit or abort, retry the
+finish command with supported options before the transaction expires.
+
 ### Transaction retries
 
 When a statement or finish command refers to a transaction that the session

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate transaction write concern before executing statements, commits
+  and aborts. Reject statement-level overrides, unacknowledged writes and
+  unsupported durability requests without finishing an active transaction.
+
 - Validate transaction read concern before session checkout. Reject invalid
   levels, misplaced options and incompatible timestamps. Reject historical
   snapshots explicitly to avoid returning current data for a past timestamp.
