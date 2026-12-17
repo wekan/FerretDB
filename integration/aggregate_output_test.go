@@ -947,6 +947,36 @@ func TestAggregateRoleDestinations(t *testing.T) {
 	require.ElementsMatch(t, bson.A{bson.M{"role": "read", "db": db.Name(), "_id": db.Name() + ".read"}, bson.M{"role": "readWrite", "db": target.Name(), "_id": target.Name() + ".readWrite"}}, row["r"])
 	denied(reader.RunCommand(ctx, bson.D{{"updateUser", username}, {"roles", bson.A{"readWrite"}}}).Err())
 	denied(reader.RunCommand(ctx, bson.D{{"insert", source.Name()}, {"documents", bson.A{bson.M{"_id": 2}}}}).Err())
+	writer := client.Database(target.Name())
+	nsBypass := bson.M{"db": target.Name(), "coll": "no_bypass"}
+	for _, cmd := range []bson.D{
+		{{"insert", "no_bypass"}, {"documents", bson.A{bson.M{"x": 1}}}},
+		{{"update", "no_bypass"}, {"updates", bson.A{bson.M{"q": bson.M{}, "u": bson.M{"$set": bson.M{"x": 1}}, "upsert": true}}}},
+		{{"delete", "no_bypass"}, {"deletes", bson.A{bson.M{"q": bson.M{}, "limit": 1}}}},
+		{{"findAndModify", "no_bypass"}, {"query", bson.M{}}, {"remove", true}},
+		{{"aggregate", source.Name()}, {"pipeline", bson.A{bson.M{"$out": nsBypass}}}, {"cursor", bson.M{}}},
+		{{"aggregate", source.Name()}, {"pipeline", bson.A{bson.M{"$merge": bson.M{"into": nsBypass}}}}, {"cursor", bson.M{}}},
+	} {
+		database := writer
+		if cmd[0].Key == "aggregate" {
+			database = reader
+		} else {
+			denied(reader.RunCommand(ctx, bson.D{{"explain", cmd}}).Err())
+		}
+		for _, flag := range []any{true, 1} {
+			request := append(cmd, bson.E{Key: "bypassDocumentValidation", Value: flag})
+			denied(database.RunCommand(ctx, request).Err())
+			denied(database.RunCommand(ctx, bson.D{{"explain", request}}).Err())
+		}
+		var ce mongo.CommandError
+		require.ErrorAs(t, database.RunCommand(ctx, append(cmd, bson.E{Key: "bypassDocumentValidation", Value: "yes"})).Err(), &ce)
+		require.EqualValues(t, 14, ce.Code)
+	}
+	absent, err := target.ListCollectionNames(ctx, bson.M{"name": "no_bypass"})
+	require.NoError(t, err)
+	require.Empty(t, absent)
+	require.NoError(t, reader.RunCommand(ctx, bson.D{{"aggregate", source.Name()}, {"pipeline", bson.A{}}, {"cursor", bson.M{}}, {"bypassDocumentValidation", true}}).Err())
+	require.NoError(t, writer.RunCommand(ctx, bson.D{{"insert", "ordinary"}, {"documents", bson.A{bson.M{"x": 1}}}, {"bypassDocumentValidation", false}}).Err())
 	run := func(stage string, dest any, explain bool) error {
 		cmd := bson.D{{"aggregate", source.Name()}, {"pipeline", bson.A{bson.M{stage: dest}}}, {"cursor", bson.D{}}}
 		if explain {

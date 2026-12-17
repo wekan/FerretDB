@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Reject unauthorized `bypassDocumentValidation` requests for CRUD writes,
+  `$out` and `$merge` under local SCRAM. Apply the same checks to explain
+  requests and require write access for explained CRUD writes.
+
 - Restrict local SCRAM database listings, size totals and statistics to
   granted databases. Require `admin` for `listDatabases` and skip statistics
   when filtering name-only results. Validate database and collection

@@ -44,6 +44,9 @@ func inTransaction(ctx context.Context) bool {
 // validated by dispatchTransaction, including on a write-first transaction.
 func writeCommandDocument(ctx context.Context, msg *wire.OpMsg) (*types.Document, error) {
 	doc, err := opMsgDocument(msg)
+	if err == nil && doc.Command() != "create" {
+		err = checkValidationBypass(ctx, doc, true)
+	}
 	if err == nil && inTransaction(ctx) {
 		doc.Remove("readConcern")
 	}

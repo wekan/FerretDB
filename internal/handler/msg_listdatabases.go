@@ -57,7 +57,7 @@ func (h *Handler) MsgListDatabases(connCtx context.Context, msg *wire.OpMsg) (*w
 			return nil, err
 		}
 	}
-	if !authorized && !common.CanListAllDatabases(connCtx) {
+	if !authorized && common.HasLocalRoleRestrictions(connCtx) {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Insufficient permissions to list all databases")
 	}
 

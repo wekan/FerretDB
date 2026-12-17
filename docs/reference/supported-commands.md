@@ -71,7 +71,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `update`                   | ✅     |                                                           |
 |                 | `new`                      | ✅     |                                                           |
 |                 | `upsert`                   | ✅     |                                                           |
-|                 | `bypassDocumentValidation` | ⚠️     | Ignored                                                   |
+|                 | `bypassDocumentValidation` | ⚠️     | Checked for local SCRAM write privileges                   |
 |                 | `writeConcern`             | 🟡     | See [CRUD write concern](#crud-write-concern) |
 |                 | `maxTimeMS`                | ✅     |                                                           |
 |                 | `collation`                | 🟡     | Supports binary collation with `locale: "simple"`.         |
@@ -86,14 +86,14 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 | `insert`        |                            | ✅     | Basic command is fully supported                          |
 |                 | `documents`                | ✅     |                                                           |
 |                 | `ordered`                  | ✅     |                                                           |
-|                 | `bypassDocumentValidation` | ⚠️     | Ignored                                                   |
+|                 | `bypassDocumentValidation` | ⚠️     | Checked for local SCRAM write privileges                   |
 |                 | `comment`                  | ⚠️     | Ignored                                                   |
 |                 | `writeConcern`             | 🟡     | See [CRUD write concern](#crud-write-concern) |
 | `update`        |                            | ✅     | Basic command is fully supported                          |
 |                 | `updates`                  | ✅     |                                                           |
 |                 | `ordered`                  | ⚠️     | Ignored                                                   |
 |                 | `writeConcern`             | 🟡     | See [CRUD write concern](#crud-write-concern) |
-|                 | `bypassDocumentValidation` | ⚠️     | Ignored                                                   |
+|                 | `bypassDocumentValidation` | ⚠️     | Checked for local SCRAM write privileges                   |
 |                 | `comment`                  | ⚠️     |                                                           |
 |                 | `let`                      | ⚠️     | Unimplemented                                             |
 |                 | `q`                        | ✅     |                                                           |
@@ -666,6 +666,19 @@ Coverage is partial. Administrative operations and system namespaces have
 additional restrictions. Custom roles, inheritance, complete command and
 cursor authorization, and collection-specific privileges remain unsupported.
 Do not use these checks as a tenant security boundary.
+
+#### Validation bypass on writes
+
+Local `readWrite` grants do not include `bypassDocumentValidation`.
+Omit the option or set it to `false` on inserts, updates, deletes,
+`findAndModify` and pipelines writing through `$out` or `$merge`.
+A request to bypass validation on these writes returns Unauthorized
+(code 13), including when wrapped in `explain`. Explaining a CRUD write
+requires write access even when bypass is disabled.
+
+Read-only pipelines may set the flag without a separate privilege.
+The trusted setup account can request bypass. These checks cover permission
+to request the option. They do not implement collection validators.
 
 #### List accessible databases
 

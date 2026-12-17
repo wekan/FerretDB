@@ -53,6 +53,9 @@ func aggregationWriteStage(stage *types.Document, last bool) (string, error) {
 
 // validateAggregationWriteTarget checks options and reads index metadata when required.
 func (h *Handler) validateAggregationWriteTarget(ctx context.Context, stage string, target any, command, collation *types.Document) error {
+	if err := checkValidationBypass(ctx, command, true); err != nil {
+		return err
+	}
 	var err error
 	switch value := target.(type) {
 	case string:
@@ -685,6 +688,30 @@ func authorizeAggregationTarget(ctx context.Context, stage, db string) error {
 	}
 	if !common.HasDatabaseRole(ctx, db, true) {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to write "+stage+" destination in "+db)
+	}
+	return nil
+}
+
+// checkValidationBypass checks the flag even for read-only pipelines. Only
+// writing commands require the privilege, including when explained.
+func checkValidationBypass(ctx context.Context, command *types.Document, write bool) error {
+	const key = "bypassDocumentValidation"
+	value, _ := command.Get(key)
+	if value == nil {
+		return nil
+	}
+	var bypass bool
+	if _, ok := value.(types.Decimal128); ok {
+		bypass = types.NumericEqualityKey(value) != "0"
+	} else {
+		var err error
+		bypass, err = handlerparams.GetBoolOptionalParam(key, value)
+		if err != nil {
+			return err
+		}
+	}
+	if write && bypass && common.HasLocalRoleRestrictions(ctx) {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to bypass document validation")
 	}
 	return nil
 }

@@ -80,10 +80,10 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return nil, err
 	}
 
-	common.Ignored(
-		document, h.L,
-		"bypassDocumentValidation", "readConcern", "comment",
-	)
+	if err := checkValidationBypass(connCtx, document, false); err != nil {
+		return nil, err
+	}
+	common.Ignored(document, h.L, "readConcern", "comment")
 
 	allowDiskUse, err := common.GetOptionalParam(document, "allowDiskUse", true)
 	if err != nil {

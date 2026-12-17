@@ -348,7 +348,7 @@ newest push, and the platforms each test image publishes from its registry.
   Revalidate destination placement and
   indexes against concurrent writers in other server processes. Verify remaining dotted and compound key cases,
   collation, pipeline bindings, index write validation, and backend failure
-  behavior. Check individual destination privileges including validation bypass.
+  behavior. Check individual destination actions for custom roles and collection grants.
 - **Search:** implement physical inverted indexes and add
   remaining language analyzers beyond the documented set, including
   Ukrainian. Verify overlapping
