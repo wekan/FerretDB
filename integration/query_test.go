@@ -1647,27 +1647,36 @@ func TestQueryIndexKeySphereGeometries(t *testing.T) {
 				assert.Equal(t, bson.M{"p": tc.want[id]}, row["key"], "geometry %d", id)
 			}
 			for _, query := range []struct {
-				point   bson.A
+				shape   bson.D
 				legacy  []any
 				current []any
 			}{
-				{bson.A{1, 2}, []any{"0f20000123130", "0f2000012313", "0f20000123130023", "0f2000012313", "0f2000012313", "0f20000123130023"}, []any{int64(1153887975327662080), int64(1153887975327662080), int64(1153886978089943040), int64(1153887975327662080), int64(1153887975327662080), int64(1153886978089943040)}},
-				{bson.A{2, 3}, []any{"0f20003113201", "0f2000311320", "0f20003113201132", "0f20003113201", "0f2000311320", "0f20003113201132"}, []any{int64(1160504561425711104), int64(1160504836303618048), int64(1160504546661761024), int64(1160503736791990272), int64(1160504836303618048), int64(1160504546661761024)}},
+				{geometry("Point", bson.A{1, 2}), []any{"0f20000123130", "0f2000012313", "0f20000123130023", "0f2000012313", "0f2000012313", "0f20000123130023"}, []any{int64(1153887975327662080), int64(1153887975327662080), int64(1153886978089943040), int64(1153887975327662080), int64(1153887975327662080), int64(1153886978089943040)}},
+				{geometry("Point", bson.A{2, 3}), []any{"0f20003113201", "0f2000311320", "0f20003113201132", "0f20003113201", "0f2000311320", "0f20003113201132"}, []any{int64(1160504561425711104), int64(1160504836303618048), int64(1160504546661761024), int64(1160503736791990272), int64(1160504836303618048), int64(1160504546661761024)}},
+				{geometry("MultiPoint", bson.A{bson.A{2, 3}, bson.A{8, 8}}), []any{"0f20003113201", "0f2000311320", "0f20003113201132", "0f20003113201", "0f2000311320", "0f20003113201132"}, []any{int64(1160504561425711104), int64(1160504836303618048), int64(1160504546661761024), int64(1160503736791990272), int64(1160504836303618048), int64(1160504546661761024)}},
+				{geometry("LineString", bson.A{bson.A{1.8, 1}, bson.A{1.8, 4}}),
+					[]any{"0f2000312033", "0f20000212", nil, "0f2000312033", "0f20000212", nil},
+					[]any{int64(1160555413838495744), int64(1154276102932267008), nil, int64(1160555413838495744), int64(1154276102932267008), nil}},
+				{geometry("Polygon", bson.A{bson.A{bson.A{1.7, 1}, bson.A{2.5, 1}, bson.A{2.5, 4}, bson.A{1.7, 4}, bson.A{1.7, 1}}}),
+					[]any{"0f200002110011", "0f200002102", "0f20003113201132", "0f200002110011", "0f200002102", "0f20003113201132"},
+					[]any{int64(1154224082288377856), int64(1154210132234600448), int64(1160504546661761024), int64(1154240918560178176), int64(1154210132234600448), int64(1160504546661761024)}},
 			} {
 				want := query.current
 				if tc.version == 2 {
 					want = query.legacy
 				}
-				filter := bson.D{{"p", bson.D{{"$geoIntersects", bson.D{{"$geometry", geometry("Point", query.point)}}}}}}
+				filter := bson.D{{"p", bson.D{{"$geoIntersects", bson.D{{"$geometry", query.shape}}}}}}
 				cur, err = c.Find(ctx, filter, options.Find().SetProjection(projection))
 				require.NoError(t, err)
 				rows = nil
 				require.NoError(t, cur.All(ctx, &rows))
-				require.Len(t, rows, len(shapes))
-				for _, row := range rows {
-					id := row["_id"].(int32)
-					assert.Equal(t, bson.M{"p": want[id]}, row["key"], "intersect geometry %d", id)
+				var expected []bson.M
+				for id, k := range want {
+					if k != nil {
+						expected = append(expected, bson.M{"_id": int32(id), "key": bson.M{"p": k}})
+					}
 				}
+				assert.ElementsMatch(t, expected, rows, "intersect with %v", query.shape)
 			}
 		})
 	}

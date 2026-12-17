@@ -262,10 +262,15 @@ spherical `$geoWithin` or `$geoIntersects` filter.
 For LineString, Polygon, MultiPoint, MultiLineString, MultiPolygon and
 GeometryCollection, FerretDB computes a set of S2 cells covering the
 geometry. Components of a multipart geometry share the cell budget.
-A full hinted scan returns the first key in BSON order. A point
-`$geoIntersects` query prefers a cell covering the intersection, so the
-same document can return different keys for different query points.
-Exact key selection for non-point query regions remains unverified.
+A full hinted scan returns the first key in BSON order.
+
+For `$geoIntersects`, FerretDB covers the query geometry separately from
+the indexed geometry. It uses MongoDB's default query budget of 20 cells
+at levels 0 through 23. The first indexed key in BSON order that overlaps
+this covering can represent a cell outside the exact query shape. The
+geometry filter still checks the document for an actual intersection.
+Key projections were compared with MongoDB for Point, MultiPoint,
+LineString and Polygon queries on version 2 and 3 indexes.
 
 Use integer levels from 0 through 30 to control the size of covering cells.
 Higher levels produce smaller cells. The coarsest level must be less than

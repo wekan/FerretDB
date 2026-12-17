@@ -57,7 +57,7 @@ func spatialProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexProje
 		spherical := false
 		eligible, leading := false, false
 		regions := make([]geoWithinRegion, len(idx.Key))
-		intersections := make([]s2.RegionUnion, len(idx.Key))
+		intersections := make([]s2.CellUnion, len(idx.Key))
 		for i, k := range idx.Key {
 			if !k.Sphere2D && !k.Plane2D {
 				if i == 0 {
@@ -82,7 +82,12 @@ func spatialProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexProje
 				if err != nil {
 					return nil, err
 				}
-				intersections[i] = shape.indexRegions()
+				// Index bounds use the query covering, which can include cells
+				// outside the geometry. The document filter checks exact matches.
+				intersections[i], err = coverSphereRegions(shape.indexRegions(), s2.RegionCoverer{MaxLevel: 23, MaxCells: 20})
+				if err != nil {
+					return nil, err
+				}
 			}
 			if regions[i].test != nil && regions[i].spherical == spherical || len(intersections[i]) > 0 {
 				eligible = true
@@ -232,6 +237,10 @@ func sphereCovering(doc *types.Document, version int32, levels backends.SphereLe
 	if version == 1 || version == 2 {
 		coverer.MaxCells = 50
 	}
+	return coverSphereRegions(regions, coverer)
+}
+
+func coverSphereRegions(regions s2.RegionUnion, coverer s2.RegionCoverer) (s2.CellUnion, error) {
 	if len(regions) == 1 {
 		return indexCovering(regions[0], coverer)
 	}
@@ -240,12 +249,12 @@ func sphereCovering(doc *types.Document, version int32, levels backends.SphereLe
 
 // sphereGeometryKey selects the first key in BSON order. Version 3 uses
 // signed cell IDs, whose order differs from S2's unsigned cell order.
-func sphereGeometryKey(values []any, idx backends.IndexInfo, region geoWithinRegion, intersection s2.RegionUnion) (any, error) {
+func sphereGeometryKey(values []any, idx backends.IndexInfo, region geoWithinRegion, intersection s2.CellUnion) (any, error) {
 	version := idx.Sphere2DIndexVersion
 	var best any
 	preferred := false
 	visit := func(cell s2.CellID) {
-		match := len(intersection) > 0 && intersection.IntersectsCell(s2.CellFromCellID(cell))
+		match := len(intersection) > 0 && intersection.IntersectsCellID(cell)
 		if preferred && !match {
 			return
 		}
@@ -299,7 +308,7 @@ func sphereGeometryKey(values []any, idx backends.IndexInfo, region geoWithinReg
 // Versions 2 and 3 are sparse across the set of locations. Version 1
 // indexes missing locations as null even with an explicit sparse option.
 // Each absent location contributes null if another location supplies a cell.
-func sphereCompoundKey(doc *types.Document, idx backends.IndexInfo, paths []types.Path, regions []geoWithinRegion, intersections []s2.RegionUnion, predicates []func([]any) bool) ([]any, error) {
+func sphereCompoundKey(doc *types.Document, idx backends.IndexInfo, paths []types.Path, regions []geoWithinRegion, intersections []s2.CellUnion, predicates []func([]any) bool) ([]any, error) {
 	key := make([]any, len(paths))
 	present := false
 	for i, path := range paths {

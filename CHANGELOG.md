@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Select `2dsphere` keys for `$geoIntersects` using the query's S2 covering.
+  Verify projected keys for line, polygon and multipoint queries on version
+  2 and 3 indexes against MongoDB 8.0.29.
+
 - Include missing locations as null keys in version 1 `2dsphere` scans,
   including sparse and compound indexes. Verify `returnKey` and
   `$meta: "indexKey"` for coordinate pairs, points, lines and polygons.
