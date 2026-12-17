@@ -123,3 +123,70 @@ func TestOplogRetryableWrites(t *testing.T) {
 	}
 	require.Equal(t, []int32{20, 28}, ids)
 }
+
+func TestOplogRetryReplay(t *testing.T) {
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{ReplSetName: "integration"}})
+	ctx, c := s.Ctx, s.Collection
+	db, name := c.Database(), c.Name()
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, sess)
+	run := func(n int64, cmd bson.D) bson.M {
+		t.Helper()
+		var reply bson.M
+		require.NoError(t, db.RunCommand(tx, append(cmd, bson.E{"txnNumber", n})).Decode(&reply))
+		return reply
+	}
+	id := func(i int) bson.M { return bson.M{"_id": i} }
+	insert := func(a, b int) bson.D {
+		return bson.D{{"insert", name}, {"documents", bson.A{id(a), id(b)}}, {"stmtIds", bson.A{a, b}}}
+	}
+	run(100, insert(2, 4))
+	require.Equal(t, bson.A{int32(2), int32(4)}, run(100, insert(2, 4))["retriedStmtIds"])
+	mixed := run(100, insert(4, 6))
+	require.EqualValues(t, 2, mixed["n"])
+	require.Equal(t, bson.A{int32(4)}, mixed["retriedStmtIds"])
+	inc := bson.M{"$inc": bson.M{"x": 1}}
+	update := bson.D{{"update", name}, {"updates", bson.A{
+		bson.M{"q": id(2), "u": inc}, bson.M{"q": id(3), "u": inc, "upsert": true}, bson.M{"q": id(8), "u": inc},
+	}}}
+	run(101, update)
+	reply := run(101, update)
+	require.EqualValues(t, 2, reply["n"])
+	require.EqualValues(t, 1, reply["nModified"])
+	require.Equal(t, bson.A{int32(0), int32(1)}, reply["retriedStmtIds"])
+	require.Equal(t, bson.A{bson.M{"index": int32(1), "_id": int32(3)}}, reply["upserted"])
+	modify := bson.D{{"findAndModify", name}, {"query", id(2)}, {"update", inc}}
+	first := run(102, modify)
+	require.EqualValues(t, 1, first["value"].(bson.M)["x"])
+	again := run(102, modify)
+	require.Equal(t, first["value"], again["value"])
+	require.EqualValues(t, 0, again["retriedStmtId"])
+	var actual bson.M
+	require.NoError(t, c.FindOne(ctx, id(2)).Decode(&actual))
+	require.EqualValues(t, 2, actual["x"])
+	del := bson.D{{"delete", name}, {"deletes", bson.A{bson.M{"q": id(2), "limit": 1}, bson.M{"q": id(8), "limit": 1}}}}
+	run(103, del)
+	replay := run(103, del)
+	require.EqualValues(t, 1, replay["n"])
+	require.Equal(t, bson.A{int32(0)}, replay["retriedStmtIds"])
+
+	var sid bson.M
+	require.NoError(t, bson.Unmarshal(sess.ID(), &sid))
+	log := db.Client().Database("local").Collection("oplog.rs")
+	cur, err := log.Find(ctx, bson.M{"lsid.id": sid["id"], "txnNumber": int64(100)}, options.Find().SetSort(bson.D{{"ts", 1}}))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 2)
+	require.Equal(t, rows[0]["ts"], rows[1]["prevOpTime"].(bson.M)["ts"])
+	require.EqualValues(t, 6, rows[1]["stmtId"])
+
+	noop := bson.D{{"update", name}, {"updates", bson.A{bson.M{"q": id(3), "u": bson.M{"$set": bson.M{"x": 1}}}}}}
+	require.EqualValues(t, 0, run(104, noop)["nModified"])
+	require.NotContains(t, run(104, noop), "retriedStmtIds")
+	var ce mongo.CommandError
+	require.ErrorAs(t, db.RunCommand(tx, append(del, bson.E{"txnNumber", int64(103)})).Err(), &ce)
+	require.EqualValues(t, 225, ce.Code)
+}

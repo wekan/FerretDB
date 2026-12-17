@@ -207,7 +207,15 @@ func publishesWriteTime(name string) bool {
 // response. Transaction statements must leave publication to commit.
 func (h *Handler) operationReply(ctx context.Context, request, reply *types.Document) (*wire.OpMsg, error) {
 	if !inTransaction(ctx) {
-		if publishesWriteTime(request.Command()) {
+		r := retryFor(ctx)
+		if r != nil && r.retried.Len() > 0 {
+			if r.command == "findAndModify" {
+				reply.Set("retriedStmtId", r.ids[0])
+			} else {
+				reply.Set("retriedStmtIds", &r.retried)
+			}
+		}
+		if publishesWriteTime(request.Command()) && (r == nil || r.retried.Len() != len(r.ids)) {
 			h.applied.publish(time.Now())
 		}
 		if request.Has("lsid") {

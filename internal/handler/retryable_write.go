@@ -18,6 +18,7 @@ import (
 	"context"
 
 	"github.com/FerretDB/FerretDB/internal/backends/decorators/oplog"
+	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/session"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -70,5 +71,92 @@ func (h *Handler) writeStatements(ctx context.Context, doc *types.Document, coun
 	if err != nil {
 		return nil, err
 	}
-	return oplog.WithRetryableWrite(ctx, sessionKeyDocument(id, user), number, base, ids), nil
+	if ids == nil {
+		ids = make([]int32, count)
+		for i := range ids {
+			ids[i] = base + int32(i)
+		}
+	} else {
+		seen := make(map[int32]bool, len(ids))
+		for _, stmt := range ids {
+			if seen[stmt] {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Duplicate statement ID")
+			}
+			seen[stmt] = true
+		}
+	}
+	history, err := h.sessions.RetryableWrite(ctx, doc, number)
+	if err != nil {
+		return nil, transactionError(err)
+	}
+	db, _ := doc.Get("$db")
+	collection, _ := doc.Get(doc.Command())
+	cmd := doc.Command()
+	if cmd == "findandmodify" {
+		cmd = "findAndModify"
+	}
+	dbName, _ := db.(string)
+	collName, _ := collection.(string)
+	ns := dbName + "." + collName
+	for _, stmt := range ids {
+		old, ok := history.Results[stmt]
+		if ok && (old.Command != cmd || old.Namespace != ns) || !ok && (history.Bytes >= 2*types.MaxDocumentLen || len(history.Results) >= 100000) {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(217), "Cannot reconstruct retryable write history")
+		}
+	}
+	replay := &retryRequest{history: history, ids: ids, command: cmd, ns: ns}
+	ctx = context.WithValue(ctx, retryRequestKey{}, replay)
+	return oplog.WithRetryableWrite(ctx, sessionKeyDocument(id, user), number, base, ids, &history.Previous), nil
+}
+
+type retryRequestKey struct{}
+type retryRequest struct {
+	history     *session.RetryHistory
+	ids         []int32
+	command, ns string
+	retried     types.Array
+}
+
+func retryFor(ctx context.Context) *retryRequest {
+	r, _ := ctx.Value(retryRequestKey{}).(*retryRequest)
+	return r
+}
+
+func (r *retryRequest) allKnown() bool {
+	if r == nil || len(r.ids) == 0 {
+		return false
+	}
+	for _, id := range r.ids {
+		if _, ok := r.history.Results[id]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *retryRequest) lookup(i int) (session.RetryResult, bool) {
+	if r == nil {
+		return session.RetryResult{}, false
+	}
+	result, ok := r.history.Results[r.ids[i]]
+	if ok {
+		r.retried.Append(r.ids[i])
+	}
+	return result, ok
+}
+
+func (r *retryRequest) save(i int, modified int32, upsert, image *types.Document) {
+	if r == nil {
+		return
+	}
+	result := session.RetryResult{Command: r.command, Namespace: r.ns, Modified: modified}
+	if upsert != nil {
+		result.Upsert = upsert.DeepCopy()
+		r.history.Bytes += bson.DocumentSize(upsert)
+	}
+	if image != nil {
+		result.Image = image.DeepCopy()
+		r.history.Bytes += bson.DocumentSize(image)
+	}
+	r.history.Results[r.ids[i]] = result
 }

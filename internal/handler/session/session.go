@@ -49,6 +49,7 @@ func (s UserID) String() string {
 type sessionInfo struct {
 	txnMu sync.Mutex
 	txn   *transaction
+	retry *RetryHistory
 
 	created  time.Time
 	lastUsed time.Time

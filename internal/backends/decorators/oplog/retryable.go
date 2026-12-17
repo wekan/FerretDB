@@ -29,7 +29,7 @@ type retryWrite struct {
 	number   int64
 	base     int32
 	ids      []int32
-	previous types.Timestamp
+	previous *types.Timestamp
 }
 
 type statementBatch struct {
@@ -38,8 +38,8 @@ type statementBatch struct {
 }
 
 // WithRetryableWrite starts an oplog chain for an authenticated request.
-func WithRetryableWrite(ctx context.Context, lsid *types.Document, number int64, base int32, ids []int32) context.Context {
-	return context.WithValue(ctx, retryKey{}, statementBatch{retryWrite: &retryWrite{lsid: lsid, number: number, base: base, ids: ids}})
+func WithRetryableWrite(ctx context.Context, lsid *types.Document, number int64, base int32, ids []int32, previous *types.Timestamp) context.Context {
+	return context.WithValue(ctx, retryKey{}, statementBatch{retryWrite: &retryWrite{lsid: lsid, number: number, base: base, ids: ids, previous: previous}})
 }
 
 // WithStatements maps the storage batch to original request positions.
@@ -64,7 +64,7 @@ func (b statementBatch) id(i int) int32 {
 
 // annotate decorates each successfully written statement in oplog order.
 func (b statementBatch) annotate(docs []*types.Document, ui types.Binary) types.Timestamp {
-	prev := b.previous
+	prev := *b.previous
 	offset := 0
 	for _, doc := range docs {
 		doc.Set("lsid", b.lsid)

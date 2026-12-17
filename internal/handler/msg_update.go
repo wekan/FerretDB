@@ -161,7 +161,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 				break
 			}
 		}
-	} else {
+	} else if !retryFor(ctx).allKnown() {
 		err = db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: params.Collection})
 
 		switch {
@@ -192,7 +192,18 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 		return 0, 0, nil, lazyerrors.Error(err)
 	}
 
+	retry := retryFor(ctx)
 	for i, u := range params.Updates {
+		if old, ok := retry.lookup(i); ok {
+			matched++
+			modified += old.Modified
+			if old.Upsert != nil {
+				item := old.Upsert.DeepCopy()
+				item.Set("index", int32(i))
+				upserted.Append(item)
+			}
+			continue
+		}
 		if u.Multi && oplog.IsRetryableWrite(ctx) {
 			writeErrors.Append(WriteErrorDocument(&mongo.WriteError{Index: i, Code: int(handlererrors.ErrInvalidOptions), Message: "Cannot use retryable writes with multi=true"}))
 			if params.Ordered {
@@ -289,13 +300,17 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 
 		if result.Upserted.Doc != nil {
 			doc := result.Upserted.Doc
-			upserted.Append(must.NotFail(types.NewDocument(
-				"index", int32(upserted.Len()),
+			item := must.NotFail(types.NewDocument(
+				"index", int32(i),
 				"_id", must.NotFail(doc.Get("_id")),
-			)))
+			))
+			upserted.Append(item)
+			retry.save(i, 0, item, nil)
 
 			// in case of upsert, MongoDB sets the matched count to 1
 			matched++
+		} else if result.Modified.Count > 0 {
+			retry.save(i, result.Modified.Count, nil, nil)
 		}
 	}
 

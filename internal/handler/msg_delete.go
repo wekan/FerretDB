@@ -79,7 +79,12 @@ func (h *Handler) MsgDelete(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	var deleted int32
 	writeErrors := types.MakeArray(0)
 
+	retry := retryFor(connCtx)
 	for i, p := range params.Deletes {
+		if _, ok := retry.lookup(i); ok {
+			deleted++
+			continue
+		}
 		var d int32
 		err := requireBinaryCollationValue("delete", p.Collation)
 		if !p.Limited && oplog.IsRetryableWrite(connCtx) {
@@ -93,6 +98,9 @@ func (h *Handler) MsgDelete(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		}
 
 		deleted += d
+		if d > 0 && err == nil {
+			retry.save(i, 0, nil, nil)
+		}
 
 		if err != nil {
 			var ce *handlererrors.CommandError

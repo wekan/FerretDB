@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Replay successful retryable writes in active sessions with the legacy
+  oplog enabled. Preserve findAndModify results, report retried statement
+  IDs, link oplog entries across batches and return error 225 for stale
+  transaction numbers. Report upsert indexes by input position.
+
 - Release the findAndModify reader before updating or upserting on
   single-connection stores to avoid waiting on the same connection.
 

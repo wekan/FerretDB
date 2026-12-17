@@ -113,6 +113,9 @@ func (r *Registry) RunTransaction(ctx context.Context, request *types.Document, 
 	}
 	started := time.Now()
 	tx := s.txn
+	if s.retry != nil && number <= s.retry.number {
+		return ErrTransactionTooOld
+	}
 	if tx != nil && number < tx.number {
 		return ErrTransactionTooOld
 	}
@@ -298,4 +301,42 @@ func (r *Registry) IdleTransactions(ctx context.Context) []IdleTransaction {
 		info.txnMu.Unlock()
 	}
 	return result
+}
+
+// RetryHistory belongs to one authenticated session and its latest write
+// number. The handler mutation gate serializes statement access and the
+// session lock protects transitions between transaction numbers.
+type RetryHistory struct {
+	number   int64
+	Previous types.Timestamp
+	Results  map[int32]RetryResult
+	Bytes    int64
+}
+
+// RetryResult contains only the information needed to reconstruct a reply.
+type RetryResult struct {
+	Command, Namespace string
+	Modified           int32
+	Upsert             *types.Document
+	Image              *types.Document
+}
+
+// RetryableWrite gets the session history while the handler owns the mutation
+// gate. Never wait here for a transaction that may itself be waiting on it.
+func (r *Registry) RetryableWrite(ctx context.Context, request *types.Document, number int64) (*RetryHistory, error) {
+	s, err := r.transactionSession(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	if !s.txnMu.TryLock() {
+		return nil, backends.ErrTransactionConflict
+	}
+	defer s.txnMu.Unlock()
+	if s.txn != nil && number <= s.txn.number || s.retry != nil && number < s.retry.number {
+		return nil, ErrTransactionTooOld
+	}
+	if s.retry == nil || number > s.retry.number {
+		s.retry = &RetryHistory{number: number, Results: make(map[int32]RetryResult)}
+	}
+	return s.retry, nil
 }

@@ -34,6 +34,7 @@ import (
 
 // findAndModifyResult represents information about modification made.
 type findAndModifyResult struct {
+	changed        bool
 	updateExisting any
 	upserted       any
 	value          any
@@ -58,6 +59,10 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 		return nil, err
 	}
 
+	retry := retryFor(connCtx)
+	if old, ok := retry.lookup(0); ok {
+		return h.operationReply(connCtx, document, old.Image.DeepCopy())
+	}
 	pipeline, err := h.prepareFindAndModify(connCtx, document, params)
 	if err != nil {
 		return nil, err
@@ -88,6 +93,9 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 	))
 
 	resDoc.Set("ok", float64(1))
+	if res.changed {
+		retry.save(0, 0, nil, resDoc)
+	}
 
 	return h.operationReply(connCtx, document,
 		resDoc,
@@ -230,6 +238,7 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 		}
 
 		if doc != nil {
+			result.changed = true
 			if !explain {
 				queryRes.Iter.Close()
 
@@ -287,6 +296,7 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 
 	result.updateExisting = false
 
+	result.changed = updateRes.Upserted.Doc != nil || updateRes.Modified.Count > 0
 	if updateRes.Upserted.Doc != nil {
 		doc := updateRes.Upserted.Doc
 		result.modified = 1

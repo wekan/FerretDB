@@ -92,7 +92,8 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	docsIter := params.Docs.Iterator()
 	defer docsIter.Close()
 
-	var inserted int32
+	retry := retryFor(connCtx)
+	var inserted, replayed int32
 	var writeErrors []*mongo.WriteError
 
 	var done bool
@@ -114,6 +115,10 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 				return nil, lazyerrors.Error(err)
 			}
 
+			if _, ok := retry.lookup(i); ok {
+				replayed++
+				continue
+			}
 			doc := d.(*types.Document)
 
 			if !doc.Has("_id") {
@@ -163,8 +168,17 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 			}
 		}
 
+		if len(docs) == 0 {
+			if params.Ordered && len(writeErrors) > 0 {
+				break
+			}
+			continue
+		}
 		if _, err = c.InsertAll(oplog.WithStatements(connCtx, docsIndexes...), &backends.InsertAllParams{Docs: docs}); err == nil {
 			inserted += int32(len(docs))
+			for _, idx := range docsIndexes {
+				retry.save(idx, 0, nil, nil)
+			}
 
 			if params.Ordered && len(writeErrors) > 0 {
 				break
@@ -185,6 +199,7 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 				Docs: []*types.Document{doc},
 			}); err == nil {
 				inserted++
+				retry.save(docsIndexes[j], 0, nil, nil)
 
 				continue
 			}
@@ -219,7 +234,7 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	}
 
 	res := must.NotFail(types.NewDocument(
-		"n", inserted,
+		"n", inserted+replayed,
 	))
 
 	if len(writeErrors) > 0 {

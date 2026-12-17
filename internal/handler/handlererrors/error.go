@@ -38,7 +38,7 @@ const (
 	ErrTransactionCommitted               = ErrorCode(256)   // TransactionCommitted
 	ErrNoSuchTransaction                  = ErrorCode(251)   // NoSuchTransaction
 	ErrOperationNotSupportedInTransaction = ErrorCode(263)   // OperationNotSupportedInTransaction
-	ErrTransactionTooOld                  = ErrorCode(50911) // TransactionTooOld
+	ErrTransactionTooOld                  = ErrorCode(225) // TransactionTooOld
 
 	errUnset = ErrorCode(0) // Unset
 

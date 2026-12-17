@@ -326,8 +326,8 @@ newest push, and the platforms each test image publishes from its registry.
   cross-process operation times. Implement historical snapshots for
   `atClusterTime` and replica operation waits for `afterOpTime`.
   Commit SQLite writes and legacy oplog entries atomically across files.
-  Persist retryable statement results and findAndModify images. Deduplicate
-  repeated writes and link oplog history across requests and restarts.
+  Persist retryable statement results, findAndModify images and oplog links
+  atomically with writes for recovery after restarts and across processes.
   Verify time-based batch
   boundaries for deletes and large insert splitting against MongoDB.
 - **Text index parity:** add native inverted-index execution. Verify remaining

@@ -284,7 +284,7 @@ func record(ctx context.Context, backend backends.Backend, l *slog.Logger, notif
 		return err
 	}
 	if tracked {
-		retry.previous = last
+		*retry.previous = last
 	}
 	notify()
 	return nil

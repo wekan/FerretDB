@@ -680,7 +680,7 @@ and reverse selection order within each group. Large identifiers or
 documents can cause smaller groups to fit the BSON size limit. A group
 of one uses a direct entry. Collections without UUIDs keep direct entries.
 
-### Retryable write metadata
+### Retryable writes
 
 With the legacy oplog enabled, `insert`, `update`, `delete` and
 `findAndModify` requests carrying `lsid` and `txnNumber` outside a transaction
@@ -693,11 +693,26 @@ return 14. Retryable updates with `multi: true` and deletes with `limit: 0`
 return write error 72.
 
 A grouped insert carries `multiOpType: 1` and a statement ID on each
-operation in `o.applyOps`. Separate entries from the same request link
-through `prevOpTime`. The first link has timestamp zero and term -1.
-These links are scoped to one request. FerretDB does not yet deduplicate
-repeated requests or store retry images for `findAndModify`. A retry
-can apply a write again.
+operation in `o.applyOps`. Entries for the same session and transaction
+number link through `prevOpTime` across requests. The first link has
+timestamp zero and term -1.
+
+To retry a write, reuse the authenticated session, transaction number and
+statement IDs. Keep each ID attached to its original operation even when
+resending just part of a batch. For example, after inserting statements
+`[2, 4]`, submitting `[4, 6]` replays the result of statement 4 and executes
+statement 6. The reply includes both in `n` and lists `[4]` in
+`retriedStmtIds`. Updates retain modification counts and report upsert IDs
+at their positions in the new batch. A repeated `findAndModify` returns the
+original result with `retriedStmtId`. Failed statements, unmatched writes
+and updates that changed nothing run again on retry.
+
+FerretDB keeps the latest write history in memory for each active session.
+Older transaction numbers return `TransactionTooOld` (225). Reusing an ID
+for a different command or namespace returns 217. After 100,000 results
+or 32 MiB of stored images and upsert documents, a request adding statements
+to that number also returns 217. A server restart, session expiration or
+switch to another process can allow a write to run again.
 
 ## Session Commands
 
