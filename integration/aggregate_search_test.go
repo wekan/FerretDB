@@ -521,6 +521,8 @@ func TestAggregateLocalTextSearchLanguages(t *testing.T) {
 	}
 	ctx, coll := setup.Setup(t)
 	cases := []struct{ language, source, query string }{
+		{"arabic", "في وَالْكِتَابَات ١٢٣", "كتاب 123"},
+		{"irish", "agus d’athair nÉireann", "athair Éireann"},
 		{"danish", "huse", "hus"}, {"dutch", "paarden", "paard"},
 		{"english", "The runners were running", "run"}, {"finnish", "ja talossa", "talo"},
 		{"french", "maisons", "maison"}, {"german", "Häuser", "Haus"},
@@ -563,6 +565,12 @@ func TestAggregateLocalTextSearchLanguages(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.language, func(t *testing.T) { check(t, tc.language, tc.query, 1) })
 	}
+	check(t, "arabic", "في", 0)
+	check(t, "arabic", "من كتاب", 1)
+	check(t, "arabic", "124", 0)
+	check(t, "irish", "agus", 0)
+	check(t, "irish", "AGUS d'athair", 1)
+	check(t, "irish", "d", 0)
 	check(t, "english", "the", 0)
 	check(t, "english", "the run", 1)
 	check(t, "finnish", "ja", 0)

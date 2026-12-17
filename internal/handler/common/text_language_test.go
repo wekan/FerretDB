@@ -33,3 +33,22 @@ func TestRomanianSearchLanguage(t *testing.T) {
 	require.NotEmpty(t, SearchStemmer("romanian")("pentru"))
 	require.False(t, lookupTextLanguage("ro").stops["pentru"])
 }
+
+func TestArabicIrishSearchLanguages(t *testing.T) {
+	t.Parallel()
+	filters := SearchLanguageFilters()
+	ar, ga := filters["arabic"], filters["irish"]
+	for input, want := range map[string]string{"إلى": "", "والكِتَابات": "كتاب", "مـدرسة": "مدرس", "آثار": "اثار", "هدى": "هد", "ولد": "ولد", "۱۲٣𝟜": "1234", "بالمعلماتها": "معلم"} {
+		require.Equal(t, want, ar(input), input)
+	}
+	require.Empty(t, ga("AGUS"))
+	require.Empty(t, ga("T"))
+	require.NotEmpty(t, ga("athair"))
+	for _, input := range []string{"D'athair", "m’athair", "b'athair", "tAthair"} {
+		require.Equal(t, ga("athair"), ga(input), input)
+	}
+	require.Equal(t, ga("Éireann"), ga("nÉireann"))
+	for _, name := range []string{"arabic", "irish"} {
+		require.Nil(t, lookupTextLanguage(name))
+	}
+}

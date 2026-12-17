@@ -102,26 +102,37 @@ db.articles.aggregate([{ $search: {
 
 Append one of the following names to `lucene.` in lowercase.
 
-- `danish`, `dutch`, `english`, `finnish`, `french`
-- `german`, `hungarian`, `italian`, `norwegian`, `portuguese`
+- `arabic`, `danish`, `dutch`, `english`, `finnish`, `french`
+- `german`, `hungarian`, `irish`, `italian`, `norwegian`, `portuguese`
 - `romanian`, `russian`, `spanish`, `swedish`, `turkish`
 
-FerretDB applies its standard tokenizer, lowercases words, removes embedded
-stopwords and stems the remaining terms with Snowball. Turkish uses
+These analyzers lowercase words and remove stopwords. Most use the
+standard tokenizer and Snowball stemming. Turkish uses
 language-specific casing. The named `lucene.romanian` analyzer uses the
 [Romanian stopword list from Apache Lucene](https://github.com/apache/lucene/blob/main/lucene/analysis/common/src/resources/org/apache/lucene/analysis/ro/stopwords.txt)
 and treats cedilla and comma-below spellings alike when stemming. For
 example, a query for `și casa` matches `caselor` even with `matchCriteria`
 set to `all`. A standalone Romanian `snowballStemming` filter only stems
 tokens. The list does not apply to ordinary `$text` indexes.
+
+The `lucene.arabic` analyzer converts decimal digits to ASCII and checks
+stopwords before normalizing letters and removing vowel marks and tatweel.
+It uses light Arabic stemming. A query for `كتاب 123` matches
+`وَالْكِتَابَات ١٢٣` with `matchCriteria` set to `all`.
+
+The `lucene.irish` analyzer recognizes straight and curly apostrophes in
+elisions such as `d’athair`, discards standalone mutation prefixes and
+handles initial mutations such as `nÉireann` before Snowball stemming.
+A query for `athair` matches `d’athair`.
+
 Token boundaries, stopwords and stems can differ from Lucene. A query
 consisting entirely of stopwords produces no hits.
 
 For control over the order of these steps, use a custom analyzer with
 `tokenFilters: [{ type: "lowercase" }, { type: "snowballStemming", stemmerName: "finnish" }]`.
 The [stemming filter](https://www.mongodb.com/docs/search/indexes/analyzers/token-filters/)
-accepts the names above without the `lucene.` prefix, plus `arabic`, `irish`
-and `porter`. Use `{ type: "porterStemming" }` for the original English
+accepts the names above without the `lucene.` prefix, plus `porter`.
+The custom Arabic filter uses Snowball stemming. Use `{ type: "porterStemming" }` for the original English
 Porter algorithm. Both filters preserve stopwords unless another filter
 removes them.
 

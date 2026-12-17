@@ -89,7 +89,7 @@ func loadStopWords(name string) map[string]bool {
 	}
 	words := make(map[string]bool)
 	for _, line := range strings.Split(string(raw), "\n") {
-		if strings.HasPrefix(line, "#") {
+		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "|") {
 			continue
 		}
 		for _, word := range strings.Fields(line) {
@@ -291,6 +291,8 @@ func SearchLanguageFilters() map[string]func(string) string {
 			return stem(token)
 		}
 	}
+	filters["arabic"] = arabicSearchFilter()
+	filters["irish"] = irishSearchFilter()
 	return filters
 }
 

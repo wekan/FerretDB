@@ -52,7 +52,11 @@ func singleToken(f tokenFilter) tokenExpansion {
 var languageAnalyzers = func() analyzerRegistry {
 	registry := analyzerRegistry{}
 	for name, filter := range common.SearchLanguageFilters() {
-		registry["lucene."+name] = &textAnalyzer{tokenizer: "standard", limit: 255, filters: []tokenExpansion{singleToken(filter)}}
+		tokenizer := "standard"
+		if name == "irish" {
+			tokenizer = "irish"
+		}
+		registry["lucene."+name] = &textAnalyzer{tokenizer: tokenizer, limit: 255, filters: []tokenExpansion{singleToken(filter)}}
 	}
 	return registry
 }()
@@ -352,7 +356,11 @@ func (a *textAnalyzer) analyze(value string, visit func(string)) int {
 		}
 	default:
 		separator := unicode.IsSpace
-		if a.tokenizer == "standard" {
+		if a.tokenizer == "irish" {
+			separator = func(r rune) bool {
+				return r != '\'' && r != '’' && !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
+			}
+		} else if a.tokenizer == "standard" {
 			separator = func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r) }
 		}
 		for part := range strings.FieldsFuncSeq(value, separator) {

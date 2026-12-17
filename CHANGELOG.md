@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Add `lucene.arabic` and `lucene.irish` search analyzers with embedded
+  stopwords. Support Arabic digit and letter normalization and light
+  stemming, plus Irish elisions and initial mutations.
+
 - Remove Romanian stopwords in the named `lucene.romanian` search
   analyzer and match both cedilla and comma-below spellings. Keep custom
   Snowball filters and ordinary text indexes independent.
