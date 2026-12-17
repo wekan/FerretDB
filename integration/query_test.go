@@ -1971,3 +1971,65 @@ func TestQueryIndexKeyCompetingCompound(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryIndexKeyCompoundSelectivity(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, first, rare, winner string }{
+		{"RareA", "b", "a", "a"}, {"RareB", "a", "b", "b"}, {"TieA", "a", "", "a"}, {"TieB", "b", "", "b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, c := setup.Setup(t)
+			var docs []any
+			for i := 0; i < 60; i++ {
+				a, b := i%2, i%2
+				if tc.rare == "a" {
+					a = i % 10
+				}
+				if tc.rare == "b" {
+					b = i % 10
+				}
+				docs = append(docs, bson.D{{"_id", i}, {"t", 1}, {"a", a}, {"b", b}})
+			}
+			_, err := c.InsertMany(ctx, docs)
+			require.NoError(t, err)
+			fields := []string{"a", "b"}
+			if tc.first == "b" {
+				fields = []string{"b", "a"}
+			}
+			for _, field := range fields {
+				_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"t", 1}, {field, 1}}})
+				require.NoError(t, err)
+			}
+			filter := bson.D{{"t", 1}, {"a", 1}, {"b", bson.D{{"$eq", 1}}}}
+			for _, hint := range []bool{false, true} {
+				opts := options.Find().SetBatchSize(2).SetProjection(bson.D{{"_id", 1}, {"k", bson.D{{"$meta", "indexKey"}}}})
+				field := tc.winner
+				if hint {
+					field = tc.first
+					opts.SetHint(bson.D{{"t", 1}, {field, 1}})
+				}
+				cur, err := c.Find(ctx, filter, opts)
+				require.NoError(t, err)
+				var got, want []bson.M
+				require.NoError(t, cur.All(ctx, &got))
+				step := 2
+				if tc.rare != "" {
+					step = 10
+				}
+				for i := 1; i < 60; i += step {
+					want = append(want, bson.M{"_id": int32(i), "k": bson.M{"t": int32(1), field: int32(1)}})
+				}
+				require.ElementsMatch(t, want, got)
+				opts.Projection = nil
+				cur, err = c.Find(ctx, filter, opts.SetReturnKey(true))
+				require.NoError(t, err)
+				got = nil
+				require.NoError(t, cur.All(ctx, &got))
+				for i := range want {
+					want[i] = want[i]["k"].(bson.M)
+				}
+				require.Equal(t, want, got)
+			}
+		})
+	}
+}

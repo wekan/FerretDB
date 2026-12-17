@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Estimate selectivity for equally ranked compound equality prefixes in
+  `returnKey` and `$meta: "indexKey"` queries. Prefer the smaller match
+  count, skip trials for identical prefixes and honor explicit hints.
+
 - Rank competing compound indexes with the same leading field for
   `returnKey` and `$meta: "indexKey"` by equality prefix, sort coverage,
   remaining bounds, width and creation order. Keep explicit hints in

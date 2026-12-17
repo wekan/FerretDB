@@ -39,6 +39,7 @@ type IndexProjection struct {
 	matches    func([]any) bool
 	branches   []projectionBranch
 	candidates [][]projectionBranch
+	competing  []projectionBranch
 	// The winning scan also identifies the key for a later projection.
 	seen indexUnionStore
 }
@@ -255,6 +256,11 @@ func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexP
 	var selected *backends.IndexInfo
 	var reverse bool
 	var best projectionRank
+	type choice struct {
+		idx     *backends.IndexInfo
+		reverse bool
+	}
+	var peers []choice
 	for i := range indexes {
 		idx := &indexes[i]
 		if idx.Hidden || len(idx.Key) == 0 || slices.ContainsFunc(idx.Key, func(k backends.IndexKeyPair) bool { return k.Text || k.Sphere2D || k.Plane2D }) {
@@ -311,19 +317,63 @@ func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexP
 			}
 		}
 		candidate := projectionRank{priority: rank, equal: equal, bound: bound, ordered: ordered}
-		if candidate.betterThan(best, idx, selected) {
+		better := candidate.betterThan(best, idx, selected)
+		if candidate == best && rank == 2 && equal >= 2 && idx.Key[0].Field == selected.Key[0].Field {
+			if better {
+				peers = append(peers, choice{selected, reverse})
+			} else {
+				peers = append(peers, choice{idx, backwards && ordered})
+			}
+		} else if better {
+			peers = nil
+		}
+		if better {
 			best, selected, reverse = candidate, idx, backwards && ordered
 		}
 	}
 	if selected == nil {
 		return nil, nil
 	}
+	if p.Hint == nil {
+		p.Hint = selected.Name
+	}
+	if len(peers) == 0 {
+		return projectionScan(selected, p, reverse)
+	}
+	var competing []projectionBranch
+	// A longer index with the same equality fields needs no separate
+	// trial. Retain the shortest index and catalog order for tied scores.
+	peers = append(peers, choice{selected, reverse})
+	slices.SortStableFunc(peers, func(a, b choice) int {
+		if d := cmp.Compare(len(a.idx.Key), len(b.idx.Key)); d != 0 {
+			return d
+		}
+		return cmp.Compare(a.idx.CatalogOrder, b.idx.CatalogOrder)
+	})
+	for _, peer := range peers {
+		prefix := types.MakeDocument(best.equal)
+		for _, k := range peer.idx.Key[:best.equal] {
+			prefix.Set(k.Field, indexCondition(p.Filter, k.Field))
+		}
+		if slices.ContainsFunc(competing, func(other projectionBranch) bool { return slices.Equal(other.filter.Keys(), prefix.Keys()) }) {
+			continue
+		}
+		scan, err := projectionScan(peer.idx, p, peer.reverse)
+		if err != nil {
+			return nil, err
+		}
+		competing = append(competing, projectionBranch{name: peer.idx.Name, filter: prefix, plan: scan})
+	}
+	if len(competing) == 1 {
+		return competing[0].plan, nil
+	}
+	return &IndexProjection{competing: competing}, nil
+}
+
+func projectionScan(selected *backends.IndexInfo, p *FindParams, reverse bool) (*IndexProjection, error) {
 	bounds, err := indexbounds.New(selected.Key, p.Min, p.Max, true)
 	if err != nil {
 		return nil, err
-	}
-	if p.Hint == nil {
-		p.Hint = selected.Name
 	}
 	plan := &IndexProjection{bounds: bounds, reverse: reverse}
 	if p.Min.Len() == 0 && p.Max.Len() == 0 {
@@ -504,21 +554,19 @@ func projectionIdentity(doc *types.Document) (string, error) {
 	return string(raw), err
 }
 
-// chooseUnion estimates branch work from one bounded sample shared by
+// trialScores estimates branch work from one bounded sample shared by
 // all candidate unions. Count overlap twice because each scan visits it.
 // The sample never supplies results or limits the actual cursor.
-func (plan *IndexProjection) chooseUnion(ctx context.Context, coll backends.Collection, qp *backends.QueryParams) error {
+func trialScores(ctx context.Context, coll backends.Collection, qp *backends.QueryParams, groups [][]projectionBranch) ([]int, error) {
 	// End the trial after a batch of shared matches. Unrelated rows
 	// count only toward the work cap, so sparse matches can still inform it.
 	const maxCandidates = 10000
 	const targetMatches = 101
 	shared := 0
-	groups := append(plan.candidates, plan.branches)
-	plan.candidates = nil
 	scores := make([]int, len(groups))
 	res, err := coll.Query(ctx, &backends.QueryParams{Limit: maxCandidates, Operation: qp.Operation, MatchCollectionUUID: qp.MatchCollectionUUID})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer res.Iter.Close()
 	for n := 0; n < maxCandidates && shared < targetMatches; n++ {
@@ -527,7 +575,7 @@ func (plan *IndexProjection) chooseUnion(ctx context.Context, coll backends.Coll
 			break
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		all := true
 		for i, group := range groups {
@@ -537,7 +585,7 @@ func (plan *IndexProjection) chooseUnion(ctx context.Context, coll backends.Coll
 				if err != nil {
 					// A sample can include rows the real query never visits.
 					// Only propagate cancellation and leave validation to the cursor.
-					return ctx.Err()
+					return make([]int, len(groups)), ctx.Err()
 				}
 				if match {
 					scores[i]++
@@ -548,6 +596,16 @@ func (plan *IndexProjection) chooseUnion(ctx context.Context, coll backends.Coll
 		if all {
 			shared++
 		}
+	}
+	return scores, nil
+}
+
+func (plan *IndexProjection) chooseUnion(ctx context.Context, coll backends.Collection, qp *backends.QueryParams) error {
+	groups := append(plan.candidates, plan.branches)
+	plan.candidates = nil
+	scores, err := trialScores(ctx, coll, qp, groups)
+	if err != nil {
+		return err
 	}
 	// Ties between groups use canonical field order independently of
 	// the catalog order used to visit branches within a group.
@@ -568,6 +626,22 @@ func (plan *IndexProjection) chooseUnion(ctx context.Context, coll backends.Coll
 	return nil
 }
 
+func (plan *IndexProjection) choosePrefix(ctx context.Context, coll backends.Collection, qp *backends.QueryParams) (string, error) {
+	groups := make([][]projectionBranch, len(plan.competing))
+	for i := range groups {
+		groups[i] = plan.competing[i : i+1]
+	}
+	scores, err := trialScores(ctx, coll, qp, groups)
+	if err != nil {
+		return "", err
+	}
+	winner := plan.competing[slices.Index(scores, slices.Min(scores))]
+
+	plan.bounds, plan.reverse, plan.matches = winner.plan.bounds, winner.plan.reverse, winner.plan.matches
+	plan.competing = nil
+	return winner.name, nil
+}
+
 // QueryIndexProjection opens one ordered scan at a time so a branch
 // never holds a database connection while waiting for the next one.
 func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *backends.QueryParams, plan *IndexProjection, closer *iterator.MultiCloser) (*backends.QueryResult, error) {
@@ -584,6 +658,14 @@ func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *bac
 		res.Iter = plan.bounds.Wrap(ctx, res.Iter, true)
 		res.Ordered = false
 		return res, nil
+	}
+	if plan != nil && len(plan.competing) > 1 {
+		name, err := plan.choosePrefix(ctx, coll, qp)
+		if err != nil {
+			return nil, err
+		}
+		qp.IndexHint = name
+		ctx = WithIndexProjection(ctx, plan)
 	}
 	if plan == nil || len(plan.branches) == 0 {
 		return coll.Query(ctx, qp)
@@ -605,8 +687,15 @@ func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *bac
 	}
 	iter := iterator.ForFunc(func() (struct{}, *types.Document, error) {
 		for pos < len(plan.branches) {
-			branch := plan.branches[pos]
+			branch := &plan.branches[pos]
 			if source == nil {
+				if len(branch.plan.competing) > 1 {
+					name, err := branch.plan.choosePrefix(ctx, coll, qp)
+					if err != nil {
+						return struct{}{}, nil, err
+					}
+					branch.name = name
+				}
 				params := *qp
 				params.IndexHint = branch.name
 				params.OrderByIndex = true

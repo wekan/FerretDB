@@ -334,8 +334,10 @@ An outer match on `groups` alone leaves the inner elements independent.
 For ordinary indexes sharing a leading field, `returnKey` and
 `$meta: "indexKey"` favor the longest consecutive equality prefix.
 For equal prefixes, FerretDB prefers an index that supplies the requested
-sort, then one with another bounded field, then a shorter index. Creation
-order breaks remaining ties when available. Explicit hints take priority.
+sort, then one with another bounded field. If equally ranked compound
+prefixes constrain different fields, FerretDB estimates their selectivity.
+A shorter index wins equal estimates, followed by the earlier catalog
+entry when available. Explicit hints bypass estimation.
 
 For example, given indexes on `{ tenant: 1, status: 1 }` and
 `{ tenant: 1, status: 1, updated: 1 }`, the first query returns keys
@@ -346,8 +348,13 @@ db.items.find({ tenant: 1, status: "open" }).returnKey()
 db.items.find({ tenant: 1, status: "open" }).sort({ updated: -1 }).returnKey()
 ```
 
-This ranking does not measure the relative selectivity of different
-equality predicates. MongoDB can choose another index on skewed data.
+For example, consider indexes on `{ tenant: 1, status: 1 }` and
+`{ tenant: 1, owner: 1 }`. When a query specifies all three fields by
+equality, FerretDB counts matches for each prefix in one trial and favors
+the smaller count. The trial stops at 101 shared matches or 10,000
+candidates. Identical prefixes need no trial. The actual scan checks
+the entire filter. MongoDB can choose another index if the sample
+does not represent the collection or if array fields generate many keys.
 
 With an ascending price index and prices `[2, 4, 6]`, the filter
 `{ $or: [{ price: 6 }, { price: 4 }] }` returns the key `{ price: 4 }`.
