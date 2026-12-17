@@ -20,8 +20,17 @@ import (
 
 	"github.com/FerretDB/wire/wirebson"
 
+	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
+
+// ValidationFailure carries BSON diagnostics separately from the public error message.
+type ValidationFailure struct {
+	Info *types.Document
+}
+
+func (e *ValidationFailure) Error() string { return "Document failed validation" }
 
 // CommandError represents wire protocol command error.
 type CommandError struct {
@@ -121,6 +130,9 @@ func (e *CommandError) Document() *wirebson.Document {
 		must.NoError(d.Add("codeName", e.code.String()))
 	}
 
+	if failure, ok := e.err.(*ValidationFailure); ok {
+		must.NoError(d.Add("errInfo", must.NotFail(bson.FromDocument(failure.Info))))
+	}
 	if e.writeConcernError != nil {
 		must.NoError(d.Add("writeConcernError", e.writeConcernError))
 	}

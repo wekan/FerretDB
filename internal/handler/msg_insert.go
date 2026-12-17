@@ -96,6 +96,7 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	retry := retryFor(connCtx)
 	var inserted, replayed int32
 	var writeErrors []*mongo.WriteError
+	validationInfo := make(map[int]*types.Document)
 
 	var done bool
 	for !done {
@@ -129,6 +130,9 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 			// TODO https://github.com/FerretDB/FerretDB/issues/3454
 			if err = doc.ValidateData(); err == nil {
 				if code, err := indexChecks.ValidateWrite(connCtx, doc, nil); err != nil {
+					if failure, ok := err.(*handlererrors.ValidationFailure); ok {
+						validationInfo[i] = failure.Info
+					}
 					writeErrors = append(writeErrors, &mongo.WriteError{
 						Index: i, Code: int(code), Message: err.Error(),
 					})
@@ -245,7 +249,11 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 
 		array := types.MakeArray(len(writeErrors))
 		for _, we := range writeErrors {
-			array.Append(WriteErrorDocument(we))
+			entry := WriteErrorDocument(we)
+			if info := validationInfo[we.Index]; info != nil {
+				entry.Set("errInfo", info)
+			}
+			array.Append(entry)
 		}
 
 		res.Set("writeErrors", array)

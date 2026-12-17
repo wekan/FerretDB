@@ -155,6 +155,9 @@ func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 
 		if upsert || modified {
 			if code, err := indexChecks.ValidateWrite(ctx, doc, previous); err != nil {
+				if code == handlererrors.ErrDocumentValidationFailure {
+					return nil, handlererrors.NewCommandError(code, err)
+				}
 				return nil, NewUpdateError(code, err.Error(), cmd)
 			}
 		}

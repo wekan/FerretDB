@@ -106,6 +106,17 @@ func TestCollectionValidation(t *testing.T) {
 		require.True(t, se.HasErrorCode(121), "%v", err)
 	}
 	_, err := c.InsertOne(ctx, bson.M{"_id": 1, "qty": 0})
+	checkDetails := func(err error, id int32, rule string) {
+		t.Helper()
+		var write mongo.WriteException
+		require.ErrorAs(t, err, &write)
+		require.Len(t, write.WriteErrors, 1)
+		info := write.WriteErrors[0].Details
+		require.Equal(t, id, info.Lookup("failingDocumentId").Int32())
+		require.Equal(t, "$jsonSchema", info.Lookup("details", "operatorName").StringValue())
+		require.Equal(t, rule, info.Lookup("details", "schemaRulesNotSatisfied", "0", "operatorName").StringValue())
+	}
+	checkDetails(err, 1, "properties")
 	invalid(err)
 	_, err = c.InsertMany(ctx, []any{bson.M{"_id": 1, "qty": 1}, bson.M{"_id": 2}, bson.M{"_id": 3, "qty": 3}}, options.InsertMany().SetOrdered(false))
 	invalid(err)
@@ -115,9 +126,34 @@ func TestCollectionValidation(t *testing.T) {
 	bad := bson.M{"$set": bson.M{"qty": -1}}
 	_, err = c.UpdateOne(ctx, bson.M{"_id": 1}, bad)
 	invalid(err)
-	invalid(c.FindOneAndUpdate(ctx, bson.M{"_id": 1}, bad).Err())
+	checkDetails(err, 1, "properties")
+	update := func(id, qty int32) mongo.WriteModel {
+		return mongo.NewUpdateOneModel().SetFilter(bson.M{"_id": id}).SetUpdate(bson.M{"$set": bson.M{"qty": qty}})
+	}
+	batch, err := c.BulkWrite(ctx, []mongo.WriteModel{update(1, 2), update(3, -1), update(1, 1)}, options.BulkWrite().SetOrdered(false))
+	var bulk mongo.BulkWriteException
+	require.ErrorAs(t, err, &bulk)
+	require.Len(t, bulk.WriteErrors, 1)
+	require.Equal(t, 1, bulk.WriteErrors[0].Index)
+	require.Equal(t, int32(3), bulk.WriteErrors[0].Details.Lookup("failingDocumentId").Int32())
+	require.EqualValues(t, 2, batch.ModifiedCount)
+	err = c.FindOneAndUpdate(ctx, bson.M{"_id": 1}, bad).Err()
+	invalid(err)
+	var command mongo.CommandError
+	require.ErrorAs(t, err, &command)
+	require.Equal(t, int32(1), command.Raw.Lookup("errInfo", "failingDocumentId").Int32())
+	require.Equal(t, "minimum", command.Raw.Lookup("errInfo", "details", "schemaRulesNotSatisfied", "0", "propertiesNotSatisfied", "0", "details", "0", "operatorName").StringValue())
 	_, err = c.UpdateOne(ctx, bson.M{"_id": 4}, bad, options.Update().SetUpsert(true))
 	invalid(err)
+	_, err = c.InsertOne(ctx, bson.M{"_id": 2})
+	checkDetails(err, 2, "required")
+	_, err = c.InsertOne(ctx, bson.M{"_id": 2, "qty": "wrong"})
+	checkDetails(err, 2, "properties")
+	var mismatch mongo.WriteException
+	require.ErrorAs(t, err, &mismatch)
+	failed := mismatch.WriteErrors[0].Details.Lookup("details", "schemaRulesNotSatisfied", "0", "propertiesNotSatisfied", "0", "details", "0").Document()
+	require.Equal(t, "string", failed.Lookup("consideredType").StringValue())
+	require.Equal(t, "wrong", failed.Lookup("consideredValue").StringValue())
 	_, err = c.InsertOne(ctx, bson.M{"_id": 2}, options.InsertOne().SetBypassDocumentValidation(true))
 	require.NoError(t, err)
 	mod := func(key string, value any) error { return run(bson.D{{"collMod", c.Name()}, {key, value}}) }
@@ -142,6 +178,8 @@ func TestCollectionValidation(t *testing.T) {
 	for _, stage := range []string{"$out", "$merge"} {
 		_, err = source.Aggregate(ctx, bson.A{bson.M{stage: c.Name()}})
 		invalid(err)
+		require.ErrorAs(t, err, &command)
+		require.Equal(t, int32(6), command.Raw.Lookup("errInfo", "failingDocumentId").Int32())
 		require.NoError(t, c.FindOne(ctx, bson.M{"_id": 1, "qty": 1}).Err())
 	}
 	_, err = source.Aggregate(ctx, bson.A{bson.M{"$out": c.Name()}}, options.Aggregate().SetBypassDocumentValidation(true))

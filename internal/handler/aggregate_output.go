@@ -164,7 +164,7 @@ func (h *Handler) writeAggregateOutput(ctx context.Context, output *aggregateOut
 				return handlererrors.NewCommandErrorMsg(handlererrors.ErrBSONObjectTooLarge, "$out document exceeds maximum BSON size")
 			}
 			if code, err := checks.ValidateWrite(ctx, doc, nil); err != nil {
-				return handlererrors.NewCommandErrorMsg(code, err.Error())
+				return handlererrors.NewCommandError(code, err)
 			}
 			batch = append(batch, doc)
 		}

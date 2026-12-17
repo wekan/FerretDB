@@ -16,7 +16,6 @@ package common
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
@@ -121,5 +120,5 @@ func (r documentRule) check(ctx context.Context, doc, old *types.Document) (hand
 		slog.WarnContext(ctx, "Document would fail validation")
 		return 0, nil
 	}
-	return handlererrors.ErrDocumentValidationFailure, errors.New("Document failed validation")
+	return handlererrors.ErrDocumentValidationFailure, validationFailure(ctx, r.filter, doc)
 }

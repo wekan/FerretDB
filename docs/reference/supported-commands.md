@@ -213,8 +213,21 @@ When two SQLite or native PostgreSQL instances share a database, a
 committed `collMod` change to an existing validator or its settings is
 visible to the next write check and `listCollections` outside a transaction.
 This also applies when adding a validator to an existing collection.
-A write already in progress may still use the previous rule. Detailed
-MongoDB validation failure reports remain incomplete.
+A write already in progress may still use the previous rule.
+
+On rejection, error 121 includes `errInfo.failingDocumentId` when the
+document has an `_id`. For a standalone `$jsonSchema` validator, inspect
+`errInfo.details.schemaRulesNotSatisfied` for missing required fields,
+nested property failures, type mismatches, numeric bounds, patterns,
+enumerations and length or count constraints. For example, a missing
+required field appears in `missingProperties` on the failed `required`
+rule. Insert and update commands report errors in `writeErrors` with
+the original operation index. Unordered updates continue after a rejection.
+
+Diagnostics cover up to 16 schema levels and omit the details object
+when it exceeds 64 KiB. Query predicates, schema combinations and some
+array rules may report only the document ID. Failed rules can include
+field values, so treat error logs as potentially sensitive.
 
 ### Random sampling predicate
 

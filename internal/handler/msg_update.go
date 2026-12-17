@@ -284,12 +284,16 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 		result, err := common.UpdateDocument(oplog.WithStatements(ctx, i), c, "update", iter, &u, indexChecks)
 		if err != nil {
 			var commandErr *handlererrors.CommandError
-			if !errors.As(err, &commandErr) || (commandErr.Code() != 16746 && commandErr.Code() != handlererrors.ErrCannotIndexParallelArrays) {
+			if !errors.As(err, &commandErr) || (commandErr.Code() != handlererrors.ErrDocumentValidationFailure && commandErr.Code() != 16746 && commandErr.Code() != handlererrors.ErrCannotIndexParallelArrays) {
 				return 0, 0, nil, lazyerrors.Error(err)
 			}
-			writeErrors.Append(WriteErrorDocument(&mongo.WriteError{
+			entry := WriteErrorDocument(&mongo.WriteError{
 				Index: i, Code: int(commandErr.Code()), Message: commandErr.Err().Error(),
-			}))
+			})
+			if failure, ok := commandErr.Err().(*handlererrors.ValidationFailure); ok {
+				entry.Set("errInfo", failure.Info)
+			}
+			writeErrors.Append(entry)
 			if params.Ordered {
 				break
 			}

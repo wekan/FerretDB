@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Include the rejected document ID and common `$jsonSchema` failures in
+  validation error 121. Preserve the failing operation index in update
+  batches and continue unordered updates after a validation failure.
+
 - Refresh collection validation rules shared by SQLite or native PostgreSQL
   instances. After one instance commits a `collMod` change, another can
   enforce and list the updated settings without restarting.
