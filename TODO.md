@@ -331,6 +331,7 @@ newest push, and the platforms each test image publishes from its registry.
   Verify failure recovery and driver-dependent transaction timeout
   responses against MongoDB. Implement backend journal and fsync overrides and
   replicated write acknowledgments with timeout handling.
+  Verify session termination during writes and backend-specific blocking calls.
   Implement audit impersonation for session termination metadata.
   Extend local session `afterClusterTime` waits to replicated and
   cross-process operation times. Implement historical snapshots for

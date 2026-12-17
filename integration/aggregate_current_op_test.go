@@ -326,3 +326,48 @@ func TestInterruptTransactionGetMore(t *testing.T) {
 		})
 	}
 }
+
+func TestInterruptSessionRead(t *testing.T) {
+	if setup.IsMongoDB(t) {
+		t.Skip("requires local JavaScript execution")
+	}
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	admin := db.Client().Database("admin")
+	_, err := coll.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	fn := bson.M{"body": "function() { var end = Date.now() + 8000; while (Date.now() < end) {} return 1; }", "args": bson.A{}, "lang": "js"}
+	cmd := bson.D{{"aggregate", coll.Name()}, {"pipeline", bson.A{bson.M{"$project": bson.M{"slow": bson.M{"$function": fn}}}}}, {"cursor", bson.M{}}}
+	for _, name := range []string{"killSessions", "endSessions"} {
+		t.Run(name, func(t *testing.T) {
+			readCtx, cancel := context.WithTimeout(mongo.NewSessionContext(ctx, sess), 12*time.Second)
+			defer cancel()
+			result := make(chan error, 1)
+			go func() { result <- db.RunCommand(readCtx, cmd).Err() }()
+			require.Eventually(t, func() bool {
+				c, err := admin.Aggregate(ctx, bson.A{
+					bson.M{"$currentOp": bson.M{}},
+					bson.M{"$match": bson.M{"active": true, "command.aggregate": coll.Name(), "ns": db.Name() + "." + coll.Name()}},
+				})
+				if err != nil {
+					return false
+				}
+				defer c.Close(ctx)
+				return c.Next(ctx)
+			}, 4*time.Second, 25*time.Millisecond)
+			require.NoError(t, admin.RunCommand(ctx, bson.D{{name, bson.A{sess.ID()}}}).Err())
+			select {
+			case err := <-result:
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.EqualValues(t, 11601, ce.Code)
+			case <-time.After(3 * time.Second):
+				t.Fatal("first batch still running after session termination")
+			}
+			require.NoError(t, coll.FindOne(mongo.NewSessionContext(ctx, sess), bson.M{}).Err())
+		})
+	}
+}

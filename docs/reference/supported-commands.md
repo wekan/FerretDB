@@ -1392,6 +1392,13 @@ cancels its cursors and rolls back an open transaction. Reusing the logical
 session ID does not restore those cursors. Setting `noCursorTimeout` does
 not extend the lifetime of a session or its transaction. FerretDB rolls back
 pending writes on abort, on an operation error, or when the session ends.
+
+Ending a session during an active `find`, `aggregate`, `count` or `distinct`
+signals cancellation and returns `Interrupted` (11601). This includes reads
+that are still preparing their first batch. Reusing the logical session ID
+starts a new session lifetime. A backend call that ignores cancellation
+can delay the reply.
+
 If `killOp` interrupts a transaction’s active `getMore`, the client receives
 `Interrupted` (11601). Ending the session with `killSessions` or `endSessions`
 during the batch returns `CursorNotFound` (43). Both paths close the cursor

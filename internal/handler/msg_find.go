@@ -63,6 +63,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	if err != nil {
 		return nil, err
 	}
+	defer watchReadSession(connCtx, cursorSession.Context())()
 
 	owner := cursorOwner(connCtx)
 

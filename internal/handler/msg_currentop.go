@@ -37,8 +37,9 @@ var errOperationKilled = errors.New("operation was interrupted")
 type operationContextKey struct{}
 
 type operationLifetime struct {
-	cancel   context.CancelCauseFunc
-	retained bool
+	cancel             context.CancelCauseFunc
+	retained           bool
+	sessionInterrupted bool
 }
 
 type diagnosticConnection struct {
@@ -169,9 +170,30 @@ func (h *Handler) BeginOperation(ctx context.Context, request *types.Document) (
 	}
 }
 
-// InterruptedOperation reports a killOp interruption after command execution.
+// watchReadSession interrupts the wire operation even before the first
+// cursor batch exists. The cursor manages its own lifetime after handoff.
+func watchReadSession(ctx, sessionCtx context.Context) func() {
+	lifetime, ok := ctx.Value(operationContextKey{}).(*operationLifetime)
+	if !ok || sessionCtx.Done() == nil {
+		return func() {}
+	}
+	interrupt := func() { lifetime.cancel(errOperationKilled) }
+	stop := context.AfterFunc(sessionCtx, interrupt)
+	return func() {
+		// Cursor cancellation may wake the reader before the callback runs.
+		if !stop() || sessionCtx.Err() != nil {
+			// A retained cursor can already have canceled this context
+			// with its own cause. Preserve the session error for the reply.
+			lifetime.sessionInterrupted = true
+			interrupt()
+		}
+	}
+}
+
+// InterruptedOperation reports an interruption after command execution.
 func InterruptedOperation(ctx context.Context) error {
-	if errors.Is(context.Cause(ctx), errOperationKilled) {
+	lifetime, _ := ctx.Value(operationContextKey{}).(*operationLifetime)
+	if errors.Is(context.Cause(ctx), errOperationKilled) || (lifetime != nil && lifetime.sessionInterrupted) {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(11601), "operation was interrupted")
 	}
 	return nil

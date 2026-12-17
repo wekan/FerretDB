@@ -40,6 +40,12 @@ func (h *Handler) MsgCount(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMs
 		return nil, lazyerrors.Error(err)
 	}
 
+	cursorSession, err := h.sessions.OpenCursorSession(connCtx, document)
+	if err != nil {
+		return nil, err
+	}
+	defer watchReadSession(connCtx, cursorSession.Context())()
+
 	if err := requireBinaryCollation(document); err != nil {
 		return nil, err
 	}
