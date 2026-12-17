@@ -323,8 +323,11 @@ and [token filters](https://www.mongodb.com/docs/search/indexes/analyzers/token-
   words with the standard tokenizer. It skips comments, decodes entities
   and preserves literal CDATA. List names in `ignoredTags` to retain their
   original markup. Script and style bodies are skipped even when their
-  tags are retained. Malformed markup and entity handling may differ from
-  Lucene. Stored values remain unchanged.
+  tags are retained. The filter recognizes Lucene's 259 named references
+  and decimal and hexadecimal numeric references. For example, `&nbsp;`
+  becomes a space and `&#x6D;oon` becomes `moon`. A semicolon is optional
+  only at the end of the field, so `&copycat` stays literal. Malformed
+  markup may parse differently from Lucene. Stored values remain unchanged.
 - `asciiFolding` uses the [Lucene folding table](https://github.com/apache/lucene/blob/main/lucene/analysis/common/src/java/org/apache/lucene/analysis/miscellaneous/ASCIIFoldingFilter.java).
   For example, `Café` becomes `Cafe`, `ﬃ` becomes `ffi` and `⑳` becomes
   `20`. Characters outside the table stay unchanged, including separate

@@ -105,6 +105,10 @@ func compileHTMLStrip(spec *types.Document) (func(string) string, error) {
 		skip := ""
 		for {
 			kind := z.Next()
+			// Keep the original text so references follow Lucene's rules
+			// and only the final token can omit its last semicolon.
+			token := value[:len(z.Raw())]
+			value = value[len(token):]
 			switch kind {
 			case html.ErrorToken:
 				return out.String()
@@ -114,7 +118,7 @@ func compileHTMLStrip(spec *types.Document) (func(string) string, error) {
 					if raw, ok := bytes.CutPrefix(z.Raw(), []byte("<![CDATA[")); ok {
 						out.Write(bytes.TrimSuffix(raw, []byte("]]>")))
 					} else {
-						out.Write(z.Text())
+						writeSearchText(&out, token, value == "")
 					}
 				}
 			case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:

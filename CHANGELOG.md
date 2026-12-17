@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Decode Lucene named and numeric HTML references in search `htmlStrip`,
+  including UTF-16 surrogate pairs. Preserve unknown names and references
+  missing a semicolon in the middle of a field.
+
 - Align search `htmlStrip` token boundaries with Lucene for inline, block
   and custom elements. Preserve CDATA and ignored tag spelling. Exclude
   script and style bodies even when retaining their tags.

@@ -28,7 +28,17 @@ func TestSearchHTMLStrip(t *testing.T) {
 	spec := must.NotFail(types.NewDocument("type", "htmlStrip", "ignoredTags", must.NotFail(types.NewArray("I", "script", "Style"))))
 	strip, err := compileHTMLStrip(spec)
 	require.NoError(t, err)
+	require.Len(t, searchEntities, 259)
 	for input, want := range map[string]string{
+		"a&nbsp;b&AMP;&apos;&lt;&QUOT;":                      "a b&'<\"",
+		"&copycat &amp x &amp<b>!</b> &amp":                  "&copycat &amp x &amp! &",
+		"&NotEqualTilde; &unknown; &amp;lt;":                 "&NotEqualTilde; &unknown; &lt;",
+		"&#xD86C;&#XdC01; &#55404;&#56321; &#55404;&#xDC01;": "\U0002b001 \U0002b001 \U0002b001",
+		"&#xD921;<br>&#Xd921<br>&#56321;":                    "�\n&#Xd921\n�",
+		"&#1114112; &#x110000; &#00000001; &#x;":             "&#1114112; &#x110000; &#00000001; &#x;",
+		"&#128; &#x1F600; &#65":                              "\u0080 😀 A",
+		"&&&&amp;":                                           "&&&&",
+
 		"pre<strong>fi</strong>x<img/>es":              "prefixes",
 		"a<hr/>b<blockquote>c</blockquote>d":           "a\nb\nc\nd",
 		"a<custom-tag>b</custom-tag>c<br>d":            "a\nb\nc\nd",

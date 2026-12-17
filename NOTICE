@@ -390,3 +390,9 @@ SPDX-License-Identifier: Unicode-3.0
 The ASCII folding table in search_ascii.go is adapted from Apache Lucene
 analysis/common, ASCIIFoldingFilter.java, Copyright The Apache Software
 Foundation. Licensed under the Apache License, Version 2.0. See LICENSE.
+
+The HTML search entity table and decoding rules in search_entities.go
+and related test cases are adapted from Apache Lucene analysis/common
+(HTMLCharacterEntities.jflex, HTMLStripCharFilter.jflex and
+TestHTMLStripCharFilter.java), Copyright The Apache Software Foundation.
+Licensed under the Apache License, Version 2.0. See LICENSE.
