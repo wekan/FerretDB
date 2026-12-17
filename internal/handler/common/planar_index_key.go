@@ -296,7 +296,8 @@ func sphereGeometryKey(values []any, idx backends.IndexInfo, region geoWithinReg
 	return best, nil
 }
 
-// A compound spherical index is sparse across the set of locations.
+// Versions 2 and 3 are sparse across the set of locations. Version 1
+// indexes missing locations as null even with an explicit sparse option.
 // Each absent location contributes null if another location supplies a cell.
 func sphereCompoundKey(doc *types.Document, idx backends.IndexInfo, paths []types.Path, regions []geoWithinRegion, intersections []s2.RegionUnion, predicates []func([]any) bool) ([]any, error) {
 	key := make([]any, len(paths))
@@ -325,7 +326,7 @@ func sphereCompoundKey(doc *types.Document, idx backends.IndexInfo, paths []type
 		}
 		key[i] = sphereCompanionKey(values, k.Descending, predicates[i])
 	}
-	if !present {
+	if !present && idx.Sphere2DIndexVersion != 1 {
 		return nil, nil
 	}
 	return key, nil

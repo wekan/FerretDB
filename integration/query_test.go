@@ -1716,3 +1716,57 @@ func TestQueryIndexKeySphereLevels(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryIndexKeyLegacySphere(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		compound, sparse bool
+	}{
+		{"Single", false, false}, {"SingleSparse", false, true}, {"Compound", true, false}, {"CompoundSparse", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, c := setup.Setup(t)
+			pattern := bson.D{{"p", "2dsphere"}}
+			if tc.compound {
+				pattern = append(bson.D{{"a", 1}}, pattern...)
+			}
+			spec := bson.D{{"name", "s"}, {"key", pattern}, {"2dsphereIndexVersion", 1}, {"sparse", tc.sparse}}
+			require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"createIndexes", c.Name()}, {"indexes", bson.A{spec}}}).Err())
+			start := bson.A{1, 2}
+			end := bson.A{2, 3}
+			docs := []any{
+				bson.D{{"_id", 0}},
+				bson.D{{"_id", 1}, {"a", 3}},
+				bson.D{{"_id", 2}, {"p", start}},
+				bson.D{{"_id", 3}, {"p", bson.D{{"type", "Point"}, {"coordinates", start}}}},
+				bson.D{{"_id", 4}, {"p", bson.D{{"type", "LineString"}, {"coordinates", bson.A{start, end}}}}},
+				bson.D{{"_id", 5}, {"p", bson.D{{"type", "Polygon"}, {"coordinates", bson.A{bson.A{start, bson.A{2, 2}, end, start}}}}}},
+			}
+			_, err := c.InsertMany(ctx, docs)
+			require.NoError(t, err)
+			cur, err := c.Find(ctx, bson.D{}, options.Find().SetHint("s").SetProjection(bson.D{{"_id", 1}, {"k", bson.D{{"$meta", "indexKey"}}}}))
+			require.NoError(t, err)
+			var got []bson.M
+			require.NoError(t, cur.All(ctx, &got))
+			var want, keys []bson.M
+			for i, v := range []any{nil, nil, "0f20000123130023", "0f20000123130023", "0f20000122330", "0f2000012233"} {
+				key := bson.M{"p": v}
+				if tc.compound {
+					key["a"] = nil
+					if i == 1 {
+						key["a"] = int32(3)
+					}
+				}
+				keys = append(keys, key)
+				want = append(want, bson.M{"_id": int32(i), "k": key})
+			}
+			require.ElementsMatch(t, want, got)
+			cur, err = c.Find(ctx, bson.D{}, options.Find().SetHint("s").SetReturnKey(true))
+			require.NoError(t, err)
+			var returned []bson.M
+			require.NoError(t, cur.All(ctx, &returned))
+			require.ElementsMatch(t, keys, returned)
+		})
+	}
+}

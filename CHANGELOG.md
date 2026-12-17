@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Include missing locations as null keys in version 1 `2dsphere` scans,
+  including sparse and compound indexes. Verify `returnKey` and
+  `$meta: "indexKey"` for coordinate pairs, points, lines and polygons.
+
 - Validate and store `coarsestIndexedLevel` and `finestIndexedLevel` for
   `2dsphere` indexes. Report explicit levels in `listIndexes` and apply
   them to spherical key projections with `returnKey` and `$meta: "indexKey"`.

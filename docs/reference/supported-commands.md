@@ -288,9 +288,16 @@ generation if the covering grows beyond 100,000 cells. The index option
 
 A compound index such as `{ tenant: 1, start: "2dsphere", end: "2dsphere" }`
 includes a document with either point. A missing location contributes
-BSON null to the key. Documents missing both locations are absent from
-the index. Include a tenant condition when querying a location to make
+BSON null to the key. Versions 2 and 3 omit documents missing both
+locations. Include a tenant condition when querying a location to make
 the leading field available for automatic index selection.
+
+Version 1 includes documents missing every location, even with
+`sparse: true`. For example, a hinted scan of a version 1 index on
+`{ p: "2dsphere" }` returns `{ p: null }` with `returnKey` for a document
+without `p`. An explicit null or empty array is invalid in version 1.
+Version 1 accepts coordinate pairs, Point, LineString and Polygon.
+Multipart geometries and GeometryCollection require version 2 or later.
 
 For array fields alongside spherical points, a full hinted scan returns
 the first element in index order. An ascending key selects the smallest
