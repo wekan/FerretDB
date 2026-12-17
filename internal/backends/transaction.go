@@ -71,3 +71,9 @@ func WithTransactionalDDL(ctx context.Context) context.Context {
 func HasTransactionalDDL(ctx context.Context) bool {
 	return ctx.Value(transactionalDDLKey{}) == true
 }
+
+// WriteTransaction prepares storage lazily before binding a write command.
+type WriteTransaction interface {
+	Transaction
+	PrepareWrite(context.Context) error
+}

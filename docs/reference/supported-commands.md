@@ -674,8 +674,11 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/153).
 SQLite and native PostgreSQL support transactions on ordinary collections
 when the legacy oplog is disabled. Reads from a missing database return
 empty results without creating storage. SQLite transactions stay within
-one database. To insert or create collections in a SQLite transaction,
-create the database beforehand.
+one database. An insert, upsert or explicit collection creation can create
+that database even after an empty read. Other sessions see the database
+and its first collection together after commit. A write attempt can leave
+an empty SQLite file on disk after rollback. The database stays hidden
+across restarts and later writes can reuse the file.
 
 Native PostgreSQL can include several FerretDB databases mapped to schemas
 on the same PostgreSQL connection. Creating the first collection in a

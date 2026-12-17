@@ -144,7 +144,15 @@ func (r *Registry) RunTransaction(ctx context.Context, request *types.Document, 
 	defer stop()
 	bound := context.WithValue(opCtx, transactionLifetimeKey{}, tx.ctx)
 	if database == tx.database {
-		bound = tx.storage.Context(bound)
+		switch request.Command() {
+		case "create", "insert", "update", "findAndModify", "findandmodify":
+			if lazy, ok := tx.storage.(backends.WriteTransaction); ok {
+				err = lazy.PrepareWrite(bound)
+			}
+		}
+		if err == nil {
+			bound = tx.storage.Context(bound)
+		}
 	} else if multi, ok := tx.storage.(backends.MultiDatabaseTransaction); ok {
 		bound, err = multi.ContextForDatabase(bound, database)
 	} else {

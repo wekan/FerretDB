@@ -257,7 +257,7 @@ func (db *database) ExpireTimeSeries(ctx context.Context, name string, now time.
 func (db *database) BeginTransaction(ctx context.Context) (backends.Transaction, error) {
 	storage := db.r.DatabaseGetExisting(ctx, db.name)
 	if storage == nil {
-		return metadata.EmptyTransaction{}, nil
+		return &pendingTransaction{Transaction: metadata.EmptyTransaction{}, db: db, lifetime: ctx}, nil
 	}
 	return beginSQLiteTransaction(ctx, storage)
 }

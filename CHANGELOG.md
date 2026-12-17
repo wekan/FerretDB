@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Allow SQLite transactions to create a database with their first collection,
+  including after a read of the missing database. Other sessions see the
+  database only after commit. Aborted writes remain invisible across restarts.
+
 - Read missing databases as empty in SQLite and native PostgreSQL
   transactions. SQLite keeps a file-free empty snapshot. PostgreSQL creates
   schemas and catalogs with the first collection inside the transaction

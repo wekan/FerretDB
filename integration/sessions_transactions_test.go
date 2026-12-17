@@ -923,7 +923,10 @@ func TestTransactionMissingDatabase(t *testing.T) {
 	client := anchor.Database().Client()
 	db := client.Database("empty_" + primitive.NewObjectID().Hex())
 	coll := db.Collection("items")
-	t.Cleanup(func() { _ = db.Drop(ctx) })
+	cleanup := func(database *mongo.Database) {
+		t.Cleanup(func() { _ = database.Drop(ctx) })
+	}
+	cleanup(db)
 	sess, err := client.StartSession()
 	require.NoError(t, err)
 	defer sess.EndSession(ctx)
@@ -948,19 +951,37 @@ func TestTransactionMissingDatabase(t *testing.T) {
 	doc := bson.D{{"_id", 1}}
 	require.NoError(t, sess.StartTransaction())
 	_, err = coll.InsertOne(tx, doc)
-	if setup.IsSQLite(t) {
-		var ce mongo.CommandError
-		require.ErrorAs(t, err, &ce)
-		require.EqualValues(t, 263, ce.Code)
-		require.NoError(t, sess.AbortTransaction(ctx))
-		absent()
-		return
-	}
 	require.NoError(t, err)
 	require.NoError(t, coll.FindOne(tx, doc).Err())
 	absent()
 	require.NoError(t, sess.AbortTransaction(ctx))
 	absent()
+	if setup.IsSQLite(t) {
+		db = client.Database("commit_" + primitive.NewObjectID().Hex())
+		cleanup(db)
+		coll = db.Collection("items")
+		require.NoError(t, sess.StartTransaction())
+		require.ErrorIs(t, coll.FindOne(tx, doc).Err(), mongo.ErrNoDocuments)
+		require.NoError(t, db.CreateCollection(tx, coll.Name()))
+		_, err = coll.InsertOne(tx, doc)
+		require.NoError(t, err)
+		absent()
+		require.NoError(t, sess.CommitTransaction(ctx))
+		require.NoError(t, coll.FindOne(ctx, doc).Err())
+
+		db = client.Database("upsert_" + primitive.NewObjectID().Hex())
+		cleanup(db)
+		coll = db.Collection("items")
+		require.NoError(t, sess.StartTransaction())
+		update := bson.D{{"$set", bson.D{{"x", 1}}}}
+		result, err := coll.UpdateOne(tx, doc, update, options.Update().SetUpsert(true))
+		require.NoError(t, err)
+		require.EqualValues(t, 1, result.UpsertedCount)
+		absent()
+		require.NoError(t, sess.CommitTransaction(ctx))
+		require.NoError(t, coll.FindOne(ctx, doc).Err())
+		return
+	}
 	require.NoError(t, anchor.Database().CreateCollection(ctx, anchor.Name()))
 	require.NoError(t, sess.StartTransaction())
 	_, err = anchor.InsertOne(tx, doc)

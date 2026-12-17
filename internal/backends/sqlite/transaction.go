@@ -78,3 +78,34 @@ func beginSQLiteTransaction(ctx context.Context, db *fsql.DB) (backends.Transact
 func (tx *sqliteTransaction) Context(ctx context.Context) context.Context {
 	return backends.WithTransactionalDDL(tx.Tx.Context(ctx))
 }
+
+// Session serialization protects the transition from an empty snapshot to SQL.
+type pendingTransaction struct {
+	backends.Transaction
+	db       *database
+	lifetime context.Context
+}
+
+func (tx *pendingTransaction) PrepareWrite(ctx context.Context) error {
+	if tx.db == nil {
+		return nil
+	}
+	storage, err := tx.db.r.PrepareTransactionDatabase(ctx, tx.db.name)
+	if err != nil {
+		return err
+	}
+	active, err := beginSQLiteTransaction(tx.lifetime, storage)
+	if err != nil {
+		return err
+	}
+	tx.Transaction = active
+	tx.db = nil
+	return nil
+}
+
+func (tx *pendingTransaction) RequireDurableCommit(ctx context.Context) error {
+	if tx.db != nil {
+		return backends.ErrDurableCommitUnsupported
+	}
+	return tx.Transaction.(backends.DurableTransaction).RequireDurableCommit(ctx)
+}

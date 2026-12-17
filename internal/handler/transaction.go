@@ -498,3 +498,10 @@ func validateTransactionPipeline(pipeline *types.Array) error {
 		}
 	}
 }
+
+func (tx *gatedTransaction) PrepareWrite(ctx context.Context) error {
+	if lazy, ok := tx.Transaction.(backends.WriteTransaction); ok {
+		return lazy.PrepareWrite(ctx)
+	}
+	return nil
+}

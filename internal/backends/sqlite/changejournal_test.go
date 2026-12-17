@@ -461,8 +461,57 @@ func TestTransactionEmptyDatabase(t *testing.T) {
 	count, err = coll.CountAll(bound, new(backends.CountAllParams))
 	require.NoError(t, err)
 	require.Zero(t, count.Count)
+	require.ErrorIs(t, tx.(backends.WriteTransaction).PrepareWrite(ctx), backends.ErrTransactionsUnsupported)
 	require.NoError(t, tx.Commit())
 	count, err = coll.CountAll(ctx, new(backends.CountAllParams))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count.Count)
+}
+
+func TestTransactionEmptyDatabaseReopen(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	root := t.TempDir()
+	open := func() backends.Backend {
+		return must.NotFail(NewBackend(&NewBackendParams{
+			URI: "file:" + root + "/", L: testutil.Logger(t), P: must.NotFail(state.NewProvider("")), BatchSize: 1,
+		}))
+	}
+	backend := open()
+	defer func() { backend.Close() }()
+	visible := func(want int) {
+		t.Helper()
+		res, err := backend.ListDatabases(ctx, &backends.ListDatabasesParams{Name: "pending"})
+		require.NoError(t, err)
+		require.Len(t, res.Databases, want)
+	}
+	for _, commit := range []bool{false, true} {
+		db := must.NotFail(backend.Database("pending"))
+		coll := must.NotFail(db.Collection("items"))
+		tx := must.NotFail(db.(backends.TransactionDatabase).BeginTransaction(ctx))
+		if lazy, ok := tx.(backends.WriteTransaction); ok {
+			require.NoError(t, lazy.PrepareWrite(ctx))
+		}
+		doc := must.NotFail(types.NewDocument("_id", int32(1)))
+		_, err := coll.InsertAll(tx.Context(ctx), &backends.InsertAllParams{Docs: []*types.Document{doc}})
+		require.NoError(t, err)
+		visible(0)
+		if commit {
+			require.NoError(t, tx.Commit())
+		} else {
+			require.NoError(t, tx.Rollback())
+		}
+		backend.Close()
+		backend = open()
+		if commit {
+			visible(1)
+		} else {
+			visible(0)
+		}
+	}
+	db := must.NotFail(backend.Database("pending"))
+	coll := must.NotFail(db.Collection("items"))
+	count, err := coll.CountAll(ctx, new(backends.CountAllParams))
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count.Count)
 }

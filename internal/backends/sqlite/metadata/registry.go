@@ -551,6 +551,17 @@ func (r *Registry) databaseGetOrCreate(ctx context.Context, dbName string) (*fsq
 	if db := r.DatabaseGetExisting(ctx, dbName); db != nil {
 		return db, nil
 	}
+	return r.openDatabase(ctx, dbName, false)
+}
+
+// PrepareTransactionDatabase reserves an invisible catalog for an empty snapshot.
+func (r *Registry) PrepareTransactionDatabase(ctx context.Context, dbName string) (*fsql.DB, error) {
+	r.rw.Lock()
+	defer r.rw.Unlock()
+	return r.openDatabase(ctx, dbName, true)
+}
+
+func (r *Registry) openDatabase(ctx context.Context, dbName string, hidden bool) (*fsql.DB, error) {
 	q := fmt.Sprintf(
 		"CREATE TABLE %q ("+
 			"name TEXT NOT NULL UNIQUE CHECK(name != ''), "+
@@ -559,7 +570,7 @@ func (r *Registry) databaseGetOrCreate(ctx context.Context, dbName string) (*fsq
 			") STRICT",
 		metadataTableName,
 	)
-	db, _, err := r.p.GetOrCreate(ctx, dbName, func(db *fsql.DB) error {
+	db, created, err := r.p.GetOrCreate(ctx, dbName, func(db *fsql.DB) error {
 		return db.InTransaction(ctx, func(tx *fsql.Tx) error {
 			var registered, occupied bool
 			if queryErr := tx.QueryRowContext(ctx, `SELECT EXISTS (
@@ -568,12 +579,18 @@ func (r *Registry) databaseGetOrCreate(ctx context.Context, dbName string) (*fsq
 				return queryErr
 			}
 			if registered {
+				if hidden {
+					return backends.ErrTransactionsUnsupported
+				}
 				return nil
 			}
 			if occupied {
 				return fmt.Errorf("SQLite database %q is not a registered database", dbName)
 			}
 			_, createErr := tx.ExecContext(ctx, q)
+			if createErr == nil && hidden {
+				_, createErr = tx.ExecContext(ctx, "CREATE TABLE "+droppedDatabase+" (marker INTEGER) STRICT")
+			}
 			return createErr
 		})
 	})
@@ -581,6 +598,9 @@ func (r *Registry) databaseGetOrCreate(ctx context.Context, dbName string) (*fsq
 		return nil, lazyerrors.Error(err)
 	}
 
+	if hidden && !created {
+		return nil, backends.ErrTransactionsUnsupported
+	}
 	return db, nil
 }
 
