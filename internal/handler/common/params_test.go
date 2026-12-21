@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -159,7 +160,9 @@ func TestWriteCommandsIgnoreReadConcern(t *testing.T) {
 	t.Parallel()
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	readConcern := must.NotFail(types.NewDocument("level", "local"))
+	readConcern := must.NotFail(types.NewDocument(
+		"afterClusterTime", types.NewTimestamp(time.Unix(1797843619, 0), 1),
+	))
 
 	t.Run("insert", func(t *testing.T) {
 		doc := must.NotFail(types.NewDocument(

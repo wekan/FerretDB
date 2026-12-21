@@ -10,7 +10,9 @@
   find-and-modify write commands instead of reporting it as an unknown field.
   This restores OAuth and OIDC pending-credential writes for MongoDB drivers
   that include read concerns on CRUD commands. Tests cover all four write
-  command parameter parsers by @xet7. Thanks to Alishara and xet7.
+  command parameter parsers with the causal
+  `readConcern.afterClusterTime` timestamp by @xet7. Thanks to Alishara and
+  xet7.
 
 ## [v1.136.0](https://github.com/wekan/FerretDB/releases/tag/v1.136.0) (2026-12-17)
 
