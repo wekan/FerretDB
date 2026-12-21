@@ -15,6 +15,8 @@
 package common
 
 import (
+	"io"
+	"log/slog"
 	"math"
 	"testing"
 
@@ -151,4 +153,66 @@ func TestGetRequiredParamRejectsNonString(t *testing.T) {
 	res, err := GetRequiredParam[string](doc, "find")
 	assert.NoError(t, err)
 	assert.Equal(t, "system.users", res)
+}
+
+func TestWriteCommandsIgnoreReadConcern(t *testing.T) {
+	t.Parallel()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	readConcern := must.NotFail(types.NewDocument("level", "local"))
+
+	t.Run("insert", func(t *testing.T) {
+		doc := must.NotFail(types.NewDocument(
+			"insert", "items",
+			"documents", must.NotFail(types.NewArray(must.NotFail(types.NewDocument("_id", "1")))),
+			"$db", "test",
+			"readConcern", readConcern,
+		))
+		params, err := GetInsertParams(doc, logger)
+		assert.NoError(t, err)
+		assert.NotNil(t, params)
+	})
+
+	t.Run("update", func(t *testing.T) {
+		doc := must.NotFail(types.NewDocument(
+			"update", "items",
+			"updates", must.NotFail(types.NewArray(must.NotFail(types.NewDocument(
+				"q", must.NotFail(types.NewDocument("_id", "1")),
+				"u", must.NotFail(types.NewDocument("$set", must.NotFail(types.NewDocument("value", "new")))),
+			)))),
+			"$db", "test",
+			"readConcern", readConcern,
+		))
+		params, err := GetUpdateParams(doc, logger)
+		assert.NoError(t, err)
+		assert.NotNil(t, params)
+	})
+
+	t.Run("delete", func(t *testing.T) {
+		doc := must.NotFail(types.NewDocument(
+			"delete", "items",
+			"deletes", must.NotFail(types.NewArray(must.NotFail(types.NewDocument(
+				"q", must.NotFail(types.NewDocument("_id", "1")),
+				"limit", int32(1),
+			)))),
+			"$db", "test",
+			"readConcern", readConcern,
+		))
+		params, err := GetDeleteParams(doc, logger)
+		assert.NoError(t, err)
+		assert.NotNil(t, params)
+	})
+
+	t.Run("findAndModify", func(t *testing.T) {
+		doc := must.NotFail(types.NewDocument(
+			"findAndModify", "items",
+			"query", must.NotFail(types.NewDocument("_id", "1")),
+			"update", must.NotFail(types.NewDocument("$set", must.NotFail(types.NewDocument("value", "new")))),
+			"$db", "test",
+			"readConcern", readConcern,
+		))
+		params, err := GetFindAndModifyParams(doc, logger)
+		assert.NoError(t, err)
+		assert.NotNil(t, params)
+	})
 }

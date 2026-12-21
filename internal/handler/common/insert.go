@@ -35,6 +35,7 @@ type InsertParams struct {
 
 	MaxTimeMS                int64           `ferretdb:"maxTimeMS,ignored"`
 	WriteConcern             any             `ferretdb:"writeConcern,ignored"`
+	ReadConcern              *types.Document `ferretdb:"readConcern,ignored"`
 	BypassDocumentValidation bool            `ferretdb:"bypassDocumentValidation,ignored"`
 	BypassEmptyTsReplacement bool            `ferretdb:"bypassEmptyTsReplacement,ignored"`
 	Comment                  string          `ferretdb:"comment,ignored"`

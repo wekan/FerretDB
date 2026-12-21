@@ -50,6 +50,7 @@ type FindAndModifyParams struct {
 
 	Hint                     string          `ferretdb:"hint,ignored"`
 	WriteConcern             *types.Document `ferretdb:"writeConcern,ignored"`
+	ReadConcern              *types.Document `ferretdb:"readConcern,ignored"`
 	BypassDocumentValidation bool            `ferretdb:"bypassDocumentValidation,ignored"`
 	BypassEmptyTsReplacement bool            `ferretdb:"bypassEmptyTsReplacement,ignored"`
 	LSID                     any             `ferretdb:"lsid,ignored"`

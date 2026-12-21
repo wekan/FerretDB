@@ -41,6 +41,7 @@ type UpdateParams struct {
 	BypassDocumentValidation bool            `ferretdb:"bypassDocumentValidation,ignored"`
 	BypassEmptyTsReplacement bool            `ferretdb:"bypassEmptyTsReplacement,ignored"`
 	WriteConcern             *types.Document `ferretdb:"writeConcern,ignored"`
+	ReadConcern              *types.Document `ferretdb:"readConcern,ignored"`
 	LSID                     any             `ferretdb:"lsid,ignored"`
 	TxnNumber                int64           `ferretdb:"txnNumber,ignored"`
 	Autocommit               bool            `ferretdb:"autocommit,ignored"`
