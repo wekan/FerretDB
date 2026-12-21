@@ -174,7 +174,7 @@ func parseSetField(name string, arg any, validate func(any) error) (Operator, er
 		case string:
 			if strings.HasPrefix(v, "$") {
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSetFieldFieldPath,
-					fmt.Sprintf("'%s' is a field path reference which is not allowed in this context. Did you mean {$literal: '%s'}?", v, v))
+					fmt.Sprintf("%s is a field path reference which is not allowed in this context. Did you mean {$literal: %s}?", quoteDiagnostic(v), quoteDiagnostic(v)))
 			}
 		case *types.Document, *types.Array:
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSetFieldNonConstant,

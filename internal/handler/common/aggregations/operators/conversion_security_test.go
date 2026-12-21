@@ -318,3 +318,42 @@ func TestQuotedDiagnostics(t *testing.T) {
 		assert.NotContains(t, err.Error(), "\n")
 	}
 }
+
+func TestSetFieldQuotedDiagnostic(t *testing.T) {
+	t.Parallel()
+	const field = "$field' {$literal: 'value"
+
+	spec, err := types.NewDocument(
+		"field", field,
+		"input", types.MakeDocument(0),
+		"value", int32(1),
+	)
+	require.NoError(t, err)
+
+	_, err = parseSetField("$setField", spec, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), quoteDiagnostic(field)+" is a field path reference")
+	assert.Contains(t, err.Error(), "{$literal: "+quoteDiagnostic(field)+"}")
+	assert.NotContains(t, err.Error(), field)
+}
+
+func TestDateBinSizeQuotedDiagnostic(t *testing.T) {
+	t.Parallel()
+	const value = "1' OR '1'='1"
+
+	_, err := dateBinSize(value)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), quoteDiagnostic(types.FormatAnyValue(value)))
+	assert.NotContains(t, err.Error(), value)
+}
+
+func TestNaNPayloadLongConversionRejected(t *testing.T) {
+	t.Parallel()
+
+	value, err := parseDoubleString("NaN(0xffffffffffffffff)")
+	require.NoError(t, err)
+	require.True(t, math.IsNaN(value))
+
+	_, err = toLongValueConv(value)
+	require.Error(t, err)
+}

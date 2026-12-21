@@ -381,12 +381,20 @@ func (o *dateFromParts) processWithContext(ctx context.Context, doc *types.Docum
 			return nil, err
 		}
 	}
+	hour, err := nativeInt("$dateFromParts", "hour", clock[0])
+	if err != nil {
+		return nil, err
+	}
+	minute, err := nativeInt("$dateFromParts", "minute", clock[1])
+	if err != nil {
+		return nil, err
+	}
 	// Normalize calendar fields before resolving the requested local time.
 	var wall time.Time
 	if iso {
-		wall = isoPartsToTime(date[0], date[1], date[2], int(clock[0]), int(clock[1]), 0, 0, time.UTC)
+		wall = isoPartsToTime(date[0], date[1], date[2], hour, minute, 0, 0, time.UTC)
 	} else {
-		wall = time.Date(date[0], time.Month(date[1]), date[2], int(clock[0]), int(clock[1]), 0, 0, time.UTC)
+		wall = time.Date(date[0], time.Month(date[1]), date[2], hour, minute, 0, 0, time.UTC)
 	}
 	// Split milliseconds before conversion to avoid overflowing nanoseconds.
 	overflow := func() error {
@@ -905,7 +913,7 @@ func parseDateTrunc(expr any, validate func(any) error) (Operator, error) {
 func dateBinSize(v any) (int64, error) {
 	n, err := exactIntegerOperand(v)
 	if err != nil {
-		return 0, handlererrors.NewCommandErrorMsg(5439017, fmt.Sprintf("$dateTrunc requires 'binSize' to be a 64-bit integer, but got value '%s' of type %s", types.FormatAnyValue(v), handlerparams.AliasFromType(v)))
+		return 0, handlererrors.NewCommandErrorMsg(5439017, fmt.Sprintf("$dateTrunc requires 'binSize' to be a 64-bit integer, but got value %s of type %s", quoteDiagnostic(types.FormatAnyValue(v)), handlerparams.AliasFromType(v)))
 	}
 	if n < 1 {
 		return 0, handlererrors.NewCommandErrorMsg(5439018, fmt.Sprintf("$dateTrunc requires 'binSize' to be greater than 0, but got value %d", n))

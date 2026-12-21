@@ -2,6 +2,15 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+### Fixed 🐛
+
+- Check native integer bounds for `$dateFromParts` hour and minute values, and
+  escape untrusted field names and `$dateTrunc` bin sizes in error messages.
+  Add coverage for quote escaping and NaN payload conversion by @xet7. Thanks
+  to xet7.
+
 ## [v1.137.0](https://github.com/wekan/FerretDB/releases/tag/v1.137.0) (2026-12-21)
 
 ### Fixed 🐛
