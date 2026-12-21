@@ -152,6 +152,11 @@ func toLongValueConv(v any) (any, error) {
 		return int64(v), nil
 	case int64:
 		return v, nil
+	case types.Timestamp:
+		if uint64(v) > uint64(math.MaxInt64) {
+			return nil, convertError(fmt.Sprintf("Conversion would overflow target type: %v", v))
+		}
+		return int64(v), nil
 	case float64:
 		return doubleToInt64(v, "long")
 	case bool:
