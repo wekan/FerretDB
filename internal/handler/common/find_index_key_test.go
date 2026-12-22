@@ -258,3 +258,40 @@ func TestProfileFindKeysRanges(t *testing.T) {
 	require.Nil(t, count(doc("$gt", int32(3), "$lt", arr)))
 	require.Nil(t, count(doc("$elemMatch", doc("$ne", int32(3)))))
 }
+
+func TestProfileFindKeysHashBounds(t *testing.T) {
+	doc := func(args ...any) *types.Document { return must.NotFail(types.NewDocument(args...)) }
+	const bucket = int64(9174449368162552349)
+	index := &backends.IndexInfo{Key: []backends.IndexKeyPair{
+		{Field: "tenant"}, {Field: "value", Hashed: true}, {Field: "rank", Descending: true},
+	}}
+	key := func(tenant string, value any, rank int32) *types.Document {
+		return doc("tenant", tenant, "value", value, "rank", rank)
+	}
+	params := &FindParams{Min: key("east", bucket, 2), Max: key("east", bucket, 0)}
+	count := FindKeyCounter(params, index, nil)
+	require.NotNil(t, count)
+	for _, tc := range []struct {
+		doc  *types.Document
+		want int
+	}{
+		{key("east", 7.1, 2), 1}, {key("east", 7.9, 1), 1},
+		{key("east", 7.1, 0), 0}, {key("east", 7.1, 3), 0},
+		{key("west", 7.1, 1), 0}, {key("east", 8.0, 1), 0},
+	} {
+		hits, err := count(t.Context(), tc.doc)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, hits)
+	}
+	require.Nil(t, FindKeyCounter(params, index, []string{"tenant", "value"}))
+	require.Nil(t, FindKeyCounter(&FindParams{}, index, nil))
+	require.Nil(t, FindKeyCounter(&FindParams{Min: params.Max, Max: params.Min}, index, nil))
+	require.Nil(t, FindKeyCounter(&FindParams{Min: params.Min, Filter: doc("tenant", "east")}, index, nil))
+	for _, bound := range []*FindParams{{Min: params.Min}, {Max: params.Max}} {
+		counter := FindKeyCounter(bound, index, nil)
+		require.NotNil(t, counter)
+		hits, err := counter(t.Context(), key("east", 7.1, 1))
+		require.NoError(t, err)
+		require.Equal(t, 1, hits)
+	}
+}

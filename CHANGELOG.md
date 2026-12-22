@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Count logical keys for confirmed hashed index scans with explicit
+  `min` or `max` bounds. Check the full BSON tuple, including descending
+  suffixes, and report each cursor batch separately.
+
 - Select visible hash indexes automatically in shared SQL storage for
   fully constrained equality lookups. Report the selected index in
   `explain` and count logical hash hits in the profiler, including

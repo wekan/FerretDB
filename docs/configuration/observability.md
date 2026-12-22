@@ -536,6 +536,26 @@ branch of `$and` or `$or`. It omits the count if any are unavailable.
 A hint alone does not establish an index scan. For example, PostgreSQL
 can apply BSON bounds after a collection scan and report zero keys.
 
+For a confirmed hashed index range scan, supply the stored signed
+64-bit hash in `min` or `max`. The lower endpoint is inclusive and the
+upper endpoint is exclusive in index order. Either endpoint can stand
+alone. FerretDB checks every component of the key before counting it.
+
+```javascript
+const bucket = NumberLong("9174449368162552349")
+db.results.find({})
+  .hint({ tenant: 1, value: "hashed", rank: -1 })
+  .min({ tenant: "east", value: bucket, rank: 2 })
+  .max({ tenant: "east", value: bucket, rank: 0 })
+  .batchSize(1)
+```
+
+With values 7.1 and 7.9 at ranks 1 and 2 in the east tenant, both
+entries fall in this bucket. Descending rank order includes rank 2
+and excludes rank 0. Each result batch examines one key. An empty
+final batch examines zero. Additional indexed predicates, sparse
+indexes and partial indexes can leave the range count unavailable.
+
 FerretDB also counts entries for a confirmed lookup in one or more
 buckets of a hashed index. For a compound index such as
 `{ tenant: 1, value: "hashed", rank: -1 }`, a query for

@@ -2406,6 +2406,27 @@ func TestProfilerCompoundHash(t *testing.T) {
 		require.EqualValues(t, examined, record["keysExamined"], "%v", record)
 		require.EqualValues(t, examined, record["docsExamined"])
 	}
+	// Both values share a bucket. The descending suffix includes rank 2
+	// at the lower endpoint and excludes rank 0 at the upper endpoint.
+	logs := db.Collection("system.profile")
+	require.NoError(t, logs.Drop(ctx))
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	const bucket = int64(9174449368162552349)
+	bound := func(rank int) bson.D { return bson.D{{"tenant", "east"}, {"value", bucket}, {"rank", rank}} }
+	cur, err = c.Find(ctx, bson.M{}, options.Find().SetHint("tenant_hash").SetMin(bound(2)).SetMax(bound(0)).SetBatchSize(1))
+	require.NoError(t, err)
+	var hits []bson.M
+	require.NoError(t, cur.All(ctx, &hits))
+	require.Len(t, hits, 2)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	cur, err = logs.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	records = nil
+	require.NoError(t, cur.All(ctx, &records))
+	require.Len(t, records, 3)
+	for i, want := range []int{1, 1, 0} {
+		require.EqualValues(t, want, records[i]["keysExamined"], "%v", records)
+	}
 }
 
 // TestProfilerSecondaryKeys checks logical entries across cursor batches.

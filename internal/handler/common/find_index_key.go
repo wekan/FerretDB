@@ -1294,7 +1294,13 @@ func compileProfileBranch(p *FindParams, index *backends.IndexInfo, decoded []st
 	var scalarRanges []profileRange
 	roots := map[string]bool{}
 	for i, k := range index.Key {
-		if k.Hashed || k.Text || k.Plane2D || k.Sphere2D {
+		// Explicit bounds describe stored hash values. Equality lookups
+		// instead rely on the backend's confirmed bucket and prefix.
+		if k.Hashed && (p.Min.Len() == 0 && p.Max.Len() == 0 || p.Filter.Len() != 0 ||
+			index.Sparse || index.PartialFilterExpression != nil) {
+			return nil
+		}
+		if k.Text || k.Plane2D || k.Sphere2D {
 			return nil
 		}
 		root, _, _ := strings.Cut(k.Field, ".")

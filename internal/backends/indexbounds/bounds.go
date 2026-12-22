@@ -549,6 +549,15 @@ func (b *Bounds) TrialKeyCount(ctx context.Context, doc *types.Document, matches
 // DistinctKeyCount counts logical entries in the requested interval, including
 // zero for a storage candidate outside the BSON predicate.
 func (b *Bounds) DistinctKeyCount(ctx context.Context, doc *types.Document, matches func([]any) bool) (int, error) {
+	if b.hashed && (b.min != nil || b.max != nil) {
+		// SQL can widen the interval to whole buckets. Recheck the
+		// complete tuple, including ordinary prefix and suffix fields.
+		key, err := b.documentKey(doc, false)
+		if err != nil || key == nil {
+			return 0, err
+		}
+		return 1, nil
+	}
 	if b.hashed || b.extract != nil {
 		return 1, nil
 	}
