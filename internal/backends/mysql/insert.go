@@ -52,7 +52,7 @@ func prepareInsertStatement(ctx context.Context, schema, tableName string, cappe
 			args = append(args, doc.RecordID())
 		}
 		args = append(args, string(b))
-		keys, err := metadata.HashIndexKeys(doc, hashed)
+		keys, err := metadata.HashIndexKeys(ctx, doc, hashed)
 		if err != nil {
 			return "", nil, err
 		}

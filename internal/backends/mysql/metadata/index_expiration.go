@@ -66,6 +66,7 @@ func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expirat
 		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
 	}
 
+	var build, remove string
 	old := new(backends.PreviousIndexOptions)
 	var updated *Collection
 	err = p.InTransaction(ctx, func(tx *fsql.Tx) error {
@@ -105,6 +106,16 @@ func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expirat
 			if err := modifyUnique(ctx, tx, dbName, c, target, expiration, old); err != nil {
 				return err
 			}
+			if old.PrepareUnique != nil || old.Unique {
+				if target.PrepareUnique || target.ConvertedUnique {
+					if target.UniqueDigest == "" {
+						build = target.Index
+					}
+				} else {
+					remove = target.UniqueDigest
+					target.UniqueDigest = ""
+				}
+			}
 			if expiration.DryRun || old.Violations.Len() > 0 {
 				return nil
 			}
@@ -143,5 +154,13 @@ func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expirat
 	}
 	updated.RecordOrderColumn = c.RecordOrderColumn
 	r.colls[dbName][name] = updated
+	if build != "" {
+		r.ensureUniqueDigest(ctx, p, dbName, updated, build)
+	}
+	if remove != "" && !fsql.HasTransaction(ctx) {
+		if err := dropUniqueDigest(ctx, p, dbName, c.TableName, remove); err != nil {
+			r.l.WarnContext(ctx, "Failed to remove unique lookup", "error", err)
+		}
+	}
 	return old, nil
 }

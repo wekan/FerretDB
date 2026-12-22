@@ -542,7 +542,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 
 			arg := must.NotFail(sjson.MarshalSingleValue(id))
 
-			keys, err := metadata.HashIndexKeys(doc, hashed)
+			keys, err := metadata.HashIndexKeys(ctx, doc, hashed)
 			if err != nil {
 				return err
 			}

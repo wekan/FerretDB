@@ -2838,13 +2838,22 @@ Compound indexes share a 3,072-byte budget, reserving eight bytes for
 each hashed field. Two values can share a prefix and still match
 different queries or coexist in a unique index.
 
-For converted indexes and new ordinary unique indexes, including partial
-and locale-aware ones, FerretDB locks the collection catalog row and
-compares complete BSON keys under a shared lock on stored documents.
-Each such index can add a collection scan per write batch. The physical
-SQL prefix index remains non-unique. Simple sparse unique indexes use
-the separate fingerprint checks. Upgrade all writers together and route
-writes through FerretDB.
+For new ordinary unique indexes and staged conversions, FerretDB locks
+the collection catalog row and looks up stored fingerprints of BSON
+keys. This includes partial and locale-aware indexes. A scalar key uses
+an indexed 32-byte fingerprint. For arrays, SQL searches a packed list
+of fingerprints. FerretDB compares the full BSON keys of candidates
+before rejecting a duplicate. Array-heavy workloads can still scan many
+rows. The SQL prefix index remains non-unique. Upgrade all writers
+together and route writes through FerretDB so fingerprints stay current.
+
+Creating or preparing an index may add two helper columns and an index
+using a separate `ALTER TABLE`. FerretDB backfills existing documents
+under the collection lock before enabling the lookup. Allow time and
+space for that work. If the lookup cannot be installed, uniqueness
+checks continue with a collection scan. Older converted indexes also
+use scans until rebuilt. Dry runs and final conversion still check all
+documents for existing duplicates.
 
 Legacy generated `VARCHAR(255)` columns retain their limit while any
 index references them. To upgrade a field, save the index definitions,

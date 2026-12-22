@@ -44,6 +44,9 @@ func (i IndexInfo) hashed() bool {
 
 // HashedColumn returns the physical hash column for an index.
 func (i IndexInfo) HashedColumn() string {
+	if i.UniqueDigest != "" {
+		return i.UniqueDigest
+	}
 	digest := sha256.Sum256([]byte(i.Index))
 	return fmt.Sprintf("_ferretdb_hash_%x", digest[:16])
 }
@@ -64,7 +67,7 @@ func (c *Collection) HashedIndexes() []IndexInfo {
 func (c *Collection) WriteHashIndexes() []IndexInfo {
 	indexes := c.HashedIndexes()
 	for _, idx := range c.Indexes {
-		if idx.sparseDigest() {
+		if idx.sparseDigest() || idx.UniqueDigest != "" {
 			indexes = append(indexes, idx)
 		}
 	}
@@ -72,9 +75,25 @@ func (c *Collection) WriteHashIndexes() []IndexInfo {
 }
 
 // HashIndexKeys validates each indexed path and computes the stored keys.
-func HashIndexKeys(doc *types.Document, indexes []IndexInfo) ([]any, error) {
+func HashIndexKeys(ctx context.Context, doc *types.Document, indexes []IndexInfo) ([]any, error) {
 	values := make([]any, 0, len(indexes))
 	for _, index := range indexes {
+		if index.UniqueDigest != "" {
+			k, err := makeUniqueKeys(index)
+			if err != nil {
+				return nil, err
+			}
+			keys, err := k.fingerprints(ctx, doc)
+			if err != nil {
+				return nil, err
+			}
+			packed := make([]byte, 0, len(keys)*sha256.Size)
+			for _, key := range keys {
+				packed = append(packed, key.Hash[:]...)
+			}
+			values = append(values, packed)
+			continue
+		}
 		if index.sparseDigest() {
 			paths := make([][]string, len(index.Key))
 			for i, k := range index.Key {
@@ -164,7 +183,7 @@ func backfillHashedIndexes(ctx context.Context, tx *fsql.Tx, db, table string, i
 		if err != nil {
 			return err
 		}
-		keys, err := HashIndexKeys(doc, indexes)
+		keys, err := HashIndexKeys(ctx, doc, indexes)
 		if err != nil {
 			return err
 		}

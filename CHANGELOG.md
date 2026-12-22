@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Use persisted BSON key fingerprints to narrow uniqueness checks on
+  MySQL and MariaDB for new ordinary unique indexes and staged
+  conversions. Compare complete candidate keys and keep the scan
+  fallback for older indexes.
+
 - Fix MySQL and MariaDB error 1170 when upgrading legacy collections
   with compound indexes on `_id`. Rebuild affected indexes in the same
   table alteration and retain their names, field order and directions.

@@ -20,6 +20,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
@@ -82,12 +84,15 @@ func (k uniqueKeys) fingerprints(ctx context.Context, doc *types.Document) ([]in
 
 // The exclusive catalog lock serializes incoming claims. A locking read
 // observes committed writes even in a transaction with an older snapshot.
-func (k uniqueKeys) scan(ctx context.Context, tx *fsql.Tx, schema, table, order string, visit func(any, []indexbounds.SparseFingerprint) error) error {
+func (k uniqueKeys) scan(ctx context.Context, tx *fsql.Tx, schema, table, order, predicate string, args []any, visit func(any, []indexbounds.SparseFingerprint) error) error {
 	q := "SELECT " + DefaultColumn + " FROM " + QuoteIdent(schema) + "." + QuoteIdent(table)
+	if predicate != "" {
+		q += " WHERE TRUE" + predicate
+	}
 	if order != "" {
 		q += " ORDER BY " + QuoteIdent(order)
 	}
-	rows, err := tx.QueryContext(ctx, q+" LOCK IN SHARE MODE")
+	rows, err := tx.QueryContext(ctx, q+" LOCK IN SHARE MODE", args...)
 	if err != nil {
 		return err
 	}
@@ -129,7 +134,7 @@ func reportUnique(ctx context.Context, tx *fsql.Tx, schema, table, order string,
 	}
 	var sorter indexbounds.ConflictSorter
 	defer sorter.Close()
-	err = k.scan(ctx, tx, schema, table, order, func(id any, keys []indexbounds.SparseFingerprint) error {
+	err = k.scan(ctx, tx, schema, table, order, "", nil, func(id any, keys []indexbounds.SparseFingerprint) error {
 		for _, key := range keys {
 			if err := sorter.Add(ctx, string(directions)+key.Key[len(directions):], id); err != nil {
 				return err
@@ -232,7 +237,7 @@ func validateManagedUnique(ctx context.Context, tx *fsql.Tx, schema, table strin
 	if len(claims) == 0 {
 		return nil
 	}
-	err = k.scan(ctx, tx, schema, table, "", func(id any, keys []indexbounds.SparseFingerprint) error {
+	visit := func(id any, keys []indexbounds.SparseFingerprint) error {
 		var owner string
 		if len(replaced) > 0 {
 			raw, err := sjson.MarshalSingleValue(id)
@@ -254,7 +259,15 @@ func validateManagedUnique(ctx context.Context, tx *fsql.Tx, schema, table strin
 			}
 		}
 		return nil
-	})
+	}
+	if index.UniqueDigest == "" {
+		err = k.scan(ctx, tx, schema, table, "", "", nil, visit)
+	} else {
+		col := index.UniqueDigest
+		err = scanMultiDigests(QuoteIdent(col+"_one"), QuoteIdent(col), claims, func(predicate string, args []any) error {
+			return k.scan(ctx, tx, schema, table, "", predicate, args, visit)
+		})
+	}
 	if err != nil {
 		return err
 	}
@@ -266,4 +279,66 @@ func validateManagedUnique(ctx context.Context, tx *fsql.Tx, schema, table strin
 		}
 	}
 	return nil
+}
+
+// Install the optional lookup after publishing the logical index. DDL commits
+// implicitly. Until the backfill and catalog update commit together, writers
+// continue to check all rows. Separate names isolate concurrent builders.
+func (r *Registry) ensureUniqueDigest(ctx context.Context, db *fsql.DB, schema string, c *Collection, physical string) {
+	if fsql.HasTransaction(ctx) {
+		return
+	}
+	col := "_ferretdb_u_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	packed, scalar := QuoteIdent(col), QuoteIdent(col+"_one")
+	q := "ALTER TABLE " + QuoteIdent(schema) + "." + QuoteIdent(c.TableName) + " ADD COLUMN " + packed + " LONGBLOB NULL, ADD COLUMN " + scalar +
+		" BINARY(32) GENERATED ALWAYS AS (IF(OCTET_LENGTH(" + packed + ")=32," + packed + ",NULL)) VIRTUAL, ADD INDEX " + scalar + " (" + scalar + ")"
+	if _, err := db.ExecContext(ctx, q); err != nil {
+		r.l.WarnContext(ctx, "Using full unique checks", "error", err)
+		return
+	}
+	var updated *Collection
+	var publishing bool
+	err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		current, err := LockCollectionIndexes(ctx, tx, schema, c.TableName, true)
+		if err != nil {
+			return err
+		}
+		if current.UUID != c.UUID {
+			return nil
+		}
+		for i := range current.Indexes {
+			idx := &current.Indexes[i]
+			if idx.Index != physical || idx.UniqueDigest != "" || !(idx.PrepareUnique || idx.ConvertedUnique) {
+				continue
+			}
+			idx.UniqueDigest = col
+			if err := backfillHashedIndexes(ctx, tx, schema, c.TableName, Indexes{*idx}); err != nil {
+				return err
+			}
+			if err := storeCollectionIndexes(ctx, tx, schema, current); err != nil {
+				return err
+			}
+			updated = current
+			publishing = true
+			break
+		}
+		return nil
+	})
+	if err != nil {
+		r.l.WarnContext(ctx, "Unique lookup backfill failed", "error", err)
+	}
+	if !publishing {
+		if err := dropUniqueDigest(ctx, db, schema, c.TableName, col); err != nil {
+			r.l.WarnContext(ctx, "Failed to remove unused unique lookup", "error", err)
+		}
+	} else if err == nil {
+		updated.RecordOrderColumn = c.RecordOrderColumn
+		r.colls[schema][c.Name] = updated
+	}
+}
+
+func dropUniqueDigest(ctx context.Context, db *fsql.DB, schema, table, col string) error {
+	scalar := QuoteIdent(col + "_one")
+	_, err := db.ExecContext(ctx, "ALTER TABLE "+QuoteIdent(schema)+"."+QuoteIdent(table)+" DROP INDEX "+scalar+", DROP COLUMN "+scalar+", DROP COLUMN "+QuoteIdent(col))
+	return err
 }

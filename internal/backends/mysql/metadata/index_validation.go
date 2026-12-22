@@ -241,7 +241,7 @@ func scanSparseDigests(col string, known map[[32]byte][]string, scan func(string
 	})
 }
 
-func digestBatches(known map[[32]byte][]string, flush func([]any) error) error {
+func digestBatches[T any](known map[[32]byte]T, flush func([]any) error) error {
 	const limit = 1024
 	args := make([]any, 0, min(limit, len(known)))
 	for hash := range known {
@@ -262,11 +262,11 @@ func digestBatches(known map[[32]byte][]string, flush func([]any) error) error {
 // scanMultiDigests keeps scalar lookups indexed and searches the packed
 // fingerprints of multikey rows in SQL. An unaligned match or collision
 // only adds a candidate. The full BSON comparison decides uniqueness.
-func scanMultiDigests(scalar, packed string, known map[[32]byte][]string, scan func(string, []any) error) error {
+func scanMultiDigests[T any](scalar, packed string, known map[[32]byte]T, scan func(string, []any) error) error {
 	return digestBatches(known, func(args []any) error {
 		n := len(args)
 		member := "LOCATE(CAST(? AS BINARY), " + packed + ") > 0"
-		predicate := " AND (" + scalar + " IN (" + strings.Repeat("?,", n-1) + "?) OR (" + scalar + " IS NULL AND (" + strings.Repeat(member+" OR ", n-1) + member + ")))"
+		predicate := " AND (" + scalar + " IN (" + strings.Repeat("?,", n-1) + "?) OR (" + scalar + " IS NULL AND (" + packed + " IS NULL OR " + strings.Repeat(member+" OR ", n-1) + member + ")))"
 		return scan(predicate, append(args, args...))
 	})
 }

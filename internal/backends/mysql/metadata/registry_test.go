@@ -889,7 +889,7 @@ func TestSparseIndexUpgrade(t *testing.T) {
 		// Check candidate selection itself. A BSON recheck alone would hide a
 		// regression that fetched every multikey document from the server.
 		probe := must.NotFail(types.NewDocument("tag", int64(11)))
-		digest := must.NotFail(HashIndexKeys(probe, Indexes{idx}))[0].([]byte)
+		digest := must.NotFail(HashIndexKeys(ctx, probe, Indexes{idx}))[0].([]byte)
 		known := map[[32]byte][]string{[32]byte(digest): nil}
 		require.NoError(t, scanMultiDigests(QuoteIdent(idx.HashedColumn()+"_one"), QuoteIdent(idx.HashedColumn()), known, func(predicate string, args []any) error {
 			var raw []byte
@@ -962,7 +962,7 @@ func TestSparseMultiDigests(t *testing.T) {
 	legacy.SparseColumn = sparseDigestPrefix + "test"
 	keys := func(v any) []any {
 		doc := must.NotFail(types.NewDocument("values", v))
-		return must.NotFail(HashIndexKeys(doc, Indexes{idx, legacy}))
+		return must.NotFail(HashIndexKeys(t.Context(), doc, Indexes{idx, legacy}))
 	}
 	first := keys(int32(3))
 	second := keys(int64(7))
@@ -1065,4 +1065,86 @@ func TestLargeSecondaryUpgrade(t *testing.T) {
 	var got string
 	require.NoError(t, p.QueryRowContext(ctx, "SELECT "+col+" FROM "+table).Scan(&got))
 	require.Equal(t, string(must.NotFail(sjson.MarshalSingleValue(value))), got)
+}
+
+func TestManagedUniqueDigests(t *testing.T) {
+	if os.Getenv("TEST_MYSQL_URL") == "" {
+		t.Skip("requires MySQL")
+	}
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	r, p, schema := createDatabase(t, ctx)
+	const name = "digests"
+	_, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: schema, Name: name})
+	require.NoError(t, err)
+	c := must.NotFail(r.CollectionGet(ctx, schema, name))
+	table := QuoteIdent(schema) + "." + QuoteIdent(c.TableName)
+	doc := func(id string, value any) *types.Document {
+		return must.NotFail(types.NewDocument("_id", id, "k", value))
+	}
+	for _, d := range []*types.Document{doc("a", "first"), doc("b", must.NotFail(types.NewArray("second", "third")))} {
+		_, err = p.ExecContext(ctx, "INSERT INTO "+table+" ("+DefaultColumn+") VALUES (?)", must.NotFail(sjson.Marshal(d)))
+		require.NoError(t, err)
+	}
+	spec := IndexInfo{Name: "candidate", Key: []IndexKeyPair{{Field: "k"}}}
+	catalog := func() IndexInfo { return must.NotFail(r.ReadIndexCatalog(ctx, schema, name)).Indexes[1] }
+	checkRemoved := func(col string) {
+		var n int
+		require.NoError(t, p.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=? AND table_name=? AND column_name IN (?,?)", schema, c.TableName, col, col+"_one").Scan(&n))
+		require.Zero(t, n)
+	}
+	for _, direct := range []bool{false, true} {
+		spec.Unique = direct
+		require.NoError(t, r.IndexesCreate(ctx, schema, name, Indexes{spec}))
+		if !direct {
+			for _, on := range []bool{true, false, true} {
+				before := catalog()
+				_, err = r.ModifyIndex(ctx, schema, name, backends.IndexModification{Name: spec.Name, PrepareUnique: &on})
+				require.NoError(t, err)
+				if on {
+					require.NotEmpty(t, catalog().UniqueDigest)
+				} else {
+					require.Empty(t, catalog().UniqueDigest)
+					checkRemoved(before.UniqueDigest)
+				}
+			}
+			_, err = r.ModifyIndex(ctx, schema, name, backends.IndexModification{Name: spec.Name, Unique: true})
+			require.NoError(t, err)
+		}
+		require.NoError(t, r.initCollections(ctx, schema, p))
+		idx := catalog()
+		col := idx.UniqueDigest
+		require.NotEmpty(t, col)
+		var lengths string
+		require.NoError(t, p.QueryRowContext(ctx, "SELECT GROUP_CONCAT(OCTET_LENGTH("+QuoteIdent(col)+") ORDER BY OCTET_LENGTH("+QuoteIdent(col)+")) FROM "+table).Scan(&lengths))
+		require.Equal(t, "32,64", lengths)
+		// Verify actual SQL filtering independently of the final BSON comparison.
+		for value, want := range map[string]int{"first": 1, "third": 1, "other": 0} {
+			probe := must.NotFail(HashIndexKeys(ctx, doc("new", value), Indexes{idx}))[0].([]byte)
+			known := map[[32]byte]bool{[32]byte(probe): true}
+			require.NoError(t, scanMultiDigests(QuoteIdent(col+"_one"), QuoteIdent(col), known, func(predicate string, args []any) error {
+				var n int
+				err := p.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" WHERE TRUE"+predicate, args...).Scan(&n)
+				require.Equal(t, want, n)
+				return err
+			}))
+		}
+		check := func(value string) error {
+			return p.InTransaction(ctx, func(tx *fsql.Tx) error {
+				return ValidateManagedUniqueKeys(ctx, tx, schema, c.TableName, Indexes{idx}, []*types.Document{doc("new", value)}, nil)
+			})
+		}
+		require.True(t, backends.ErrorCodeIs(check("third"), backends.ErrorCodeInsertDuplicateID))
+		require.True(t, backends.ErrorCodeIs(check("first"), backends.ErrorCodeInsertDuplicateID))
+		require.NoError(t, check("other"))
+		// A matching fingerprint alone must never reject a different BSON key.
+		digest := must.NotFail(HashIndexKeys(ctx, doc("new", "other"), Indexes{idx}))[0]
+		_, err = p.ExecContext(ctx, "UPDATE "+table+" SET "+QuoteIdent(col)+"=? WHERE "+QuoteIdent(col+"_one")+" IS NOT NULL", digest)
+		require.NoError(t, err)
+		require.NoError(t, check("other"))
+		_, err = p.ExecContext(ctx, "UPDATE "+table+" SET "+QuoteIdent(col)+"=NULL")
+		require.NoError(t, err)
+		require.True(t, backends.ErrorCodeIs(check("first"), backends.ErrorCodeInsertDuplicateID))
+		require.NoError(t, r.IndexesDrop(ctx, schema, name, []string{spec.Name}))
+		checkRemoved(col)
+	}
 }

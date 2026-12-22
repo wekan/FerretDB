@@ -1386,6 +1386,11 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 	updated.RecordOrderColumn = c.RecordOrderColumn
 	r.colls[dbName][collectionName] = updated
 	r.ensureMultikey(ctx, p, dbName, c.TableName, updated.Indexes)
+	for _, idx := range createdIndexes {
+		if idx.ConvertedUnique {
+			r.ensureUniqueDigest(ctx, p, dbName, updated, idx.Index)
+		}
+	}
 	return nil
 }
 
@@ -1489,6 +1494,11 @@ func (r *Registry) indexesDrop(ctx context.Context, p *fsql.DB, dbName, collecti
 		}
 	}
 	for _, index := range dropped {
+		if index.UniqueDigest != "" {
+			if err := dropUniqueDigest(ctx, p, dbName, c.TableName, index.UniqueDigest); err != nil {
+				return err
+			}
+		}
 		if index.Sparse {
 			if err := dropSparseIndex(ctx, p, dbName, c.TableName, index); err != nil {
 				return err

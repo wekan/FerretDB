@@ -56,6 +56,7 @@ type IndexInfo struct {
 	ConvertedUnique         bool
 	Sparse                  bool
 	SparseColumn            string
+	UniqueDigest            string
 	Hidden                  bool
 	Collation               *types.Document
 	PartialFilterExpression *types.Document
@@ -122,6 +123,7 @@ func (indexes Indexes) deepCopy() Indexes {
 			ConvertedUnique:      index.ConvertedUnique,
 			Sparse:               index.Sparse,
 			SparseColumn:         index.SparseColumn,
+			UniqueDigest:         index.UniqueDigest,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
 			SphereLevels:         index.SphereLevels,
@@ -195,6 +197,9 @@ func (indexes Indexes) marshal() *types.Array {
 		))
 		if index.PrepareUnique {
 			entry.Set("prepareUnique", true)
+		}
+		if index.UniqueDigest != "" {
+			entry.Set("uniqueDigest", index.UniqueDigest)
 		}
 		if index.ConvertedUnique {
 			entry.Set("convertedUnique", true)
@@ -322,6 +327,8 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 		sparse, _ := v.(bool)
 		v, _ = index.Get("sparseColumn")
 		sparseColumn, _ := v.(string)
+		v, _ = index.Get("uniqueDigest")
+		digest, _ := v.(string)
 
 		res[i] = IndexInfo{
 			Name:                    must.NotFail(index.Get("name")).(string),
@@ -332,6 +339,7 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 			ConvertedUnique:         index.Has("convertedUnique"),
 			Sparse:                  sparse,
 			SparseColumn:            sparseColumn,
+			UniqueDigest:            digest,
 			Hidden:                  hidden,
 			Collation:               collation,
 			PartialFilterExpression: partial,
