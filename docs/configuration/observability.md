@@ -568,9 +568,29 @@ If a branch needs an unmeasured access path or the profiler cannot
 resolve the bounds of all groups, it omits the combined count.
 The query and its results are unchanged.
 
-The profiler needs all indexed fields, including trailing fields of a
-compound index, to reconstruct array entries. It omits counts for
-incomplete projections, unsupported predicates and custom collations.
+For a confirmed single-index plan, the profiler uses the fields
+actually decoded by storage. A client projection can omit indexed
+fields without losing the key count. For example, with the index
+`{ tenant: 1, score: 1 }`, both queries below count two keys for a
+single matching document with `score: [2, 2, 4]`.
+
+```javascript
+db.results.find({ tenant: "east" }, { _id: 0, tenant: 1 })
+  .hint({ tenant: 1, score: 1 }).sort({ tenant: 1 })
+
+db.results.aggregate([
+  { $match: { tenant: "east" } },
+  { $count: "documents" }
+], { hint: { tenant: 1, score: 1 } })
+```
+
+The first query returns just the tenant. The second counts one
+document. SQLite decodes the top-level fields needed for the index
+in addition to the requested fields. For partial indexes it decodes
+the full document to check membership, which can increase read costs
+for large documents. Other backends that return full documents need
+no additional decoding. The profiler still omits counts for unavailable
+key data, unsupported predicates and custom collations.
 
 For a sparse index on `v`, a document with `v: null` contributes one
 key. A document without `v` contributes none. A compound sparse key

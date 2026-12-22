@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Preserve profiler key counts for projected finds and counting
+  pipelines that omit index fields. SQLite retains compound key
+  fields and checks partial index membership on complete documents.
+  Use the actual decoded fields when measuring a storage plan.
+
 - Count logical index keys for overlapping scalar predicates in
   conjunctive groups of unions, including products above the expansion
   limit. Omit ambiguous counts when separate groups can match different

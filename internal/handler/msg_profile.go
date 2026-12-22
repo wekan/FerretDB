@@ -214,7 +214,7 @@ func (s *profiledSource) Next() (struct{}, *types.Document, error) {
 			if p.LookupFilter != nil {
 				params.Filter = p.LookupFilter
 			}
-			s.count = common.FindKeyCounter(params, p.SingleIndex, s.qp.DecodeFields)
+			s.count = common.FindKeyCounter(params, p.SingleIndex, p.DecodedFields)
 		}
 		s.qp = nil
 		switch {

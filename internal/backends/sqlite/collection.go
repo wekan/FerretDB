@@ -199,7 +199,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			if tracker != nil || params.PlanStats != nil {
 				indexes = sqlitePlanIndexes(ctx, db, meta, orderedRowIDQuery(meta.TableName, suffix), args, params)
 			}
-			iter, err := queryOrdered(ctx, db, meta.TableName, suffix, args, params.DecodeFields)
+			iter, err := queryOrdered(ctx, db, meta.TableName, suffix, args, planDecodeFields(params))
 			if err != nil {
 				return nil, lazyerrors.Error(err)
 			}
@@ -248,7 +248,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		return nil, lazyerrors.Error(err)
 	}
 
-	iter := newQueryIterator(ctx, rows, params.OnlyRecordIDs, params.DecodeFields)
+	iter := newQueryIterator(ctx, rows, params.OnlyRecordIDs, planDecodeFields(params))
 	if os.Getenv("DEBUGSPEED") == "true" {
 		iter = newSpeedQueryIterator(iter, &querySpeed{
 			logger:       c.r.Logger(),

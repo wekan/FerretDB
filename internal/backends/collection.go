@@ -125,6 +125,9 @@ type QueryParams struct {
 
 // QueryPlanStats describes the storage plan used for a query.
 type QueryPlanStats struct {
+	// DecodedFields records the actual top-level fields returned by a
+	// selective decoder. Leave empty when returning complete documents.
+	DecodedFields []string
 	// SingleIndex retains the key pattern only for a single reported access path.
 	SingleIndex *IndexInfo
 	// LookupFilter excludes conditions proven to run after the index read.

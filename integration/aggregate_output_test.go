@@ -2626,6 +2626,29 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 		Keys: bson.D{{"group", 1}, {"v", 1}}, Options: options.Index().SetName(hint),
 	})
 	require.NoError(t, err)
+	// The projection and count pipeline only consume group. The index
+	// also contains v, whose duplicate d must be counted just once.
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	projected := bson.M{}
+	require.NoError(t, c.FindOne(ctx, bson.M{"group": "a"}, options.FindOne().SetHint(hint).SetSort(bson.D{{"group", 1}}).SetProjection(bson.M{"_id": 0, "group": 1})).Decode(&projected))
+	require.Equal(t, bson.M{"group": "a"}, projected)
+	cur, err := c.Aggregate(ctx, mongo.Pipeline{{{"$match", bson.M{"group": "a"}}}, {{"$count", "n"}}}, options.Aggregate().SetHint(hint))
+	require.NoError(t, err)
+	var totals []bson.M
+	require.NoError(t, cur.All(ctx, &totals))
+	require.Len(t, totals, 1)
+	require.EqualValues(t, 1, totals[0]["n"])
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	logs := db.Collection("system.profile")
+	cur, err = logs.Find(ctx, bson.M{})
+	require.NoError(t, err)
+	var measured []bson.M
+	require.NoError(t, cur.All(ctx, &measured))
+	require.Len(t, measured, 2)
+	for _, entry := range measured {
+		require.EqualValues(t, 2, entry["keysExamined"], "%v", entry)
+	}
+	require.NoError(t, logs.Drop(ctx))
 	values := bson.A{bson.M{"v": "d"}, bson.M{"v": bson.M{"$in": bson.A{"d", "e"}}}}
 	rows = profile(bson.M{"$and": bson.A{
 		bson.M{"$or": bson.A{bson.M{"group": "a"}, bson.M{"group": "b"}}},
@@ -2847,6 +2870,16 @@ func TestProfilerIndexMembership(t *testing.T) {
 		if name == "active" {
 			require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
 			require.NoError(t, c.FindOne(ctx, bson.M{"v": bson.M{"$gte": "b", "$lt": "c"}, "active": true}, options.FindOne().SetHint(name).SetSort(bson.D{{"v", 1}}).SetProjection(bson.M{"_id": 1})).Err())
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+			row = nil
+			require.NoError(t, logs.FindOne(ctx, bson.M{}).Decode(&row))
+			require.EqualValues(t, 1, row["keysExamined"], "%v", row)
+			require.NoError(t, logs.Drop(ctx))
+			// Membership still needs active even when the query and projection omit it.
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+			var projected bson.M
+			require.NoError(t, c.FindOne(ctx, bson.M{"v": "b"}, options.FindOne().SetHint(name).SetSort(bson.D{{"v", 1}}).SetProjection(bson.M{"_id": 0, "v": 1})).Decode(&projected))
+			require.Equal(t, bson.M{"v": "b"}, projected)
 			require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
 			row = nil
 			require.NoError(t, logs.FindOne(ctx, bson.M{}).Decode(&row))

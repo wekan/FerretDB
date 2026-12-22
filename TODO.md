@@ -83,7 +83,7 @@ newest push, and the platforms each test image publishes from its registry.
   are added, recheck each foreign collection on cursor continuation.
 
 - Extend `profile` key counts for ordinary secondary indexes to
-  collation, unions spanning multiple indexes and incomplete decoded keys.
+  collation and unions spanning multiple indexes.
   Resolve multikey bounds for union groups that share array paths.
   Verify automatic hash plans on remote shared SQL services.
   Measure keys discarded by SQL filters when storage statistics permit.

@@ -17,6 +17,7 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 
@@ -37,6 +38,33 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 		return nil, backends.ErrIndexAccessStatsUnavailable
 	}
 	return c.r.IndexUsage(c.dbName, c.name, meta.Settings.UUID)
+}
+
+// planDecodeFields runs after plan selection. Trailing fields omitted by
+// the client can expand a single result into several distinct index keys.
+func planDecodeFields(params *backends.QueryParams) []string {
+	fields := params.DecodeFields
+	stats := params.PlanStats
+	if stats == nil {
+		return fields
+	}
+	if idx := stats.SingleIndex; idx != nil && len(fields) > 0 && params.DistinctField == "" && !params.OnlyRecordIDs {
+		if idx.PartialFilterExpression != nil {
+			// Membership can depend on arbitrary non-key paths.
+			fields = nil
+		} else {
+			fields = slices.Clone(fields)
+			for _, k := range idx.Key {
+				root, _, _ := strings.Cut(k.Field, ".")
+				if !slices.Contains(fields, root) {
+					fields = append(fields, root)
+				}
+			}
+			slices.Sort(fields)
+		}
+	}
+	stats.DecodedFields = fields
+	return fields
 }
 
 func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collection, query string, args []any, params *backends.QueryParams) []string {
