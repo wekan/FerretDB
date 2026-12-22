@@ -1325,9 +1325,6 @@ func aggregateCommandBindings(ctx context.Context, command *types.Document) (*ty
 // covered by the read collator.
 func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline []any, spec *types.Document) (context.Context, error) {
 	unsupported := handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Unsupported aggregation for locale comparison", "collation")
-	if cmd.Has("hint") {
-		return ctx, unsupported
-	}
 	if bindings, err := cmd.Get("let"); err == nil && !common.CollatableOperand(bindings) {
 		return ctx, unsupported
 	}

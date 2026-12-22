@@ -428,9 +428,6 @@ func legacyReadCollation(ctx context.Context, cmd, filter *types.Document) (cont
 	if err != nil || spec == nil {
 		return ctx, err
 	}
-	if cmd.Has("hint") {
-		return ctx, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Locale-aware reads require an unhinted scan", "hint")
-	}
 	transform, err := readComparisonKey(spec)
 	if err != nil {
 		return ctx, err

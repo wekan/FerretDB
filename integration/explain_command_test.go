@@ -2880,11 +2880,9 @@ func TestFindLocaleCollation(t *testing.T) {
 	require.Len(t, got, 3)
 	require.Equal(t, []any{"Z", "Å", "Ä"}, []any{got[0]["letter"], got[1]["letter"], got[2]["letter"]})
 	if !setup.IsMongoDB(t) {
-		for _, extra := range []bson.E{{Key: "hint", Value: "name_1"}, {Key: "returnKey", Value: true}} {
-			var failure mongo.CommandError
-			require.ErrorAs(t, c.Database().RunCommand(ctx, append(cmd, extra)).Err(), &failure)
-			require.EqualValues(t, 238, failure.Code)
-		}
+		var failure mongo.CommandError
+		require.ErrorAs(t, c.Database().RunCommand(ctx, append(cmd, bson.E{Key: "returnKey", Value: true})).Err(), &failure)
+		require.EqualValues(t, 238, failure.Code)
 	}
 }
 
@@ -3744,14 +3742,14 @@ func TestDeleteLocaleCollation(t *testing.T) {
 	batch := bson.A{
 		bson.M{"q": bson.M{"name": "OTHER"}, "limit": 1, "collation": locale},
 		bson.M{"q": bson.M{"name": "ecole"}, "limit": 0},
-		bson.M{"q": bson.M{}, "limit": 0, "collation": locale, "hint": "_id_"},
+		bson.M{"q": bson.M{}, "limit": 0, "collation": locale, "hint": "missing_index"},
 		bson.M{"q": bson.M{}, "limit": 0, "collation": bson.M{"locale": "en", "strength": 7}},
 	}
 	err = c.Database().RunCommand(ctx, bson.D{{"delete", c.Name()}, {"deletes", batch}, {"ordered", false}}).Err()
 	var failure mongo.WriteException
 	require.ErrorAs(t, err, &failure)
 	require.Len(t, failure.WriteErrors, 2)
-	for i, code := range []int{238, 2} {
+	for i, code := range []int{2, 2} {
 		require.EqualValues(t, i+2, failure.WriteErrors[i].Index)
 		require.EqualValues(t, code, failure.WriteErrors[i].Code)
 	}
@@ -3800,13 +3798,13 @@ func TestUpdateLocaleCollation(t *testing.T) {
 	require.NoError(t, c.Database().RunCommand(ctx, remove).Decode(&reply))
 	require.Equal(t, "A", reply["value"].(bson.M)["_id"])
 	require.NoError(t, c.FindOne(ctx, bson.M{"_id": "a"}).Err())
-	op["hint"] = "_id_"
+	op["hint"] = "missing_index"
 	cmd[1].Value = bson.A{op, bson.M{"q": q, "u": bson.M{"$inc": bson.M{"count": 1}}, "collation": locale, "upsert": true}}
 	err = c.Database().RunCommand(ctx, append(cmd, bson.E{Key: "ordered", Value: false})).Err()
 	var failure mongo.WriteException
 	require.ErrorAs(t, err, &failure)
 	require.Len(t, failure.WriteErrors, 1)
-	require.EqualValues(t, 238, failure.WriteErrors[0].Code)
+	require.EqualValues(t, 2, failure.WriteErrors[0].Code)
 	require.NoError(t, c.FindOne(ctx, bson.M{"_id": "a", "count": 1}).Err())
 }
 
@@ -3835,4 +3833,63 @@ func TestModifierLocaleCollation(t *testing.T) {
 	require.Equal(t, bson.A{"x"}, doc["others"])
 	require.Equal(t, bson.A{"Item2", "item10"}, doc["list"])
 	require.Equal(t, bson.A{bson.M{"name": "x"}, bson.M{"name": "École", "selected": true, "filtered": true}}, doc["items"])
+}
+
+func TestHintLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.M{"_id": 1, "name": "École"}, bson.M{"_id": 2, "name": "ECOLE", "rank": 1}, bson.M{"_id": 3, "name": "other", "rank": 2}})
+	require.NoError(t, err)
+	key := bson.D{{"rank", 1}}
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key, Options: options.Index().SetName("ranked").SetSparse(true)})
+	require.NoError(t, err)
+	locale := bson.M{"locale": "en", "strength": 1}
+	q := bson.M{"name": "ecole"}
+	run := func(cmd bson.D) bson.M {
+		t.Helper()
+		var reply bson.M
+		require.NoError(t, c.Database().RunCommand(ctx, cmd).Decode(&reply))
+		return reply
+	}
+	explain := func(cmd bson.D, field string) {
+		t.Helper()
+		stats := run(bson.D{{"explain", cmd}, {"verbosity", "executionStats"}})["executionStats"].(bson.M)
+		require.EqualValues(t, 1, stats["executionStages"].(bson.M)[field])
+	}
+	find := bson.D{{"find", c.Name()}, {"filter", q}, {"collation", locale}, {"hint", "ranked"}}
+	batch := run(find)["cursor"].(bson.M)["firstBatch"].(bson.A)
+	require.Len(t, batch, 1)
+	require.EqualValues(t, 2, batch[0].(bson.M)["_id"])
+	count := bson.D{{"count", c.Name()}, {"query", q}, {"collation", locale}, {"hint", key}}
+	require.EqualValues(t, 1, run(count)["n"])
+	explain(count, "nCounted")
+	distinct := bson.D{{"distinct", c.Name()}, {"key", "_id"}, {"query", q}, {"collation", locale}, {"hint", "ranked"}}
+	require.Equal(t, bson.A{int32(2)}, run(distinct)["values"])
+	for _, cmd := range []bson.D{find, distinct} {
+		stats := run(bson.D{{"explain", cmd}, {"verbosity", "executionStats"}})["executionStats"].(bson.M)
+		require.EqualValues(t, 1, stats["nReturned"])
+	}
+	agg := bson.D{{"aggregate", c.Name()}, {"pipeline", bson.A{bson.M{"$match": q}, bson.M{"$count": "n"}}}, {"cursor", bson.M{}}, {"collation", locale}, {"hint", key}}
+	require.EqualValues(t, 1, run(agg)["cursor"].(bson.M)["firstBatch"].(bson.A)[0].(bson.M)["n"])
+	update := bson.D{{"update", c.Name()}, {"updates", bson.A{bson.M{"q": q, "u": bson.M{"$set": bson.M{"marked": true}}, "multi": true, "hint": key, "collation": locale}}}}
+	explain(update, "nMatched")
+	require.EqualValues(t, 1, run(update)["n"])
+	fam := bson.D{{"findAndModify", c.Name()}, {"query", q}, {"update", bson.M{"$inc": bson.M{"visits": 1}}}, {"hint", "ranked"}, {"collation", locale}}
+	explain(fam, "nMatched")
+	before := run(fam)["value"].(bson.M)
+	require.EqualValues(t, 2, before["_id"])
+	require.Equal(t, true, before["marked"])
+	del := bson.D{{"delete", c.Name()}, {"deletes", bson.A{bson.M{"q": q, "limit": 0, "collation": locale, "hint": "ranked"}}}}
+	explain(del, "nWouldDelete")
+	require.EqualValues(t, 1, run(del)["n"])
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": 1, "marked": bson.M{"$exists": false}}).Err())
+	for _, cmd := range []bson.D{find, count, distinct, agg, fam} {
+		for i := range cmd {
+			if cmd[i].Key == "hint" {
+				cmd[i].Value = "missing_index"
+			}
+		}
+		var failure mongo.CommandError
+		require.ErrorAs(t, c.Database().RunCommand(ctx, cmd).Err(), &failure)
+		require.EqualValues(t, 2, failure.Code)
+	}
 }

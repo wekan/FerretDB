@@ -43,6 +43,7 @@ type DistinctParams struct {
 
 	Query any `ferretdb:"query,opt"`
 
+	Hint      any `ferretdb:"hint,opt"`
 	Collation any `ferretdb:"collation,opt"`
 
 	MaxTimeMS        int64           `ferretdb:"maxTimeMS,opt,wholePositiveNumber"`

@@ -255,6 +255,20 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		}
 		params.Filter = params.FindAndModify.Query
 	}
+	switch {
+	case deleteOp != nil:
+		qp.IndexHint = deleteOp.Hint
+	case params.Update != nil:
+		qp.IndexHint = params.Update.Updates[0].Hint
+	case params.FindAndModify != nil:
+		qp.IndexHint = params.FindAndModify.Hint
+	case cmd.Command() == "distinct":
+		hint, _ := cmd.Get("hint")
+		qp.IndexHint, err = distinctHint(hint, params.Filter)
+		if err != nil {
+			return nil, err
+		}
+	}
 	writeCommand := deleteOp != nil || params.Update != nil || params.FindAndModify != nil
 
 	// Aggregate execution validates its stages separately. A locale
@@ -479,7 +493,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 	} else if cmd.Command() == "distinct" && params.Verbosity != "queryPlanner" {
 		start := time.Now()
 		var reads explainReadStats
-		_, returned, err := h.executeDistinct(connCtx, coll, params.DistinctKey, params.Filter, &reads)
+		_, returned, err := h.executeDistinct(connCtx, coll, params.DistinctKey, params.Filter, qp.IndexHint, &reads)
 		if err != nil {
 			return nil, err
 		}
@@ -876,7 +890,7 @@ func (h *Handler) explainUpdateExecution(ctx context.Context, coll backends.Coll
 	if err != nil {
 		return nil, err
 	}
-	var qp backends.QueryParams
+	qp := backends.QueryParams{IndexHint: update.Hint}
 	if !h.DisablePushdown && !common.HasReadCollation(ctx) {
 		qp.Filter = update.Filter
 	}

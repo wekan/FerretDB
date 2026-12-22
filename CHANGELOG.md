@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Honor named and key-pattern hints on updates, deletes, `findAndModify`
+  and `distinct`. Allow ordinary index hints with locale-aware finds,
+  counts and supported aggregation pipelines. Preserve sparse index
+  membership in execution and explain, and report missing write indexes
+  per statement in batches.
+
 - Apply per-statement collation to unhinted updates and their explain
   results, including pipeline comparisons, positional and filtered array
   updates, set membership, array sorting and `$min`/`$max`.

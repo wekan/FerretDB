@@ -177,18 +177,7 @@ func (h *Handler) execDelete(ctx context.Context, c backends.Collection, p *comm
 // deleteCollation scopes the selector to one statement in a possibly mixed batch.
 // The delete itself uses the exact IDs returned by the scan.
 func deleteCollation(ctx context.Context, p *common.Delete) (context.Context, error) {
-	spec, err := parseCollationValue("delete", p.Collation)
-	if err != nil || spec == nil {
-		return ctx, err
-	}
-	if p.Hint != nil {
-		return ctx, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Locale-aware deletes require an unhinted scan", "hint")
-	}
-	transform, err := readComparisonKey(spec)
-	if err != nil {
-		return ctx, err
-	}
-	return common.WithReadCollation(ctx, transform, p.Filter)
+	return prepareWriteScan(ctx, "delete", p.Collation, p.Filter, &p.Hint)
 }
 
 // visitDeleteMatches selects the documents targeted by a single delete operation.
@@ -202,13 +191,13 @@ func (h *Handler) visitDeleteMatches(ctx context.Context, c backends.Collection,
 		return err
 	}
 
-	var qp backends.QueryParams
+	qp := backends.QueryParams{IndexHint: p.Hint}
 	if !h.DisablePushdown && !common.HasReadCollation(ctx) {
 		qp.Filter = p.Filter
 	}
 	q, err := queryWriteTargets(ctx, c, &qp)
 	if err != nil {
-		return lazyerrors.Error(err)
+		return lazyerrors.Error(indexHintError(err))
 	}
 	defer q.Iter.Close()
 	iter := iterator.WithContext(ctx, q.Iter)

@@ -202,7 +202,7 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 		}
 	}
 
-	var qp backends.QueryParams
+	qp := backends.QueryParams{IndexHint: params.Hint}
 	if !h.DisablePushdown && !common.HasReadCollation(ctx) {
 		qp.Filter = params.Query
 	}
@@ -214,7 +214,7 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 
 	queryRes, err := queryWriteTargets(ctx, c, &qp)
 	if err != nil {
-		return nil, lazyerrors.Error(err)
+		return nil, lazyerrors.Error(indexHintError(err))
 	}
 
 	closer.Add(queryRes.Iter)
@@ -380,5 +380,5 @@ func validationErrToUpdateErr(command string, ve *types.ValidationError) error {
 }
 
 func findAndModifyCollation(ctx context.Context, cmd *types.Document, p *common.FindAndModifyParams) (context.Context, error) {
-	return updateCollation(ctx, cmd.Command(), p.Collation, p.Query, cmd.Has("hint"))
+	return prepareWriteScan(ctx, cmd.Command(), p.Collation, p.Query, &p.Hint)
 }

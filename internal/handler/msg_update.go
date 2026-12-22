@@ -95,13 +95,20 @@ type preparedUpdate struct {
 	err            error
 }
 
-func updateCollation(ctx context.Context, command string, collation, filter *types.Document, hinted bool) (context.Context, error) {
+// prepareWriteScan normalizes the index selection for execution and explain.
+// A locale scan uses index membership but leaves comparisons to the handler.
+func prepareWriteScan(ctx context.Context, command string, collation, filter *types.Document, hint *any) (context.Context, error) {
+	if err := validateTextIndexHint(filter, *hint); err != nil {
+		return ctx, err
+	}
+	normalized, err := readIndexHint(*hint)
+	if err != nil {
+		return ctx, err
+	}
+	*hint = normalized
 	spec, err := parseCollationValue(command, collation)
 	if err != nil || spec == nil {
 		return ctx, err
-	}
-	if hinted {
-		return ctx, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Locale-aware writes require an unhinted scan", "collation")
 	}
 	transform, err := readComparisonKey(spec)
 	if err != nil {
@@ -123,7 +130,7 @@ func (h *Handler) prepareUpdates(connCtx context.Context, document *types.Docume
 		}
 
 		update := &params.Updates[i]
-		ctx, collationErr := updateCollation(connCtx, "update", update.Collation, update.Filter, update.Hint != nil)
+		ctx, collationErr := prepareWriteScan(connCtx, "update", update.Collation, update.Filter, &update.Hint)
 		prepared[i] = preparedUpdate{ctx: ctx, originalFilter: update.Filter, err: collationErr}
 		if collationErr != nil {
 			continue
@@ -251,7 +258,25 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 			}
 			continue
 		}
-		if err := prepared[i].err; err != nil {
+		var res *backends.QueryResult
+		statementCtx := prepared[i].ctx
+		filterCtx := statementCtx
+		err := prepared[i].err
+		if err == nil {
+			qp := backends.QueryParams{IndexHint: u.Hint}
+			if !h.DisablePushdown && !common.HasReadCollation(statementCtx) {
+				qp.Filter = u.Filter
+			}
+			filterCtx, err = common.BindTextIndex(statementCtx, c, u.Filter)
+			if err != nil {
+				return 0, 0, nil, err
+			}
+			res, err = queryWriteTargets(statementCtx, c, &qp)
+			if err != nil {
+				err = indexHintError(err)
+			}
+		}
+		if err != nil {
 			var commandErr *handlererrors.CommandError
 			if !errors.As(err, &commandErr) {
 				return 0, 0, nil, err
@@ -264,22 +289,6 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 			}
 			continue
 		}
-		var qp backends.QueryParams
-		statementCtx := prepared[i].ctx
-		if !h.DisablePushdown && !common.HasReadCollation(statementCtx) {
-			qp.Filter = u.Filter
-		}
-
-		filterCtx, err := common.BindTextIndex(statementCtx, c, u.Filter)
-		if err != nil {
-			return 0, 0, nil, err
-		}
-
-		res, err := queryWriteTargets(ctx, c, &qp)
-		if err != nil {
-			return 0, 0, nil, lazyerrors.Error(err)
-		}
-
 		if res.TimeSeries != nil {
 			if message := timeSeriesUpdateRestriction(res.TimeSeries, &u, prepared[i].originalFilter); message != "" {
 				res.Iter.Close()

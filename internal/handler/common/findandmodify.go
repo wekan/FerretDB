@@ -48,7 +48,7 @@ type FindAndModifyParams struct {
 	Fields       *types.Document `ferretdb:"fields,unimplemented"`
 	ArrayFilters *types.Array    `ferretdb:"arrayFilters,opt"`
 
-	Hint                     string          `ferretdb:"hint,ignored"`
+	Hint                     any             `ferretdb:"hint,opt"`
 	WriteConcern             *types.Document `ferretdb:"writeConcern,ignored"`
 	ReadConcern              *types.Document `ferretdb:"readConcern,ignored"`
 	BypassDocumentValidation bool            `ferretdb:"bypassDocumentValidation,ignored"`

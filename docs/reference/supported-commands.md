@@ -39,7 +39,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `q`                        | ✅     |                                                           |
 |                 | `limit`                    | ✅     |                                                           |
 |                 | `collation`                | 🟡     | Supports binary collation and [locale-aware deletes](#locale-aware-deletes).         |
-|                 | `hint`                     | ⚠️     | Ignored                                                   |
+|                 | `hint`                     | 🟡     | Supports [index names and key patterns](#index-hints-with-collation). |
 | `find`          |                            | ✅     | Eligible literal `_id` lookups validate the sort specification and skip sort-key generation for a single match. |
 |                 | `filter`                   | ✅     | Dotted null equality matches missing document branches, including queries through explicit array positions. A terminal position that selects an array compares it as a whole value. Empty intermediate arrays contribute no match. The same traversal applies to explicit equality, null-inclusive bounds, membership, and field-level `$not` containing any of those null comparisons. Dotted scalar, array, and embedded-document equality, membership, ranges, regex, and `$exists` use canonical array positions and literal numeric field names. [Proximity queries](../aggregation-operations/aggregation-stages.md#proximity-queries-with-find) support `$near`, `$nearSphere`, and the legacy `$geoNear` alias. FerretDB checks geospatial index eligibility and computes distances in the query handler. MySQL and MariaDB evaluate code-with-scope equality, inequality, and membership using the BSON matcher. |
 |                 | `sort`                     | ✅     | `$natural: 1` and `$natural: -1` use storage order on SQLite document collections, PostgreSQL heap collections, MySQL and MariaDB collections with record IDs, shared SQL backends, and supported capped collections. Legacy MySQL and MariaDB tables receive record IDs during initialization when the connection can alter the tables. Shared SQL backends use their assigned record IDs. PostgreSQL heap order can change when rows are updated or moved. |
@@ -76,7 +76,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `maxTimeMS`                | ✅     |                                                           |
 |                 | `collation`                | 🟡     | Supports binary collation and [locale-aware updates](#locale-aware-updates).         |
 |                 | `arrayFilters`             | ❌     | Unimplemented                                             |
-|                 | `hint`                     | ⚠️     | Ignored                                                   |
+|                 | `hint`                     | 🟡     | Supports [index names and key patterns](#index-hints-with-collation). |
 |                 | `comment`                  | ⚠️     |                                                           |
 |                 | `let`                      | ⚠️     | Unimplemented                                             |
 | `getMore`       |                            | ✅     | Requires the same logical session as the originating command. |
@@ -103,11 +103,11 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `multi`                    | ✅     |                                                           |
 |                 | `collation`                | 🟡     | Supports binary collation and [locale-aware updates](#locale-aware-updates).         |
 |                 | `arrayFilters`             | ⚠️     | Unimplemented                                             |
-|                 | `hint`                     | ⚠️     | Ignored                                                   |
+|                 | `hint`                     | 🟡     | Supports [index names and key patterns](#index-hints-with-collation). |
 
 ### Locale-aware find comparisons
 
-Use `collation` on an unhinted `find` to compare and sort strings with
+Use `collation` on `find` to compare and sort strings with
 the locale tables used by FerretDB's collated indexes. For example,
 the following query matches both `École` and `ECOLE`. Numeric ordering
 places `item2` before `item10`.
@@ -153,9 +153,35 @@ db.schools.find(
 ```
 
 Use ordinary field sorts. Unsupported combinations include
-`$meta` projections, index hints, explicit bounds, `returnKey` and custom
+`$meta` projections, explicit bounds, `returnKey` and custom
 `backwards` ordering. Locale tables can differ from MongoDB's ICU version.
 The option applies to the individual command.
+
+### Index hints with collation
+
+Use an index name or key pattern with `find`, `count`, `distinct`, supported
+aggregation pipelines, `update`, `findAndModify` and `delete`. For example,
+given an ordinary index on `district`, use the following query to select
+its entries and compare school names using French rules.
+
+```javascript
+db.schools.find({ name: "ecole" })
+  .hint({ district: 1 })
+  .collation({ locale: "fr", strength: 1 })
+```
+
+The index determines which documents are candidates. FerretDB applies
+locale comparisons to those candidates. A sparse index on `district`
+can exclude schools missing that field, even when their names match.
+This also affects writes. Preview a single write using `explain` with
+`executionStats` before using a sparse hint.
+
+For update and delete batches, put `hint` inside each statement alongside
+`q`. A missing index on an existing collection returns error 2. An
+unordered batch can continue with the next statement. Index support
+depends on the backend. A locale-aware query can scan an ordinary index
+without requiring an index built with that locale. Explicit locale
+bounds and general selection of collated indexes remain unsupported.
 
 ### Regex filters with collation
 
@@ -229,8 +255,7 @@ to supported pipeline comparisons, positional matches, array filters,
 `$min`, `$max`, `$addToSet`, `$pull`, `$pullAll` and `$push` sorting.
 For example, adding `"ecole"` to a set containing `"École"` with the
 French collation above leaves the existing value intact. Omit collation
-for binary comparisons. Non-simple collations scan the collection and
-reject index hints with error 238.
+for binary comparisons. Each update can specify its own [index hint](#index-hints-with-collation).
 
 ### Locale-aware deletes
 
@@ -251,13 +276,12 @@ Use `limit: 1` in the preview for `deleteOne`. The preview does not reserve
 the matches, so concurrent writes can change the result.
 
 Non-simple collations use the [find comparison rules](#locale-aware-find-comparisons)
-and scan documents without an index hint. FerretDB applies the locale to
+with or without an [index hint](#index-hints-with-collation). FerretDB applies the locale to
 the selector, including `$expr`, and deletes the exact IDs selected.
-Combining a non-simple collation with a hint returns error 238.
 
 ### Locale-aware counts and distinct values
 
-The same comparison rules apply to unhinted `count` and `distinct`
+The same comparison rules apply to `count` and `distinct`
 commands and their execution statistics. With the following options,
 `École` and `ECOLE` both match `ecole`.
 
@@ -281,7 +305,7 @@ and comparison keys.
 
 ### Locale-aware grouping and ranking
 
-Unhinted aggregation pipelines can use `$match`, `$sort`, `$skip`,
+Aggregation pipelines can use `$match`, `$sort`, `$skip`,
 `$limit`, `$count`, `$group`, `$project`, `$set`, `$addFields`,
 `$setWindowFields`, `$lookup`, `$graphLookup`, `$unionWith`, `$bucket`,
 `$bucketAuto`, `$sortByCount`, `$facet`, `$densify`, `$fill`, `$unwind`,
@@ -2327,7 +2351,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | ----------- | -------- | ------ | -------- |
 | `aggregate` |          | ✅️    | Accepts explicit binary collation with `locale: "simple"`. Validates numeric strength, including Decimal128, before applying the binary locale. Explain validates collation for read pipelines and pipelines ending in a write stage. Ordinary collection source reads support named and key-pattern hints on SQLite and MySQL/MariaDB. See [locale-aware grouping and ranking](#locale-aware-grouping-and-ranking) for supported read pipelines. |
 | `count`     |          | ✅     | Supports [locale-aware scans](#locale-aware-counts-and-distinct-values). Supports binary collation with `locale: "simple"` and named or key-pattern index hints on SQLite and MySQL/MariaDB. On SQLite, explicitly hinting a sparse index counts only indexed documents. Native PostgreSQL and shared SQL storage also honor recognized sparse hints for counts. The same rules apply to the aggregation used by driver `countDocuments` calls. |
-| `distinct`  |          | ✅     | Supports binary and [locale-aware comparisons](#locale-aware-counts-and-distinct-values). |
+| `distinct`  |          | ✅     | Supports binary and [locale-aware comparisons](#locale-aware-counts-and-distinct-values) with [index hints](#index-hints-with-collation). |
 
 ### Aggregation write concern
 

@@ -85,20 +85,32 @@ func (h *Handler) MsgDistinct(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 		return nil, lazyerrors.Error(err)
 	}
 
-	distinct, _, err := h.executeDistinct(connCtx, c, params.Key, params.Filter, measureProfileRead(connCtx))
+	hint, err := distinctHint(params.Hint, params.Filter)
+	if err != nil {
+		return nil, err
+	}
+	distinct, _, err := h.executeDistinct(connCtx, c, params.Key, params.Filter, hint, measureProfileRead(connCtx))
 	if err != nil {
 		return nil, handleMaxTimeMSError(err, params.MaxTimeMS, "distinct")
 	}
 	return h.operationReply(connCtx, document, must.NotFail(types.NewDocument("values", distinct, "ok", float64(1))))
 }
 
+func distinctHint(hint any, filter *types.Document) (any, error) {
+	if err := validateTextIndexHint(filter, hint); err != nil {
+		return nil, err
+	}
+	return readIndexHint(hint)
+}
+
 // executeDistinct consumes the same filtered values for distinct and explain.
-func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, key string, filter *types.Document, reads *explainReadStats) (*types.Array, int64, error) {
+func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, key string, filter *types.Document, hint any, reads *explainReadStats) (*types.Array, int64, error) {
 	closer := iterator.NewMultiCloser()
 	defer closer.Close()
 
 	var qp backends.QueryParams
 	qp.Operation = "distinct"
+	qp.IndexHint = hint
 	if !h.DisablePushdown && !common.HasReadCollation(ctx) {
 		qp.Filter = filter
 	}
@@ -132,7 +144,7 @@ func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, ke
 	// TODO https://github.com/FerretDB/FerretDB/issues/3235
 	queryRes, err := c.Query(ctx, &qp)
 	if err != nil {
-		return nil, 0, lazyerrors.Error(err)
+		return nil, 0, lazyerrors.Error(indexHintError(err))
 	}
 
 	closer.Add(queryRes.Iter)
