@@ -2,6 +2,12 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+- Bound the sort buffer for shared SQL unique index checks. Large sets of
+  potential duplicates now use temporary storage and preserve index order
+  and record order within each group.
+
 ## [v1.138.0](https://github.com/wekan/FerretDB/releases/tag/v1.138.0) (2026-12-21)
 
 ### Fixed 🐛

@@ -277,8 +277,7 @@ newest push, and the platforms each test image publishes from its registry.
   document counts increment them.
 - **Staged uniqueness:** extend conversion to native PostgreSQL, MySQL and
   HANA DocStore. Verify hosted shared SQL dialects and support partial
-  filters and collations there. Bound memory when sorting large conflict
-  reports on shared SQL.
+  filters and collations there.
 - **Index visibility:**
   Extend index visibility edits to native HANA DocStore hash indexes.
   Verify the text index visibility lifecycle on a live HANA DocStore server.

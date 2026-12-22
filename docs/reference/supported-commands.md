@@ -2699,6 +2699,12 @@ update unrelated fields on existing duplicates. If the check returns
 correct the conflicting records and repeat the check. Both backends report groups
 in index key order and IDs within each group in record order.
 
+Shared SQL sorts candidate keys and IDs in memory up to an estimated
+8 MiB. Larger checks use a temporary SQLite file on the FerretDB host,
+including during dry runs. Allow space in the system temporary directory
+for the candidate keys, IDs and sorting overhead. FerretDB removes the
+file when the check finishes or is canceled.
+
 Both backends count BSON `_id` elements
 toward an 8 MiB report limit. If the error says “Too many conflicting
 documents”, the last group may be incomplete. The report includes the

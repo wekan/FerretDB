@@ -564,7 +564,7 @@ act_test() {
   go test -count=1 -run '^Test(BatchRollback|CanceledInsertEncoding|UniqueConversionRestart|HANATextIndexDefinition|HANATextIndexVisibility)$' ./internal/backends/sqlite ./internal/backends/postgresql ./internal/backends/mysql ./internal/backends/hana || return 1
   go test -count=1 -run '^TestSharedValidationCatalog$' ./internal/backends || return 1
   go test -count=1 -run '^Test(CollationKeyUpgrade|CollectionValidationSettings|ChangeJournal|DatabaseChangeJournal|TransactionCollectionMutations|TransactionDurability|TransactionEmptyDatabase)' ./internal/backends/sqlite ./internal/backends/sqlite/metadata || return 1
-  go test -count=1 -run '^TestTrialKeyCount$' ./internal/backends/indexbounds || return 1
+  go test -count=1 -run '^Test(TrialKeyCount|ConflictSorter)$' ./internal/backends/indexbounds || return 1
   go test -count=1 -run '^Test(RegexFilterCancellation|IndexUnionStore|RomanianSearchLanguage|ArabicIrishSearchLanguages|GreekSearchLanguage|ArmenianBasqueSearchLanguages|CatalanLithuanianSearchLanguages|IndicSearch|SlavicSearch|LatvianSearch|IndonesianSearch|GalicianSearch|SoraniSearch)' ./internal/handler/common || return 1
   (cd "$ROOT/integration" && go test -count=1 -timeout=90s ./oplog -target-tls -target-backend=ferretdb-sqlite \
     -sqlite-url="file:../../tmp/?mode=memory") || return 1

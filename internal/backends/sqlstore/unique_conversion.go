@@ -103,11 +103,8 @@ func (c *collection) uniqueViolations(ctx context.Context, tx *sql.Tx, id int64,
 			directions[i] = '-'
 		}
 	}
-	type owner struct {
-		key string
-		id  any
-	}
-	var owners []owner
+	var owners indexbounds.ConflictSorter
+	defer owners.Close()
 	for rows.Next() {
 		var raw, hash []byte
 		if err := rows.Scan(&raw, &hash); err != nil {
@@ -123,41 +120,29 @@ func (c *collection) uniqueViolations(ctx context.Context, tx *sql.Tx, id int64,
 		}
 		for _, k := range keys {
 			if slices.Equal(k.Hash[:], hash) {
-				owners = append(owners, owner{string(directions) + k.Key[len(parts):], must.NotFail(doc.Get("_id"))})
+				if err := owners.Add(ctx, string(directions)+k.Key[len(parts):], must.NotFail(doc.Get("_id"))); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	slices.SortStableFunc(owners, func(a, b owner) int { return indexbounds.CompareEncodedKeys(a.key, b.key) })
 	old.Violations = types.MakeArray(0)
 	var size int64
-	for len(owners) > 0 {
-		n := 1
-		for n < len(owners) && indexbounds.CompareEncodedKeys(owners[0].key, owners[n].key) == 0 {
-			n++
+	var ids *types.Array
+	return owners.VisitDuplicates(ctx, func(first bool, doc *types.Document) bool {
+		size += bson.DocumentSize(doc) - 5
+		old.ViolationsTruncated = size > types.MaxDocumentLen/2
+		if old.ViolationsTruncated && old.Violations.Len() > 0 {
+			return false
 		}
-		group := owners[:n]
-		owners = owners[n:]
-		if n < 2 {
-			continue
+		if first {
+			ids = types.MakeArray(2)
+			old.Violations.Append(must.NotFail(types.NewDocument("ids", ids)))
 		}
-		ids := types.MakeArray(2)
-		for i, o := range group {
-			size += bson.DocumentSize(must.NotFail(types.NewDocument("_id", o.id))) - 5
-			old.ViolationsTruncated = size > types.MaxDocumentLen/2
-			if old.ViolationsTruncated && old.Violations.Len() > 0 {
-				return nil
-			}
-			if i == 0 {
-				old.Violations.Append(must.NotFail(types.NewDocument("ids", ids)))
-			}
-			ids.Append(o.id)
-			if old.ViolationsTruncated {
-				return nil
-			}
-		}
-	}
-	return nil
+		ids.Append(must.NotFail(doc.Get("_id")))
+		return !old.ViolationsTruncated
+	})
 }
