@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Resume profiling after another server recreates `system.profile` on
+  SQLite and native PostgreSQL. Writers discover the replacement UUID
+  and enforce its new limits without a server restart. Verified repeated
+  recreation with active writers on SQLite, PostgreSQL, MySQL and MariaDB.
+
 - Guard profiler appends and retention deletes with the UUID of
   `system.profile` on SQLite, PostgreSQL, MySQL, MariaDB and shared SQL
   storage. Pending writes cannot recreate a dropped collection or

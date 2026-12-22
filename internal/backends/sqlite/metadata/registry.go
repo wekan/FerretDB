@@ -212,6 +212,16 @@ func (r *Registry) discoverCollections(ctx context.Context, dbName string, db *f
 	if r.colls[dbName] == nil {
 		r.colls[dbName] = map[string]*Collection{}
 	}
+	// Profile writers on another server may still have the previous UUID
+	// and cap cached. Retire that registration before publishing its replacement.
+	if name == "" || name == backends.ProfileCollectionName {
+		old := r.colls[dbName][backends.ProfileCollectionName]
+		next := discovered[backends.ProfileCollectionName]
+		if old != nil && (next == nil || old.Settings.UUID != next.Settings.UUID) {
+			r.resetIndexUsage(old.Settings.UUID, nil)
+			delete(r.colls[dbName], backends.ProfileCollectionName)
+		}
+	}
 	for name, c := range discovered {
 		cached := r.colls[dbName][name]
 		if cached == nil || c.TimeSeries() || cached.TimeSeries() || cached.Settings.Validation != c.Settings.Validation {

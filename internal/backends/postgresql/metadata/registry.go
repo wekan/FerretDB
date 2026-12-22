@@ -622,7 +622,9 @@ func (r *Registry) CollectionList(ctx context.Context, dbName string) ([]*Collec
 		res = append(res, c.deepCopy())
 	}
 
-	refresh := r.nativePostgreSQL && len(res) > 0 && pending == nil
+	previousProfile := db[backends.ProfileCollectionName]
+	// Even an empty catalog can acquire a replacement after a drop.
+	refresh := r.nativePostgreSQL && pending == nil
 	r.rw.RUnlock()
 
 	// Refresh validation options for all listed collections in one query.
@@ -630,24 +632,51 @@ func (r *Registry) CollectionList(ctx context.Context, dbName string) ([]*Collec
 	// collection identity. Transaction-local DDL stays in its own snapshot.
 	if refresh {
 		q := fmt.Sprintf(`SELECT %[1]s->>'uuid', COALESCE(%[1]s->>'validator',''),
- COALESCE(%[1]s->>'validationLevel',''), COALESCE(%[1]s->>'validationAction','')
+ COALESCE(%[1]s->>'validationLevel',''), COALESCE(%[1]s->>'validationAction',''),
+ CASE WHEN %[1]s->>'_id' = $1 THEN %[1]s END
  FROM %[2]s WHERE %[1]s->>'uuid' IS NOT NULL`, DefaultColumn, pgx.Identifier{dbName, metadataTableName}.Sanitize())
-		rows, err := p.Query(ctx, q)
+		rows, err := p.Query(ctx, q, backends.ProfileCollectionName)
 		if err != nil {
 			return nil, err
 		}
 		defer rows.Close()
+		var profile *Collection
 		current := make(map[string]backends.ValidationOptions, len(res))
 		for rows.Next() {
 			var id string
 			var options backends.ValidationOptions
-			if err := rows.Scan(&id, &options.Validator, &options.Level, &options.Action); err != nil {
+			var candidate []byte
+			if err := rows.Scan(&id, &options.Validator, &options.Level, &options.Action, &candidate); err != nil {
 				return nil, err
+			}
+			if candidate != nil {
+				profile = new(Collection)
+				if err := profile.Scan(candidate); err != nil {
+					return nil, err
+				}
 			}
 			current[id] = options
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
+		}
+		// A different server may have replaced the capped collection. Use the
+		// same catalog snapshot for the profiler limits and its write guard.
+		// Avoid overwriting a concurrent local registration.
+		if (profile == nil) != (previousProfile == nil) || profile != nil && profile.UUID != previousProfile.UUID {
+			res = slices.DeleteFunc(res, func(c *Collection) bool { return c.Name == backends.ProfileCollectionName })
+			if profile != nil {
+				res = append(res, profile)
+			}
+			r.rw.Lock()
+			if live := r.colls[dbName]; live != nil && live[backends.ProfileCollectionName] == previousProfile {
+				if profile == nil {
+					delete(live, backends.ProfileCollectionName)
+				} else {
+					live[backends.ProfileCollectionName] = profile.deepCopy()
+				}
+			}
+			r.rw.Unlock()
 		}
 		for _, c := range res {
 			if options, ok := current[c.UUID]; ok {

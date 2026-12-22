@@ -46,4 +46,9 @@ func TestPostgreSQLProfileAppendOrder(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, ok)
 	})
+
+	other, err := metadata.NewRegistry(uri, 100, testutil.Logger(t), must.NotFail(state.NewProvider("")))
+	require.NoError(t, err)
+	t.Cleanup(other.Close)
+	testbackend.ProfileRefresh(t, ctx, newDatabase(r, db), newDatabase(other, db))
 }

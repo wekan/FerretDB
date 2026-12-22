@@ -240,6 +240,11 @@ the profiler checks the UUID of `system.profile` when appending records
 and deleting old ones. If an administrator drops the collection after
 the profiler reads its limits, that batch cannot recreate the collection.
 Cleanup skips a replacement even if it reuses the same record IDs.
+On SQLite, native PostgreSQL, MySQL and MariaDB, another server that
+already has profiling enabled resumes recording with the replacement's
+limits on its next successful catalog refresh. Records skipped during
+the drop are lost. To stop profiling across a deployment, disable it
+on each server before dropping the collection.
 
 Inserts and cleanup are separate operations. Concurrent writes can
 temporarily exceed a cap. A later successful cleanup reconciles the

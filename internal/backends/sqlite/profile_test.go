@@ -19,7 +19,7 @@ import (
 
 func TestSQLiteProfileAppendOrder(t *testing.T) {
 	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
-	uri := "file:./?mode=memory"
+	uri := "file:" + t.TempDir() + "/"
 	r, err := metadata.NewRegistry(uri, 100, testutil.Logger(t), must.NotFail(state.NewProvider("")))
 	require.NoError(t, err)
 	t.Cleanup(r.Close)
@@ -41,4 +41,9 @@ func TestSQLiteProfileAppendOrder(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, ok)
 	})
+
+	other, err := metadata.NewRegistry(uri, 100, testutil.Logger(t), must.NotFail(state.NewProvider("")))
+	require.NoError(t, err)
+	t.Cleanup(other.Close)
+	testbackend.ProfileRefresh(t, ctx, newDatabase(r, db), newDatabase(other, db))
 }
