@@ -2430,6 +2430,20 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 		require.NoError(t, logs.Drop(ctx))
 		return rows
 	}
+	nestedFilter := bson.M{"v": "b", "$and": bson.A{
+		bson.M{"$and": bson.A{bson.M{"$expr": bson.M{"$eq": bson.A{"$v", "x"}}}}},
+	}}
+	nested := profile(nestedFilter, options.Find())
+	if setup.IsSQLStore(t) {
+		// Shared SQL needs explicit bounds for an ordinary logical index scan.
+		require.Len(t, nested, 1)
+		require.NotContains(t, nested[0], "keysExamined")
+		// Supply the key interval once, leaving only the expression in the filter.
+		nested = profile(bson.M{"$and": nestedFilter["$and"]}, options.Find().SetMin(bson.D{{"v", "b"}}).SetMax(bson.D{{"v", "c"}}))
+	}
+	require.Len(t, nested, 1)
+	require.EqualValues(t, 1, nested[0]["keysExamined"], "%v", nested)
+	require.EqualValues(t, 0, nested[0]["nreturned"])
 	if setup.IsSQLite(t) || setup.IsMySQL(t) {
 		ranged := profile(bson.M{"v": bson.D{{"$gte", "c"}, {"$lt", "z0001"}}}, options.Find())
 		require.Len(t, ranged, 3, "%v", ranged)
@@ -2470,6 +2484,12 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 	require.EqualValues(t, 3, rows[0]["keysExamined"], "%v", rows)
 	rows = profile(bson.M{"$and": bson.A{bson.M{"v": bson.M{"$lt": "f"}}, bson.M{"v": bson.M{"$gte": "d"}}}}, options.Find())
 	require.EqualValues(t, 3, rows[0]["keysExamined"], "%v", rows)
+	rows = profile(bson.M{"$and": bson.A{
+		bson.M{"v": bson.M{"$lt": "f"}},
+		bson.M{"$and": bson.A{bson.M{"v": bson.M{"$gte": "d"}}, bson.M{"$expr": false}}},
+	}}, options.Find())
+	require.EqualValues(t, 3, rows[0]["keysExamined"], "%v", rows)
+	require.EqualValues(t, 0, rows[0]["nreturned"])
 	rows = profile(bson.M{"v": bson.M{"$elemMatch": interval}}, options.Find())
 	require.EqualValues(t, 2, rows[0]["keysExamined"], "%v", rows)
 	rows = profile(bson.M{"$or": bson.A{bson.M{"v": bson.M{"$elemMatch": interval}}, bson.M{"v": "e"}, bson.M{"v": "f"}}}, options.Find())

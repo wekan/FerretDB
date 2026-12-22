@@ -526,9 +526,15 @@ examines three logical entries and returns two documents. MongoDB can
 count additional keys while moving between index intervals. FerretDB
 does not estimate those steps from SQL results.
 
-FerretDB counts index hits before it applies top-level `$expr`,
-`$jsonSchema` or `$where` conditions in the handler. For example, a
-hinted lookup of `{ tenant: "east", value: 7.1, tags: { $size: 2 } }`
+FerretDB counts index hits before it applies `$expr`, `$jsonSchema`
+or `$where` conditions in the handler. For secondary index bounds and
+confirmed hash lookups, this includes conditions nested inside `$and`.
+For example, `{ v: "b", $and: [{ $expr: { $eq: ["$v", "x"] } }] }`
+counts each matching `"b"` key even though the expression rejects every
+result. An expression inside `$or` can change which keys qualify, so
+FerretDB cannot simply ignore it when measuring the union.
+
+A hinted lookup of `{ tenant: "east", value: 7.1, tags: { $size: 2 } }`
 can examine two keys and return no documents if the east bucket holds
 7.1 and 7.9 and neither document has two tags.
 
@@ -540,7 +546,10 @@ the storage read. For example, an automatic lookup on `v` for
 nothing. This also applies to verified automatic hash lookups on SQLite,
 PostgreSQL, MySQL and MariaDB. On shared SQL backends, automatic
 measurement covers eligible sparse and partial membership scans.
-Use a hint for hash lookups there.
+Use a hint for hash lookups there. For an ordinary shared SQL range scan,
+supply the index hint and explicit `min` or `max` bounds. Combining those
+bounds with additional key predicates leaves the count unavailable.
+Handler-only expressions inside `$and` can still be counted with bounds.
 
 If SQL can discard candidates before FerretDB sees
 them, the count can be unavailable. Sparse and partial hashed indexes

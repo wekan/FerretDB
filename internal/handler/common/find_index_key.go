@@ -1105,7 +1105,7 @@ func collectProfileBounds(filter, out *types.Document) bool {
 			for i := range branches.Len() {
 				raw, _ := branches.Get(i)
 				branch, ok := raw.(*types.Document)
-				if !ok || !collectProfileBounds(branch, out) {
+				if !ok || !collectProfileBounds(backends.ProfileKeyFilter(branch), out) {
 					return false
 				}
 			}

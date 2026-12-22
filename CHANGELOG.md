@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve profiler key counts for secondary index bounds and confirmed
+  hash lookups when nested `$and` clauses include handler-only expressions,
+  schema checks or comments. Keep duplicate hash constraints unmeasured.
+
 - Count logical keys examined by automatic secondary index scans before
   handler-only field checks such as `$size`, including reads, aggregation
   and write batches. Cover automatic hash lookups on SQLite, PostgreSQL,

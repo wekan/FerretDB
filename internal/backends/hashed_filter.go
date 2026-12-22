@@ -310,6 +310,9 @@ func (p *QueryParams) HashedLookupPrefix(index IndexInfo) (*types.Document, bool
 // Reject duplicate fields even across nested conjunctions. The storage
 // predicate could otherwise use one operand and leave the other as a filter.
 func collectLookupEqualities(filter, out *types.Document, limit int) bool {
+	if _, duplicate := filter.DuplicateKey(); duplicate {
+		return false
+	}
 	for _, field := range filter.Keys() {
 		value, _ := filter.Get(field)
 		if field == "$and" {
@@ -319,7 +322,7 @@ func collectLookupEqualities(filter, out *types.Document, limit int) bool {
 			}
 			for i := range branches.Len() {
 				branch, ok := must.NotFail(branches.Get(i)).(*types.Document)
-				if !ok || !collectLookupEqualities(branch, out, limit) {
+				if !ok || !collectLookupEqualities(ProfileKeyFilter(branch), out, limit) {
 					return false
 				}
 			}

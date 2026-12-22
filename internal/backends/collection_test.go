@@ -666,6 +666,14 @@ func TestHashedKeyAccounting(t *testing.T) {
 		q := backends.QueryParams{Filter: doc("group", "key", op, false)}
 		require.True(t, q.KeyPerCandidateLookup(index))
 		require.True(t, q.Filter.Has(op))
+		nested := doc("$and", arr(doc("group", "key"), doc("$and", arr(doc(op, false)))))
+		q.Filter = nested
+		require.True(t, q.KeyPerCandidateLookup(index))
+		require.Same(t, nested, q.Filter)
+		q.Filter = doc("$and", arr(nested, doc("group", "other")))
+		require.False(t, q.KeyPerCandidateLookup(index))
+		q.Filter = doc("$and", arr(nested, doc("$or", arr(doc(op, false), doc("extra", true)))))
+		require.False(t, q.KeyPerCandidateLookup(index))
 		q.Filter = doc("_id", "id", op, false)
 		require.True(t, q.SingleIDEquality())
 		q.Filter = doc("group", "key", op, false, "extra", true)
