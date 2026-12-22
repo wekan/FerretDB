@@ -83,7 +83,7 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 				if stats != nil {
 					if info, err := index.BackendInfo(); err == nil {
 						stats.AddIndex(info)
-						stats.KeyPerCandidate = target == "SEARCH "+meta.TableName && len(indexes) == 0 && params.SingleKeyLookup(info)
+						stats.KeyPerCandidate = target == "SEARCH "+meta.TableName && len(indexes) == 0 && params.KeyPerCandidateLookup(info)
 					}
 				}
 				seen[index.Name] = true

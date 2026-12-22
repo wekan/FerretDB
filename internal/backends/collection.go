@@ -158,10 +158,10 @@ func (p *QueryParams) SingleIDEquality() bool {
 	return false
 }
 
-// SingleKeyLookup checks a confirmed access path. Hashed indexes reject
+// KeyPerCandidateLookup checks a confirmed access path. Hashed indexes reject
 // array paths, so even a hash collision produces exactly one key per row.
-// Multiple hash buckets can require extra seeks between returned rows.
-func (p *QueryParams) SingleKeyLookup(index IndexInfo) bool {
+// SQL membership predicates return each hit once, even for repeated operands.
+func (p *QueryParams) KeyPerCandidateLookup(index IndexInfo) bool {
 	if index.Name == DefaultIndexName {
 		return p.SingleIDEquality()
 	}

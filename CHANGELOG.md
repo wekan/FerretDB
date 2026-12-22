@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Report logical `keysExamined` for confirmed hashed `$in` lookups across
+  multiple buckets. Count each matching index entry once, including
+  collisions rejected by BSON comparison.
+
 - Count profiler keys for compound hashed lookups with a fixed prefix and
   an unconstrained suffix. Exclude other prefixes from shared SQL counts
   while retaining hash collisions within the requested prefix.

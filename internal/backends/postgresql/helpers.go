@@ -83,7 +83,7 @@ func queryPlanIndexes(data []byte, indexes []metadata.IndexInfo, table string, p
 		if index, ok := names[node.Index]; ok {
 			info := index.BackendInfo()
 			stats.AddIndex(info)
-			stats.KeyPerCandidate = node.Condition != "" && (node.Kind == "Index Scan" || node.Kind == "Bitmap Index Scan") && params.SingleKeyLookup(info)
+			stats.KeyPerCandidate = node.Condition != "" && (node.Kind == "Index Scan" || node.Kind == "Bitmap Index Scan") && params.KeyPerCandidateLookup(info)
 			used = append(used, index.Name)
 			delete(names, node.Index)
 		}

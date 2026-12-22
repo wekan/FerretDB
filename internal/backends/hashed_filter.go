@@ -250,8 +250,8 @@ func AppendNumericEqualityJSON(args []any, value any) ([]any, bool) {
 	return args, true
 }
 
-// HashedLookupPrefix recognizes one contiguous bucket with equality on
-// every preceding key. Unconstrained trailing fields do not split the bucket.
+// HashedLookupPrefix recognizes hash membership with equality on
+// every preceding key. Unconstrained trailing fields do not affect membership.
 // Shared SQL checks the returned prefix before exposing logical index hits.
 func (p *QueryParams) HashedLookupPrefix(index IndexInfo) (*types.Document, bool) {
 	if index.Sparse || index.PartialFilterExpression != nil || index.Collation != nil ||
@@ -270,7 +270,16 @@ func (p *QueryParams) HashedLookupPrefix(index IndexInfo) (*types.Document, bool
 		return nil, false
 	}
 	for _, key := range index.Key[:hash] {
-		value, _ := equalities.Get(key.Field)
+		operand, err := equalities.Get(key.Field)
+		if err != nil {
+			return nil, false
+		}
+		values := hashedEqualityOperands(operand)
+		if len(values) != 1 {
+			return nil, false
+		}
+		value := values[0]
+		equalities.Set(key.Field, value)
 		// Numeric, null and binary prefix comparisons can require multiple SQL
 		// alternatives. They cannot establish a single seek on every backend.
 		switch value.(type) {
@@ -281,7 +290,7 @@ func (p *QueryParams) HashedLookupPrefix(index IndexInfo) (*types.Document, bool
 	}
 	field := index.Key[hash].Field
 	value, err := equalities.Get(field)
-	if err != nil || len(ScalarEqualityHashes([]any{value})) != 1 {
+	if err != nil || len(ScalarEqualityHashes(hashedEqualityOperands(value))) == 0 {
 		return nil, false
 	}
 	if hash == 0 {
@@ -312,11 +321,7 @@ func collectLookupEqualities(filter, out *types.Document, limit int) bool {
 		if strings.HasPrefix(field, "$") || out.Has(field) || out.Len() >= limit {
 			return false
 		}
-		values := hashedEqualityOperands(value)
-		if len(values) != 1 {
-			return false
-		}
-		out.Set(field, values[0])
+		out.Set(field, value)
 	}
 	return true
 }

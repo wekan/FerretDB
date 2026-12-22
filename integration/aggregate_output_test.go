@@ -2211,6 +2211,7 @@ func TestProfilerCompoundHash(t *testing.T) {
 		bson.M{"tenant": "east", "value": 7.1, "rank": 1},
 		bson.M{"tenant": "east", "value": 7.9, "rank": 2},
 		bson.M{"tenant": "west", "value": 7.1, "rank": 1},
+		bson.M{"tenant": "east", "value": 9, "rank": 3},
 	}
 	for i := 0; i < 1024; i++ {
 		docs = append(docs, bson.M{"tenant": fmt.Sprint(i), "value": i + 10, "rank": i})
@@ -2220,18 +2221,42 @@ func TestProfilerCompoundHash(t *testing.T) {
 	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"value", "hashed"}, {"rank", -1}}, Options: options.Index().SetName("tenant_hash")})
 	require.NoError(t, err)
 	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
-	cur, err := c.Find(ctx, bson.M{"tenant": "east", "value": 7.1}, options.Find().SetHint("tenant_hash"))
-	require.NoError(t, err)
-	var rows []bson.M
-	require.NoError(t, cur.All(ctx, &rows))
-	require.Len(t, rows, 1)
-	require.Equal(t, "east", rows[0]["tenant"])
-	require.Equal(t, 7.1, rows[0]["value"])
+	cases := []struct {
+		operand any
+		hits    int
+		values  []any
+	}{
+		{7.1, 2, []any{7.1}},
+		// Duplicate operands and misses add no entries. 7.9 fails the BSON recheck.
+		{bson.M{"$in": bson.A{7.1, 9, 9, 8888}}, 3, []any{7.1, int32(9)}},
+		{bson.M{"$in": bson.A{7.1, 7.9}}, 2, []any{7.1, 7.9}},
+		{bson.M{"$in": bson.A{8888, 8889}}, 0, nil},
+	}
+	for _, tc := range cases {
+		filter := bson.M{"tenant": "east", "value": tc.operand}
+		cur, err := c.Find(ctx, filter, options.Find().SetHint("tenant_hash"))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		var values []any
+		for _, row := range rows {
+			require.Equal(t, "east", row["tenant"])
+			values = append(values, row["value"])
+		}
+		require.ElementsMatch(t, tc.values, values)
+	}
 	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
-	var record bson.M
-	require.NoError(t, db.Collection("system.profile").FindOne(ctx, bson.M{"op": "query"}).Decode(&record))
-	require.Equal(t, `IXSCAN { tenant: 1, value: "hashed", rank: -1 }`, record["planSummary"])
-	require.EqualValues(t, 2, record["keysExamined"])
-	require.EqualValues(t, 2, record["docsExamined"])
-	require.EqualValues(t, 1, record["nreturned"])
+	cur, err := db.Collection("system.profile").Find(ctx, bson.M{"op": "query"}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	var records []bson.M
+	require.NoError(t, cur.All(ctx, &records))
+	require.Len(t, records, len(cases))
+	for i, record := range records {
+		examined := cases[i].hits
+		returned := len(cases[i].values)
+		require.Equal(t, `IXSCAN { tenant: 1, value: "hashed", rank: -1 }`, record["planSummary"])
+		require.EqualValues(t, examined, record["keysExamined"], "%v", record)
+		require.EqualValues(t, examined, record["docsExamined"])
+		require.EqualValues(t, returned, record["nreturned"])
+	}
 }

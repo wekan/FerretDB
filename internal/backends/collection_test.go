@@ -635,24 +635,25 @@ func TestSingleIDEquality(t *testing.T) {
 	}
 }
 
-func TestSingleHashedLookup(t *testing.T) {
+func TestHashedKeyAccounting(t *testing.T) {
 	t.Parallel()
 	doc := func(args ...any) *types.Document { return must.NotFail(types.NewDocument(args...)) }
 	arr := func(args ...any) *types.Array { return must.NotFail(types.NewArray(args...)) }
 	index := backends.IndexInfo{Name: "by_group", Key: []backends.IndexKeyPair{{Field: "group", Hashed: true}}}
-	for _, value := range []any{"key", int32(7), doc("$eq", "key"), doc("$in", arr("key"))} {
+	for _, value := range []any{"key", int32(7), doc("$eq", "key"), doc("$in", arr("key")), doc("$in", arr("a", "b", "a"))} {
 		q := backends.QueryParams{Filter: doc("group", value)}
-		require.True(t, q.SingleKeyLookup(index))
+		require.True(t, q.KeyPerCandidateLookup(index))
 	}
 	for _, q := range []backends.QueryParams{
 		{Filter: doc("other", "key")},
 		{Filter: doc("group", "key", "other", true)},
-		{Filter: doc("group", doc("$in", arr("a", "b")))},
+		{Filter: doc("group", doc("$in", arr("a", arr("b"))))},
+		{Filter: doc("group", doc("$in", arr()))},
 		{Filter: doc("group", doc("$lt", "b"))},
 		{Filter: doc("group", "a"), Max: doc("group", "b")},
 		{Filter: doc("group", "a"), StartRecordID: 2},
 	} {
-		require.False(t, q.SingleKeyLookup(index))
+		require.False(t, q.KeyPerCandidateLookup(index))
 	}
 	compound := backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "tenant"}, {Field: "group", Hashed: true}, {Field: "rank"}}}
 	filter := doc("$and", arr(doc("group", doc("$in", arr("key"))), doc("tenant", doc("$eq", "east"))))
@@ -660,7 +661,7 @@ func TestSingleHashedLookup(t *testing.T) {
 	prefix, ok := lookup.HashedLookupPrefix(compound)
 	require.True(t, ok)
 	require.Equal(t, doc("tenant", "east"), prefix)
-	require.True(t, lookup.SingleKeyLookup(compound))
+	require.True(t, lookup.KeyPerCandidateLookup(compound))
 	for _, f := range []*types.Document{
 		doc("group", "key"),
 		doc("tenant", int32(1), "group", "key"),
@@ -669,15 +670,15 @@ func TestSingleHashedLookup(t *testing.T) {
 		doc("tenant", doc("$in", arr("east", "west")), "group", "key"),
 	} {
 		query := backends.QueryParams{Filter: f}
-		require.False(t, query.SingleKeyLookup(compound))
+		require.False(t, query.KeyPerCandidateLookup(compound))
 	}
 	q := backends.QueryParams{Filter: doc("group", "key")}
 	index.Sparse = true
-	require.False(t, q.SingleKeyLookup(index))
+	require.False(t, q.KeyPerCandidateLookup(index))
 	index.Sparse = false
 	index.PartialFilterExpression = doc("active", true)
-	require.False(t, q.SingleKeyLookup(index))
+	require.False(t, q.KeyPerCandidateLookup(index))
 	index.PartialFilterExpression = nil
 	index.Key[0].Hashed = false
-	require.False(t, q.SingleKeyLookup(index))
+	require.False(t, q.KeyPerCandidateLookup(index))
 }

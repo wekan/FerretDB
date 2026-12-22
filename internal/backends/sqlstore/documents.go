@@ -123,9 +123,9 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	// to the requested compound prefix before counting candidates, retaining
 	// collisions for the handler's final equality check.
 	var prefix *types.Document
-	var singleBucket bool
+	var countHashKeys bool
 	if hashLookup && !onlyIDs && (len(index.Key) > 1 || params.PlanStats != nil) {
-		prefix, singleBucket = params.HashedLookupPrefix(index)
+		prefix, countHashKeys = params.HashedLookupPrefix(index)
 	}
 	if params.PlanStats != nil {
 		*params.PlanStats = backends.QueryPlanStats{}
@@ -137,7 +137,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			params.PlanStats.IndexesUsed = []string{backends.DefaultIndexName}
 			params.PlanStats.AddIndex(backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "_id"}}})
 		case storedMembership(index) || ordinaryRange || hashLookup || hashRange:
-			params.PlanStats.KeyPerCandidate = singleBucket
+			params.PlanStats.KeyPerCandidate = countHashKeys
 			params.PlanStats.IndexesUsed = []string{index.Name}
 			params.PlanStats.AddIndex(index)
 		case params.Filter.Len() == 0 && bounds == nil:

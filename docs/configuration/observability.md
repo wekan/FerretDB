@@ -300,14 +300,14 @@ for a hit and zero for a miss. A hit still counts when a later stage
 discards the document. For example, `distinct` can examine one key and
 return no values if the requested field is absent.
 
-FerretDB also counts entries for a confirmed equality lookup in one
-bucket of a hashed index. For a compound index such as
+FerretDB also counts entries for a confirmed lookup in one or more
+buckets of a hashed index. For a compound index such as
 `{ tenant: 1, value: "hashed", rank: -1 }`, a query for
 `{ tenant: "east", value: 7 }` counts only entries in that tenant’s
 bucket. Leave trailing fields such as `rank` unconstrained. Each field
 before the hash must have one string, Boolean, ObjectId, date or timestamp
 equality. Shared SQL checks these fields after fetching hash matches, so
-the count describes logical index entries, not physical SQL rows.
+the count describes logical index entries.
 
 The count includes candidates
 that fail BSON equality after the lookup. For example, the values
@@ -316,9 +316,15 @@ per value, a hashed lookup for `7` can report `keysExamined: 3` and
 `nreturned: 0`. Shared SQL storage reports this count when the query
 uses a matching hashed index hint.
 
-These measurements cover direct equality, `$eq` and single-element
-`$in` when the backend identifies an eligible lookup. Extra predicates,
-multiple hash buckets, sparse and partial hashed indexes can prevent
+The hashed field accepts direct equality, `$eq` and scalar `$in` lists
+when the backend confirms a hash lookup. Repeated values and values
+sharing a hash visit each matching entry once. For example, with
+`7.1`, `7.9` and `9` in one tenant, `{ $in: [7.1, 9, 9, 8888] }`
+examines three logical entries and returns two documents. MongoDB can
+count additional keys while moving between index intervals. FerretDB
+does not estimate those steps from SQL results.
+
+Extra predicates, sparse and partial hashed indexes can prevent
 measurement. A write batch sums the measured keys of its executed
 statements. Cursor batches charge each key to the batch that fetched
 it, including when a result
