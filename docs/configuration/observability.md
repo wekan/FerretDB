@@ -464,15 +464,21 @@ and counts three distinct keys, 1, 2 and 4. These counts describe the
 logical bounds FerretDB uses. A database engine can visit additional
 entries while executing its physical plan.
 
-The profiler needs
-all indexed fields, including trailing fields of a compound index, to
-reconstruct array entries. It omits counts for incomplete projections,
-unsupported additional predicates and custom collations.
+A top-level `$or` can combine intervals on the same index. For example,
+with an index on `{ tenant: 1, score: 1 }`, the filter
+`{ tenant: "east", $or: [{ score: { $lt: 3 } }, { score: 2 }] }`
+counts each matching key in the east tenant once, including a score
+of 2 that matches both branches. If any branch requires an unmeasured
+access path, the profiler omits the combined count.
+
+The profiler needs all indexed fields, including trailing fields of a
+compound index, to reconstruct array entries. It omits counts for
+incomplete projections, unsupported predicates and custom collations.
 
 For a sparse index on `v`, a document with `v: null` contributes one
 key. A document without `v` contributes none. A compound sparse key
 requires at least one indexed field to be present. For partial indexes,
-the profiler checks the membership predicate against the full document.
+the profiler checks the membership predicate against the decoded fields.
 For example, with an index on `v` restricted to `{ active: true }`,
 the query `{ v: "b", active: true }` can report the same key count as
 a lookup of `"b"` within the index. For a projected read, the profiler needs

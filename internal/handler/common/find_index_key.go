@@ -865,6 +865,110 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 	if index == nil || index.Collation != nil || p.Collation != nil {
 		return nil
 	}
+	filters := []*types.Document{p.Filter}
+	if p.Filter.Len() > 0 && p.Filter.Has("$or") {
+		if _, duplicate := p.Filter.DuplicateKey(); duplicate {
+			return nil
+		}
+		raw, _ := p.Filter.Get("$or")
+		union, ok := raw.(*types.Array)
+		if !ok || union.Len() == 0 {
+			return nil
+		}
+		filters, ok = unionFilters(union, nil)
+		if !ok {
+			return nil
+		}
+		if p.Filter.Len() > 1 {
+			// Keep common prefix constraints in every branch, without modifying
+			// the request or distributing multiple independent disjunctions.
+			shared := types.MakeDocument(p.Filter.Len() - 1)
+			for _, field := range p.Filter.Keys() {
+				if field != "$or" {
+					value, _ := p.Filter.Get(field)
+					shared.Set(field, value)
+				}
+			}
+			for i, branch := range filters {
+				clauses := types.MakeArray(2)
+				clauses.Append(shared, branch)
+				filters[i] = must.NotFail(types.NewDocument("$and", clauses))
+			}
+		}
+	}
+	branches := make([]*profileKeyBranch, len(filters))
+	for i, filter := range filters {
+		branchParams := *p
+		branchParams.Filter = filter
+		branches[i] = compileProfileBranch(&branchParams, index, decoded)
+		if branches[i] == nil {
+			return nil
+		}
+	}
+	return func(ctx context.Context, doc *types.Document) (int, error) {
+		// Membership plans can return a superset during concurrent index DDL.
+		if predicate := index.PartialFilterExpression; predicate != nil {
+			member, err := FilterDocumentContext(ctx, doc, predicate)
+			if err != nil || !member {
+				return 0, err
+			}
+		}
+
+		// Apply the union before deduplicating array keys. Adding the per-branch
+		// totals would count an entry in overlapping intervals more than once.
+		if len(branches) == 1 {
+			ok, err := branches[0].accepts(ctx, doc)
+			if err != nil || !ok {
+				return 0, err
+			}
+			return branches[0].plan.bounds.DistinctKeyCount(ctx, doc, branches[0].plan.matches)
+		}
+		active := make([]*profileKeyBranch, 0, len(branches))
+		for _, branch := range branches {
+			ok, err := branch.accepts(ctx, doc)
+			if err != nil {
+				return 0, err
+			}
+			if ok {
+				active = append(active, branch)
+			}
+		}
+		if len(active) == 0 {
+			return 0, nil
+		}
+		return branches[0].plan.bounds.DistinctKeyCount(ctx, doc, func(values []any) bool {
+			for _, branch := range active {
+				if branch.plan.matches == nil || branch.plan.matches(values) {
+					return true
+				}
+			}
+			return false
+		})
+	}
+}
+
+type profileKeyBranch struct {
+	plan         *IndexProjection
+	scalarRanges []profileRange
+}
+
+func (b *profileKeyBranch) accepts(ctx context.Context, doc *types.Document) (bool, error) {
+	// The planner uses only the upper bound for an uncorrelated
+	// multikey range. A scalar path must satisfy both endpoints.
+	for _, r := range b.scalarRanges {
+		if r.hasArray(doc) {
+			continue
+		}
+		matches, err := FilterDocumentContext(ctx, doc, r.filter)
+		if err != nil || !matches {
+			return false, err
+		}
+	}
+
+	return true, nil
+}
+
+func compileProfileBranch(p *FindParams, index *backends.IndexInfo, decoded []string) *profileKeyBranch {
 	if _, duplicate := p.Filter.DuplicateKey(); duplicate {
 		return nil
 	}
@@ -976,27 +1080,8 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 	if index.Sparse {
 		plan.bounds.SetSparse()
 	}
-	return func(ctx context.Context, doc *types.Document) (int, error) {
-		// Membership plans can return a superset during concurrent index DDL.
-		if predicate := index.PartialFilterExpression; predicate != nil {
-			member, err := FilterDocumentContext(ctx, doc, predicate)
-			if err != nil || !member {
-				return 0, err
-			}
-		}
-		// The planner uses only the upper bound for an uncorrelated
-		// multikey range. A scalar path must satisfy both endpoints.
-		for _, r := range scalarRanges {
-			if r.hasArray(doc) {
-				continue
-			}
-			matches, err := FilterDocumentContext(ctx, doc, r.filter)
-			if err != nil || !matches {
-				return 0, err
-			}
-		}
-		return plan.bounds.DistinctKeyCount(ctx, doc, plan.matches)
-	}
+
+	return &profileKeyBranch{plan: plan, scalarRanges: scalarRanges}
 }
 
 // Normalize only the profiler's copy. Merge separate endpoints but never

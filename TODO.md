@@ -83,7 +83,7 @@ newest push, and the platforms each test image publishes from its registry.
   are added, recheck each foreign collection on cursor continuation.
 
 - Extend `profile` key counts for ordinary secondary indexes to
-  collation, disjoint range unions, residual predicates and plans with
+  collation, unions spanning multiple indexes, residual predicates and plans with
   incomplete decoded keys, including projected partial index reads.
   Extend hashed counts to unconstrained prefixes, ranges, residual
   filters and plans with incomplete storage statistics. Investigate MongoDB interval

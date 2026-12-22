@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Count the union of logical keys for `$or` branches on one ordinary
+  secondary index. Apply shared compound prefix conditions to every
+  branch and count overlapping entries only once per document.
+
 - Count logical secondary index keys for two-sided ranges, including
   endpoints in separate `$and` clauses and ranges on distinct leading
   fields of a compound index. Respect `$elemMatch` when intersecting

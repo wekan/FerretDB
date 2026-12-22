@@ -2456,6 +2456,8 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 	require.EqualValues(t, 3, rows[0]["keysExamined"], "%v", rows)
 	rows = profile(bson.M{"v": bson.M{"$elemMatch": interval}}, options.Find())
 	require.EqualValues(t, 2, rows[0]["keysExamined"], "%v", rows)
+	rows = profile(bson.M{"$or": bson.A{bson.M{"v": bson.M{"$elemMatch": interval}}, bson.M{"v": "e"}, bson.M{"v": "f"}}}, options.Find())
+	require.EqualValues(t, 3, rows[0]["keysExamined"], "%v", rows)
 	rows = profile(bson.M{"v": bson.M{"$in": bson.A{"d", "e", "d"}}}, options.Find())
 	require.EqualValues(t, 2, rows[0]["keysExamined"], "%v", rows)
 	rows = profile(bson.M{"v": bson.M{"$gte": "d"}}, options.Find().SetSort(bson.D{{"v", 1}}).SetProjection(bson.M{"_id": 1}).SetLimit(1))
@@ -2556,6 +2558,20 @@ func TestProfilerIndexMembership(t *testing.T) {
 		require.Equal(t, "IXSCAN { v: 1 }", row["planSummary"], "%v", row)
 		require.EqualValues(t, want, row["keysExamined"], "%v", row)
 		require.NoError(t, logs.Drop(ctx))
+		if name == "present" {
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+			overlapping := bson.M{"$or": bson.A{bson.M{"v": bson.M{"$gte": "a", "$lte": "b"}}, bson.M{"v": "b"}}}
+			cur, err = c.Find(ctx, overlapping, options.Find().SetHint(name))
+			require.NoError(t, err)
+			got = nil
+			require.NoError(t, cur.All(ctx, &got))
+			require.Len(t, got, 2)
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+			row = nil
+			require.NoError(t, logs.FindOne(ctx, bson.M{}).Decode(&row))
+			require.EqualValues(t, 2, row["keysExamined"], "%v", row)
+			require.NoError(t, logs.Drop(ctx))
+		}
 		if name == "active" {
 			require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
 			require.NoError(t, c.FindOne(ctx, bson.M{"v": bson.M{"$gte": "b", "$lt": "c"}, "active": true}, options.FindOne().SetHint(name).SetSort(bson.D{{"v", 1}}).SetProjection(bson.M{"_id": 1})).Err())

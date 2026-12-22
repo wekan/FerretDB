@@ -97,6 +97,15 @@ func TestProfileFindKeysRanges(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, tc.want, n)
 	}
+	shared := types.MakeArray(2)
+	shared.Append(doc("obj.n", doc("$lt", int32(2))), doc("obj.n", doc("$gte", int32(4))))
+	scoped := FindKeyCounter(&FindParams{Filter: doc("group", int32(1), "$or", shared)}, index, nil)
+	require.NotNil(t, scoped)
+	for group, want := range map[int32]int{1: 3, 2: 0} {
+		n, err := scoped(t.Context(), doc("group", group, "obj", doc("n", arr)))
+		require.NoError(t, err)
+		require.Equal(t, want, n)
+	}
 	branches := types.MakeArray(2)
 	branches.Append(doc("obj.n", doc("$gte", int32(2))), doc("obj.n", doc("$lt", int32(5))))
 	conjunct := &FindParams{Filter: doc("group", int32(1), "$and", branches)}
@@ -106,6 +115,15 @@ func TestProfileFindKeysRanges(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, n)
 	require.True(t, conjunct.Filter.Has("$and"))
+	alternatives := types.MakeArray(2)
+	alternatives.Append(doc("group", int32(1), "obj.n", doc("$elemMatch", bounds)), doc("group", int32(1), "obj.n", doc("$gte", int32(4))))
+	union := FindKeyCounter(&FindParams{Filter: doc("$or", alternatives)}, index, nil)
+	require.NotNil(t, union)
+	n, err = union(t.Context(), doc("group", int32(1), "obj", doc("n", arr)))
+	require.NoError(t, err)
+	require.Equal(t, 3, n)
+	alternatives.Append(doc("unindexed", true))
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: doc("$or", alternatives)}, index, nil))
 	conflicting := types.MakeArray(2)
 	conflicting.Append(doc("obj.n", doc("$elemMatch", bounds)), doc("obj.n", doc("$elemMatch", bounds)))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: doc("group", int32(1), "$and", conflicting)}, index, nil))
