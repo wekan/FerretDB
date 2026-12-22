@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Grant `killAnySession` to local SCRAM `hostManager` and `clusterAdmin`
+  on `admin`. Review existing assignments before upgrading because both
+  roles can now end other users' sessions. Reject delegated session
+  patterns containing audit identities without `impersonate`.
+
 - Add local SCRAM `clusterManager` access to session listing, default
   concerns and replica set inspection. Existing `clusterMonitor` and
   `clusterAdmin` grants now include server diagnostics. Review these

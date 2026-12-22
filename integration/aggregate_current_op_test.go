@@ -563,7 +563,7 @@ func testOperationPrivileges(t *testing.T, role string) {
 	denied(err)
 	var info bson.M
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"rolesInfo", "hostManager"}, {"showPrivileges", true}}).Decode(&info))
-	require.Equal(t, bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"killop"}}}, info["roles"].(bson.A)[0].(bson.M)["privileges"])
+	require.Equal(t, bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"killAnySession", "killop"}}}, info["roles"].(bson.A)[0].(bson.M)["privileges"])
 	denied(admin.RunCommand(ctx, bson.D{{"currentOp", 1}}).Err())
 	require.False(t, legacy(true))
 	denied(client.Database(db.Name()).Collection(coll.Name()).FindOne(ctx, bson.M{}).Err())

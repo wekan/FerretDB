@@ -215,11 +215,11 @@ func (h *Handler) initCommands() {
 		},
 		"killAllSessions": {
 			Handler: h.MsgKillAllSessions,
-			Help:    "Kills all logical sessions (compatibility no-op; sessions carry no server-side state).",
+			Help:    "Ends sessions for the specified users, or all sessions for an empty list.",
 		},
 		"killAllSessionsByPattern": {
 			Handler: h.MsgKillAllSessionsByPattern,
-			Help:    "Kills logical sessions matching a pattern (compatibility no-op).",
+			Help:    "Ends logical sessions matching the supplied patterns.",
 		},
 		"killCursors": {
 			Handler: h.MsgKillCursors,
@@ -231,7 +231,7 @@ func (h *Handler) initCommands() {
 		},
 		"killSessions": {
 			Handler: h.MsgKillSessions,
-			Help:    "Kills logical sessions (compatibility no-op; sessions carry no server-side state).",
+			Help:    "Ends selected sessions of the current user.",
 		},
 		"listCollections": {
 			Handler: h.MsgListCollections,
@@ -459,7 +459,6 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	switch name {
 	case "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase",
 		"dropDatabase", "collMod", "compact", "validate", "replSetInitiate",
-		"killAllSessions", "killAllSessionsByPattern",
 		"getLog", "getFreeMonitoringStatus", "setFreeMonitoring":
 		if !setup {
 			return deny()
@@ -483,8 +482,13 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	}
 	ctx = common.WithUserRoles(ctx, roles)
 	switch name {
-	case "getCmdLineOpts", "getDefaultRWConcern", "getParameter", "hostInfo", "serverStatus", "replSetGetConfig", "replSetGetStatus":
-		if !common.HasClusterAction(ctx, name) {
+	case "getCmdLineOpts", "getDefaultRWConcern", "getParameter", "hostInfo", "serverStatus", "replSetGetConfig", "replSetGetStatus",
+		"killAllSessions", "killAllSessionsByPattern":
+		action := name
+		if name == "killAllSessions" || name == "killAllSessionsByPattern" {
+			action = "killAnySession"
+		}
+		if !common.HasClusterAction(ctx, action) {
 			return deny()
 		}
 		header, err := msg.Section0()

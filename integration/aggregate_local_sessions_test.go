@@ -365,13 +365,13 @@ func TestSessionListingPrivileges(t *testing.T) {
 	combined := bson.M{"db": "admin", "role": "clusterAdmin"}
 	require.NoError(t, change("grantRolesToUser", combined))
 	diagnostics(false)
-	denied(admin.RunCommand(ctx, bson.D{{"killAllSessions", bson.A{bson.M{"user": "absent", "db": "test"}}}}).Err())
+	require.NoError(t, admin.RunCommand(ctx, bson.D{{"killAllSessions", bson.A{bson.M{"user": "absent", "db": "test"}}}}).Err())
 	denied(config.FindOne(ctx, bson.M{}).Err())
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"listDatabases", 1}, {"authorizedDatabases", false}, {"nameOnly", true}}).Err())
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"rolesInfo", "clusterAdmin"}, {"showPrivileges", true}}).Decode(&info))
 	def := info["roles"].(bson.A)[0].(bson.M)
 	require.Empty(t, def["roles"])
-	want := bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"getCmdLineOpts", "getDefaultRWConcern", "getParameter", "hostInfo", "inprog", "killop", "listDatabases", "listSessions", "replSetGetConfig", "replSetGetStatus", "serverStatus"}}}
+	want := bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"getCmdLineOpts", "getDefaultRWConcern", "getParameter", "hostInfo", "inprog", "killAnySession", "killop", "listDatabases", "listSessions", "replSetGetConfig", "replSetGetStatus", "serverStatus"}}}
 	require.Equal(t, want, def["privileges"])
 	var status bson.M
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"connectionStatus", 1}, {"showPrivileges", true}}).Decode(&status))
@@ -412,4 +412,92 @@ func TestSessionListingPrivileges(t *testing.T) {
 	require.NoError(t, change("revokeRolesFromUser", global))
 	require.NoError(t, change("revokeRolesFromUser", manager))
 	denied(admin.RunCommand(ctx, bson.D{{"replSetGetStatus", 1}}).Err())
+}
+
+// TestSessionKillPrivileges checks cross-user selection on an isolated registry.
+func TestSessionKillPrivileges(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local SCRAM")
+	}
+	s := setup.SetupWithOpts(t, nil)
+	ctx, db := s.Ctx, s.Collection.Database()
+	connect := func(user string) *mongo.Database {
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"createUser", user}, {"pwd", "test-pass"}, {"roles", bson.A{}}}).Err())
+		t.Cleanup(func() { require.NoError(t, db.RunCommand(ctx, bson.D{{"dropUser", user}}).Err()) })
+		client, err := mongo.Connect(ctx, options.Client().ApplyURI(s.MongoDBURI).SetAuth(options.Credential{AuthSource: db.Name(), Username: user, Password: "test-pass", AuthMechanism: "SCRAM-SHA-256"}))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, client.Disconnect(ctx)) })
+		return client.Database("admin")
+	}
+	operator, target := connect("operator"), connect("target")
+	newID := func() primitive.Binary {
+		id := primitive.Binary{Subtype: 4, Data: make([]byte, 16)}
+		_, err := rand.Read(id.Data)
+		require.NoError(t, err)
+		return id
+	}
+	a, b := newID(), newID()
+	refresh := func() {
+		require.NoError(t, target.RunCommand(ctx, bson.D{{"refreshSessions", bson.A{bson.M{"id": a}, bson.M{"id": b}}}}).Err())
+	}
+	list := func(owner *mongo.Database) []bson.M {
+		cur, err := owner.Aggregate(ctx, bson.A{bson.M{"$listLocalSessions": bson.M{}}, bson.M{"$match": bson.M{"_id.id": bson.M{"$in": bson.A{a, b}}}}})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		return rows
+	}
+	denied := func(err error) {
+		t.Helper()
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.EqualValues(t, 13, ce.Code)
+	}
+	setRole := func(name string) {
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"updateUser", "operator"}, {"roles", bson.A{bson.M{"role": name, "db": "admin"}}}}).Err())
+	}
+	refresh()
+	rows := list(target)
+	require.Len(t, rows, 2)
+	uid := rows[0]["_id"].(bson.M)["uid"]
+	one := bson.M{"lsid": bson.M{"uid": uid, "id": a}}
+	pattern := func(spec ...any) error {
+		return operator.RunCommand(ctx, bson.D{{"killAllSessionsByPattern", bson.A(spec)}}).Err()
+	}
+	named := bson.D{{"killAllSessions", bson.A{bson.M{"user": "target", "db": db.Name()}}}}
+	for _, role := range []string{"hostManager", "clusterAdmin"} {
+		setRole("clusterMonitor")
+		denied(operator.RunCommand(ctx, named).Err())
+		denied(pattern(one))
+		setRole(role)
+		// UUIDs are scoped by owner, including for privileged callers.
+		own := bson.A{bson.M{"id": a}}
+		require.NoError(t, operator.RunCommand(ctx, bson.D{{"refreshSessions", own}}).Err())
+		require.NoError(t, operator.RunCommand(ctx, bson.D{{"killSessions", own}}).Err())
+		require.Empty(t, list(operator))
+		require.Len(t, list(target), 2)
+		require.NoError(t, operator.RunCommand(ctx, bson.D{{"refreshSessions", own}}).Err())
+		denied(operator.Client().Database(db.Name()).RunCommand(ctx, named).Err())
+		for _, key := range []string{"users", "roles"} {
+			denied(pattern(one, bson.M{key: bson.A{}}))
+		}
+		require.Error(t, pattern(one, bson.M{"uid": "bad"}))
+		require.Len(t, list(target), 2)
+		require.NoError(t, pattern(one))
+		rows = list(target)
+		require.Len(t, rows, 1)
+		require.Equal(t, b, rows[0]["_id"].(bson.M)["id"])
+		require.NoError(t, operator.RunCommand(ctx, named).Err())
+		require.Empty(t, list(target))
+		require.Len(t, list(operator), 1)
+		refresh()
+		require.NoError(t, pattern(bson.M{"uid": uid}))
+		require.Empty(t, list(target))
+		require.Len(t, list(operator), 1)
+		refresh()
+		setRole("clusterManager")
+		denied(pattern(bson.M{"uid": uid}))
+		denied(operator.RunCommand(ctx, named).Err())
+		require.Len(t, list(target), 2)
+	}
 }

@@ -956,21 +956,35 @@ The local data roles do not grant `compact` or `validate`. Use the setup
 account for those commands.
 
 With local SCRAM, even `readWriteAnyDatabase` grants no server administration
-rights. Use the setup account for the following commands.
+rights. Log access and free monitoring (`getLog`, `getFreeMonitoringStatus`
+and `setFreeMonitoring`) require the setup account.
 
-- Session administration includes `killAllSessions` and `killAllSessionsByPattern`.
-  To close only your own sessions, run
-  `db.getSiblingDB("admin").runCommand({ killSessions: [] })`.
-  An empty list in `killAllSessions` instead selects every user's sessions.
-- In `killAllSessionsByPattern`, a `uid` selects the sessions of that user.
-  Without a `uid`, an `lsid` containing both `id` and `uid` selects one session.
-  FerretDB validates the entire array before closing any sessions. It accepts
-  `users` and `roles` metadata but does not impersonate those identities.
-  **An empty array or any pattern without either selector matches all sessions**,
-  including a pattern containing only `users` or `roles`. To select named users,
-  pass a nonempty array of `{ user, db }` documents to `killAllSessions`.
-- Log access and free monitoring include `getLog`, `getFreeMonitoringStatus`
-  and `setFreeMonitoring`.
+To close only your own sessions, run
+`db.getSiblingDB("admin").runCommand({ killSessions: [] })`. Session IDs
+in this command are scoped to your account, including when you hold
+`killAnySession`.
+
+For cross-user session termination, use the setup account or a local
+`hostManager` or `clusterAdmin` grant on `admin`. To end the sessions of
+one user, specify both the username and authentication database.
+
+```javascript
+db.getSiblingDB("admin").runCommand({
+  killAllSessions: [{ user: "analyst", db: "reports" }]
+})
+```
+
+**An empty array in either cross-user command selects all sessions.**
+In `killAllSessionsByPattern`, a `uid` selects the sessions of that user.
+Without a `uid`, an `lsid` containing both `id` and `uid` selects one session.
+A pattern without either selector matches all sessions. FerretDB checks
+the entire array before closing any sessions.
+
+Patterns containing `users` or `roles` require the additional
+[`impersonate` privilege](https://www.mongodb.com/docs/manual/reference/command/killAllSessionsByPattern/).
+Neither delegated role grants it. The setup account can supply these
+audit fields, but FerretDB does not impersonate those identities or use
+the fields as selectors.
 
 For delegated server diagnostics, grant a [cluster role](#operation-cancellation)
 and run the commands on `admin`. Replica set inspection requires a configured
@@ -1038,7 +1052,8 @@ The local SCRAM roles `clusterManager`, `clusterMonitor` and `clusterAdmin`
 grant `listSessions`. For session listing and replica set inspection without
 cross-user operation listing, use `clusterManager`. The other two roles also
 grant [`inprog`](#operation-cancellation). None grants application data
-access, direct reads of `config.system.sessions`, or session termination.
+access or direct reads of `config.system.sessions`. Of these three roles,
+only `clusterAdmin` can terminate another user's sessions.
 As the setup user, grant the role to an existing account in `reports`.
 
 ```javascript
@@ -3133,17 +3148,20 @@ FerretDB supports these parts of MongoDB's built-in roles on `admin`.
 | --- | --- | --- |
 | `clusterManager` | `getDefaultRWConcern`, `listSessions`, `replSetGetConfig`, `replSetGetStatus` | Inspect sessions, default concerns and replica set state. |
 | `clusterMonitor` | All supported `clusterManager` actions plus `getCmdLineOpts`, `getParameter`, `hostInfo`, `inprog`, `listDatabases`, `serverStatus` | Inspect operations, server diagnostics and database names. |
-| `hostManager` | `killop` | Interrupt an operation by ID. |
-| `clusterAdmin` | All supported `clusterMonitor` actions plus `killop` | Inspect and interrupt operations. |
+| `hostManager` | `killAnySession`, `killop` | End sessions and interrupt operations. |
+| `clusterAdmin` | All supported `clusterMonitor` and `hostManager` actions | Inspect and interrupt operations and end sessions. |
 
 **Upgrade note** — Existing `clusterMonitor` and `clusterAdmin` grants now
-allow more server diagnostics. Review assignments before upgrading.
+allow more server diagnostics. Existing `hostManager` and `clusterAdmin`
+grants now allow termination of all users’ sessions. Review assignments
+before upgrading.
 Use `connectionStatus` with `showPrivileges: true` to check the combined
 actions on the current connection.
 
 Grant only the actions needed. For example, use `clusterMonitor` for
 read-only diagnostics. To combine diagnostics with operation cancellation
-and database listing, the setup user can run the following command.
+and cross-user session termination, the setup user can run the following
+command.
 
 ```javascript
 db.getSiblingDB("reports").runCommand({
@@ -3153,9 +3171,8 @@ db.getSiblingDB("reports").runCommand({
 ```
 
 These four local roles grant no application data access. FerretDB
-implements only the listed actions of `clusterAdmin`. Session termination
-across users, log access and user management
-still require the setup account.
+implements only the listed actions of `clusterAdmin`. Log access and
+user management still require the setup account.
 
 The legacy `currentOp` command lists all users for a monitor unless
 `$ownOps: true` is set. The aggregation stage defaults to the caller.

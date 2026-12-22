@@ -206,6 +206,12 @@ func (h *Handler) MsgKillAllSessionsByPattern(connCtx context.Context, msg *wire
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch, m, command)
 		}
 
+		// Audit identities require an additional cluster privilege even when
+		// the pattern also carries a specific uid or lsid. Check before
+		// applying any selectors from this request.
+		if (pattern.Has("users") || pattern.Has("roles")) && common.HasLocalRoleRestrictions(connCtx) && !common.HasClusterAction(connCtx, "impersonate") {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Session audit identities require impersonate")
+		}
 		for _, k := range pattern.Keys() {
 			pv := must.NotFail(pattern.Get(k))
 
