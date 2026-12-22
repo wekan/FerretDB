@@ -1916,4 +1916,35 @@ func TestProfilerPlans(t *testing.T) {
 		require.Equal(t, bson.A{"a_1", "b_1"}, row["indexesUsed"])
 	}
 	require.Equal(t, true, rows[3]["cursorExhausted"])
+
+	local := db.Collection("local_lookup")
+	_, err = local.InsertOne(ctx, bson.M{"ref": "key0001"})
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	cur, err = local.Aggregate(ctx, mongo.Pipeline{{{"$lookup", bson.M{"from": c.Name(), "localField": "ref", "foreignField": "_id", "as": "matches"}}}}, options.Aggregate().SetBatchSize(1))
+	require.NoError(t, err)
+	id = cur.ID()
+	require.NotZero(t, id)
+	docs = nil
+	require.NoError(t, cur.All(ctx, &docs))
+	require.Len(t, docs, 1)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	cur, err = logs.Find(ctx, bson.M{"cursorid": id}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 2)
+	require.NotContains(t, rows[0], "execStats")
+	require.Equal(t, "COLLSCAN", rows[1]["planSummary"])
+	require.EqualValues(t, 0, rows[1]["docsExamined"])
+	require.Equal(t, bson.M{"isEOF": int32(1), "nReturned": int64(1), "totalDocsExamined": int64(2), "collectionScans": int64(1), "indexesUsed": bson.A{"_id_"}}, rows[1]["execStats"])
+
+	require.NoError(t, logs.Drop(ctx))
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 1}, {"filter", bson.M{"execStats.collectionScans": 2}}}).Err())
+	cur, err = local.Aggregate(ctx, mongo.Pipeline{{{"$unionWith", local.Name()}}})
+	require.NoError(t, err)
+	require.NoError(t, cur.All(ctx, &docs))
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}, {"filter", "unset"}}).Err())
+	var record bson.M
+	require.NoError(t, logs.FindOne(ctx, bson.M{"execStats.nReturned": 2, "execStats.totalDocsExamined": 2}).Decode(&record))
 }

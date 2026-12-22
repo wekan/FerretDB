@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -181,12 +182,49 @@ func (h *Handler) MsgProfile(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg,
 
 type profileReadKey struct{}
 type profileRead struct {
+	execution   *cursor.AggregateStats
 	stats       *explainReadStats
 	journal     *int64
 	pending     *backends.QueryPlanStats
 	writePlans  []string
 	unknownPlan bool
 	findBatch   bool
+}
+
+// Storage can defer plan selection until the first read, even for empty results.
+type profiledSource struct {
+	types.DocumentsIterator
+	execution *cursor.AggregateStats
+	plan      *backends.QueryPlanStats
+}
+
+func (s *profiledSource) Next() (struct{}, *types.Document, error) {
+	key, doc, err := s.DocumentsIterator.Next()
+	if p := s.plan; p != nil {
+		s.plan = nil
+		if p.Summary == "COLLSCAN" {
+			s.execution.Scans++
+		}
+		for _, name := range p.IndexesUsed {
+			if !slices.Contains(s.execution.Indexes, name) {
+				s.execution.Indexes = append(s.execution.Indexes, name)
+			}
+		}
+	}
+	return key, doc, err
+}
+
+func aggregateInput(source types.DocumentsIterator, candidates *int64, execution *cursor.AggregateStats, plan *backends.QueryPlanStats) types.DocumentsIterator {
+	if execution != nil && plan != nil {
+		source = &profiledSource{source, execution, plan}
+	}
+	return iterator.WithCount(source, candidates)
+}
+
+func finishAggregateProfile(ctx context.Context, execution *cursor.AggregateStats) {
+	if r, ok := ctx.Value(profileReadKey{}).(*profileRead); ok {
+		r.execution = execution
+	}
 }
 
 // A change stream reads journal records, including events later filtered out.
@@ -400,6 +438,16 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 			}
 			r.stats.addTo(doc)
 			doc.Set("docsExamined", r.stats.candidates)
+			if a := r.execution; a != nil {
+				indexes := types.MakeArray(len(a.Indexes))
+				for _, name := range a.Indexes {
+					indexes.Append(name)
+				}
+				doc.Set("execStats", must.NotFail(types.NewDocument(
+					"isEOF", int32(1), "nReturned", a.Returned, "totalDocsExamined", a.Examined,
+					"collectionScans", a.Scans, "indexesUsed", indexes,
+				)))
+			}
 		}
 	}
 	if level == 1 && filter != nil {

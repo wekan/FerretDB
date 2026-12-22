@@ -270,7 +270,7 @@ func TestByteLimitedBatchPreservesCheckpoint(t *testing.T) {
 	t.Cleanup(r.Close)
 	var candidates, examined int64
 	source := iterator.WithCount(iterator.Values(iterator.ForSlice(docs)), &candidates)
-	c := r.NewCursor(testutil.Ctx(t), source, &NewParams{Type: TailableAwait, Candidates: &candidates})
+	c := r.NewCursor(testutil.Ctx(t), source, &NewParams{Type: TailableAwait, Candidates: &candidates, Aggregate: new(AggregateStats)})
 	t.Cleanup(func() { r.CloseAndRemove(c) })
 
 	first, exhausted, err := c.readBatchMeasured(10, 30, &examined)
@@ -278,6 +278,7 @@ func TestByteLimitedBatchPreservesCheckpoint(t *testing.T) {
 	require.False(t, exhausted)
 	require.Equal(t, docs[:1], first)
 	require.EqualValues(t, 2, examined)
+	require.Equal(t, AggregateStats{Examined: 2, Returned: 1}, *c.Aggregate)
 	require.EqualValues(t, 101, c.LastRecordID())
 
 	second, exhausted, err := c.readBatchMeasured(10, 30, &examined)
@@ -285,6 +286,7 @@ func TestByteLimitedBatchPreservesCheckpoint(t *testing.T) {
 	require.True(t, exhausted)
 	require.Equal(t, docs[1:], second)
 	require.Zero(t, examined)
+	require.Equal(t, AggregateStats{Examined: 2, Returned: 2}, *c.Aggregate)
 	require.EqualValues(t, 102, c.LastRecordID())
 }
 

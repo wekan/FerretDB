@@ -262,12 +262,24 @@ func (c *Cursor) ReadBatchMeasured(n int64, examined *int64) ([]*types.Document,
 	return c.readBatchMeasured(n, types.MaxDocumentLen, examined)
 }
 
+// AggregateStats accumulates source plans and batch totals until exhaustion.
+type AggregateStats struct {
+	Examined, Returned, Scans int64
+	Indexes                   []string
+}
+
 func (c *Cursor) readBatchMeasured(n, maxBytes int64, examined *int64) (docs []*types.Document, exhausted bool, err error) {
 	c.m.Lock()
+	// A queued reader can arrive after exhaustion. Keep published totals immutable.
+	active := c.iter != nil
 	unlock := func() {
 		if c.NewParams != nil && c.Candidates != nil {
 			if examined != nil {
 				*examined = *c.Candidates
+			}
+			if a := c.Aggregate; active && a != nil {
+				a.Examined += *c.Candidates
+				a.Returned += int64(len(docs))
 			}
 			*c.Candidates = 0
 		}

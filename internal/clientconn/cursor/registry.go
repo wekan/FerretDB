@@ -121,6 +121,9 @@ type NewParams struct {
 	// Candidates counts source documents consumed before filtering. When
 	// present, ReadBatch drains this counter under the iterator lock.
 	Candidates *int64
+
+	// Aggregate records cumulative measurements for profiled pipelines.
+	Aggregate *AggregateStats
 	// PlanSummary is the originating query plan for profiler getMore records.
 	PlanSummary string
 	// PlanIndexes holds selected index names for multi-branch finds.

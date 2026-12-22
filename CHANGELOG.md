@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Include foreign reads in the final aggregation profiler record. The
+  `execStats` document reports cumulative input and output counts, collection
+  scans and distinct index names across batches. The primary collection
+  keeps its own `planSummary`.
+
 - Preserve the selected index patterns for profiled `$or` key projections
   across cursor batches. Report distinct scan plans in write batches in
   the order statements use them.

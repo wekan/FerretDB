@@ -291,6 +291,7 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response
 	switch c.Type {
 	case cursor.Normal:
 		if exhausted {
+			finishAggregateProfile(connCtx, c.Aggregate)
 			// The cursor is already closed and removed;
 			// let the client know that there are no more results.
 			cursorID = 0

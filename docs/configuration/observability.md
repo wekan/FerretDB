@@ -180,6 +180,20 @@ the backend count operation reports `RECORD_STORE_FAST_COUNT` and zero
 keys examined. The summary describes the primary
 input of an aggregation. It excludes foreign reads and later stages.
 
+When a profiled aggregation finishes, its final `aggregate` or `getMore`
+record includes `execStats`. Use `execStats.totalDocsExamined` and
+`execStats.nReturned` for totals across all batches. An empty final batch
+can have zero `docsExamined` even when the pipeline read many documents.
+A cursor closed early has no final execution report.
+
+The totals include foreign inputs such as `$lookup` and `$unionWith`.
+`execStats.collectionScans` counts confirmed collection scans and
+`execStats.indexesUsed` lists distinct reported index names across inputs.
+Two collections using `_id_` contribute one name. Backends can omit plan
+details, so an empty list alone cannot rule out index use.
+To capture completed pipelines with multiple scans, use
+`db.setProfilingLevel(1, {filter: {"execStats.collectionScans": {$gt: 1}}})`.
+
 SQLite, PostgreSQL and MySQL-family storage use the database query plan.
 Shared SQL storage reports the logical access path when FerretDB can
 identify it, including direct document ID lookups. A missing summary

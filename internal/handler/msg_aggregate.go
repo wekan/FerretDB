@@ -604,9 +604,11 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	}
 	// Count documents as they enter the pipeline, including foreign reads.
 	// Blocking stages may consume input before the first cursor batch.
+	var execution *cursor.AggregateStats
 	var candidates, examined *int64
 	reads := measureProfileRead(connCtx)
 	if reads != nil {
+		execution = new(cursor.AggregateStats)
 		candidates = new(int64)
 		examined = &reads.candidates
 	}
@@ -617,7 +619,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 	}
 
-	stages.BindAggregationSources(collStatsDocuments, allowDiskUse, aggregateSource(db, candidates))
+	stages.BindAggregationSources(collStatsDocuments, allowDiskUse, aggregateSource(db, candidates, execution))
 
 	// Load the foreign input of lookup and union stages before execution.
 	var bindingStats []aggregations.StageExecutionStats
@@ -644,9 +646,12 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		if err != nil {
 			return nil, err
 		}
+		if execution != nil && params.PlanStats == nil {
+			params.PlanStats = new(backends.QueryPlanStats)
+		}
 		result, err := coll.Query(ctx, params)
 		if err == nil {
-			result.Iter = iterator.WithCount(result.Iter, candidates)
+			result.Iter = aggregateInput(result.Iter, candidates, execution, params.PlanStats)
 		}
 		return result, err
 	}); err != nil {
@@ -759,6 +764,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 		iter, err = processStagesDocuments(ctx, closer, &stagesDocumentsParams{
 			c: c, qp: qp, stages: stagesDocuments, initial: initial, stats: stageStats,
+			execution:  execution,
 			candidates: candidates,
 			countAll:   hint == nil && !h.DisablePushdown && countPipelineMatchesAll(aggregationStages),
 		})
@@ -820,6 +826,8 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		}
 		if examined != nil {
 			*examined = *candidates
+			execution.Examined = *examined
+			finishAggregateProfile(connCtx, execution)
 		}
 		return h.operationReply(writeCtx, document, must.NotFail(types.NewDocument(
 			"cursor", must.NotFail(types.NewDocument(
@@ -857,6 +865,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		Data:        listingData,
 		Owner:       owner,
 		Origin:      "aggregate",
+		Aggregate:   execution,
 		Candidates:  candidates,
 		PlanSummary: summary,
 		Budget:      budget,
@@ -901,6 +910,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return sessionOKResponse()
 	}
 	if exhausted {
+		finishAggregateProfile(connCtx, execution)
 		// let the client know that there are no more results
 		cursorID = 0
 
@@ -1046,6 +1056,7 @@ type stagesDocumentsParams struct {
 	c          backends.Collection
 	qp         *backends.QueryParams
 	stages     []aggregations.Stage
+	execution  *cursor.AggregateStats
 	candidates *int64
 
 	// countAll: the pipeline only counts the whole collection (count_all.go).
@@ -1082,7 +1093,7 @@ func processStagesDocuments(ctx context.Context, closer *iterator.MultiCloser, p
 			return nil, lazyerrors.Error(indexHintError(err))
 		}
 
-		iter = iterator.WithCount(queryRes.Iter, p.candidates)
+		iter = aggregateInput(queryRes.Iter, p.candidates, p.execution, p.qp.PlanStats)
 	}
 
 	closer.Add(iter)
@@ -1237,17 +1248,21 @@ func readGeoNearHint(value any) (any, error) {
 }
 
 // aggregateSource opens a collection for pipeline reads and multikey checks.
-func aggregateSource(db backends.Database, candidates *int64) func(context.Context, string) (types.DocumentsIterator, error) {
+func aggregateSource(db backends.Database, candidates *int64, execution *cursor.AggregateStats) func(context.Context, string) (types.DocumentsIterator, error) {
 	return func(ctx context.Context, name string) (types.DocumentsIterator, error) {
 		foreign, err := db.Collection(name)
 		if err != nil {
 			return nil, err
 		}
-		res, err := foreign.Query(ctx, &backends.QueryParams{Operation: "aggregate"})
+		qp := &backends.QueryParams{Operation: "aggregate"}
+		if execution != nil {
+			qp.PlanStats = new(backends.QueryPlanStats)
+		}
+		res, err := foreign.Query(ctx, qp)
 		if err != nil {
 			return nil, err
 		}
-		return iterator.WithCount(res.Iter, candidates), nil
+		return aggregateInput(res.Iter, candidates, execution, qp.PlanStats), nil
 	}
 }
 
