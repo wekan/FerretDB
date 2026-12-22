@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Count sparse and partial secondary index entries in the profiler.
+  Distinguish missing fields from explicit nulls in sparse keys and
+  check partial index membership before counting a document’s keys.
+
 - Count ordinary secondary index entries for profiled updates, deletes,
   `findAndModify` and aggregation sources. Sum measured write statements
   and report pipeline totals on exhaustion. Omit totals when a source

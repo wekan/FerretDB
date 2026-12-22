@@ -455,7 +455,18 @@ equalities or `$in` lists. The last constrained field can instead have
 a single `$gt`, `$gte`, `$lt` or `$lte` comparison. The profiler needs
 all indexed fields, including trailing fields of a compound index, to
 reconstruct array entries. It omits counts for incomplete projections,
-additional predicates, sparse or partial indexes and custom collations.
+unsupported additional predicates and custom collations.
+
+For a sparse index on `v`, a document with `v: null` contributes one
+key. A document without `v` contributes none. A compound sparse key
+requires at least one indexed field to be present. For partial indexes,
+the profiler checks the membership predicate against the full document.
+For example, with an index on `v` restricted to `{ active: true }`,
+the query `{ v: "b", active: true }` can report the same key count as
+a lookup of `"b"` within the index. For a projected read, the profiler needs
+every field referenced by the partial filter, including fields in each
+branch of `$and` or `$or`. It omits the count if any are unavailable.
+
 A hint alone does not establish an index scan. For example, PostgreSQL
 can apply BSON bounds after a collection scan and report zero keys.
 

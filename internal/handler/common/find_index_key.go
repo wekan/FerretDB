@@ -862,7 +862,38 @@ func ReturnKeyIterator(ctx context.Context, source types.DocumentsIterator, proj
 // projection and skip. Reject plans with predicates that could discard keys
 // inside storage before they reach the profiler.
 func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) func(context.Context, *types.Document) (int, error) {
-	if index == nil || index.Collation != nil || p.Collation != nil || index.PartialFilterExpression != nil || index.Sparse || p.Filter.Len() > len(index.Key) {
+	if index == nil || index.Collation != nil || p.Collation != nil {
+		return nil
+	}
+	if predicate := index.PartialFilterExpression; predicate != nil {
+		if len(decoded) > 0 && !partialFieldsDecoded(predicate, decoded) {
+			return nil
+		}
+		// A non-key condition guaranteed by membership cannot discard any
+		// entries. Keep indexed conditions because they restrict individual
+		// array keys even when the document satisfies the partial predicate.
+		if p.Filter.Len() > 0 {
+			if _, duplicate := p.Filter.DuplicateKey(); duplicate {
+				return nil
+			}
+			keyFilter := types.MakeDocument(p.Filter.Len())
+			for _, field := range p.Filter.Keys() {
+				value, _ := p.Filter.Get(field)
+				if slices.ContainsFunc(index.Key, func(k backends.IndexKeyPair) bool { return k.Field == field }) {
+					keyFilter.Set(field, value)
+					continue
+				}
+				implied, err := FilterImplies(predicate, must.NotFail(types.NewDocument(field, value)))
+				if err != nil || !implied {
+					return nil
+				}
+			}
+			copyParams := *p
+			copyParams.Filter = keyFilter
+			p = &copyParams
+		}
+	}
+	if p.Filter.Len() > len(index.Key) {
 		return nil
 	}
 	roots := map[string]bool{}
@@ -922,9 +953,46 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 	if err != nil {
 		return nil
 	}
+	if index.Sparse {
+		plan.bounds.SetSparse()
+	}
 	return func(ctx context.Context, doc *types.Document) (int, error) {
+		// Membership plans can return a superset during concurrent index DDL.
+		if predicate := index.PartialFilterExpression; predicate != nil {
+			member, err := FilterDocumentContext(ctx, doc, predicate)
+			if err != nil || !member {
+				return 0, err
+			}
+		}
 		return plan.bounds.DistinctKeyCount(ctx, doc, plan.matches)
 	}
+}
+
+// Partial filters allow field predicates and nested logical branches.
+// A missing decoded field is indistinguishable from an absent BSON value.
+func partialFieldsDecoded(filter *types.Document, decoded []string) bool {
+	for _, field := range filter.Keys() {
+		if field == "$and" || field == "$or" {
+			raw, _ := filter.Get(field)
+			clauses, ok := raw.(*types.Array)
+			if !ok {
+				return false
+			}
+			for i := range clauses.Len() {
+				value, _ := clauses.Get(i)
+				child, ok := value.(*types.Document)
+				if !ok || !partialFieldsDecoded(child, decoded) {
+					return false
+				}
+			}
+			continue
+		}
+		root, _, _ := strings.Cut(field, ".")
+		if strings.HasPrefix(root, "$") || !slices.Contains(decoded, root) {
+			return false
+		}
+	}
+	return true
 }
 
 func scalarIndexOperand(v any) bool {

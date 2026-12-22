@@ -2457,7 +2457,7 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 // TestProfilerSecondarySources exercises stores that select an ordinary
 // secondary index for equality predicates without an explicit hint.
 func TestProfilerSecondarySources(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) {
 		t.Skip("requires automatic secondary index plans")
 	}
 	ctx, c := setup.Setup(t)
@@ -2468,7 +2468,12 @@ func TestProfilerSecondarySources(t *testing.T) {
 	}
 	_, err := c.InsertMany(ctx, docs)
 	require.NoError(t, err)
-	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}}, Options: options.Index().SetName("by_v")})
+	idx := options.Index().SetName("by_v")
+	if setup.IsSQLStore(t) {
+		// Shared SQL identifies automatic membership plans by their catalog keys.
+		idx.SetSparse(true)
+	}
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}}, Options: idx})
 	require.NoError(t, err)
 	level := func(n int) { t.Helper(); require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", n}}).Err()) }
 	level(2)
@@ -2507,4 +2512,50 @@ func TestProfilerSecondarySources(t *testing.T) {
 		require.EqualValues(t, want, row["keysExamined"], "%v", row)
 	}
 	require.EqualValues(t, 1, rows[1]["execStats"].(bson.M)["totalKeysExamined"])
+}
+
+// TestProfilerIndexMembership distinguishes absent fields from null keys.
+func TestProfilerIndexMembership(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) {
+		t.Skip("requires sparse index hints")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"v": nil, "active": true}, bson.M{"active": true}, bson.M{"v": "a", "active": false}, bson.M{"v": "b", "active": true},
+	})
+	require.NoError(t, err)
+	scan := func(name string, idx *options.IndexOptions, want int) {
+		t.Helper()
+		_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}}, Options: idx.SetName(name)})
+		require.NoError(t, err)
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+		cur, err := c.Find(ctx, bson.M{}, options.Find().SetHint(name))
+		require.NoError(t, err)
+		var got []bson.M
+		require.NoError(t, cur.All(ctx, &got))
+		require.Len(t, got, want)
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+		logs := db.Collection("system.profile")
+		var row bson.M
+		require.NoError(t, logs.FindOne(ctx, bson.M{}).Decode(&row))
+		require.Equal(t, "IXSCAN { v: 1 }", row["planSummary"], "%v", row)
+		require.EqualValues(t, want, row["keysExamined"], "%v", row)
+		require.NoError(t, logs.Drop(ctx))
+		if name == "active" {
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+			require.NoError(t, c.FindOne(ctx, bson.M{"v": "b", "active": true}, options.FindOne().SetHint(name).SetSort(bson.D{{"v", 1}}).SetProjection(bson.M{"_id": 1})).Err())
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+			row = nil
+			require.NoError(t, logs.FindOne(ctx, bson.M{}).Decode(&row))
+			require.EqualValues(t, 1, row["keysExamined"], "%v", row)
+			require.NoError(t, logs.Drop(ctx))
+		}
+		_, err = c.Indexes().DropOne(ctx, name)
+		require.NoError(t, err)
+	}
+	scan("present", options.Index().SetSparse(true), 3)
+	if !setup.IsMySQL(t) {
+		scan("active", options.Index().SetPartialFilterExpression(bson.M{"active": true}), 3)
+	}
 }
