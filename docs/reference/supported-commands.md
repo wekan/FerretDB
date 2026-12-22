@@ -277,7 +277,15 @@ snapshot, a document that fails the new rule receives error 121. A change
 to `moderate` uses the document before the update. Unchanged rules keep
 the initial decision, including for `$sampleRate`. An operation already
 rejected at the initial check does not retry if the rule is later relaxed.
-An existing transaction may still see its earlier snapshot.
+An explicit transaction may still read its earlier snapshot. On native
+PostgreSQL, an insert or update that encounters a collection catalog
+row changed since that snapshot aborts the transaction with
+`WriteConflict` (112) and the `TransientTransactionError` label. This
+also rolls back earlier statements in other collections. Retry the
+whole transaction. If the new validator rejects the document on retry,
+the write returns 121. SQLite's default immediate transaction excludes
+competing writers. A deferred SQLite transaction can instead report
+a [stale snapshot conflict](#transaction-retries).
 
 On rejection, error 121 includes `errInfo.failingDocumentId` when the
 document has an `_id`. For a standalone `$jsonSchema` validator, inspect

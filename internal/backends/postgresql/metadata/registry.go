@@ -1547,15 +1547,27 @@ func (r *Registry) runIndexDDL(ctx context.Context, p *pgxpool.Pool, dbName stri
 	})
 }
 
-func readCollectionMetadata(ctx context.Context, source interface {
+type collectionMetadataReader interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
-}, dbName string, c *Collection) error {
+}
+
+func readCollectionMetadata(ctx context.Context, source collectionMetadataReader, dbName string, c *Collection) error {
+	return readCatalogRow(ctx, source, dbName, c, false)
+}
+
+func readCatalogRow(ctx context.Context, source collectionMetadataReader, dbName string, c *Collection, lockForWrite bool) error {
 	arg, err := sjson.MarshalSingleValue(c.Name)
 	if err != nil {
 		return err
 	}
 	q := fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1 AND %s->>'table' = $2",
 		DefaultColumn, pgx.Identifier{dbName, metadataTableName}.Sanitize(), IDColumn, DefaultColumn)
+	if lockForWrite {
+		// At REPEATABLE READ a plain SELECT can still see the validator
+		// from an earlier statement. A locking read raises SQLSTATE 40001
+		// if another transaction has since replaced the catalog row.
+		q += " FOR SHARE"
+	}
 	return source.QueryRow(ctx, q, arg, c.TableName).Scan(c)
 }
 

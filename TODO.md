@@ -71,9 +71,8 @@ newest push, and the platforms each test image publishes from its registry.
   and TestExpressionOperatorFailures, including malformed date strings,
   other conversion errors and nested invalid operands.
   Check remaining query predicates.
-  Verify validator races inside explicit multi-statement transactions,
-  remote SQL isolation levels and backend-specific write paths outside
-  local insert/update transactions.
+  Verify validator races at remote SQL isolation levels and on
+  backend-specific write paths outside local insert/update transactions.
   Extend local database grants to remaining built-ins, custom roles,
   general role inheritance, role-based authentication restrictions,
   collection privileges, remaining `clusterAdmin` actions including

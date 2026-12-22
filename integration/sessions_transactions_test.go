@@ -619,6 +619,53 @@ func TestTransactionValidation(t *testing.T) {
 	require.True(t, rejected.HasErrorCode(121))
 }
 
+// TestTransactionValidationConflict changes a validator through another
+// PostgreSQL connection after a transaction has established its snapshot.
+func TestTransactionValidationConflict(t *testing.T) {
+	if !setup.IsPostgreSQL(t) {
+		t.Skip("requires native PostgreSQL")
+	}
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	cfg, err := pgx.ParseConfig(flag.Lookup("postgresql-url").Value.String())
+	require.NoError(t, err)
+	cfg.Database = testutil.DirectoryName(t)
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	require.NoError(t, err)
+	defer conn.Close(ctx)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"create", coll.Name()}, {"validator", bson.M{"qty": bson.M{"$gt": 0}}}, {"validationLevel", "off"}}).Err())
+	prior := db.Collection("prior")
+	require.NoError(t, db.CreateCollection(ctx, prior.Name()))
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, sess)
+	require.NoError(t, sess.StartTransaction())
+	defer sess.AbortTransaction(ctx)
+	_, err = prior.InsertOne(tx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	// A second connection bypasses the single server's mutation gate.
+	catalog := pgx.Identifier{db.Name(), "_ferretdb_database_metadata"}.Sanitize()
+	tag, err := conn.Exec(ctx, `UPDATE `+catalog+` SET _jsonb=jsonb_set(_jsonb,'{validationLevel}','"strict"') WHERE _jsonb->>'_id'=$1`, coll.Name())
+	require.NoError(t, err)
+	require.EqualValues(t, 1, tag.RowsAffected())
+	invalid := bson.M{"_id": 1, "qty": 0}
+	_, err = coll.InsertOne(tx, invalid)
+	var ce mongo.CommandError
+	require.ErrorAs(t, err, &ce)
+	require.EqualValues(t, 112, ce.Code)
+	require.True(t, ce.HasErrorLabel("TransientTransactionError"))
+	require.ErrorAs(t, sess.CommitTransaction(ctx), &ce)
+	require.EqualValues(t, 251, ce.Code)
+	require.ErrorIs(t, prior.FindOne(ctx, bson.M{}).Err(), mongo.ErrNoDocuments)
+	require.NoError(t, sess.StartTransaction())
+	_, err = coll.InsertOne(tx, invalid)
+	var rejected mongo.WriteException
+	require.ErrorAs(t, err, &rejected)
+	require.True(t, rejected.HasErrorCode(121))
+	require.ErrorIs(t, coll.FindOne(ctx, bson.M{}).Err(), mongo.ErrNoDocuments)
+}
+
 func TestTransactionMissingHistory(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {

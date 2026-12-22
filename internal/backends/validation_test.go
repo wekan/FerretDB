@@ -150,6 +150,46 @@ func TestSharedValidationCatalog(t *testing.T) {
 			orders, err = reader.Collection("orders")
 			require.NoError(t, err)
 			check(rule, true)
+
+			// MySQL does not expose multi-statement transactions.
+			if backend == "mysql" {
+				return
+			}
+			if backend == "sqlite" {
+				// Allow the other writer to commit between the read and the write.
+				// The default immediate transaction already excludes concurrent writers.
+				uri += "?_txlock=deferred"
+				reader = open()
+				orders, err = reader.Collection("orders")
+				require.NoError(t, err)
+			}
+			for _, op := range []string{"insert", "update"} {
+				t.Run(op, func(t *testing.T) {
+					require.NoError(t, writer.(backends.ValidationDatabase).SetValidation(ctx, "orders", backends.ValidationOptions{Level: "off"}))
+					tx, err := reader.(backends.TransactionDatabase).BeginTransaction(ctx)
+					require.NoError(t, err)
+					defer tx.Rollback()
+					bound := tx.Context(ctx)
+					snapshot, err := common.LoadIndexChecks(bound, orders)
+					require.NoError(t, err)
+					doc := order(5, 0)
+					var old *types.Document
+					if op == "update" {
+						doc = order(1, 0)
+						old = order(1, 1)
+					}
+					_, err = snapshot.ValidateWrite(bound, doc, old)
+					require.NoError(t, err)
+					require.NoError(t, writer.(backends.ValidationDatabase).SetValidation(ctx, "orders", rule))
+					if op == "insert" {
+						_, err = orders.InsertAll(bound, &backends.InsertAllParams{Docs: []*types.Document{doc}, Recheck: snapshot.RecheckValidation(nil)})
+					} else {
+						_, err = orders.UpdateAll(bound, &backends.UpdateAllParams{Docs: []*types.Document{doc}, Recheck: snapshot.RecheckValidation(old)})
+					}
+					require.ErrorIs(t, err, backends.ErrTransactionConflict)
+				})
+			}
+			check(rule, true)
 		})
 	}
 }

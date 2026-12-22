@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Abort explicit PostgreSQL transactions with `WriteConflict` (112) if
+  another connection changed the collection catalog after the snapshot
+  and before an insert or update. The conflict rolls back earlier writes.
+  Retrying the transaction checks the committed validator.
+
 - Recheck collection validation settings inside insert and update
   transactions on SQLite, native PostgreSQL, MySQL, MariaDB and shared
   SQL storage. A rule installed after the initial check can now reject
