@@ -865,6 +865,18 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 	if index == nil || index.Collation != nil || p.Collation != nil {
 		return nil
 	}
+	if _, duplicate := p.Filter.DuplicateKey(); duplicate {
+		return nil
+	}
+	if p.Filter.Len() > 0 && p.Filter.Has("$and") {
+		normalized := types.MakeDocument(p.Filter.Len())
+		if !collectProfileBounds(p.Filter, normalized) {
+			return nil
+		}
+		copyParams := *p
+		copyParams.Filter = normalized
+		p = &copyParams
+	}
 	if predicate := index.PartialFilterExpression; predicate != nil {
 		if len(decoded) > 0 && !partialFieldsDecoded(predicate, decoded) {
 			return nil
@@ -873,9 +885,6 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 		// entries. Keep indexed conditions because they restrict individual
 		// array keys even when the document satisfies the partial predicate.
 		if p.Filter.Len() > 0 {
-			if _, duplicate := p.Filter.DuplicateKey(); duplicate {
-				return nil
-			}
 			keyFilter := types.MakeDocument(p.Filter.Len())
 			for _, field := range p.Filter.Keys() {
 				value, _ := p.Filter.Get(field)
@@ -896,6 +905,7 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 	if p.Filter.Len() > len(index.Key) {
 		return nil
 	}
+	var scalarRanges []profileRange
 	roots := map[string]bool{}
 	for i, k := range index.Key {
 		if k.Hashed || k.Text || k.Plane2D || k.Sphere2D {
@@ -918,6 +928,20 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 			return nil
 		}
 		if expr, ok := v.(*types.Document); ok {
+			scoped := expr.Len() == 1 && expr.Has("$elemMatch")
+			if scoped {
+				elem, _ := expr.Get("$elemMatch")
+				expr, ok = elem.(*types.Document)
+				if !ok {
+					return nil
+				}
+			}
+			if profileRangeExpression(expr) {
+				if !scoped && expr.Len() == 2 {
+					scalarRanges = append(scalarRanges, profileRange{path: strings.Split(k.Field, "."), filter: must.NotFail(types.NewDocument(k.Field, expr))})
+				}
+				continue
+			}
 			if expr.Len() != 1 {
 				return nil
 			}
@@ -925,10 +949,6 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 			v, _ = expr.Get(op)
 			switch op {
 			case "$eq":
-			case "$lt", "$lte", "$gt", "$gte":
-				if i != p.Filter.Len()-1 {
-					return nil
-				}
 			case "$in":
 				a, ok := v.(*types.Array)
 				if !ok {
@@ -964,8 +984,109 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 				return 0, err
 			}
 		}
+		// The planner uses only the upper bound for an uncorrelated
+		// multikey range. A scalar path must satisfy both endpoints.
+		for _, r := range scalarRanges {
+			if r.hasArray(doc) {
+				continue
+			}
+			matches, err := FilterDocumentContext(ctx, doc, r.filter)
+			if err != nil || !matches {
+				return 0, err
+			}
+		}
 		return plan.bounds.DistinctKeyCount(ctx, doc, plan.matches)
 	}
+}
+
+// Normalize only the profiler's copy. Merge separate endpoints but never
+// combine two $elemMatch clauses, which may refer to different elements.
+func collectProfileBounds(filter, out *types.Document) bool {
+	if _, duplicate := filter.DuplicateKey(); duplicate {
+		return false
+	}
+	for _, field := range filter.Keys() {
+		value, _ := filter.Get(field)
+		if field == "$and" {
+			branches, ok := value.(*types.Array)
+			if !ok || branches.Len() == 0 {
+				return false
+			}
+			for i := range branches.Len() {
+				raw, _ := branches.Get(i)
+				branch, ok := raw.(*types.Document)
+				if !ok || !collectProfileBounds(branch, out) {
+					return false
+				}
+			}
+			continue
+		}
+		if previous, err := out.Get(field); err == nil {
+			a, aok := previous.(*types.Document)
+			b, bok := value.(*types.Document)
+			if !aok || !bok || a.Len() != 1 || b.Len() != 1 || a.Command() == b.Command() {
+				return false
+			}
+			merged := a.DeepCopy()
+			endpoint, _ := b.Get(b.Command())
+			merged.Set(b.Command(), endpoint)
+			if !profileRangeExpression(merged) {
+				return false
+			}
+			value = merged
+		}
+		out.Set(field, value)
+	}
+	return true
+}
+
+type profileRange struct {
+	path   []string
+	filter *types.Document
+}
+
+func (r profileRange) hasArray(doc *types.Document) bool {
+	for _, part := range r.path {
+		value, _ := doc.Get(part)
+		switch v := value.(type) {
+		case *types.Array:
+			return true
+		case *types.Document:
+			doc = v
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// Permit one lower and one upper comparison, in either BSON field order.
+func profileRangeExpression(expr *types.Document) bool {
+	if expr.Len() < 1 || expr.Len() > 2 {
+		return false
+	}
+	var lower, upper bool
+	for _, op := range expr.Keys() {
+		v, _ := expr.Get(op)
+		if !scalarIndexOperand(v) {
+			return false
+		}
+		switch op {
+		case "$gt", "$gte":
+			if lower {
+				return false
+			}
+			lower = true
+		case "$lt", "$lte":
+			if upper {
+				return false
+			}
+			upper = true
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // Partial filters allow field predicates and nested logical branches.

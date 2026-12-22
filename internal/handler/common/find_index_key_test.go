@@ -4,6 +4,7 @@
 package common
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -71,4 +72,44 @@ func TestProfileFindKeys(t *testing.T) {
 	index.PartialFilterExpression = nil
 	index.Key[1].Hashed = true
 	require.Nil(t, FindKeyCounter(p, index, nil))
+}
+
+func TestProfileFindKeysRanges(t *testing.T) {
+	index := &backends.IndexInfo{Name: "ranges", Key: []backends.IndexKeyPair{{Field: "group"}, {Field: "obj.n", Descending: true}}}
+	doc := func(pairs ...any) *types.Document { return must.NotFail(types.NewDocument(pairs...)) }
+	bounds := doc("$lt", int32(5), "$gte", int32(2))
+	arr := types.MakeArray(5)
+	arr.Append(int32(1), int32(2), int32(2), int32(4), int32(5))
+	count := func(v any) func(context.Context, *types.Document) (int, error) {
+		return FindKeyCounter(&FindParams{Filter: doc("group", doc("$gt", int32(0), "$lte", int32(3)), "obj.n", v)}, index, nil)
+	}
+	for _, tc := range []struct {
+		group        int32
+		value, query any
+		want         int
+	}{
+		{0, int32(3), bounds, 0}, {3, int32(1), bounds, 0}, {3, int32(2), bounds, 1}, {2, int32(5), bounds, 0},
+		{3, arr, bounds, 3}, {3, arr, doc("$elemMatch", bounds), 2},
+	} {
+		f := count(tc.query)
+		require.NotNil(t, f)
+		n, err := f(t.Context(), doc("group", tc.group, "obj", doc("n", tc.value)))
+		require.NoError(t, err)
+		require.Equal(t, tc.want, n)
+	}
+	branches := types.MakeArray(2)
+	branches.Append(doc("obj.n", doc("$gte", int32(2))), doc("obj.n", doc("$lt", int32(5))))
+	conjunct := &FindParams{Filter: doc("group", int32(1), "$and", branches)}
+	f := FindKeyCounter(conjunct, index, nil)
+	require.NotNil(t, f)
+	n, err := f(t.Context(), doc("group", int32(1), "obj", doc("n", int32(1))))
+	require.NoError(t, err)
+	require.Zero(t, n)
+	require.True(t, conjunct.Filter.Has("$and"))
+	conflicting := types.MakeArray(2)
+	conflicting.Append(doc("obj.n", doc("$elemMatch", bounds)), doc("obj.n", doc("$elemMatch", bounds)))
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: doc("group", int32(1), "$and", conflicting)}, index, nil))
+	require.Nil(t, count(doc("$lt", int32(3), "$lte", int32(4))))
+	require.Nil(t, count(doc("$gt", int32(3), "$lt", arr)))
+	require.Nil(t, count(doc("$elemMatch", doc("$ne", int32(3)))))
 }

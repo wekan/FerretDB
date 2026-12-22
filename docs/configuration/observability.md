@@ -451,8 +451,20 @@ batch even if it returns just one document.
 
 Supported scans include an unfiltered index traversal, explicit `min`
 and `max` bounds without a filter, and a leading sequence of scalar
-equalities or `$in` lists. The last constrained field can instead have
-a single `$gt`, `$gte`, `$lt` or `$lte` comparison. The profiler needs
+equalities, `$in` lists or ranges on distinct top-level paths. A range
+can include a lower bound (`$gt` or `$gte`), an upper bound (`$lt` or
+`$lte`) or both. The endpoints can appear in separate `$and` clauses.
+
+For a scalar value, both endpoints must match. For an array such as
+`scores: [1, 2, 2, 4, 5]`, the query
+`{ scores: { $elemMatch: { $gte: 2, $lt: 5 } } }` examines two distinct
+matching keys, 2 and 4. Without `$elemMatch`, different elements can
+satisfy the comparisons. FerretDB uses the upper bound for that array
+and counts three distinct keys, 1, 2 and 4. These counts describe the
+logical bounds FerretDB uses. A database engine can visit additional
+entries while executing its physical plan.
+
+The profiler needs
 all indexed fields, including trailing fields of a compound index, to
 reconstruct array entries. It omits counts for incomplete projections,
 unsupported additional predicates and custom collations.

@@ -2414,6 +2414,13 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 		require.NoError(t, logs.Drop(ctx))
 		return rows
 	}
+	if setup.IsSQLite(t) || setup.IsMySQL(t) {
+		ranged := profile(bson.M{"v": bson.D{{"$gte", "c"}, {"$lt", "z0001"}}}, options.Find())
+		require.Len(t, ranged, 3, "%v", ranged)
+		for i, want := range []int{1, 1, 0} {
+			require.EqualValues(t, want, ranged[i]["keysExamined"], "%v", ranged)
+		}
+	}
 	rows := profile(bson.M{}, options.Find().SetMin(bson.D{{"v", "b"}}).SetMax(bson.D{{"v", "d"}}))
 	require.Len(t, rows, 3, "%v", rows)
 	if setup.IsPostgreSQL(t) {
@@ -2442,6 +2449,13 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 	require.Len(t, rows, 2)
 	require.EqualValues(t, 2, rows[0]["keysExamined"], "%v", rows)
 	require.EqualValues(t, 0, rows[1]["keysExamined"])
+	interval := bson.D{{"$gte", "d"}, {"$lt", "f"}}
+	rows = profile(bson.M{"v": interval}, options.Find())
+	require.EqualValues(t, 3, rows[0]["keysExamined"], "%v", rows)
+	rows = profile(bson.M{"$and": bson.A{bson.M{"v": bson.M{"$lt": "f"}}, bson.M{"v": bson.M{"$gte": "d"}}}}, options.Find())
+	require.EqualValues(t, 3, rows[0]["keysExamined"], "%v", rows)
+	rows = profile(bson.M{"v": bson.M{"$elemMatch": interval}}, options.Find())
+	require.EqualValues(t, 2, rows[0]["keysExamined"], "%v", rows)
 	rows = profile(bson.M{"v": bson.M{"$in": bson.A{"d", "e", "d"}}}, options.Find())
 	require.EqualValues(t, 2, rows[0]["keysExamined"], "%v", rows)
 	rows = profile(bson.M{"v": bson.M{"$gte": "d"}}, options.Find().SetSort(bson.D{{"v", 1}}).SetProjection(bson.M{"_id": 1}).SetLimit(1))
@@ -2544,7 +2558,7 @@ func TestProfilerIndexMembership(t *testing.T) {
 		require.NoError(t, logs.Drop(ctx))
 		if name == "active" {
 			require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
-			require.NoError(t, c.FindOne(ctx, bson.M{"v": "b", "active": true}, options.FindOne().SetHint(name).SetSort(bson.D{{"v", 1}}).SetProjection(bson.M{"_id": 1})).Err())
+			require.NoError(t, c.FindOne(ctx, bson.M{"v": bson.M{"$gte": "b", "$lt": "c"}, "active": true}, options.FindOne().SetHint(name).SetSort(bson.D{{"v", 1}}).SetProjection(bson.M{"_id": 1})).Err())
 			require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
 			row = nil
 			require.NoError(t, logs.FindOne(ctx, bson.M{}).Decode(&row))
