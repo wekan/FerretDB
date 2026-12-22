@@ -82,8 +82,8 @@ newest push, and the platforms each test image publishes from its registry.
   role changes across server processes. When collection-specific grants
   are added, recheck each foreign collection on cursor continuation.
 
-- Extend `profile` to transaction statements, compound plans across multiple
-  queries, exact index key counts and additional MongoDB filter expressions.
+- Extend `profile` to transaction statements, foreign aggregation plans,
+  exact index key counts and additional MongoDB filter expressions.
   Verify size-based retention, document limits on other backends and
   concurrent profiler changes across server processes.
 

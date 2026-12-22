@@ -183,10 +183,22 @@ input of an aggregation. It excludes foreign reads and later stages.
 SQLite, PostgreSQL and MySQL-family storage use the database query plan.
 Shared SQL storage reports the logical access path when FerretDB can
 identify it, including direct document ID lookups. A missing summary
-means the access path was unavailable or a write batch used different
-plans. For a confirmed collection scan, single-source commands such as
+means the access path was unavailable for at least one query.
+For a confirmed collection scan, single-source commands such as
 `find` report `keysExamined: 0`. Indexed queries omit the key count
 when the storage engine reports only the index name.
+
+When `returnKey` or `$meta: "indexKey"` selects separate indexes for
+`$or` branches, the profiler lists the selected indexes in scan order.
+For example, `IXSCAN { a: 1 }, IXSCAN { b: 1 }` appears on the initial
+query and each `getMore`, even when the first batch needs only index
+`a_1`. The names in `indexesUsed` describe the whole logical plan.
+Profiling can move index selection trials for later branches to the
+initial query. The branch readers still open one at a time.
+
+For batched writes, FerretDB lists distinct plans in order of first use.
+For example, an update by ID followed by an unfiltered update can report
+`IXSCAN { _id: 1 }, COLLSCAN`.
 
 To sample only collection scans, run
 

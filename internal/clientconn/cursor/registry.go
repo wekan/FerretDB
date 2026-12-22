@@ -123,6 +123,8 @@ type NewParams struct {
 	Candidates *int64
 	// PlanSummary is the originating query plan for profiler getMore records.
 	PlanSummary string
+	// PlanIndexes holds selected index names for multi-branch finds.
+	PlanIndexes []string
 
 	// Data stored, but not used by this package.
 	// Used to pass *handler.findCursorData between `find` and `getMore` command implementations.

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve the selected index patterns for profiled `$or` key projections
+  across cursor batches. Report distinct scan plans in write batches in
+  the order statements use them.
+
 - Profile fast counts, collection scans and index key patterns with `planSummary`.
   Preserve the source plan for cursor batches and capture SQLite index
   usage after the first read, including write target scans.

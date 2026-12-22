@@ -208,14 +208,19 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		cancelCursor = retainOperation(ctx)
 	}
 	var summary string
+	var indexes []string
 	if reads != nil {
 		summary = reads.plan.Summary
+		if len(reads.plan.IndexesUsed) > 1 {
+			indexes = reads.plan.IndexesUsed
+		}
 	}
 	c := h.cursors.NewCursor(ctx, iter, &cursor.NewParams{
 		Owner:       owner,
 		Origin:      "find",
 		Candidates:  candidates,
 		PlanSummary: summary,
+		PlanIndexes: indexes,
 		Budget:      cursorBudget,
 		Cancel:      cancelCursor,
 		Data: &findCursorData{

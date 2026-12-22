@@ -181,11 +181,12 @@ func (h *Handler) MsgProfile(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg,
 
 type profileReadKey struct{}
 type profileRead struct {
-	stats         *explainReadStats
-	journal       *int64
-	pending       *backends.QueryPlanStats
-	writePlanSeen bool
-	findBatch     bool
+	stats       *explainReadStats
+	journal     *int64
+	pending     *backends.QueryPlanStats
+	writePlans  []string
+	unknownPlan bool
+	findBatch   bool
 }
 
 // A change stream reads journal records, including events later filtered out.
@@ -237,12 +238,10 @@ func (r *profileRead) finishWritePlan() {
 		return
 	}
 	r.pending = nil
-	if !r.writePlanSeen {
-		r.stats.plan.Summary = plan.Summary
-		r.writePlanSeen = true
-	} else if r.stats.plan.Summary != plan.Summary {
-		// A single plan would misrepresent a batch with mixed access paths.
-		r.stats.plan.Summary = ""
+	if plan.Summary == "" {
+		r.unknownPlan = true
+	} else if !r.unknownPlan && !slices.Contains(r.writePlans, plan.Summary) {
+		r.writePlans = append(r.writePlans, plan.Summary)
 	}
 	if plan.IndexesUsed != nil {
 		indexes := r.stats.plan.IndexesUsed
@@ -390,6 +389,9 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 			doc.Set("docsExamined", *r.journal)
 		} else if r.stats != nil {
 			r.finishWritePlan()
+			if !r.unknownPlan && len(r.writePlans) > 0 {
+				r.stats.plan.Summary = strings.Join(r.writePlans, ", ")
+			}
 			if summary := r.stats.plan.Summary; summary != "" {
 				doc.Set("planSummary", summary)
 				if summary == "RECORD_STORE_FAST_COUNT" || summary == "COLLSCAN" && name != "aggregate" && (name != "getMore" || r.findBatch) {

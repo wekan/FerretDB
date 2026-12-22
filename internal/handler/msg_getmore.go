@@ -384,6 +384,7 @@ func (h *Handler) makeNextBatch(ctx context.Context, c *cursor.Cursor, batchSize
 		}
 		r.stats.candidates += examined
 		r.stats.plan.Summary = c.PlanSummary
+		r.stats.plan.IndexesUsed = c.PlanIndexes
 		r.findBatch = c.Origin == "find" && c.Type == cursor.Normal
 	}
 	if err != nil {

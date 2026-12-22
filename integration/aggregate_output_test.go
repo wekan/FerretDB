@@ -1867,15 +1867,53 @@ func TestProfilerPlans(t *testing.T) {
 	require.NoError(t, c.FindOne(ctx, bson.M{"group": "group0001"}, opts).Err())
 	_, err = c.UpdateOne(ctx, bson.M{"_id": "key0001"}, bson.M{"$set": bson.M{"seen": true}})
 	require.NoError(t, err)
+	statement := func(filter bson.M) bson.M {
+		return bson.M{"q": filter, "u": bson.M{"$set": bson.M{"seen": true}}}
+	}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"update", c.Name()}, {"updates", bson.A{
+		statement(bson.M{"_id": "key0001"}), statement(bson.M{}), statement(bson.M{"_id": "key0002"}),
+	}}}).Err())
 	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
 	cur, err = logs.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
 	require.NoError(t, err)
 	rows = nil
 	require.NoError(t, cur.All(ctx, &rows))
-	require.Len(t, rows, 2)
+	require.Len(t, rows, 3)
 	require.Equal(t, `IXSCAN { group: "hashed" }`, rows[0]["planSummary"], "%v", rows)
 	require.Equal(t, bson.A{"by_group"}, rows[0]["indexesUsed"])
 	require.Equal(t, "IXSCAN { _id: 1 }", rows[1]["planSummary"], "%v", rows)
 	require.Equal(t, bson.A{"_id_"}, rows[1]["indexesUsed"])
+	require.Equal(t, "IXSCAN { _id: 1 }, COLLSCAN", rows[2]["planSummary"], "%v", rows[2])
+	require.Equal(t, bson.A{"_id_"}, rows[2]["indexesUsed"])
+	require.NotContains(t, rows[2], "keysExamined")
+	require.NoError(t, logs.Drop(ctx))
 
+	// A branch opened only on getMore still belongs to the originating plan.
+	union := db.Collection("branch_plans")
+	_, err = union.InsertMany(ctx, []any{bson.M{"a": 2, "b": 5}, bson.M{"a": 2, "b": 4}, bson.M{"a": 3, "b": 5}})
+	require.NoError(t, err)
+	for _, key := range []string{"a", "b"} {
+		_, err = union.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{key, 1}}})
+		require.NoError(t, err)
+	}
+	const summary = "IXSCAN { a: 1 }, IXSCAN { b: 1 }"
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 1}, {"filter", bson.M{"planSummary": summary}}}).Err())
+	cur, err = union.Find(ctx, bson.M{"$or": bson.A{bson.M{"a": 2}, bson.M{"b": 5}}}, options.Find().SetReturnKey(true).SetBatchSize(1))
+	require.NoError(t, err)
+	id := cur.ID()
+	require.NotZero(t, id)
+	docs = nil
+	require.NoError(t, cur.All(ctx, &docs))
+	require.Len(t, docs, 3)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}, {"filter", "unset"}}).Err())
+	cur, err = logs.Find(ctx, bson.M{"cursorid": id}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 4, "%v", rows)
+	for _, row := range rows {
+		require.Equal(t, summary, row["planSummary"])
+		require.Equal(t, bson.A{"a_1", "b_1"}, row["indexesUsed"])
+	}
+	require.Equal(t, true, rows[3]["cursorExhausted"])
 }

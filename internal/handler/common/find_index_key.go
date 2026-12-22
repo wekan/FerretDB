@@ -33,6 +33,7 @@ type indexProjectionKey struct{}
 
 // IndexProjection carries the same key predicate through ordering and projection.
 type IndexProjection struct {
+	keys       []backends.IndexKeyPair
 	spatial    bool
 	bounds     *indexbounds.Bounds
 	reverse    bool
@@ -375,7 +376,7 @@ func projectionScan(selected *backends.IndexInfo, p *FindParams, reverse bool) (
 	if err != nil {
 		return nil, err
 	}
-	plan := &IndexProjection{bounds: bounds, reverse: reverse}
+	plan := &IndexProjection{keys: selected.Key, bounds: bounds, reverse: reverse}
 	if p.Min.Len() == 0 && p.Max.Len() == 0 {
 		plan.matches = indexPredicate(selected.Key, p.Filter)
 	}
@@ -644,9 +645,46 @@ func (plan *IndexProjection) choosePrefix(ctx context.Context, coll backends.Col
 	}
 	winner := plan.competing[slices.Index(scores, slices.Min(scores))]
 
+	plan.keys = winner.plan.keys
 	plan.bounds, plan.reverse, plan.matches = winner.plan.bounds, winner.plan.reverse, winner.plan.matches
 	plan.competing = nil
 	return winner.name, nil
+}
+
+func (branch *projectionBranch) resolve(ctx context.Context, coll backends.Collection, qp *backends.QueryParams) error {
+	if len(branch.plan.competing) < 2 {
+		return nil
+	}
+	name, err := branch.plan.choosePrefix(ctx, coll, qp)
+	if err == nil {
+		branch.name = name
+	}
+	return err
+}
+
+// Resolve competing indexes before reporting the union. Branch readers
+// still open one at a time and do not overwrite the logical cursor plan.
+func (plan *IndexProjection) describeUnion(ctx context.Context, coll backends.Collection, qp *backends.QueryParams) error {
+	seen := make(map[string]bool)
+	var summaries []string
+	var names []string
+	for i := range plan.branches {
+		branch := &plan.branches[i]
+		if err := branch.resolve(ctx, coll, qp); err != nil {
+			return err
+		}
+		if seen[branch.name] {
+			continue
+		}
+		seen[branch.name] = true
+		var scan backends.QueryPlanStats
+		scan.AddIndex(backends.IndexInfo{Key: branch.plan.keys})
+		names = append(names, branch.name)
+		summaries = append(summaries, scan.Summary)
+	}
+	qp.PlanStats.IndexesUsed = names
+	qp.PlanStats.Summary = strings.Join(summaries, ", ")
+	return nil
 }
 
 // QueryIndexProjection opens one ordered scan at a time so a branch
@@ -682,6 +720,11 @@ func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *bac
 			return nil, err
 		}
 	}
+	if qp.PlanStats != nil {
+		if err := plan.describeUnion(ctx, coll, qp); err != nil {
+			return nil, err
+		}
+	}
 	// Sorting can close its input before the final metadata projection.
 	closer.Add(iterator.CloserFunc(plan.seen.close))
 	var source types.DocumentsIterator
@@ -696,14 +739,11 @@ func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *bac
 		for pos < len(plan.branches) {
 			branch := &plan.branches[pos]
 			if source == nil {
-				if len(branch.plan.competing) > 1 {
-					name, err := branch.plan.choosePrefix(ctx, coll, qp)
-					if err != nil {
-						return struct{}{}, nil, err
-					}
-					branch.name = name
+				if err := branch.resolve(ctx, coll, qp); err != nil {
+					return struct{}{}, nil, err
 				}
 				params := *qp
+				params.PlanStats = nil
 				params.IndexHint = branch.name
 				params.OrderByIndex = true
 				params.Sort = nil
