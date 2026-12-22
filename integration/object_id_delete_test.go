@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -98,4 +99,33 @@ func TestDeleteMany(t *testing.T) {
 	del, err := collection.DeleteMany(ctx, bson.D{{"string_value", "foo"}})
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), del.DeletedCount)
+}
+
+func TestLargeIDPrefix(t *testing.T) {
+	if !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires large indexed IDs")
+	}
+	ctx, c := setup.Setup(t)
+	prefix := strings.Repeat("x", 1024)
+	ids := []string{prefix + "A", prefix + "a", prefix + "雪", prefix + "<tag>", strings.Repeat("<", 100), strings.Repeat("\\", 130)}
+	for i, id := range ids {
+		_, err := c.InsertOne(ctx, bson.M{"_id": id, "tenant": 1, "n": i})
+		require.NoError(t, err)
+	}
+	_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"_id", -1}}})
+	require.NoError(t, err)
+	for i, id := range ids {
+		_, err = c.InsertOne(ctx, bson.M{"_id": id, "tenant": 2})
+		require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+		var got struct{ N int }
+		require.NoError(t, c.FindOne(ctx, bson.M{"_id": id}).Decode(&got))
+		require.Equal(t, i, got.N)
+		res, err := c.UpdateByID(ctx, id, bson.M{"$set": bson.M{"changed": true}})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, res.ModifiedCount)
+		require.NoError(t, c.FindOne(ctx, bson.M{"_id": id, "changed": true}).Err())
+		del, err := c.DeleteOne(ctx, bson.M{"_id": id})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, del.DeletedCount)
+	}
 }

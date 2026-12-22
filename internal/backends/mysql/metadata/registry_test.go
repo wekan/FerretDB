@@ -802,7 +802,7 @@ func TestGeoHistoryUpgrade(t *testing.T) {
 	}
 	docs := []*types.Document{doc}
 	rollback := fmt.Errorf("rollback test")
-	err = InIndexWriteTransaction(ctx, p, schema, c.TableName, docs, func(tx *fsql.Tx, current *Collection) error {
+	err = InIndexWriteTransaction(ctx, p, schema, c.TableName, docs, false, func(tx *fsql.Tx, current *Collection) error {
 		if _, err := tx.ExecContext(ctx, insert, raw); err != nil {
 			return err
 		}
@@ -987,4 +987,44 @@ func TestSparseMultiDigests(t *testing.T) {
 		return nil
 	}))
 	require.Equal(t, len(known), seen)
+}
+
+func TestLargeIDUpgrade(t *testing.T) {
+	if os.Getenv("TEST_MYSQL_URL") == "" {
+		t.Skip("requires a MySQL test server")
+	}
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	_, p, schema := createDatabase(t, ctx)
+	c := &Collection{TableName: "legacy", Indexes: Indexes{{Name: backends.DefaultIndexName, Index: "legacy_id", Unique: true}}}
+	table := QuoteIdent(schema) + "." + QuoteIdent(c.TableName)
+	col := QuoteIdent(SafeColumnName("_id"))
+	_, err := p.ExecContext(ctx, "CREATE TABLE "+table+" ("+DefaultColumn+" JSON, "+col+" VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin AS ("+IDColumn+") VIRTUAL, UNIQUE INDEX legacy_id ("+col+"))")
+	require.NoError(t, err)
+	add := func(id string) error {
+		doc := must.NotFail(types.NewDocument("_id", id))
+		_, err := p.ExecContext(ctx, "INSERT INTO "+table+" ("+DefaultColumn+") VALUES (?)", must.NotFail(sjson.Marshal(doc)))
+		return err
+	}
+	require.NoError(t, add("short"))
+	require.NoError(t, p.InTransaction(ctx, func(tx *fsql.Tx) error {
+		require.ErrorContains(t, EnsureLargeIDs(tx.Context(ctx), p, schema, c), "outside a transaction")
+		return nil
+	}))
+	require.NoError(t, EnsureLargeIDs(ctx, p, schema, c))
+	require.NoError(t, EnsureLargeIDs(ctx, p, schema, c))
+	require.Error(t, add("short"))
+	prefix := strings.Repeat("x", 1024)
+	require.NoError(t, add(prefix+"a"))
+	check := func(values ...string) error {
+		docs := make([]*types.Document, len(values))
+		for i, v := range values {
+			docs[i] = must.NotFail(types.NewDocument("_id", v))
+		}
+		ids := must.NotFail(LargeIDs(docs))
+		require.Len(t, ids, len(values))
+		return p.InTransaction(ctx, func(tx *fsql.Tx) error { return CheckLargeIDs(ctx, tx, schema, c.TableName, ids) })
+	}
+	require.NoError(t, check(prefix+"A", prefix+"b"))
+	require.True(t, backends.ErrorCodeIs(check(prefix+"a"), backends.ErrorCodeInsertDuplicateID))
+	require.True(t, backends.ErrorCodeIs(check(prefix+"b", prefix+"b"), backends.ErrorCodeInsertDuplicateID))
 }

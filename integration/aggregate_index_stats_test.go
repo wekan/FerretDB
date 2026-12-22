@@ -565,7 +565,7 @@ func TestCollModUniqueKeys(t *testing.T) {
 }
 
 func TestCollModUniqueReportLimit(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsMySQL(t) && !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	ctx, c := setup.Setup(t)
@@ -616,7 +616,7 @@ func TestCollModUniqueReportLimit(t *testing.T) {
 }
 
 func TestLargeIDConcurrent(t *testing.T) {
-	if !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+	if !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires concurrent inserts")
 	}
 	ctx, c := setup.Setup(t)
@@ -649,7 +649,7 @@ func TestLargeIDConcurrent(t *testing.T) {
 }
 
 func TestCollModUniqueLargeOwners(t *testing.T) {
-	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsMongoDB(t) && !setup.IsSQLStore(t) {
+	if !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsMongoDB(t) && !setup.IsSQLStore(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	ctx, c := setup.Setup(t)
@@ -682,7 +682,7 @@ func TestCollModUniqueLargeOwners(t *testing.T) {
 }
 
 func TestCollModUniqueOversizedFirstID(t *testing.T) {
-	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	ctx, c := setup.Setup(t)

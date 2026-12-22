@@ -403,7 +403,19 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		return nil, lazyerrors.Error(err)
 	}
 
-	err = metadata.InIndexWriteTransaction(ctx, p, c.dbName, meta.TableName, params.Docs, func(tx *fsql.Tx, current *metadata.Collection) error {
+	large, err := metadata.LargeIDs(params.Docs)
+	if err != nil {
+		return nil, err
+	}
+	if len(large) > 0 {
+		if err := metadata.EnsureLargeIDs(ctx, p, c.dbName, meta); err != nil {
+			return nil, err
+		}
+	}
+	err = metadata.InIndexWriteTransaction(ctx, p, c.dbName, meta.TableName, params.Docs, len(large) > 0, func(tx *fsql.Tx, current *metadata.Collection) error {
+		if err := metadata.CheckLargeIDs(ctx, tx, c.dbName, meta.TableName, large); err != nil {
+			return err
+		}
 		if c.name == backends.SearchIndexCatalogName {
 			for _, doc := range params.Docs {
 				if err := ctx.Err(); err != nil {
@@ -489,7 +501,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		return &res, nil
 	}
 
-	err = metadata.InIndexWriteTransaction(ctx, p, c.dbName, meta.TableName, params.Docs, func(tx *fsql.Tx, current *metadata.Collection) error {
+	err = metadata.InIndexWriteTransaction(ctx, p, c.dbName, meta.TableName, params.Docs, false, func(tx *fsql.Tx, current *metadata.Collection) error {
 		if err := metadata.ValidateWriteIndexKeys(current.Indexes, params.Docs); err != nil {
 			return err
 		}
@@ -536,7 +548,11 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 			}
 			args := append([]any{b}, keys...)
 			var stats sql.Result
-			stats, err = tx.ExecContext(ctx, q, append(args, string(arg), string(arg))...)
+			statement := q
+			if param := idParameter(string(arg)); param != "?" {
+				statement = base + strings.ReplaceAll(idEquals(), "?", param)
+			}
+			stats, err = tx.ExecContext(ctx, statement, append(args, string(arg), string(arg))...)
 			if unknownColumn(err) {
 				// A table made before the generated column had its current name.
 				stats, err = tx.ExecContext(ctx, base+metadata.IDColumn+" = JSON_EXTRACT(?, '$')", append(args, string(arg))...)
@@ -1058,9 +1074,8 @@ var (
 	_ backends.Collection = (*collection)(nil)
 )
 
-// The _id of a stored document is matched through the generated column its
-// unique index is built on (SafeColumnName("_id"), JSON_EXTRACT(doc, '$._id')
-// as VARCHAR), compared with the id's sjson text as a plain string.
+// Compare the indexed generated column with the serialized ID as text.
+// The prefix narrows candidates and the full comparison selects the row.
 //
 // It used to be `JSON_EXTRACT(doc, '$._id') = JSON_EXTRACT(?, '$')`. MariaDB
 // 12.3 answers that comparison of two equal JSON strings with FALSE, so every
@@ -1093,6 +1108,15 @@ func deleteByIDs(dbName, table string, ids []any) (string, []any) {
 	return fmt.Sprintf("DELETE FROM %s.%s WHERE %s", metadata.QuoteIdent(dbName), metadata.QuoteIdent(table), where), args
 }
 
+// Normalize escaped strings and structured IDs with the same JSON parser
+// as the generated column. Compare plain text on both engines.
+func idParameter(raw string) string {
+	if strings.ContainsRune(raw, '\\') || strings.HasPrefix(raw, "{") {
+		return "CAST(JSON_EXTRACT(?, '$') AS CHAR CHARACTER SET utf8mb4)"
+	}
+	return "?"
+}
+
 // documentIDPredicate matches indexed string keys and compares their exact bytes.
 func documentIDPredicate(ids []any) (string, []any) {
 	col := metadata.QuoteIdent(metadata.SafeColumnName("_id"))
@@ -1100,8 +1124,8 @@ func documentIDPredicate(ids []any) (string, []any) {
 	plain := make([]string, len(ids))
 	binary := make([]string, len(ids))
 	for i := range ids {
-		plain[i] = "?"
-		binary[i] = "CAST(? AS BINARY)"
+		plain[i] = idParameter(ids[i].(string))
+		binary[i] = "CAST(" + plain[i] + " AS BINARY)"
 	}
 
 	where := fmt.Sprintf(

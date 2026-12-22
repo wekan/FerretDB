@@ -100,7 +100,7 @@ func HasManagedUniqueIndex(indexes Indexes) bool {
 // InIndexWriteTransaction keeps the catalog stable while a document is written.
 // Regular writes keep their shared lock. Restart with an exclusive lock before
 // checking sparse uniqueness or recording a potentially multikey prefix.
-func InIndexWriteTransaction(ctx context.Context, db *fsql.DB, schema, table string, docs []*types.Document, write func(*fsql.Tx, *Collection) error) error {
+func InIndexWriteTransaction(ctx context.Context, db *fsql.DB, schema, table string, docs []*types.Document, exclusiveIDs bool, write func(*fsql.Tx, *Collection) error) error {
 	retry := errors.New("index maintenance requires exclusive write lock")
 	run := func(exclusive bool) error {
 		return db.InTransaction(ctx, func(tx *fsql.Tx) error {
@@ -114,7 +114,7 @@ func InIndexWriteTransaction(ctx context.Context, db *fsql.DB, schema, table str
 			return write(tx, current)
 		})
 	}
-	err := run(fsql.HasTransaction(ctx))
+	err := run(exclusiveIDs || fsql.HasTransaction(ctx))
 	if err == retry {
 		return run(true)
 	}

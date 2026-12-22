@@ -1140,12 +1140,21 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 		}
 
 		index.Index = mysqlIndexName
+		if index.Name == backends.DefaultIndexName {
+			if err := installIDIndex(ctx, p, dbName, c.TableName, index.Index, false); err != nil {
+				return err
+			}
+			createdIndexes = append(createdIndexes, index)
+			allIndexes[index.Name] = collectionName
+			allMySQLIndexes[index.Index] = collectionName
+			continue
+		}
 		if index.ordinaryBTree() && index.PartialFilterExpression != nil {
 			if err := common.ValidatePartialFilter(nil, index.PartialFilterExpression); err != nil {
 				return err
 			}
 		}
-		if index.Unique && index.ordinaryBTree() && (index.PartialFilterExpression != nil || index.Collation != nil) {
+		if index.Unique && index.ordinaryBTree() && (index.PartialFilterExpression != nil || index.Collation != nil || !index.Sparse && slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Field == "_id" })) {
 			if _, err := makeUniqueKeys(index); err != nil {
 				return err
 			}
@@ -1279,6 +1288,14 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 			for i, key := range index.Key {
 				if !key.Hashed {
 					textColumns = append(textColumns, columns[i])
+				}
+			}
+			if len(textColumns)*keyColumnBytes <= maxKeyBytes {
+				for i, col := range textColumns {
+					id := QuoteIdent(SafeColumnName("_id"))
+					if col == id || col == id+" DESC" {
+						textColumns[i] = strings.Replace(col, id, id+"(255)", 1)
+					}
 				}
 			}
 			textColumns = PrefixedKeyColumns(textColumns)

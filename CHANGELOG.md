@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support large document IDs on MySQL and MariaDB, including duplicate
+  reports with an 8 MiB first ID. Check complete IDs under the collection
+  lock when their indexed prefixes match. Normalize escaped IDs when
+  updating and deleting documents.
+
 - Support staged unique index conversion on MySQL and MariaDB, including
   `prepareUnique`, cancellation, dry runs and duplicate reports. Preserve
   partial filters on ordinary B-trees and enforce partial and locale-aware

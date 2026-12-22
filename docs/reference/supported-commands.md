@@ -2837,8 +2837,23 @@ FerretDB serializes writes using the collection catalog row. It scans
 stored documents under a shared lock to compare BSON keys. Each such
 index can add a collection scan per write batch. The physical SQL index
 remains non-unique. Upgrade all writers together and route writes through
-FerretDB. MySQL and MariaDB still have generated column size limits for
-indexed values, including document IDs.
+FerretDB. Secondary fields other than `_id` still have generated column
+size limits.
+
+MySQL and MariaDB store the complete serialized `_id` in a virtual
+`LONGTEXT` column and index the first 255 characters. The database enforces
+uniqueness directly for IDs that fit in 255 characters, including JSON
+quotes and escapes. For larger IDs, FerretDB locks the collection catalog
+row and compares full IDs, so two long strings can share the same prefix.
+Use FerretDB for all writes. Direct SQL inserts can bypass this check.
+Allow enough space in `max_allowed_packet` for serialized documents and
+query parameters. An update may send the same ID several times.
+
+For a legacy collection with the previous 255-character ID column, the
+first large-ID insert can require `ALTER TABLE` privileges and a table
+rebuild. Perform that first insert outside a transaction. The schema
+change commits separately and can remain even if the insert fails. Test
+the upgrade on a copy first if other indexes include the old ID column.
 
 Before converting an older partial index, check `listIndexes` for the
 expected `partialFilterExpression`. Earlier versions could omit this
