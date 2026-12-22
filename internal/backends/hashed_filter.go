@@ -254,6 +254,17 @@ func AppendNumericEqualityJSON(args []any, value any) ([]any, bool) {
 // every preceding key. Unconstrained trailing fields do not affect membership.
 // Shared SQL checks the returned prefix before exposing logical index hits.
 func (p *QueryParams) HashedLookupPrefix(index IndexInfo) (*types.Document, bool) {
+	return p.hashPrefix(index, false)
+}
+
+// HashBucketPrefix is for storage that has already selected a bucket by
+// the hashed component alone. Only explicitly constrained prefix fields
+// participate in the BSON recheck. An omitted field differs from null.
+func (p *QueryParams) HashBucketPrefix(index IndexInfo) (*types.Document, bool) {
+	return p.hashPrefix(index, true)
+}
+
+func (p *QueryParams) hashPrefix(index IndexInfo, allowGaps bool) (*types.Document, bool) {
 	if index.Sparse || index.PartialFilterExpression != nil || index.Collation != nil ||
 		p.Min.Len() != 0 || p.Max.Len() != 0 || p.StartRecordID != 0 || p.Filter.Len() == 0 {
 		return nil, false
@@ -266,10 +277,15 @@ func (p *QueryParams) HashedLookupPrefix(index IndexInfo) (*types.Document, bool
 		return nil, false
 	}
 	equalities := types.MakeDocument(hash + 1)
-	if !collectLookupEqualities(ProfileKeyFilter(p.Filter), equalities, hash+1) || equalities.Len() != hash+1 {
+	if !collectLookupEqualities(ProfileKeyFilter(p.Filter), equalities, hash+1) {
 		return nil, false
 	}
+	constrained := 0
 	for _, key := range index.Key[:hash] {
+		if allowGaps && !equalities.Has(key.Field) {
+			continue
+		}
+		constrained++
 		operand, err := equalities.Get(key.Field)
 		if err != nil {
 			return nil, false
@@ -300,7 +316,11 @@ func (p *QueryParams) HashedLookupPrefix(index IndexInfo) (*types.Document, bool
 	if err != nil || len(ScalarEqualityHashes(hashedEqualityOperands(value))) == 0 {
 		return nil, false
 	}
-	if hash == 0 {
+	// A gap must not make room for an unrelated or trailing predicate.
+	if equalities.Len() != constrained+1 {
+		return nil, false
+	}
+	if constrained == 0 {
 		return nil, true
 	}
 	equalities.Remove(field)

@@ -126,7 +126,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	if hashLookup && !onlyIDs && (len(index.Key) > 1 || params.PlanStats != nil) {
 		// A named hash lookup bypasses ordinary SQL filter pushdown.
 		lookup := params.ProfileLookup(index, func(*types.Document) bool { return true })
-		prefix, countHashKeys = lookup.HashedLookupPrefix(index)
+		prefix, countHashKeys = lookup.HashBucketPrefix(index)
 	}
 	if params.PlanStats != nil {
 		*params.PlanStats = backends.QueryPlanStats{}

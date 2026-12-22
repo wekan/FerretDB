@@ -743,7 +743,30 @@ func TestHashedKeyAccounting(t *testing.T) {
 		require.False(t, query.KeyPerCandidateLookup(compound))
 	}
 	q := backends.QueryParams{Filter: doc("group", "key")}
+	prefix, ok = q.HashBucketPrefix(compound)
+	require.True(t, ok)
+	require.Nil(t, prefix)
+	gapped := backends.IndexInfo{Key: append([]backends.IndexKeyPair{{Field: "region"}}, compound.Key...)}
+	for _, field := range []string{"region", "tenant"} {
+		partial := backends.QueryParams{Filter: doc(field, types.Null, "group", "key")}
+		require.False(t, partial.KeyPerCandidateLookup(gapped))
+		prefix, ok := partial.HashBucketPrefix(gapped)
+		require.True(t, ok)
+		require.Equal(t, doc(field, types.Null), prefix)
+	}
+	for _, f := range []*types.Document{
+		doc("region", "east"),
+		doc("group", "key", "rank", int32(1)),
+		doc("group", "key", "unknown", true),
+		doc("$and", arr(doc("group", "key"), doc("group", "other"))),
+	} {
+		params := backends.QueryParams{Filter: f}
+		_, ok := params.HashBucketPrefix(gapped)
+		require.False(t, ok)
+	}
 	index.Sparse = true
+	_, ok = q.HashBucketPrefix(index)
+	require.False(t, ok)
 	require.False(t, q.KeyPerCandidateLookup(index))
 	index.Sparse = false
 	index.PartialFilterExpression = doc("active", true)

@@ -86,8 +86,8 @@ newest push, and the platforms each test image publishes from its registry.
   collation, unions spanning multiple indexes and incomplete decoded keys.
   Extend large union counts to groups with overlapping paths, gaps in
   index prefixes and nested products that exceed the expansion limit.
-  Extend hashed counts to unconstrained prefixes and ranges combined
-  with additional indexed predicates. Verify
+  Extend hashed counts to unconstrained prefixes on native SQL engines
+  and ranges combined with additional indexed predicates. Verify
   automatic hash plans on remote shared SQL services. Measure keys discarded by
   SQL filters when storage statistics permit. Investigate MongoDB interval
   boundary counts beyond logical hits for multi-bucket hash scans.

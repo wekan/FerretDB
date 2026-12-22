@@ -2406,6 +2406,40 @@ func TestProfilerCompoundHash(t *testing.T) {
 		require.EqualValues(t, examined, record["keysExamined"], "%v", record)
 		require.EqualValues(t, examined, record["docsExamined"])
 	}
+	if setup.IsSQLStore(t) {
+		// The separate hash table can read the entire bucket across all
+		// tenants. Three of the thirteen entries are collisions with 7.9.
+		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys:    bson.D{{"rank", 1}, {"tenant", 1}, {"value", "hashed"}},
+			Options: options.Index().SetName("rank_tenant_hash"),
+		})
+		require.NoError(t, err)
+		logs := db.Collection("system.profile")
+		require.NoError(t, logs.Drop(ctx))
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+		cur, err = c.Find(ctx, bson.M{"value": 7.1}, options.Find().SetHint("tenant_hash"))
+		require.NoError(t, err)
+		var matches []bson.M
+		require.NoError(t, cur.All(ctx, &matches))
+		require.Len(t, matches, 10)
+		// Leave rank open but retain tenant equality before counting.
+		cur, err = c.Find(ctx, bson.M{"tenant": "east", "value": 7.1}, options.Find().SetHint("rank_tenant_hash"))
+		require.NoError(t, err)
+		matches = nil
+		require.NoError(t, cur.All(ctx, &matches))
+		require.Len(t, matches, 1)
+		require.Equal(t, "east", matches[0]["tenant"])
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+		cur, err = logs.Find(ctx, bson.M{"op": "query"}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+		require.NoError(t, err)
+		records = nil
+		require.NoError(t, cur.All(ctx, &records))
+		require.Len(t, records, 2)
+		require.EqualValues(t, 13, records[0]["keysExamined"], "%v", records)
+		require.EqualValues(t, 10, records[0]["nreturned"])
+		require.EqualValues(t, 2, records[1]["keysExamined"], "%v", records)
+		require.EqualValues(t, 1, records[1]["nreturned"])
+	}
 	// Both values share a bucket. The descending suffix includes rank 2
 	// at the lower endpoint and excludes rank 0 at the upper endpoint.
 	logs := db.Collection("system.profile")

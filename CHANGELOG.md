@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Count shared SQL hash bucket lookups with missing or partially
+  specified prefix fields when a hint selects the index. Recheck the
+  supplied fields before counting collisions. Keep automatic hash
+  selection limited to fully constrained prefixes.
+
 - Count logical keys for confirmed hashed index scans with explicit
   `min` or `max` bounds. Check the full BSON tuple, including descending
   suffixes, and report each cursor batch separately.

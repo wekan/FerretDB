@@ -560,9 +560,9 @@ FerretDB also counts entries for a confirmed lookup in one or more
 buckets of a hashed index. For a compound index such as
 `{ tenant: 1, value: "hashed", rank: -1 }`, a query for
 `{ tenant: "east", value: 7 }` counts only entries in that tenant’s
-bucket. Leave trailing fields such as `rank` unconstrained. Each field
-before the hash must have a direct equality, `$eq` or scalar `$in`
-predicate. Supported values include strings, Booleans, ObjectIds, dates,
+bucket. Leave trailing fields such as `rank` unconstrained. For automatic hash selection,
+each field before the hash needs a direct equality, `$eq` or scalar
+`$in` predicate. Supported values include strings, Booleans, ObjectIds, dates,
 timestamps, integers, finite doubles, Decimal128, binary data and null.
 
 For example, `{ tenant: { $in: ["east", "west", "east"] }, value: 7 }`
@@ -654,8 +654,24 @@ BSON prefix check and before remaining field checks.
 A named lookup normally has room for 28 hash parameters, with four
 other parameters reserved for the namespace and index identity.
 Some numeric operands need two hashes. If the lookup exceeds that
-budget or lacks a prefix, the planner can still narrow candidates
-internally without reporting a named hash scan.
+budget or an automatic lookup lacks a prefix, the planner can still
+narrow candidates internally without reporting a named hash scan.
+
+Shared SQL stores the hashed field separately. An explicit hint can
+therefore select a bucket even when the query omits some or all prefix
+fields. For example, with an index on rank, tenant and hashed value,
+this query checks every rank within the east tenant.
+
+```javascript
+db.results.find({ tenant: "east", value: 7.1 })
+  .hint({ rank: 1, tenant: 1, value: "hashed" })
+```
+
+With 7.1 and 7.9 in the east tenant, the profiler counts two keys and
+the query returns one document. Omitting `tenant` as well would search
+all tenants. Setting `tenant: null` instead restricts the count to null
+or missing tenants. Native SQL backends still require the complete
+prefix for hash equality counts.
 
 For an ordinary shared SQL range scan,
 supply the index hint and explicit `min` or `max` bounds. Combining those
