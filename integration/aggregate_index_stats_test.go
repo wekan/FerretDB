@@ -663,7 +663,16 @@ func TestCollModUniqueConflictOrder(t *testing.T) {
 	mod := func(option string) error {
 		return c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "mixed", option: true}}}).Err()
 	}
+	// Move different owners before and after preparation without changing
+	// the indexed tuple. Each group must retain its original insertion order.
+	touch := func(id int) {
+		t.Helper()
+		_, err := c.UpdateByID(ctx, id, bson.M{"$set": bson.M{"note": "updated"}})
+		require.NoError(t, err)
+	}
+	touch(8)
 	require.NoError(t, mod("prepareUnique"))
+	touch(9)
 	var ce mongo.CommandError
 	require.ErrorAs(t, mod("unique"), &ce)
 	require.EqualValues(t, 359, ce.Code)

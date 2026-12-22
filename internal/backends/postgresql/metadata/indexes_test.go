@@ -15,6 +15,7 @@
 package metadata
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -51,20 +52,11 @@ func TestUniqueCollationVersion(t *testing.T) {
 }
 
 func TestUpgradeCollationKeys(t *testing.T) {
-	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
-	uri := testutil.TestPostgreSQLURI(t, ctx, os.Getenv("TEST_POSTGRESQL_URL"))
-	sp, err := state.NewProvider("")
-	require.NoError(t, err)
-	open := func() *Registry {
-		r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
-		require.NoError(t, err)
-		t.Cleanup(r.Close)
-		return r
-	}
+	ctx, open := registryFixture(t)
 	r := open()
 	const db = "upgrade_collation"
 	const name = "accounts"
-	_, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: db, Name: name})
+	_, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: db, Name: name})
 	require.NoError(t, err)
 	p, err := r.DatabaseGetOrCreate(ctx, db)
 	require.NoError(t, err)
@@ -150,4 +142,77 @@ func TestUpgradeCollationKeys(t *testing.T) {
 	old, err := next.ModifyIndex(ctx, db, name, change)
 	require.NoError(t, err)
 	require.Equal(t, 1, old.Violations.Len())
+}
+
+func registryFixture(t *testing.T) (context.Context, func() *Registry) {
+	t.Helper()
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	uri := testutil.TestPostgreSQLURI(t, ctx, os.Getenv("TEST_POSTGRESQL_URL"))
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	open := func() *Registry {
+		r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+		require.NoError(t, err)
+		t.Cleanup(r.Close)
+		return r
+	}
+	return ctx, open
+}
+
+func TestConflictRecordOrder(t *testing.T) {
+	ctx, open := registryFixture(t)
+	r := open()
+	const db = "record_order"
+	const name = "legacy"
+	_, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: db, Name: name})
+	require.NoError(t, err)
+	p, err := r.DatabaseGetOrCreate(ctx, db)
+	require.NoError(t, err)
+	c, err := r.CollectionGet(ctx, db, name)
+	require.NoError(t, err)
+	table := pgx.Identifier{db, c.TableName}.Sanitize()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		_, err := p.Exec(ctx, q, args...)
+		require.NoError(t, err)
+	}
+	// Simulate an older collection without a record identity.
+	exec("ALTER TABLE " + table + " DROP COLUMN " + RecordIDColumn)
+	for _, id := range []int32{7, 2, 9} {
+		doc, err := types.NewDocument("_id", id, "alias", "sam")
+		require.NoError(t, err)
+		data, err := sjson.Marshal(doc)
+		require.NoError(t, err)
+		exec("INSERT INTO "+table+" ("+DefaultColumn+") VALUES ($1)", data)
+	}
+	require.NoError(t, r.IndexesCreate(ctx, db, name, Indexes{{Name: "alias", Key: []IndexKeyPair{{Field: "alias"}}}}))
+	prepare := true
+	change := backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: "alias"}, PrepareUnique: &prepare}
+	_, err = r.ModifyIndex(ctx, db, name, change)
+	require.NoError(t, err)
+	// A collection already prepared by an older release upgrades on reopen.
+	exec("ALTER TABLE " + table + " DROP COLUMN " + RecordIDColumn)
+	next := open()
+	_, err = next.CollectionGet(ctx, db, name)
+	require.NoError(t, err)
+	exec("CREATE INDEX reverse_order ON " + table + " (" + RecordIDColumn + " DESC)")
+	exec("CLUSTER " + table + " USING reverse_order")
+	var first int64
+	require.NoError(t, p.QueryRow(ctx, "SELECT "+RecordIDColumn+" FROM "+table+" ORDER BY ctid LIMIT 1").Scan(&first))
+	require.EqualValues(t, 3, first)
+	change.PrepareUnique = nil
+	change.Unique = true
+	change.DryRun = true
+	old, err := next.ModifyIndex(ctx, db, name, change)
+	require.NoError(t, err)
+	require.Equal(t, 1, old.Violations.Len())
+	group, err := old.Violations.Get(0)
+	require.NoError(t, err)
+	ids, err := group.(*types.Document).Get("ids")
+	require.NoError(t, err)
+	for i, want := range []int32{7, 2, 9} {
+		got, err := ids.(*types.Array).Get(i)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
 }

@@ -353,6 +353,11 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, p *pgxpoo
 			}
 			for _, c := range colls {
 				if r.nativePostgreSQL {
+					if slices.ContainsFunc(c.Indexes, func(idx IndexInfo) bool { return idx.PrepareUnique }) {
+						if err := ensureRecordIdentity(ctx, tx, pgx.Identifier{dbName, c.TableName}.Sanitize()); err != nil {
+							return err
+						}
+					}
 					if err := ensureGeoHistory(ctx, tx, dbName, c.TableName, c.Indexes); err != nil {
 						return err
 					}
@@ -775,7 +780,11 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 		q += fmt.Sprintf(`%s bigint PRIMARY KEY, `, RecordIDColumn)
 	}
 
-	q += fmt.Sprintf(`%s jsonb)`, DefaultColumn)
+	q += DefaultColumn + " jsonb"
+	if r.nativePostgreSQL && !params.Capped() {
+		q += ", " + recordIdentity
+	}
+	q += ")"
 
 	register := fmt.Sprintf(
 		`INSERT INTO %s (%s) VALUES ($1)`,

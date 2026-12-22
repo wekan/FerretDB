@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Preserve document order within native PostgreSQL `collMod` conflict
+  groups across updates and physical table rewrites. Older collections
+  acquire stable record numbers when preparing a unique index or reopening
+  a collection with an existing prepared index.
+
 - Automatically rebuild versioned collation keys on native PostgreSQL
   when comparison rules change. A new unique constraint conflict rolls
   back the collection's rebuilds. Prepared indexes retain conflicts for

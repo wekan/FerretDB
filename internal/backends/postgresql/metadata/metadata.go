@@ -33,7 +33,7 @@ const (
 	// IDColumn is a PostgreSQL path expression for _id field.
 	IDColumn = DefaultColumn + "->'_id'"
 
-	// RecordIDColumn is a name for RecordID column to store capped collection record id.
+	// RecordIDColumn stores capped record IDs or native PostgreSQL insertion order.
 	RecordIDColumn = backends.ReservedPrefix + "record_id"
 )
 

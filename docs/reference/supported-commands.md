@@ -2795,8 +2795,18 @@ or index removal.
 
 PostgreSQL's B-tree entry size limit still applies to the original index
 and `_id`. A document with a very large ID can fail insertion before
-conversion. Conflict reports order IDs by current physical row location,
-which can change after updates or table rewrites.
+conversion.
+
+New ordinary PostgreSQL collections assign each document a persistent
+record number at insertion. Updating a document or rewriting the table
+leaves its position in a conflict group unchanged. Deleting and reinserting
+a document assigns a new number.
+
+Older tables acquire these numbers on first preparation, or when FerretDB
+loads a collection that already has a prepared index. Allow time and disk
+space for a one-time table rewrite under an exclusive lock. Existing rows
+start in their physical order at migration. Original insertion order
+cannot be recovered from earlier updates or rewrites.
 
 Shared SQL storage supports this workflow for ordinary, sparse and partial
 B-tree indexes with supported collations, including compound and multikey
@@ -2833,8 +2843,8 @@ Preparation rejects new conflicting keys with error 11000. You can still
 update unrelated fields on existing duplicates. If the check returns
 `CannotConvertIndexToUnique` (359), inspect each `violations[].ids` group,
 correct the conflicting records and repeat the check. Reports group
-conflicts in index key order. SQLite and shared SQL list IDs within
-each group in record order.
+conflicts in index key order. SQLite, native PostgreSQL and shared SQL
+list IDs within each group in record order.
 
 Native PostgreSQL and shared SQL sort candidate keys and IDs in memory up to an estimated
 8 MiB. Larger checks use a temporary SQLite file on the FerretDB host,

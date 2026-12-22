@@ -92,6 +92,23 @@ func (index IndexInfo) checkCollationVersion() error {
 	return nil
 }
 
+const recordIdentity = RecordIDColumn + " bigint GENERATED ALWAYS AS IDENTITY"
+
+// Older tables lack stable record numbers. Install them once, in current
+// heap order. Avoid the exclusive ALTER lock when the column already exists.
+func ensureRecordIdentity(ctx context.Context, tx pgx.Tx, source string) error {
+	var present bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_attribute
+ WHERE attrelid=$1::regclass AND attname=$2 AND NOT attisdropped)`, source, RecordIDColumn).Scan(&present); err != nil {
+		return err
+	}
+	if present {
+		return nil
+	}
+	_, err := tx.Exec(ctx, "ALTER TABLE "+source+" ADD COLUMN "+recordIdentity)
+	return err
+}
+
 func modifyUnique(ctx context.Context, tx pgx.Tx, schema, table string, target *IndexInfo, change backends.IndexModification, old *backends.PreviousIndexOptions, modified *types.Document) error {
 	if target.Unique {
 		return nil
@@ -140,6 +157,9 @@ func modifyUnique(ctx context.Context, tx pgx.Tx, schema, table string, target *
 		target.PrepareUnique = false
 		target.CollationKeyVersion = ""
 	} else {
+		if err := ensureRecordIdentity(ctx, tx, source); err != nil {
+			return err
+		}
 		if err := target.initializeCollation(); err != nil {
 			return err
 		}
@@ -154,7 +174,7 @@ func modifyUnique(ctx context.Context, tx pgx.Tx, schema, table string, target *
 
 func reportConflicts(ctx context.Context, tx pgx.Tx, schema, source string, index IndexInfo, old *backends.PreviousIndexOptions) error {
 	side := pgx.Identifier{schema, uniqueSparseName(index)}.Sanitize()
-	q := "SELECT k.key,d." + DefaultColumn + " FROM " + side + " k JOIN " + source + " d ON k.owner=(d." + IDColumn + ") WHERE k.fingerprint IN (SELECT fingerprint FROM " + side + " GROUP BY fingerprint HAVING COUNT(*)>1) ORDER BY d.ctid"
+	q := "SELECT k.key,d." + DefaultColumn + " FROM " + side + " k JOIN " + source + " d ON k.owner=(d." + IDColumn + ") WHERE k.fingerprint IN (SELECT fingerprint FROM " + side + " GROUP BY fingerprint HAVING COUNT(*)>1) ORDER BY d." + RecordIDColumn
 	rows, err := tx.Query(ctx, q)
 	if err != nil {
 		return err
