@@ -45,7 +45,7 @@ func createUniqueSparseKeys(ctx context.Context, tx pgx.Tx, schema, table string
 	statements := []string{
 		"CREATE TABLE " + side + " (fingerprint bytea NOT NULL, owner jsonb NOT NULL, key text NOT NULL)",
 		"CREATE INDEX " + pgx.Identifier{name + "_key"}.Sanitize() + " ON " + side + " (fingerprint)",
-		"CREATE INDEX " + pgx.Identifier{name + "_owner"}.Sanitize() + " ON " + side + " (owner)",
+		ownerIndexSQL(schema, name),
 		fmt.Sprintf(`CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $fn$
 		BEGIN
 			DELETE FROM %s WHERE owner = OLD.%s;

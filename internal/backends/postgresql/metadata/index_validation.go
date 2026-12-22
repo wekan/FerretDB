@@ -31,6 +31,9 @@ import (
 // CREATE INDEX validates with a conflicting table lock, so the two checks
 // remain consistent across processes sharing the same PostgreSQL database.
 func PrepareWriteIndexKeys(ctx context.Context, tx pgx.Tx, dbName string, collection *Collection, docs []*types.Document) (*WriteIndexes, error) {
+	if err := checkLargeIDs(ctx, tx, dbName, collection, docs); err != nil {
+		return nil, err
+	}
 	table := pgx.Identifier{dbName, collection.TableName}.Sanitize()
 	if _, err := tx.Exec(ctx, "LOCK TABLE "+table+" IN ROW EXCLUSIVE MODE"); err != nil {
 		return nil, err

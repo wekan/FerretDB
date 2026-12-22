@@ -571,11 +571,7 @@ func TestCollModUniqueReportLimit(t *testing.T) {
 	ctx, c := setup.Setup(t)
 	// A BSON string _id has ten bytes of element and string overhead.
 	// Fill the 8 MiB report budget exactly, cutting off inside group two.
-	// PostgreSQL's native _id B-tree needs smaller individual values.
-	budget := 4
-	if setup.IsPostgreSQL(t) {
-		budget = 64
-	}
+	const budget = 4
 	width := (8<<20)/budget - 10
 	docs := make([]any, budget+1)
 	for i := range docs {
@@ -619,8 +615,74 @@ func TestCollModUniqueReportLimit(t *testing.T) {
 	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "value_1", "prepareUnique": false}}}).Err())
 }
 
+func TestLargeIDConcurrent(t *testing.T) {
+	if !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires concurrent inserts")
+	}
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	// Race both the initial physical conversion and an already converted table.
+	for _, prefix := range []string{"initial", "next"} {
+		id := prefix + strings.Repeat("x", 8192)
+		const writers = 8
+		start := make(chan struct{})
+		done := make(chan error, writers)
+		for range writers {
+			go func() {
+				<-start
+				_, err := c.InsertOne(ctx, bson.M{"_id": id})
+				done <- err
+			}()
+		}
+		close(start)
+		successes := 0
+		for range writers {
+			if err := <-done; err == nil {
+				successes++
+			} else {
+				require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+			}
+		}
+		require.Equal(t, 1, successes)
+	}
+}
+
+func TestCollModUniqueLargeOwners(t *testing.T) {
+	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsMongoDB(t) && !setup.IsSQLStore(t) {
+		t.Skip("requires staged uniqueness")
+	}
+	ctx, c := setup.Setup(t)
+	add := func(id string, k int) error {
+		_, err := c.InsertOne(ctx, bson.M{"_id": id, "k": k})
+		return err
+	}
+	require.NoError(t, add("8348", 1))
+	_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"k", 1}}, Options: options.Index().SetName("candidate")})
+	require.NoError(t, err)
+	mod := func(option string) error {
+		return c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "candidate", option: true}}}).Err()
+	}
+	require.NoError(t, mod("prepareUnique"))
+	id := strings.Repeat("x", 1<<20)
+	require.NoError(t, add(id, 2))
+	// These distinct strings have the same PostgreSQL 16 JSONB hash.
+	require.NoError(t, add("260297", 3))
+	require.True(t, mongo.IsDuplicateKeyError(add("8348", 4)))
+	require.True(t, mongo.IsDuplicateKeyError(add(id, 4)))
+	require.True(t, mongo.IsDuplicateKeyError(add(id+"y", 2)))
+	_, err = c.UpdateByID(ctx, id, bson.M{"$set": bson.M{"k": 4}})
+	require.NoError(t, err)
+	require.NoError(t, add(id+"y", 2))
+	require.NoError(t, mod("unique"))
+	res, err := c.DeleteOne(ctx, bson.M{"_id": id})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, res.DeletedCount)
+	require.NoError(t, add(id, 4))
+}
+
 func TestCollModUniqueOversizedFirstID(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	ctx, c := setup.Setup(t)

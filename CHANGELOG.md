@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support large `_id` values on native PostgreSQL, including owners of
+  prepared and unique keys and conflict reports with an 8 MiB first ID.
+  Collections with large IDs switch to a hash exclusion constraint that
+  checks full values for equality. Secondary B-tree size limits remain.
+
 - Preserve document order within native PostgreSQL `collMod` conflict
   groups across updates and physical table rewrites. Older collections
   acquire stable record numbers when preparing a unique index or reopening

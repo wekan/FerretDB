@@ -330,7 +330,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 
 			if _, err = tx.Exec(ctx, q, args...); err != nil {
 				var pgErr *pgconn.PgError
-				if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation {
+				if errors.As(err, &pgErr) && (pgErr.Code == pgerrcode.UniqueViolation || pgErr.Code == pgerrcode.ExclusionViolation) {
 					return backends.NewError(backends.ErrorCodeInsertDuplicateID, err)
 				}
 
@@ -424,7 +424,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 			var tag pgconn.CommandTag
 			if tag, err = tx.Exec(ctx, q, b, arg); err != nil {
 				var pgErr *pgconn.PgError
-				if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation {
+				if errors.As(err, &pgErr) && (pgErr.Code == pgerrcode.UniqueViolation || pgErr.Code == pgerrcode.ExclusionViolation) {
 					return backends.NewError(backends.ErrorCodeInsertDuplicateID, err)
 				}
 				return lazyerrors.Error(metadata.MapHashedIndexError(err))

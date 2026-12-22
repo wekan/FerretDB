@@ -276,7 +276,6 @@ newest push, and the platforms each test image publishes from its registry.
   Unhinted whole-collection fast counts leave counters unchanged, and hinted
   document counts increment them.
 - **Staged uniqueness:** extend conversion to MySQL and HANA DocStore.
-  Handle oversized PostgreSQL `_id` keys beyond native B-tree limits.
   Verify staged conversion and locale-aware index rebuilds on hosted
   shared SQL dialects.
 - **Index visibility:**

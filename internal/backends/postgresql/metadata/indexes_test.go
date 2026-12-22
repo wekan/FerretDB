@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -215,4 +216,31 @@ func TestConflictRecordOrder(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, got)
 	}
+}
+
+func TestLargeIDRollback(t *testing.T) {
+	ctx, open := registryFixture(t)
+	r := open()
+	const db = "large_id"
+	const name = "accounts"
+	_, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: db, Name: name})
+	require.NoError(t, err)
+	p, err := r.DatabaseGetOrCreate(ctx, db)
+	require.NoError(t, err)
+	c, err := r.CollectionGet(ctx, db, name)
+	require.NoError(t, err)
+	doc, err := types.NewDocument("_id", strings.Repeat("x", 8192))
+	require.NoError(t, err)
+	idx := pgx.Identifier{db, c.Indexes[0].PgIndex}.Sanitize()
+	tx, err := p.Begin(ctx)
+	require.NoError(t, err)
+	defer tx.Rollback(ctx)
+	require.NoError(t, checkLargeIDs(ctx, tx, db, c, []*types.Document{doc}))
+	const q = "SELECT indisexclusion FROM pg_catalog.pg_index WHERE indexrelid=$1::regclass"
+	var exclusion bool
+	require.NoError(t, tx.QueryRow(ctx, q, idx).Scan(&exclusion))
+	require.True(t, exclusion)
+	require.NoError(t, tx.Rollback(ctx))
+	require.NoError(t, p.QueryRow(ctx, q, idx).Scan(&exclusion))
+	require.False(t, exclusion)
 }

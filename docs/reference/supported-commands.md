@@ -2793,9 +2793,21 @@ original index remains non-unique at the SQL level. FerretDB serializes
 key checks across writers and keeps the auxiliary table until cancellation
 or index removal.
 
-PostgreSQL's B-tree entry size limit still applies to the original index
-and `_id`. A document with a very large ID can fail insertion before
-conversion.
+Native PostgreSQL supports large document IDs during preparation, updates
+and duplicate reporting. The default `_id_` index starts as a B-tree.
+A write with a string ID longer than 2,048 bytes or a complex ID whose
+internal JSON encoding exceeds 256 bytes can trigger a one-time change
+to a PostgreSQL hash exclusion constraint. The conservative thresholds
+leave space for JSONB overhead. The first such write needs an exclusive
+table lock and space to rebuild the index and any unique key owner
+indexes. A failed transaction rolls back the change.
+
+The public `_id_` index keeps its name and uniqueness. PostgreSQL compares
+the complete ID when hashes match. Equality lookups remain indexed.
+Range queries and sorts on `_id` may need a scan or sort after conversion,
+even if the large ID is later deleted. PostgreSQL's B-tree entry size
+limit still applies to secondary indexes, including compound keys that
+contain `_id`.
 
 New ordinary PostgreSQL collections assign each document a persistent
 record number at insertion. Updating a document or rewriting the table
