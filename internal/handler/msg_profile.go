@@ -287,15 +287,42 @@ func (h *Handler) profileCommand(name string, inner func(context.Context, *wire.
 		}
 		start := time.Now()
 		reply, err := inner(ctx, msg)
-		if err == nil && reply != nil {
-			id, _ := header.Get("getMore").(int64)
-			h.recordProfile(ctx, db, collection, name, start, id, reply)
+		var failure handlererrors.ErrorCode
+		if err != nil {
+			failure = profileFailure(ctx, err)
+			if failure == 0 {
+				return reply, err
+			}
+		} else if reply == nil {
+			return reply, nil
 		}
+		id, _ := header.Get("getMore").(int64)
+		h.recordProfile(ctx, db, collection, name, start, id, reply, failure)
 		return reply, err
 	}
 }
 
-func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name string, start time.Time, id int64, reply *wire.OpMsg) {
+// Use the wire error classification without building an error document.
+// Per-statement write errors are distinct from failed commands.
+func profileFailure(ctx context.Context, err error) handlererrors.ErrorCode {
+	failure, ok := handlererrors.ProtocolError(err).(*handlererrors.CommandError)
+	if !ok {
+		return 0
+	}
+	code := failure.Code()
+	switch code {
+	case handlererrors.ErrUnauthorized, handlererrors.ErrAuthenticationFailed, handlererrors.ErrCursorNotFound, handlererrors.ErrInvalidNamespace:
+		return 0
+	case handlererrors.ErrFailedToParse, handlererrors.ErrTypeMismatch, handlererrors.ErrUnrecognizedPipelineStage, handlererrors.ErrStageInvalid:
+		// A type error can also occur while evaluating an expression.
+		if r, ok := ctx.Value(profileReadKey{}).(*profileRead); !ok || r.stats == nil {
+			return 0
+		}
+	}
+	return code
+}
+
+func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name string, start time.Time, id int64, reply *wire.OpMsg, failure handlererrors.ErrorCode) {
 	now := time.Now()
 	millis := now.Sub(start).Milliseconds()
 	p := &h.profiler
@@ -322,7 +349,15 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 		op = "remove"
 	}
 	doc := must.NotFail(types.NewDocument("_id", types.NewObjectID(), "ts", now.UTC(), "op", op, "ns", dbName+"."+collection, "millis", millis, "command", must.NotFail(types.NewDocument(name, collection, "$db", dbName))))
-	if m, ok := ctx.Value(profileModifyKey{}).(*profileModify); ok {
+	if failure != 0 {
+		doc.Set("ok", float64(0))
+		doc.Set("errCode", int32(failure))
+		doc.Set("errName", failure.WireName())
+		doc.Set("errMsg", "[redacted]")
+		if name == "getMore" && id != 0 {
+			doc.Set("cursorid", id)
+		}
+	} else if m, ok := ctx.Value(profileModifyKey{}).(*profileModify); ok {
 		m.appendTo(doc)
 	} else if result, err := reply.Section0(); err == nil {
 		profileResults(doc, name, id, result)

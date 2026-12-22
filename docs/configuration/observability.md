@@ -55,10 +55,33 @@ documents and credentials are omitted.
 
 The profiler covers collection-level find, getMore, aggregate, count,
 distinct, insert, update, delete and findAndModify commands. It skips
-system collections, explicit transaction statements and commands that
-return a command error. Recording is best effort. A busy backend or
+system collections and explicit transaction statements. Recording
+is best effort. A busy backend or
 a profiling write exceeding 250 ms can leave gaps. The profiler is
 unsuitable for auditing.
+
+### Failed commands
+
+A failed command can leave a record with `ok: 0`, the numeric `errCode`
+and the wire error name in `errName`. A failed `getMore` includes the
+requested `cursorid`. The client still receives the original message.
+The profiler stores `[redacted]` in `errMsg` because messages can include
+query values. A successful command with individual write errors, such as
+a duplicate key in a batch, retains its write counters.
+
+To capture only failed commands, use a level 1 filter and clear it
+after investigating.
+
+```javascript
+reports.runCommand({ profile: 1, filter: { ok: 0 } })
+reports.getCollection("system.profile").find({ errName: "BadValue" })
+reports.runCommand({ profile: 0, filter: "unset" })
+```
+
+Authentication and authorization failures, missing cursors and invalid
+namespaces are excluded. Early parse and type errors, such as a string
+`limit` or an unknown pipeline stage, can also be absent. Errors during
+expression evaluation can include partial read counts.
 
 ### Summarizing profiler records
 

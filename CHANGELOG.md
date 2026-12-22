@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Profile command failures with filterable wire error codes and names.
+  Redact error messages and retain the cursor ID for failed getMore batches.
+
 - Count tailable cursor polls and change journal reads in profiler
   `docsExamined`. Serialize concurrent polls on each tailable cursor.
 

@@ -1722,3 +1722,79 @@ func TestProfilerCursorReads(t *testing.T) {
 	require.NoError(t, stream.Close(ctx))
 	check(id, true, 0, 0, 2)
 }
+
+// TestProfilerErrors compares profiler fields with the original wire errors.
+func TestProfilerErrors(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires capped profiler storage")
+	}
+	s := setup.SetupWithOpts(t, nil)
+	ctx, c := s.Ctx, s.Collection
+	db := c.Database()
+	_, err := c.InsertOne(ctx, bson.M{"_id": 0})
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	failed := func(cmd bson.D) mongo.CommandError {
+		t.Helper()
+		var ce mongo.CommandError
+		require.ErrorAs(t, db.RunCommand(ctx, cmd).Err(), &ce)
+		return ce
+	}
+	failed(bson.D{{"find", c.Name()}, {"limit", "bad"}})
+	failed(bson.D{{"aggregate", c.Name()}, {"pipeline", bson.A{bson.M{"$oops": 1}}}, {"cursor", bson.M{}}})
+	failed(bson.D{{"getMore", int64(12345)}, {"collection", c.Name()}})
+	invalid := bson.D{{"find", c.Name()}, {"filter", bson.M{"$privateValue": 1}}}
+	query := failed(invalid)
+	require.Contains(t, query.Message, "privateValue")
+	division := failed(bson.D{{"aggregate", c.Name()}, {"pipeline", bson.A{bson.M{"$project": bson.M{"bad": bson.M{"$divide": bson.A{1, "$_id"}}}}}}, {"cursor", bson.M{}}})
+	modify := failed(bson.D{{"findAndModify", c.Name()}, {"query", bson.M{}}, {"update", bson.M{"$set": bson.M{"_id": 2}}}})
+	_, err = c.InsertOne(ctx, bson.M{"_id": 0})
+	require.True(t, mongo.IsDuplicateKeyError(err))
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 1}, {"filter", bson.M{"errCode": query.Code, "errName": query.Name, "ok": 0}}}).Err())
+	require.NoError(t, c.FindOne(ctx, bson.M{}).Err())
+	failed(invalid)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}, {"filter", "unset"}}).Err())
+	cur, err := db.Collection("system.profile").Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 5, "%v", rows)
+	for i, ce := range []mongo.CommandError{query, division, modify, {}, query} {
+		row := rows[i]
+		if i == 3 {
+			require.EqualValues(t, 0, row["ninserted"])
+			require.NotContains(t, row, "errCode")
+			continue
+		}
+		require.EqualValues(t, 0, row["ok"])
+		require.Equal(t, ce.Code, row["errCode"])
+		require.Equal(t, ce.Name, row["errName"])
+		require.Equal(t, "[redacted]", row["errMsg"])
+		require.NotContains(t, fmt.Sprint(row), "privateValue")
+		require.NotContains(t, row, "nreturned")
+	}
+	require.EqualValues(t, 1, rows[1]["docsExamined"])
+	require.EqualValues(t, 1, rows[2]["docsExamined"])
+
+	// The first result succeeds. Division by zero occurs on getMore.
+	_, err = c.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 1}, {"filter", bson.M{"ok": 0}}}).Err())
+	cursor, err := c.Aggregate(ctx, mongo.Pipeline{
+		{{"$sort", bson.M{"_id": -1}}},
+		{{"$project", bson.M{"bad": bson.M{"$divide": bson.A{1, "$_id"}}}}},
+	}, options.Aggregate().SetBatchSize(1))
+	require.NoError(t, err)
+	id := cursor.ID()
+	require.NotZero(t, id)
+	require.True(t, cursor.Next(ctx))
+	require.False(t, cursor.Next(ctx))
+	var batchError mongo.CommandError
+	require.ErrorAs(t, cursor.Err(), &batchError)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}, {"filter", "unset"}}).Err())
+	var row bson.M
+	require.NoError(t, db.Collection("system.profile").FindOne(ctx, bson.M{"cursorid": id}).Decode(&row))
+	require.Equal(t, "getmore", row["op"])
+	require.Equal(t, batchError.Code, row["errCode"])
+	require.NotContains(t, row, "nreturned")
+}
