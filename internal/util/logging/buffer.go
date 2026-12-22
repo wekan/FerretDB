@@ -77,17 +77,29 @@ func (cb *circularBuffer) get() []*slog.Record {
 }
 
 // GetArray is a version of Get that returns an array as expected by mongosh.
-func (cb *circularBuffer) GetArray() (*wirebson.Array, error) {
+func (cb *circularBuffer) GetArray(delegated bool) (*wirebson.Array, error) {
 	records := cb.get()
 	res := wirebson.MakeArray(len(records))
 
 	for _, r := range records {
+		message := r.Message
+		if delegated {
+			// Debug and third-party messages may embed whole requests or SQL.
+			// Only exact, fixed event names are suitable for monitoring accounts.
+			switch message {
+			case "Connection started", "Connection stopped", "Failed to accept connection", "Failed to create connection",
+				"Document would fail validation", "Failed to get database stats", "Failed to get database",
+				"Speculative authentication failed", "Speculative authentication passed", "Waiting for all connections to stop...":
+			default:
+				message = "[redacted]"
+			}
+		}
 		b, err := json.Marshal(map[string]any{
 			"t": map[string]time.Time{
 				"$date": r.Time,
 			},
 			"l":   r.Level,
-			"msg": r.Message,
+			"msg": message,
 		})
 		if err != nil {
 			return nil, lazyerrors.Error(err)

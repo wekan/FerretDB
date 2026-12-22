@@ -563,6 +563,7 @@ act_test() {
     -sqlite-url="file:../tmp/?mode=memory" -run '^TestAggregateDeploymentChangeStream$' .) || return 1
   go test -count=1 -run '^Test(BatchRollback|CanceledInsertEncoding|UniqueConversionRestart|HANATextIndexDefinition|HANATextIndexVisibility)$' ./internal/backends/sqlite ./internal/backends/postgresql ./internal/backends/mysql ./internal/backends/hana || return 1
   go test -count=1 -run '^TestCollectionValidationMetadata$' ./internal/backends/mysql/metadata || return 1
+  go test -count=1 -run '^TestDelegatedLog$' ./internal/util/logging || return 1
   go test -count=1 -run '^TestSharedValidationCatalog$' ./internal/backends || return 1
   go test -count=1 -run '^Test(CollationKeyUpgrade|CollectionValidationSettings|ChangeJournal|DatabaseChangeJournal|TransactionCollectionMutations|TransactionDurability|TransactionEmptyDatabase)' ./internal/backends/sqlite ./internal/backends/sqlite/metadata || return 1
   go test -count=1 -run '^Test(TrialKeyCount|ConflictSorter)$' ./internal/backends/indexbounds || return 1

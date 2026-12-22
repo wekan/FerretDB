@@ -16,11 +16,13 @@ package logging
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCircularBufferHandler(t *testing.T) {
@@ -94,5 +96,38 @@ func TestCircularBufferHandler(t *testing.T) {
 
 			assert.Equal(t, tc.expected, actual)
 		})
+	}
+}
+
+func TestDelegatedLog(t *testing.T) {
+	buffer := NewCircularBuffer(3)
+	for _, msg := range []string{"Connection started", "Connection started secret", "Request message:\nsecret"} {
+		record := slog.NewRecord(time.Unix(42, 0), slog.LevelWarn, msg, 0)
+		record.Add("password", "hidden")
+		buffer.add(&record)
+	}
+	for _, delegated := range []bool{true, false, true} {
+		entries, err := buffer.GetArray(delegated)
+		require.NoError(t, err)
+		require.Equal(t, 3, entries.Len())
+		for i := range entries.Len() {
+			line := entries.Get(i).(string)
+			require.NotContains(t, line, "hidden")
+			var entry struct {
+				Msg string
+				L   slog.Level
+				T   map[string]time.Time
+			}
+			require.NoError(t, json.Unmarshal([]byte(line), &entry))
+			require.Equal(t, slog.LevelWarn, entry.L)
+			require.Equal(t, int64(42), entry.T["$date"].Unix())
+			if i == 0 {
+				require.Equal(t, "Connection started", entry.Msg)
+			} else if delegated {
+				require.Equal(t, "[redacted]", entry.Msg)
+			} else {
+				require.Contains(t, entry.Msg, "secret")
+			}
+		}
 	}
 }

@@ -75,8 +75,8 @@ newest push, and the platforms each test image publishes from its registry.
   backend-specific write paths outside local insert/update transactions.
   Extend local database grants to remaining built-ins, custom roles,
   general role inheritance, role-based authentication restrictions,
-  collection privileges, remaining `clusterAdmin` actions including
-  delegated log access, collection-scoped `killAnyCursor` grants,
+  collection privileges, remaining `clusterAdmin` actions,
+  collection-scoped `killAnyCursor` grants,
   remaining command authorization, and concurrent
   role changes across server processes. When collection-specific grants
   are added, recheck each foreign collection on cursor continuation.

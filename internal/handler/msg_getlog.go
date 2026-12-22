@@ -27,6 +27,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/build/version"
 	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -82,7 +83,7 @@ func (h *Handler) MsgGetLog(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	case "global":
 		var res *wirebson.Array
 
-		if res, err = logging.RecentEntries.GetArray(); err != nil {
+		if res, err = logging.RecentEntries.GetArray(common.HasLocalRoleRestrictions(connCtx)); err != nil {
 			return nil, lazyerrors.Error(err)
 		}
 

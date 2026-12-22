@@ -994,8 +994,8 @@ The local data roles do not grant `compact` or `validate`. Use the setup
 account for those commands.
 
 With local SCRAM, even `readWriteAnyDatabase` grants no server administration
-rights. Log access and free monitoring (`getLog`, `getFreeMonitoringStatus`
-and `setFreeMonitoring`) require the setup account.
+rights. Free monitoring (`getFreeMonitoringStatus` and `setFreeMonitoring`)
+requires the setup account.
 
 To close only your own sessions, run
 `db.getSiblingDB("admin").runCommand({ killSessions: [] })`. Session IDs
@@ -3203,12 +3203,12 @@ FerretDB supports these parts of MongoDB's built-in roles on `admin`.
 | Role | Supported actions | Cross-user access |
 | --- | --- | --- |
 | `clusterManager` | `getDefaultRWConcern`, `listSessions`, `replSetGetConfig`, `replSetGetStatus` | Inspect sessions, default concerns and replica set state. |
-| `clusterMonitor` | All supported `clusterManager` actions plus `getCmdLineOpts`, `getParameter`, `hostInfo`, `inprog`, `listDatabases`, `serverStatus` | Inspect operations, server diagnostics and database names. |
+| `clusterMonitor` | All supported `clusterManager` actions plus `getCmdLineOpts`, `getLog`, `getParameter`, `hostInfo`, `inprog`, `listDatabases`, `serverStatus` | Inspect operations, server diagnostics and database names. |
 | `hostManager` | `killAnyCursor`, `killAnySession`, `killop` | Close cursors, end sessions and interrupt operations. |
 | `clusterAdmin` | All supported `clusterMonitor` and `hostManager` actions | Inspect and interrupt operations, close cursors and end sessions. |
 
 **Upgrade note** — Existing `clusterMonitor` and `clusterAdmin` grants now
-allow more server diagnostics. Existing `hostManager` and `clusterAdmin`
+allow more server diagnostics, including filtered logs. Existing `hostManager` and `clusterAdmin`
 grants now allow closing other users' cursors and ending their sessions.
 Review assignments before upgrading.
 Use `connectionStatus` with `showPrivileges: true` to check the combined
@@ -3227,8 +3227,11 @@ db.getSiblingDB("reports").runCommand({
 ```
 
 These four local roles grant no application data access. FerretDB
-implements only the listed actions of `clusterAdmin`. Log access and
-user management still require the setup account.
+implements only the listed actions of `clusterAdmin`. User management
+still requires the setup account. Run [`getLog`](../configuration/observability.md#logging)
+on `admin` to list log names, inspect startup warnings or read filtered
+global events. Revoking the last monitoring grant removes access on the
+next command, including on an existing connection.
 
 The legacy `currentOp` command lists all users for a monitor unless
 `$ownOps: true` is set. The aggregation stage defaults to the caller.
@@ -3311,7 +3314,7 @@ Local operations check for cancellation at several points.
 |                      | `comment`              | ⚠️     | Unimplemented                    |
 | `features`           |                        | ❌     | Unimplemented                    |
 | `getCmdLineOpts`     |                        | ✅     | Basic command is fully supported |
-| `getLog`             |                        | ✅     | Basic command is fully supported |
+| `getLog`             |                        | ✅     | Supports `*`, `startupWarnings` and `global`. Local monitoring roles receive [filtered global messages](../configuration/observability.md#logging). |
 | `hostInfo`           |                        | ✅     | Basic command is fully supported |
 | `_isSelf`            |                        | ❌     | Unimplemented                    |
 | `listCommands`       |                        | ✅     | Basic command is fully supported |

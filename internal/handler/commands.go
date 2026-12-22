@@ -459,7 +459,7 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	switch name {
 	case "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase",
 		"dropDatabase", "collMod", "compact", "validate", "replSetInitiate",
-		"getLog", "getFreeMonitoringStatus", "setFreeMonitoring":
+		"getFreeMonitoringStatus", "setFreeMonitoring":
 		if !setup {
 			return deny()
 		}
@@ -482,7 +482,7 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	}
 	ctx = common.WithUserRoles(ctx, roles)
 	switch name {
-	case "getCmdLineOpts", "getDefaultRWConcern", "getParameter", "hostInfo", "serverStatus", "replSetGetConfig", "replSetGetStatus",
+	case "getCmdLineOpts", "getDefaultRWConcern", "getLog", "getParameter", "hostInfo", "serverStatus", "replSetGetConfig", "replSetGetStatus",
 		"killAllSessions", "killAllSessionsByPattern":
 		action := name
 		if name == "killAllSessions" || name == "killAllSessionsByPattern" {

@@ -282,7 +282,7 @@ func TestSessionListingPrivileges(t *testing.T) {
 	denied(err)
 	var info bson.M
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"rolesInfo", "clusterMonitor"}, {"showPrivileges", true}}).Decode(&info))
-	monitorActions := bson.A{"getCmdLineOpts", "getDefaultRWConcern", "getParameter", "hostInfo", "inprog", "listDatabases", "listSessions", "replSetGetConfig", "replSetGetStatus", "serverStatus"}
+	monitorActions := bson.A{"getCmdLineOpts", "getDefaultRWConcern", "getLog", "getParameter", "hostInfo", "inprog", "listDatabases", "listSessions", "replSetGetConfig", "replSetGetStatus", "serverStatus"}
 	require.Contains(t, info["roles"].(bson.A)[0].(bson.M)["privileges"], bson.M{"resource": bson.M{"cluster": true}, "actions": monitorActions})
 	diagnostics := func(manager bool) {
 		t.Helper()
@@ -297,7 +297,26 @@ func TestSessionListingPrivileges(t *testing.T) {
 				require.NoError(t, err, cmd)
 			}
 		}
-		denied(admin.RunCommand(ctx, bson.D{{"getLog", "global"}}).Err())
+		for _, name := range []string{"*", "startupWarnings", "global"} {
+			var reply bson.M
+			err := admin.RunCommand(ctx, bson.D{{"getLog", name}}).Decode(&reply)
+			if manager {
+				denied(err)
+				continue
+			}
+			require.NoError(t, err)
+			if name == "*" {
+				require.Contains(t, reply["names"], "global")
+				continue
+			}
+			lines := reply["log"].(bson.A)
+			require.EqualValues(t, len(lines), reply["totalLinesWritten"])
+			for _, line := range lines {
+				require.NotContains(t, line, user)
+				require.NotContains(t, line, "test-pass")
+			}
+		}
+		denied(client.Database(db.Name()).RunCommand(ctx, bson.D{{"getLog", "*"}}).Err())
 		denied(client.Database(db.Name()).RunCommand(ctx, bson.D{{"serverStatus", 1}}).Err())
 	}
 	diagnostics(false)
@@ -355,6 +374,7 @@ func TestSessionListingPrivileges(t *testing.T) {
 		cursors = append(cursors, c)
 	}
 	require.NoError(t, change("revokeRolesFromUser", role))
+	denied(admin.RunCommand(ctx, bson.D{{"getLog", "*"}}).Err())
 	for _, c := range cursors {
 		require.False(t, c.Next(ctx))
 		denied(c.Err())
@@ -371,7 +391,7 @@ func TestSessionListingPrivileges(t *testing.T) {
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"rolesInfo", "clusterAdmin"}, {"showPrivileges", true}}).Decode(&info))
 	def := info["roles"].(bson.A)[0].(bson.M)
 	require.Empty(t, def["roles"])
-	want := bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"getCmdLineOpts", "getDefaultRWConcern", "getParameter", "hostInfo", "inprog", "killAnyCursor", "killAnySession", "killop", "listDatabases", "listSessions", "replSetGetConfig", "replSetGetStatus", "serverStatus"}}}
+	want := bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"getCmdLineOpts", "getDefaultRWConcern", "getLog", "getParameter", "hostInfo", "inprog", "killAnyCursor", "killAnySession", "killop", "listDatabases", "listSessions", "replSetGetConfig", "replSetGetStatus", "serverStatus"}}}
 	require.Equal(t, want, def["privileges"])
 	var status bson.M
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"connectionStatus", 1}, {"showPrivileges", true}}).Decode(&status))
@@ -380,6 +400,7 @@ func TestSessionListingPrivileges(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, c.Next(ctx))
 	require.NoError(t, change("revokeRolesFromUser", combined))
+	denied(admin.RunCommand(ctx, bson.D{{"getLog", "global"}}).Err())
 	require.False(t, c.Next(ctx))
 	denied(c.Err())
 	denied(admin.RunCommand(ctx, bson.D{{"listDatabases", 1}, {"authorizedDatabases", false}}).Err())
@@ -397,6 +418,7 @@ func TestSessionListingPrivileges(t *testing.T) {
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"connectionStatus", 1}, {"showPrivileges", true}}).Decode(&status))
 	require.Equal(t, bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": monitorActions}}, status["authInfo"].(bson.M)["authenticatedUserPrivileges"])
 	require.NoError(t, change("revokeRolesFromUser", role))
+	denied(admin.RunCommand(ctx, bson.D{{"getLog", "*"}}).Err())
 	global := bson.M{"role": "readAnyDatabase", "db": "admin"}
 	require.NoError(t, change("grantRolesToUser", global))
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"connectionStatus", 1}, {"showPrivileges", true}}).Decode(&status))

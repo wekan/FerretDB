@@ -34,7 +34,7 @@ type DatabaseRole struct {
 
 // Keep the advertised privileges and command checks on the same action list.
 var monitorActions = []string{
-	"getCmdLineOpts", "getDefaultRWConcern", "getParameter", "hostInfo", "inprog",
+	"getCmdLineOpts", "getDefaultRWConcern", "getLog", "getParameter", "hostInfo", "inprog",
 	"listDatabases", "listSessions", "replSetGetConfig", "replSetGetStatus", "serverStatus",
 }
 

@@ -8,7 +8,25 @@ description: Observability
 ## Logging
 
 FerretDB writes structured logs to the standard error (`stderr`) stream.
-The most recent entries are also available via `getLog` command.
+The `getLog` command reads the last 1024 entries from memory.
+With local SCRAM, use the setup account or grant `clusterMonitor` or
+`clusterAdmin` on `admin`. Review the other [cluster privileges](../reference/supported-commands.md#session-listing-privileges)
+before granting either role.
+
+```javascript
+const admin = db.getSiblingDB("admin")
+admin.runCommand({ getLog: "*" })
+admin.runCommand({ getLog: "startupWarnings" })
+admin.runCommand({ getLog: "global" })
+```
+
+The first command lists available logs. The second reports startup
+warnings. The third returns the recent global log. Delegated users see
+timestamps, severity and fixed event names for selected connection,
+authentication, validation and database events. Other messages appear
+as `[redacted]`, including request dumps. This filtering affects only
+the delegated response. The setup account can still read original
+message text, and `stderr` output is unchanged.
 
 :::note
 

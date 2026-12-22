@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Grant `getLog` on `admin` to local SCRAM `clusterMonitor` and
+  `clusterAdmin` accounts. Review existing grants before upgrading.
+  These users can see startup warnings, event timing, severity and
+  selected server event names. Other global log messages are redacted.
+
 - Abort explicit PostgreSQL transactions with `WriteConflict` (112) if
   another connection changed the collection catalog after the snapshot
   and before an insert or update. The conflict rolls back earlier writes.
