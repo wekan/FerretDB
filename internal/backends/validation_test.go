@@ -51,7 +51,7 @@ func TestSharedValidationCatalog(t *testing.T) {
 				}
 				uri = testutil.TestPostgreSQLURI(t, ctx, base)
 			} else {
-				uri = testutil.TestSQLiteURI(t, "")
+				uri = "file:" + t.TempDir() + "/"
 			}
 			name := testutil.DatabaseName(t)
 			open := func() backends.Database {
