@@ -16,6 +16,8 @@ package common
 
 import (
 	"context"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -98,3 +100,12 @@ func (iter *filterIterator) Close() {
 var (
 	_ types.DocumentsIterator = (*filterIterator)(nil)
 )
+
+// FilterHashPrefix removes extra SQL prefix candidates before the profiler
+// counts logical index entries. Hash collisions still reach the full filter.
+func FilterHashPrefix(ctx context.Context, iter types.DocumentsIterator, stats *backends.QueryPlanStats) types.DocumentsIterator {
+	if stats == nil || !stats.KeyPerCandidate || stats.HashPrefix == nil {
+		return iter
+	}
+	return &filterIterator{ctx: ctx, iter: iter, filter: stats.HashPrefix}
+}

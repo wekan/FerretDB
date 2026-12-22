@@ -305,9 +305,16 @@ buckets of a hashed index. For a compound index such as
 `{ tenant: 1, value: "hashed", rank: -1 }`, a query for
 `{ tenant: "east", value: 7 }` counts only entries in that tenant’s
 bucket. Leave trailing fields such as `rank` unconstrained. Each field
-before the hash must have one string, Boolean, ObjectId, date or timestamp
-equality. Shared SQL checks these fields after fetching hash matches, so
-the count describes logical index entries.
+before the hash must have one equality on a string, Boolean, ObjectId,
+date, timestamp, integer, finite double or Decimal128.
+
+FerretDB checks the prefix using BSON equality before counting logical
+index entries. A tenant ID of `42` matches `NumberDecimal("42.00")`
+and excludes `NumberDecimal("43")` even if SQL fetches both. A numeric
+prefix can require a wider SQL index scan. For a Decimal128 operand,
+MySQL can choose a table scan even with a hint. In that case the profiler
+reports `COLLSCAN` and zero keys. Use the backend query plan to assess
+physical scan costs.
 
 The count includes candidates
 that fail BSON equality after the lookup. For example, the values

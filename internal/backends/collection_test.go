@@ -662,9 +662,15 @@ func TestHashedKeyAccounting(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, doc("tenant", "east"), prefix)
 	require.True(t, lookup.KeyPerCandidateLookup(compound))
+	for _, tenant := range []any{int32(42), int64(42), 42.0} {
+		stats := new(backends.QueryPlanStats)
+		q := backends.QueryParams{Filter: doc("tenant", doc("$eq", tenant), "group", "key"), PlanStats: stats}
+		require.True(t, q.KeyPerCandidateLookup(compound))
+		require.Equal(t, doc("tenant", tenant), stats.HashPrefix)
+	}
 	for _, f := range []*types.Document{
 		doc("group", "key"),
-		doc("tenant", int32(1), "group", "key"),
+		doc("tenant", arr(int32(1)), "group", "key"),
 		doc("tenant", "east", "group", "key", "rank", true),
 		doc("$and", arr(filter, doc("tenant", "east"))),
 		doc("tenant", doc("$in", arr("east", "west")), "group", "key"),

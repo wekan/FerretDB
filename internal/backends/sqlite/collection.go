@@ -27,6 +27,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata/pool"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -211,7 +212,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 				params.PlanStats.KeyPerCandidate = params.PlanStats.KeyPerCandidate && len(indexes) == 1 && (hashCond != "" || params.SingleIDEquality())
 			}
 
-			return &backends.QueryResult{Iter: iter, Ordered: true}, nil
+			return &backends.QueryResult{Iter: common.FilterHashPrefix(ctx, iter, params.PlanStats), Ordered: true}, nil
 		}
 	}
 
@@ -282,7 +283,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}}
 	}
 
-	result = bounds.Wrap(ctx, result, params.OrderByIndex)
+	result = bounds.Wrap(ctx, common.FilterHashPrefix(ctx, result, params.PlanStats), params.OrderByIndex)
 	res := &backends.QueryResult{ExclusiveConnection: c.r.InMemory(), Iter: result, CollectionScanned: params.MeasureCollectionScan}
 	if meta.TimeSeries() {
 		res.TimeSeries = &meta.Settings.TimeSeries

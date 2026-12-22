@@ -280,10 +280,14 @@ func (p *QueryParams) HashedLookupPrefix(index IndexInfo) (*types.Document, bool
 		}
 		value := values[0]
 		equalities.Set(key.Field, value)
-		// Numeric, null and binary prefix comparisons can require multiple SQL
-		// alternatives. They cannot establish a single seek on every backend.
-		switch value.(type) {
-		case string, types.ObjectID, bool, time.Time, types.Timestamp:
+		// SQL numeric predicates include a broad Decimal128 fallback.
+		// Recheck the BSON prefix before exposing logical index entries.
+		switch v := value.(type) {
+		case string, types.ObjectID, bool, time.Time, types.Timestamp, int32, int64, types.Decimal128:
+		case float64:
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return nil, false
+			}
 		default:
 			return nil, false
 		}

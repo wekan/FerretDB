@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Count logical profiler hits for compound hashed indexes with numeric
+  prefixes. Recheck BSON numeric equality across integer, double and
+  Decimal128 representations before counting hash collisions.
+
 - Report logical `keysExamined` for confirmed hashed `$in` lookups across
   multiple buckets. Count each matching index entry once, including
   collisions rejected by BSON comparison.

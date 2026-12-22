@@ -126,6 +126,8 @@ type QueryPlanStats struct {
 	// KeyPerCandidate marks a confirmed lookup where every logical key hit
 	// yields one candidate before the handler rechecks BSON equality.
 	KeyPerCandidate bool
+	// HashPrefix is the exact BSON predicate for a compound hash lookup.
+	HashPrefix *types.Document
 	// IndexesUsed contains registered index names. Nil means the backend
 	// did not report index information for an executed statement.
 	IndexesUsed []string
@@ -163,9 +165,15 @@ func (p *QueryParams) SingleIDEquality() bool {
 // SQL membership predicates return each hit once, even for repeated operands.
 func (p *QueryParams) KeyPerCandidateLookup(index IndexInfo) bool {
 	if index.Name == DefaultIndexName {
+		if p.PlanStats != nil {
+			p.PlanStats.HashPrefix = nil
+		}
 		return p.SingleIDEquality()
 	}
-	_, ok := p.HashedLookupPrefix(index)
+	prefix, ok := p.HashedLookupPrefix(index)
+	if p.PlanStats != nil {
+		p.PlanStats.HashPrefix = prefix
+	}
 	return ok
 }
 

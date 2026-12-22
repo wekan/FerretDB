@@ -83,7 +83,11 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 				if stats != nil {
 					if info, err := index.BackendInfo(); err == nil {
 						stats.AddIndex(info)
-						stats.KeyPerCandidate = target == "SEARCH "+meta.TableName && len(indexes) == 0 && params.KeyPerCandidateLookup(info)
+						// SQLite can scan the hinted index for a numeric prefix
+						// because the SQL predicate includes all decimal spellings.
+						// The BSON prefix check yields exact logical hits in either case.
+						eligible := len(indexes) == 0 && params.KeyPerCandidateLookup(info)
+						stats.KeyPerCandidate = eligible && (target == "SEARCH "+meta.TableName || target == "SCAN "+meta.TableName && stats.HashPrefix != nil)
 					}
 				}
 				seen[index.Name] = true
@@ -100,7 +104,7 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 		}
 		return nil
 	}
-	if stats != nil && searches != 1 {
+	if stats != nil && searches != 1 && stats.HashPrefix == nil {
 		stats.KeyPerCandidate = false
 	}
 	return indexes

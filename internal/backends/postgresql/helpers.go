@@ -92,7 +92,10 @@ func queryPlanIndexes(data []byte, indexes []metadata.IndexInfo, table string, p
 		}
 	}
 	visit(*statements[0].Plan)
-	stats.KeyPerCandidate = stats.KeyPerCandidate && scans == 1 && !residual
+	// A compound hash prefix may be a separate SQL filter (for example
+	// numeric equality with a decimal fallback). The caller verifies the
+	// whole filter was consumed and rechecks the prefix before counting.
+	stats.KeyPerCandidate = stats.KeyPerCandidate && scans == 1 && (!residual || stats.HashPrefix != nil)
 	return used
 }
 

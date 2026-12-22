@@ -2207,7 +2207,15 @@ func TestProfilerCompoundHash(t *testing.T) {
 	s := setup.SetupWithOpts(t, nil)
 	ctx, c := s.Ctx, s.Collection
 	db := c.Database()
+	equal, err := primitive.ParseDecimal128("42.00")
+	require.NoError(t, err)
+	other, err := primitive.ParseDecimal128("43")
+	require.NoError(t, err)
 	docs := []any{
+		bson.M{"tenant": equal, "value": 7.1, "rank": 1},
+		bson.M{"tenant": other, "value": 7.1, "rank": 1},
+		bson.M{"tenant": int64(42), "value": 7.9, "rank": 2},
+		bson.M{"tenant": 42.0, "value": 7.1, "rank": 3},
 		bson.M{"tenant": "east", "value": 7.1, "rank": 1},
 		bson.M{"tenant": "east", "value": 7.9, "rank": 2},
 		bson.M{"tenant": "west", "value": 7.1, "rank": 1},
@@ -2216,31 +2224,40 @@ func TestProfilerCompoundHash(t *testing.T) {
 	for i := 0; i < 1024; i++ {
 		docs = append(docs, bson.M{"tenant": fmt.Sprint(i), "value": i + 10, "rank": i})
 	}
-	_, err := c.InsertMany(ctx, docs)
+	_, err = c.InsertMany(ctx, docs)
 	require.NoError(t, err)
 	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"value", "hashed"}, {"rank", -1}}, Options: options.Index().SetName("tenant_hash")})
 	require.NoError(t, err)
 	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
 	cases := []struct {
+		tenant  any
 		operand any
 		hits    int
 		values  []any
 	}{
-		{7.1, 2, []any{7.1}},
+		{int32(42), 7.1, 3, []any{7.1, 7.1}},
+		{equal, 7.1, 3, []any{7.1, 7.1}},
+		{int64(42), 7.1, 3, []any{7.1, 7.1}},
+		{42.0, 7.1, 3, []any{7.1, 7.1}},
+		{"east", 7.1, 2, []any{7.1}},
 		// Duplicate operands and misses add no entries. 7.9 fails the BSON recheck.
-		{bson.M{"$in": bson.A{7.1, 9, 9, 8888}}, 3, []any{7.1, int32(9)}},
-		{bson.M{"$in": bson.A{7.1, 7.9}}, 2, []any{7.1, 7.9}},
-		{bson.M{"$in": bson.A{8888, 8889}}, 0, nil},
+		{"east", bson.M{"$in": bson.A{7.1, 9, 9, 8888}}, 3, []any{7.1, int32(9)}},
+		{"east", bson.M{"$in": bson.A{7.1, 7.9}}, 2, []any{7.1, 7.9}},
+		{"east", bson.M{"$in": bson.A{8888, 8889}}, 0, nil},
 	}
 	for _, tc := range cases {
-		filter := bson.M{"tenant": "east", "value": tc.operand}
+		filter := bson.M{"tenant": tc.tenant, "value": tc.operand}
 		cur, err := c.Find(ctx, filter, options.Find().SetHint("tenant_hash"))
 		require.NoError(t, err)
 		var rows []bson.M
 		require.NoError(t, cur.All(ctx, &rows))
 		var values []any
 		for _, row := range rows {
-			require.Equal(t, "east", row["tenant"])
+			if tc.tenant == "east" {
+				require.Equal(t, "east", row["tenant"])
+			} else {
+				require.Contains(t, []any{equal, 42.0}, row["tenant"])
+			}
 			values = append(values, row["value"])
 		}
 		require.ElementsMatch(t, tc.values, values)
@@ -2254,9 +2271,15 @@ func TestProfilerCompoundHash(t *testing.T) {
 	for i, record := range records {
 		examined := cases[i].hits
 		returned := len(cases[i].values)
+		require.EqualValues(t, returned, record["nreturned"])
+		// The Decimal128 predicate admits all SQL numeric types. MySQL may
+		// choose a table scan even with a hint, which must report zero keys.
+		if setup.IsMySQL(t) && cases[i].tenant == equal && record["planSummary"] == "COLLSCAN" {
+			require.EqualValues(t, 0, record["keysExamined"])
+			continue
+		}
 		require.Equal(t, `IXSCAN { tenant: 1, value: "hashed", rank: -1 }`, record["planSummary"])
 		require.EqualValues(t, examined, record["keysExamined"], "%v", record)
 		require.EqualValues(t, examined, record["docsExamined"])
-		require.EqualValues(t, returned, record["nreturned"])
 	}
 }

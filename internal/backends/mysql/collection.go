@@ -27,6 +27,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/backends/mysql/metadata"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -132,7 +133,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	iter := newQueryIterator(ctx, rows, params.OnlyRecordIDs)
 	iter.tx = tx
-	return &backends.QueryResult{Iter: query.bounds.Wrap(ctx, iter, params.OrderByIndex), CollectionScanned: params.MeasureCollectionScan}, nil
+	return &backends.QueryResult{Iter: query.bounds.Wrap(ctx, common.FilterHashPrefix(ctx, iter, params.PlanStats), params.OrderByIndex), CollectionScanned: params.MeasureCollectionScan}, nil
 }
 
 type selectStatement struct {

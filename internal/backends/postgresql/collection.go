@@ -27,6 +27,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -180,7 +181,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			conn.Release()
 		})
 		return &backends.QueryResult{
-			Iter:              bounds.Wrap(ctx, iter, params.OrderByIndex),
+			Iter:              bounds.Wrap(ctx, common.FilterHashPrefix(ctx, iter, params.PlanStats), params.OrderByIndex),
 			Ordered:           bounds != nil && params.OrderByIndex,
 			CollectionScanned: params.MeasureCollectionScan,
 		}, nil
