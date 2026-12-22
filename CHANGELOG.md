@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Record write counts, cursor IDs, batch sizes and cursor exhaustion in
+  `system.profile`. Level 1 filters can select operations by these fields.
+
 - Add database profiling levels, slow operation sampling and per-database
   filters. Store operation timings in capped `system.profile` collections
   without query bodies. Review existing local `dbAdmin` and

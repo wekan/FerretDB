@@ -3357,7 +3357,7 @@ Local operations check for cancellation at several points.
 | `lockInfo`           |                        | ❌     | Unimplemented                    |
 | `netstat`            |                        | ❌     | Unimplemented                    |
 | `ping`               |                        | ✅     | Basic command is fully supported |
-| `profile`            |                        | ⚠️     | [Levels, sampling and filters](../configuration/observability.md#database-profiling) for collection operations outside explicit transactions. |
+| `profile`            |                        | ⚠️     | [Levels, sampling, result statistics and filters](../configuration/observability.md#database-profiling) for collection operations outside explicit transactions. |
 |                      | `slowms`               | ⚠️     |                                  |
 |                      | `sampleRate`           | ⚠️     |                                  |
 |                      | `filter`               | ⚠️     |                                  |

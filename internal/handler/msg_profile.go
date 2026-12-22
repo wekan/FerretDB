@@ -30,6 +30,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/FerretDB/wire"
+	"github.com/FerretDB/wire/wirebson"
 )
 
 const profileCollection = "system.profile"
@@ -176,7 +177,7 @@ func (h *Handler) MsgProfile(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg,
 	return documentOpMsg(reply)
 }
 
-// Capture only namespace and timing. Neither client-supplied documents nor
+// Capture only namespace, timing and result statistics. Neither client-supplied documents nor
 // authentication fields should enter the profiler.
 func (h *Handler) profileCommand(name string, inner func(context.Context, *wire.OpMsg) (*wire.OpMsg, error)) func(context.Context, *wire.OpMsg) (*wire.OpMsg, error) {
 	return func(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
@@ -198,14 +199,15 @@ func (h *Handler) profileCommand(name string, inner func(context.Context, *wire.
 		}
 		start := time.Now()
 		reply, err := inner(ctx, msg)
-		if err == nil {
-			h.recordProfile(ctx, db, collection, name, start)
+		if err == nil && reply != nil {
+			id, _ := header.Get("getMore").(int64)
+			h.recordProfile(ctx, db, collection, name, start, id, reply)
 		}
 		return reply, err
 	}
 }
 
-func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name string, start time.Time) {
+func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name string, start time.Time, id int64, reply *wire.OpMsg) {
 	now := time.Now()
 	millis := now.Sub(start).Milliseconds()
 	p := &h.profiler
@@ -232,6 +234,9 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 		op = "remove"
 	}
 	doc := must.NotFail(types.NewDocument("_id", types.NewObjectID(), "ts", now.UTC(), "op", op, "ns", dbName+"."+collection, "millis", millis, "command", must.NotFail(types.NewDocument(name, collection, "$db", dbName))))
+	if result, err := reply.Section0(); err == nil {
+		profileResults(doc, name, id, result)
+	}
 	if level == 1 && filter != nil {
 		matched, err := common.FilterDocumentContext(ctx, doc, filter)
 		if err != nil || !matched {
@@ -257,4 +262,77 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 	if _, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}}); err == nil {
 		h.trimCappedByCount(ctx, db, profileCollection)
 	}
+}
+
+// profileResults copies only server-generated counters. Never retain batch documents or upsert keys.
+func profileResults(doc *types.Document, name string, id int64, result *wirebson.Document) {
+	switch name {
+	case "insert", "delete", "update":
+		n, ok := result.Get("n").(int32)
+		if !ok {
+			return
+		}
+		switch name {
+		case "insert":
+			doc.Set("ninserted", n)
+		case "delete":
+			doc.Set("ndeleted", n)
+		case "update":
+			var added int32
+			if a := profileArray(result.Get("upserted")); a != nil {
+				added = int32(a.Len())
+			}
+			doc.Set("nMatched", n-added)
+			doc.Set("nUpserted", added)
+			if modified, ok := result.Get("nModified").(int32); ok {
+				doc.Set("nModified", modified)
+			}
+		}
+	case "find", "aggregate", "getMore":
+		cursor, ok := result.Get("cursor").(*wirebson.Document)
+		if !ok {
+			raw, ok := result.Get("cursor").(wirebson.RawDocument)
+			if !ok {
+				return
+			}
+			var err error
+			cursor, err = raw.Decode()
+			if err != nil {
+				return
+			}
+		}
+		next, ok := cursor.Get("id").(int64)
+		if !ok {
+			return
+		}
+		key := "firstBatch"
+		if name == "getMore" {
+			key = "nextBatch"
+		} else {
+			id = next
+		}
+		if batch := profileArray(cursor.Get(key)); batch != nil {
+			doc.Set("nreturned", int32(batch.Len()))
+		}
+		if id != 0 {
+			doc.Set("cursorid", id)
+		}
+		if next == 0 {
+			doc.Set("cursorExhausted", true)
+		}
+	}
+}
+
+// Decode only the outer array. Keep potentially large nested documents in raw form.
+func profileArray(value any) *wirebson.Array {
+	switch a := value.(type) {
+	case *wirebson.Array:
+		return a
+	case wirebson.RawArray:
+		decoded, err := a.Decode()
+		if err == nil {
+			return decoded
+		}
+	}
+	return nil
 }

@@ -82,8 +82,9 @@ newest push, and the platforms each test image publishes from its registry.
   role changes across server processes. When collection-specific grants
   are added, recheck each foreign collection on cursor continuation.
 
-- Extend `profile` to transaction statements, command errors, execution
-  statistics and additional MongoDB filter expressions. Verify capped
+- Extend `profile` to transaction statements, command errors, query plan
+  statistics, documents and keys examined, findAndModify counters
+  and additional MongoDB filter expressions. Verify capped
   retention and concurrent profiler changes across server processes.
   Extend profile reads to aggregation with scoped source checks.
 

@@ -51,6 +51,30 @@ return a command error. Recording is best effort. A busy backend or
 a profiling write exceeding 250 ms can leave gaps. The profiler is
 unsuitable for auditing.
 
+### Result statistics
+
+Each record summarizes one command. Batched writes report totals across
+the batch. The profiler omits document contents and generated upsert IDs.
+
+| Command | Recorded fields |
+| --- | --- |
+| `insert` | `ninserted` |
+| `update` | `nMatched` excludes upserts, `nModified` excludes unchanged matches, `nUpserted` counts new documents |
+| `delete` | `ndeleted` |
+| `find`, `aggregate`, `getMore` | `nreturned` counts documents in this batch, including zero for an empty batch |
+
+An open cursor has a `cursorid`. The last batch sets `cursorExhausted` to
+`true`. A final `getMore` retains the requested cursor ID so you can group
+batches. A query that finishes in one batch omits the ID.
+
+To record only updates that matched documents without changing any of them,
+use a level 1 filter. Clear it afterwards to restore threshold sampling.
+
+```javascript
+reports.runCommand({ profile: 1, filter: { nMatched: { $gt: 0 }, nModified: 0, nUpserted: 0 } })
+reports.runCommand({ profile: 0, filter: "unset" })
+```
+
 ## Logging
 
 FerretDB writes structured logs to the standard error (`stderr`) stream.
