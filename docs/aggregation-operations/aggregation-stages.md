@@ -755,7 +755,7 @@ for `hidden` and `expireAfterSeconds` when applicable. Both TTL values
 use BSON int64. Adding a TTL to an ordinary index produces an empty
 `indexOptions` document if no other option changes.
 
-SQLite also reports `prepareUnique` transitions. Finalizing uniqueness
+SQLite and native PostgreSQL also report `prepareUnique` transitions. Finalizing uniqueness
 sets `operationDescription.index.unique` to `true` and leaves
 `stateBeforeChange.indexOptions` empty unless another option changed.
 Repeating an unchanged visibility or uniqueness setting produces a

@@ -43,6 +43,7 @@ func (index IndexInfo) BackendInfo() backends.IndexInfo {
 		SphereLevels:            index.SphereLevels,
 		Plane2DOptions:          index.Plane2DOptions,
 		Unique:                  index.Unique,
+		PrepareUnique:           index.PrepareUnique,
 		Sparse:                  index.Sparse,
 		Key:                     make([]backends.IndexKeyPair, len(index.Key)),
 	}

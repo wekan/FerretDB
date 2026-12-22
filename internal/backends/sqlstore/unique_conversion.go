@@ -24,11 +24,9 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
-	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
-	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
@@ -182,22 +180,7 @@ func (c *collection) uniqueViolations(ctx context.Context, tx *sql.Tx, id int64,
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	old.Violations = types.MakeArray(0)
-	var size int64
-	var ids *types.Array
-	return owners.VisitDuplicates(ctx, func(first bool, doc *types.Document) bool {
-		size += bson.DocumentSize(doc) - 5
-		old.ViolationsTruncated = size > types.MaxDocumentLen/2
-		if old.ViolationsTruncated && old.Violations.Len() > 0 {
-			return false
-		}
-		if first {
-			ids = types.MakeArray(2)
-			old.Violations.Append(must.NotFail(types.NewDocument("ids", ids)))
-		}
-		ids.Append(must.NotFail(doc.Get("_id")))
-		return !old.ViolationsTruncated
-	})
+	return owners.Report(ctx, old)
 }
 
 // Scalar indexes are upgraded explicitly with collMod.

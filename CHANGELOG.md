@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Stage, cancel, check and finalize unique B-tree indexes on native
+  PostgreSQL with `collMod`. Support ordinary and sparse multikey indexes
+  with simple collation, serialize competing writes, and report successful
+  changes on expanded change streams.
+
 - Check legacy shared SQL unique indexes with `collMod` and `dryRun`.
   Run `collMod` with `index.unique: true` to recheck and upgrade in one
   transaction. Conflicts report the affected IDs and preserve the old

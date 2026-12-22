@@ -418,6 +418,9 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 
 			arg := must.NotFail(sjson.MarshalSingleValue(id))
 
+			if err := work.BeforeUpdate(ctx, tx, c.dbName, arg); err != nil {
+				return err
+			}
 			var tag pgconn.CommandTag
 			if tag, err = tx.Exec(ctx, q, b, arg); err != nil {
 				var pgErr *pgconn.PgError
@@ -808,6 +811,14 @@ func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends
 		return nil, err
 	}
 	return old.Expiration, nil
+}
+
+// ModifyUniqueIndex uses the same locking and change journal as other edits.
+func (c *collection) ModifyUniqueIndex(ctx context.Context, change backends.IndexModification) (*backends.PreviousIndexOptions, error) {
+	if !c.r.NativePostgreSQL() {
+		return nil, backends.ErrUniqueConversionUnsupported
+	}
+	return c.ModifyIndex(ctx, change)
 }
 
 // ModifyIndex applies all requested options in one catalog transaction.

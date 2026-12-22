@@ -139,6 +139,14 @@ func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expirat
 		}
 
 		index := must.NotFail(types.NewDocument("name", target.Name))
+		if expiration.PrepareUnique != nil || expiration.Unique {
+			if err := modifyUnique(ctx, tx, dbName, c.TableName, target, expiration, old, index); err != nil {
+				return err
+			}
+			if expiration.DryRun || old.Violations.Len() > 0 {
+				return nil
+			}
+		}
 		if expiration.SetExpiration {
 			old.Expiration = target.ExpireAfterSeconds
 			target.ExpireAfterSeconds = &expiration.Seconds

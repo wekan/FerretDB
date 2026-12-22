@@ -3250,23 +3250,22 @@ func TestCollModIndexEvents(t *testing.T) {
 	stream = open(token)
 	check(nil, nil)
 	check(bson.M{"hidden": false}, bson.M{"hidden": true})
-	if !setup.IsPostgreSQL(t) {
-		var ce mongo.CommandError
-		require.ErrorAs(t, run(bson.M{"prepareUnique": true, "hidden": true}, false), &ce)
-		require.EqualValues(t, 72, ce.Code)
-		for _, value := range []bool{true, true, false, true} {
-			require.NoError(t, run(bson.M{"prepareUnique": value}, false))
-		}
-		check(bson.M{"prepareUnique": true}, bson.M{"prepareUnique": false})
-		check(nil, nil)
-		check(bson.M{"prepareUnique": false}, bson.M{"prepareUnique": true})
-		check(bson.M{"prepareUnique": true}, bson.M{"prepareUnique": false})
-		require.NoError(t, run(bson.M{"unique": true}, true))
-		require.NoError(t, run(bson.M{"unique": true}, false))
-		check(bson.M{"unique": true}, bson.M{})
-		require.NoError(t, run(bson.M{"unique": true}, false))
-		check(nil, nil)
+
+	var ce mongo.CommandError
+	require.ErrorAs(t, run(bson.M{"prepareUnique": true, "hidden": true}, false), &ce)
+	require.EqualValues(t, 72, ce.Code)
+	for _, value := range []bool{true, true, false, true} {
+		require.NoError(t, run(bson.M{"prepareUnique": value}, false))
 	}
+	check(bson.M{"prepareUnique": true}, bson.M{"prepareUnique": false})
+	check(nil, nil)
+	check(bson.M{"prepareUnique": false}, bson.M{"prepareUnique": true})
+	check(bson.M{"prepareUnique": true}, bson.M{"prepareUnique": false})
+	require.NoError(t, run(bson.M{"unique": true}, true))
+	require.NoError(t, run(bson.M{"unique": true}, false))
+	check(bson.M{"unique": true}, bson.M{})
+	require.NoError(t, run(bson.M{"unique": true}, false))
+	check(nil, nil)
 	require.NoError(t, run(bson.M{"expireAfterSeconds": 90}, false))
 	check(bson.M{"expireAfterSeconds": int64(90)}, bson.M{})
 	require.NoError(t, run(bson.M{"expireAfterSeconds": 60, "hidden": true}, false))

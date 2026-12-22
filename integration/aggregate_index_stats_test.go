@@ -407,7 +407,7 @@ func TestCollModIndexVisibility(t *testing.T) {
 }
 
 func TestCollModUniqueConversion(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	ctx, c := setup.Setup(t)
@@ -436,7 +436,7 @@ func TestCollModUniqueConversion(t *testing.T) {
 	}
 	stats := func(prepared, unique bool, want int64) {
 		t.Helper()
-		if setup.IsSQLStore(t) {
+		if setup.IsSQLStore(t) || setup.IsPostgreSQL(t) {
 			cur, err := c.Indexes().List(ctx)
 			require.NoError(t, err)
 			var data []struct {
@@ -525,7 +525,7 @@ func TestCollModUniqueConversion(t *testing.T) {
 }
 
 func TestCollModUniqueKeys(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	for _, sparse := range []bool{false, true} {
@@ -565,16 +565,26 @@ func TestCollModUniqueKeys(t *testing.T) {
 }
 
 func TestCollModUniqueReportLimit(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	ctx, c := setup.Setup(t)
 	// A BSON string _id has ten bytes of element and string overhead.
-	// Four such elements exactly fill the 8 MiB report budget. The fourth
-	// falls inside the second group. IDs sort opposite to insertion order.
-	docs := make([]any, 5)
-	for i, key := range []int{1, 1, 2, 2, 2} {
-		id := strconv.Itoa(9-i) + strings.Repeat("x", (2<<20)-11)
+	// Fill the 8 MiB report budget exactly, cutting off inside group two.
+	// PostgreSQL's native _id B-tree needs smaller individual values.
+	budget := 4
+	if setup.IsPostgreSQL(t) {
+		budget = 64
+	}
+	width := (8<<20)/budget - 10
+	docs := make([]any, budget+1)
+	for i := range docs {
+		key := 2
+		if i < 2 {
+			key = 1
+		}
+		prefix := strconv.Itoa(999 - i)
+		id := prefix + strings.Repeat("x", width-len(prefix))
 		docs[i] = bson.M{"_id": id, "value": key}
 	}
 	_, err := c.InsertMany(ctx, docs)
@@ -599,10 +609,10 @@ func TestCollModUniqueReportLimit(t *testing.T) {
 		require.NoError(t, bson.Unmarshal(ce.Raw, &report))
 		require.Len(t, report.Violations, 2)
 		for i, group := range report.Violations {
-			require.Len(t, group.IDs, 2)
+			require.Len(t, group.IDs, []int{2, budget - 2}[i])
 			for j, id := range group.IDs {
-				require.Len(t, id, (2<<20)-10)
-				require.Equal(t, strconv.Itoa(9-2*i-j), id[:1])
+				require.Len(t, id, width)
+				require.Equal(t, strconv.Itoa(999-2*i-j), id[:3])
 			}
 		}
 	}
@@ -638,7 +648,7 @@ func TestCollModUniqueOversizedFirstID(t *testing.T) {
 }
 
 func TestCollModUniqueConflictOrder(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	ctx, c := setup.Setup(t)
@@ -1071,7 +1081,7 @@ func TestCollModUniqueLocaleRange(t *testing.T) {
 }
 
 func TestCollModUniqueWrites(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	ctx, c := setup.Setup(t)
@@ -1139,4 +1149,36 @@ func TestCollModUniquePartialCompound(t *testing.T) {
 	_, err = c.UpdateByID(ctx, 2, bson.M{"$inc": bson.M{"level": 1}})
 	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
 	require.NoError(t, add(5, 1, 0))
+}
+
+func TestCollModUniqueConcurrent(t *testing.T) {
+	if !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("native PostgreSQL uniqueness serialization")
+	}
+	ctx, c := setup.Setup(t)
+	_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"value", 1}}})
+	require.NoError(t, err)
+	for phase, option := range []string{"prepareUnique", "unique"} {
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "value_1", option: true}}}).Err())
+		const writers = 8
+		start := make(chan struct{})
+		done := make(chan error, writers)
+		for i := range writers {
+			go func() {
+				<-start
+				_, err := c.InsertOne(ctx, bson.M{"_id": phase*writers + i, "value": bson.A{phase, 100 + phase*writers + i}})
+				done <- err
+			}()
+		}
+		close(start)
+		successes := 0
+		for range writers {
+			if err := <-done; err == nil {
+				successes++
+			} else {
+				require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+			}
+		}
+		require.Equal(t, 1, successes)
+	}
 }

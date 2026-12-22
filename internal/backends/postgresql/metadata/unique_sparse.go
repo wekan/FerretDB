@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -77,7 +78,7 @@ func createUniqueSparseKeys(ctx context.Context, tx pgx.Tx, schema, table string
 			if err != nil {
 				return err
 			}
-			if err = WriteUniqueSparseKeys(ctx, tx, schema, Indexes{index}, doc); err != nil {
+			if err = writeUniqueKeys(ctx, tx, schema, Indexes{index}, doc, nil, index.PrepareUnique); err != nil {
 				if backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID) {
 					return handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateKeyInsert,
 						fmt.Sprintf("E11000 duplicate key error while building index %q", index.Name))
@@ -90,9 +91,9 @@ func createUniqueSparseKeys(ctx context.Context, tx pgx.Tx, schema, table string
 	return err
 }
 
-// WriteUniqueSparseKeys records a document's keys while its collection's
+// writeUniqueKeys records a document's keys while its collection's
 // transaction lock prevents concurrent conflicting inserts or updates.
-func WriteUniqueSparseKeys(ctx context.Context, tx pgx.Tx, schema string, indexes Indexes, doc *types.Document) error {
+func writeUniqueKeys(ctx context.Context, tx pgx.Tx, schema string, indexes Indexes, doc *types.Document, previous map[string][]string, backfill bool) error {
 	if len(indexes) == 0 {
 		return nil
 	}
@@ -109,23 +110,25 @@ func WriteUniqueSparseKeys(ctx context.Context, tx pgx.Tx, schema string, indexe
 		for i, key := range index.Key {
 			paths[i] = strings.Split(key.Field, ".")
 		}
-		keys, err := indexbounds.SparseFingerprints(doc, paths)
+		keys, err := indexbounds.UniqueFingerprints(doc, paths, index.Sparse)
 		if err != nil {
 			return err
 		}
 		side := pgx.Identifier{schema, uniqueSparseName(index)}.Sanitize()
 		for _, key := range keys {
-			rows, err := tx.Query(ctx, "SELECT key FROM "+side+" WHERE fingerprint = $1", key.Hash[:])
-			if err != nil {
-				return err
-			}
-			matches, err := pgx.CollectRows(rows, pgx.RowTo[string])
-			if err != nil {
-				return err
-			}
-			for _, existing := range matches {
-				if indexbounds.CompareEncodedKeys(key.Key, existing) == 0 {
-					return backends.NewError(backends.ErrorCodeInsertDuplicateID, fmt.Errorf("duplicate key for index %q", index.Name))
+			if !backfill && !slices.ContainsFunc(previous[index.Name], func(prior string) bool { return indexbounds.CompareEncodedKeys(key.Key, prior) == 0 }) {
+				rows, err := tx.Query(ctx, "SELECT key FROM "+side+" WHERE fingerprint = $1", key.Hash[:])
+				if err != nil {
+					return err
+				}
+				matches, err := pgx.CollectRows(rows, pgx.RowTo[string])
+				if err != nil {
+					return err
+				}
+				for _, existing := range matches {
+					if indexbounds.CompareEncodedKeys(key.Key, existing) == 0 {
+						return backends.NewError(backends.ErrorCodeInsertDuplicateID, fmt.Errorf("duplicate key for index %q", index.Name))
+					}
 				}
 			}
 			if _, err := tx.Exec(ctx, "INSERT INTO "+side+" VALUES ($1, $2, $3)", key.Hash[:], string(owner), key.Key); err != nil {
@@ -138,7 +141,7 @@ func WriteUniqueSparseKeys(ctx context.Context, tx pgx.Tx, schema string, indexe
 
 func dropUniqueSparseKeys(ctx context.Context, exec indexExecutor, schema string, indexes Indexes) error {
 	for _, index := range indexes {
-		if !index.Unique || !index.Sparse {
+		if !index.hasUniqueKeys() {
 			continue
 		}
 		name := uniqueSparseName(index)

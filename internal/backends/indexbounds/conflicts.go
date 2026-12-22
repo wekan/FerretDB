@@ -18,6 +18,8 @@ import (
 	"context"
 	"slices"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -138,4 +140,24 @@ func (s *ConflictSorter) VisitDuplicates(ctx context.Context, visit func(first b
 		}
 	}
 	return rows.Err()
+}
+
+// Report groups conflicting owners up to the BSON response budget.
+func (s *ConflictSorter) Report(ctx context.Context, old *backends.PreviousIndexOptions) error {
+	old.Violations = types.MakeArray(0)
+	var size int64
+	var ids *types.Array
+	return s.VisitDuplicates(ctx, func(first bool, doc *types.Document) bool {
+		size += bson.DocumentSize(doc) - 5
+		old.ViolationsTruncated = size > types.MaxDocumentLen/2
+		if old.ViolationsTruncated && old.Violations.Len() > 0 {
+			return false
+		}
+		if first {
+			ids = types.MakeArray(2)
+			old.Violations.Append(must.NotFail(types.NewDocument("ids", ids)))
+		}
+		ids.Append(must.NotFail(doc.Get("_id")))
+		return !old.ViolationsTruncated
+	})
 }

@@ -32,21 +32,22 @@ type Indexes []IndexInfo
 
 // IndexInfo represents information about a single index.
 type IndexInfo struct {
-	ExpireAfterSeconds      *int32
-	StatsOffset             int64
-	StatsSince              time.Time
-	Name                    string
-	PgIndex                 string
-	Key                     []IndexKeyPair
-	Unique                  bool
-	Sparse                  bool
-	Hidden                  bool
-	Collation               *types.Document
-	PartialFilterExpression *types.Document
-	Sphere2DIndexVersion    int32
-	SphereLevels            backends.SphereLevels
-	Plane2DOptions          backends.Plane2DOptions
-	TextOptions             *backends.TextIndexOptions
+	ExpireAfterSeconds             *int32
+	StatsOffset                    int64
+	StatsSince                     time.Time
+	Name                           string
+	PgIndex                        string
+	Key                            []IndexKeyPair
+	Unique                         bool
+	PrepareUnique, ConvertedUnique bool
+	Sparse                         bool
+	Hidden                         bool
+	Collation                      *types.Document
+	PartialFilterExpression        *types.Document
+	Sphere2DIndexVersion           int32
+	SphereLevels                   backends.SphereLevels
+	Plane2DOptions                 backends.Plane2DOptions
+	TextOptions                    *backends.TextIndexOptions
 }
 
 // IndexKeyPair consists of a field name and a sort order that are part of the index.
@@ -70,12 +71,13 @@ func (indexes Indexes) deepCopy() Indexes {
 
 	for i, index := range indexes {
 		res[i] = IndexInfo{
-			Name:                 index.Name,
-			PgIndex:              index.PgIndex,
-			StatsOffset:          index.StatsOffset,
-			StatsSince:           index.StatsSince,
-			Key:                  slices.Clone(index.Key),
-			Unique:               index.Unique,
+			Name:          index.Name,
+			PgIndex:       index.PgIndex,
+			StatsOffset:   index.StatsOffset,
+			StatsSince:    index.StatsSince,
+			Key:           slices.Clone(index.Key),
+			Unique:        index.Unique,
+			PrepareUnique: index.PrepareUnique, ConvertedUnique: index.ConvertedUnique,
 			Sparse:               index.Sparse,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
@@ -148,6 +150,12 @@ func (indexes Indexes) marshal() *types.Array {
 		}
 		if geo.Len() != 0 {
 			entry.Set("geo", geo)
+		}
+		if index.PrepareUnique {
+			entry.Set("prepareUnique", true)
+		}
+		if index.ConvertedUnique {
+			entry.Set("convertedUnique", true)
 		}
 		if index.Sparse {
 			entry.Set("sparse", true)
@@ -257,10 +265,11 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 		unique, _ := v.(bool)
 
 		res[i] = IndexInfo{
-			Name:                    must.NotFail(index.Get("name")).(string),
-			PgIndex:                 must.NotFail(index.Get("pgindex")).(string),
-			Key:                     key,
-			Unique:                  unique,
+			Name:          must.NotFail(index.Get("name")).(string),
+			PgIndex:       must.NotFail(index.Get("pgindex")).(string),
+			Key:           key,
+			Unique:        unique,
+			PrepareUnique: index.Has("prepareUnique"), ConvertedUnique: index.Has("convertedUnique"),
 			Sparse:                  sparse,
 			Hidden:                  hidden,
 			Collation:               collation,

@@ -2758,6 +2758,20 @@ For [collated uniqueness](#collated-uniqueness-on-sqlite-and-shared-sql), use a 
 B-tree with supported locale options. Use either the name or the complete
 key pattern to select one index.
 
+Native PostgreSQL supports ordinary and sparse B-tree indexes with simple
+collation, including compound and multikey indexes. Partial filters and
+locale-aware conversion are pending. Preparation scans the collection
+under a write lock and builds an auxiliary table of BSON keys. Keep all
+writers on the upgraded version and write through FerretDB. PostgreSQL's
+original index remains non-unique at the SQL level. FerretDB serializes
+key checks across writers and keeps the auxiliary table until cancellation
+or index removal.
+
+PostgreSQL's B-tree entry size limit still applies to the original index
+and `_id`. A document with a very large ID can fail insertion before
+conversion. Conflict reports order IDs by current physical row location,
+which can change after updates or table rewrites.
+
 Shared SQL storage supports this workflow for ordinary, sparse and partial
 B-tree indexes with supported collations, including compound and multikey
 keys. The local suite exercises Turso and DuckDB. Other shared
@@ -2785,23 +2799,24 @@ db.runCommand({
 })
 ```
 
-Send `prepareUnique` separately from any other modification. On SQLite, an
+Send `prepareUnique` separately from any other modification. On SQLite and native PostgreSQL, an
 [expanded change stream](../aggregation-operations/aggregation-stages.md)
 reports preparation and finalization as `modify` events.
 
 Preparation rejects new conflicting keys with error 11000. You can still
 update unrelated fields on existing duplicates. If the check returns
 `CannotConvertIndexToUnique` (359), inspect each `violations[].ids` group,
-correct the conflicting records and repeat the check. Both backends report groups
-in index key order and IDs within each group in record order.
+correct the conflicting records and repeat the check. Reports group
+conflicts in index key order. SQLite and shared SQL list IDs within
+each group in record order.
 
-Shared SQL sorts candidate keys and IDs in memory up to an estimated
+Native PostgreSQL and shared SQL sort candidate keys and IDs in memory up to an estimated
 8 MiB. Larger checks use a temporary SQLite file on the FerretDB host,
 including during dry runs. Allow space in the system temporary directory
 for the candidate keys, IDs and sorting overhead. FerretDB removes the
 file when the check finishes or is canceled.
 
-Both backends count BSON `_id` elements
+All three backends count BSON `_id` elements
 toward an 8 MiB report limit. If the error says “Too many conflicting
 documents”, the last group may be incomplete. The report includes the
 first ID even if it alone exceeds the limit. A single ID in a group still
@@ -2836,9 +2851,9 @@ table of BSON keys for the lifetime of the constraint.
 |                                   |                                | `name`                    | ⚠️     |                                                           |
 |                                   |                                | `expireAfterSeconds`      | ⚠️     |                                                           |
 |                                   |                                | `hidden`                  | ⚠️     | SAP HANA DocStore supports text catalog edits only (live verification pending). Ordinary collections on SQLite, native PostgreSQL, MySQL (tested on MySQL 8.4.13 and MariaDB 13.1.2) and shared SQL (tested on Turso and DuckDB). For example, `db.runCommand({collMod: "items", index: {name: "sku_1", hidden: true}})`. Use `hidden: false` to restore visibility. A change returns `hidden_old` and `hidden_new` and resets that index’s `$indexStats` on SQLite, native PostgreSQL and instrumented MySQL. PostgreSQL uses the last published scan count as its baseline. MySQL uses Performance Schema fetch counts, which can increase more than once per query. Shared SQL does not expose usage counters. Repeating the same visibility alone preserves existing counters and omits both fields. The `_id` index cannot be hidden. |
-|                                   |                                | `prepareUnique`           | ⚠️     | [Stage or cancel uniqueness on SQLite and shared SQL](#convert-an-existing-index-to-unique). |
-|                                   |                                | `unique`                  | ⚠️     | Finalize a prepared SQLite or shared SQL index with `true`. |
-|                                   | `dryRun`                       |                           | ⚠️     | Check a prepared SQLite or shared SQL index for duplicates with `index.unique: true`. Also checks [legacy shared SQL unique indexes](#upgrading-shared-sql-scalar-unique-indexes). |
+|                                   |                                | `prepareUnique`           | ⚠️     | [Stage or cancel uniqueness on SQLite, native PostgreSQL and shared SQL](#convert-an-existing-index-to-unique). |
+|                                   |                                | `unique`                  | ⚠️     | Finalize a prepared SQLite, native PostgreSQL or shared SQL index with `true`. |
+|                                   | `dryRun`                       |                           | ⚠️     | Check a prepared SQLite, native PostgreSQL or shared SQL index for duplicates with `index.unique: true`. Also checks [legacy shared SQL unique indexes](#upgrading-shared-sql-scalar-unique-indexes). |
 |                                   | `validator`                    |                           | ⚠️     | Supported query predicates on ordinary collections        |
 |                                   | `validationLevel`              |                           | ⚠️     | strict, moderate or off                                   |
 |                                   | `validationAction`             |                           | ⚠️     | error or warn                                             |

@@ -41,7 +41,7 @@ func PrepareWriteIndexKeys(ctx context.Context, tx pgx.Tx, dbName string, collec
 	}
 	work := new(WriteIndexes)
 	for _, index := range current.Indexes {
-		if index.Unique && index.Sparse {
+		if index.hasUniqueKeys() {
 			work.sparse = append(work.sparse, index)
 		}
 		if side := geoHistoryTable(dbName, index); side != "" {

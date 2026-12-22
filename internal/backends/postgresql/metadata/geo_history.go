@@ -135,8 +135,9 @@ type geoWrite struct {
 
 // WriteIndexes holds the index work for a single transaction.
 type WriteIndexes struct {
-	sparse Indexes
-	geo    []geoWrite
+	sparse   Indexes
+	previous map[string][]string
+	geo      []geoWrite
 }
 
 // Record runs after an insert or update actually wrote the document.
@@ -144,7 +145,7 @@ func (w *WriteIndexes) Record(ctx context.Context, tx pgx.Tx, schema string, doc
 	if w == nil {
 		return nil
 	}
-	if err := WriteUniqueSparseKeys(ctx, tx, schema, w.sparse, doc); err != nil {
+	if err := writeUniqueKeys(ctx, tx, schema, w.sparse, doc, w.previous, false); err != nil {
 		return err
 	}
 	for i := len(w.geo) - 1; i >= 0; i-- {
