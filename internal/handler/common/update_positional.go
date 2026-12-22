@@ -34,12 +34,12 @@ const errPositionalNoMatch = "The positional operator did not find the match nee
 // resolvePositional replaces each positional "$" path segment with the
 // index supplied by the query. A single query match index is shared by all
 // positional paths in the update, even when they name different arrays.
-func resolvePositional(doc, filter, update *types.Document) (*types.Document, error) {
+func resolvePositional(ctx context.Context, doc, filter, update *types.Document) (*types.Document, error) {
 	if !hasPositional(update) {
 		return update, nil
 	}
 
-	index, err := matchingPositionalIndex(doc, filter)
+	index, err := matchingPositionalIndexContext(ctx, doc, filter)
 	if err != nil {
 		return nil, err
 	}

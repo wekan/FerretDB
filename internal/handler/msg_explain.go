@@ -228,22 +228,27 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 
 	var updateOriginalFilter *types.Document
 	if params.Update != nil {
-		if err := requireBinaryCollationValue("update", params.Update.Updates[0].Collation); err != nil {
-			return nil, err
-		}
 		if err := h.validateMultiReplacement(connCtx, params.Update); err != nil {
 			return nil, err
 		}
-		originalFilters, err := h.prepareUpdates(connCtx, cmd, params.Update)
+		prepared, err := h.prepareUpdates(connCtx, cmd, params.Update)
 		if err != nil {
 			return nil, err
 		}
-		updateOriginalFilter = originalFilters[0]
+		if prepared[0].err != nil {
+			return nil, prepared[0].err
+		}
+		connCtx = prepared[0].ctx
+		updateOriginalFilter = prepared[0].originalFilter
 		params.Filter = params.Update.Updates[0].Filter
 	}
 
 	var famPipeline []aggregations.Stage
 	if params.FindAndModify != nil {
+		connCtx, err = findAndModifyCollation(connCtx, cmd, params.FindAndModify)
+		if err != nil {
+			return nil, err
+		}
 		famPipeline, err = h.prepareFindAndModify(connCtx, cmd, params.FindAndModify)
 		if err != nil {
 			return nil, err
@@ -872,7 +877,7 @@ func (h *Handler) explainUpdateExecution(ctx context.Context, coll backends.Coll
 		return nil, err
 	}
 	var qp backends.QueryParams
-	if !h.DisablePushdown {
+	if !h.DisablePushdown && !common.HasReadCollation(ctx) {
 		qp.Filter = update.Filter
 	}
 	res, err := coll.Query(ctx, &qp)

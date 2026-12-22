@@ -32,7 +32,7 @@ func TestProcessPullArrayUpdateExpressionDocumentCondition(t *testing.T) {
 	doc := must.NotFail(types.NewDocument("customFields", array))
 	condition := must.NotFail(types.NewDocument("_id", "removed"))
 
-	changed, err := processPullArrayUpdateExpression("update", doc, "customFields", condition)
+	changed, err := processPullArrayUpdateExpression(t.Context(), "update", doc, "customFields", condition)
 	require.NoError(t, err)
 	require.True(t, changed)
 
@@ -49,7 +49,7 @@ func TestProcessPullArrayUpdateExpressionDocumentConditionNoMatch(t *testing.T) 
 	doc := must.NotFail(types.NewDocument("customFields", array))
 	condition := must.NotFail(types.NewDocument("_id", "missing"))
 
-	changed, err := processPullArrayUpdateExpression("update", doc, "customFields", condition)
+	changed, err := processPullArrayUpdateExpression(t.Context(), "update", doc, "customFields", condition)
 	require.NoError(t, err)
 	require.False(t, changed)
 	require.Equal(t, 1, array.Len())

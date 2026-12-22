@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Apply per-statement collation to unhinted updates and their explain
+  results, including pipeline comparisons, positional and filtered array
+  updates, set membership, array sorting and `$min`/`$max`.
+- Use the requested locale for unhinted `findAndModify` filters, sorting
+  and updates, including removal and explain.
+
 - Support per-statement collation for unhinted deletes. Single-delete
   explain reports how many documents the same selector and limit would
   delete without changing the collection.

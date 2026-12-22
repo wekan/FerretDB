@@ -74,7 +74,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `bypassDocumentValidation` | ⚠️     | Checked for local SCRAM write privileges                   |
 |                 | `writeConcern`             | 🟡     | See [CRUD write concern](#crud-write-concern) |
 |                 | `maxTimeMS`                | ✅     |                                                           |
-|                 | `collation`                | 🟡     | Supports binary collation with `locale: "simple"`.         |
+|                 | `collation`                | 🟡     | Supports binary collation and [locale-aware updates](#locale-aware-updates).         |
 |                 | `arrayFilters`             | ❌     | Unimplemented                                             |
 |                 | `hint`                     | ⚠️     | Ignored                                                   |
 |                 | `comment`                  | ⚠️     |                                                           |
@@ -101,7 +101,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `c`                        | ⚠️     | Unimplemented                                             |
 |                 | `upsert`                   | ✅     |                                                           |
 |                 | `multi`                    | ✅     |                                                           |
-|                 | `collation`                | 🟡     | Supports binary collation with `locale: "simple"`.         |
+|                 | `collation`                | 🟡     | Supports binary collation and [locale-aware updates](#locale-aware-updates).         |
 |                 | `arrayFilters`             | ⚠️     | Unimplemented                                             |
 |                 | `hint`                     | ⚠️     | Ignored                                                   |
 
@@ -199,6 +199,38 @@ The cursor keeps the original collation for filtering and projection.
 An empty batch with a nonzero cursor ID means the cursor can be polled
 again. Omit `awaitData` for immediate polls and omit `maxTimeMS` on those
 `getMore` calls. Close the cursor when finished.
+
+### Locale-aware updates
+
+Use the [find comparison rules](#locale-aware-find-comparisons) to select
+documents for `updateOne`, `updateMany`, and `findAndModify`. For example,
+when two matching schools have codes `item10` and `item2`, numeric ordering
+selects `item2` first. The stored name keeps its original spelling.
+
+```javascript
+db.schools.findOneAndUpdate(
+  { name: "ecole" },
+  { $set: { reviewed: true } },
+  {
+    sort: { code: 1 },
+    collation: { locale: "fr", strength: 1, numericOrdering: true },
+    returnDocument: "after"
+  }
+)
+```
+
+The same sort and filter apply when removing a document with
+`findAndModify`. An upsert checks for a locale match before inserting.
+Use `explain` with `executionStats` on a single operation to preview its
+counts without writing.
+
+Each entry in an `update` batch has its own collation. The locale applies
+to supported pipeline comparisons, positional matches, array filters,
+`$min`, `$max`, `$addToSet`, `$pull`, `$pullAll` and `$push` sorting.
+For example, adding `"ecole"` to a set containing `"École"` with the
+French collation above leaves the existing value intact. Omit collation
+for binary comparisons. Non-simple collations scan the collection and
+reject index hints with error 238.
 
 ### Locale-aware deletes
 

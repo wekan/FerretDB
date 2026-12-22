@@ -15,6 +15,7 @@
 package common
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -146,7 +147,7 @@ type arrayUpdateTargets struct {
 	indexes map[int]struct{}
 }
 
-func resolveArrayUpdates(command string, doc, update *types.Document, filters map[string]*types.Document) (*types.Document, map[string]*arrayUpdateTargets, error) {
+func resolveArrayUpdates(ctx context.Context, command string, doc, update *types.Document, filters map[string]*types.Document) (*types.Document, map[string]*arrayUpdateTargets, error) {
 	var dynamic bool
 	for _, op := range update.Keys() {
 		fields := must.NotFail(update.Get(op)).(*types.Document)
@@ -161,7 +162,7 @@ func resolveArrayUpdates(command string, doc, update *types.Document, filters ma
 	out := types.MakeDocument(update.Len())
 	paths := make(map[string]bool)
 	for _, item := range getSortedKVOps(update) {
-		keys, err := expandArrayUpdatePath(doc, strings.Split(item.Key, "."), nil, filters, targets)
+		keys, err := expandArrayUpdatePath(ctx, doc, strings.Split(item.Key, "."), nil, filters, targets)
 		if err != nil {
 			return nil, nil, NewUpdateError(handlererrors.ErrBadValue, err.Error(), command)
 		}
@@ -189,7 +190,7 @@ func resolveArrayUpdates(command string, doc, update *types.Document, filters ma
 	return out, targets, nil
 }
 
-func expandArrayUpdatePath(doc *types.Document, parts []string, prefix []string, filters map[string]*types.Document, targets map[string]*arrayUpdateTargets) ([]string, error) {
+func expandArrayUpdatePath(ctx context.Context, doc *types.Document, parts []string, prefix []string, filters map[string]*types.Document, targets map[string]*arrayUpdateTargets) ([]string, error) {
 	for i, part := range parts {
 		name, selector := arraySelector(part)
 		if !selector {
@@ -210,7 +211,7 @@ func expandArrayUpdatePath(doc *types.Document, parts []string, prefix []string,
 		for index := 0; index < array.Len(); index++ {
 			if name != "" {
 				element := must.NotFail(array.Get(index))
-				matched, err := FilterDocument(must.NotFail(types.NewDocument(name, element)), filters[name])
+				matched, err := FilterDocumentContext(ctx, must.NotFail(types.NewDocument(name, element)), filters[name])
 				if err != nil {
 					return nil, err
 				}
@@ -224,7 +225,7 @@ func expandArrayUpdatePath(doc *types.Document, parts []string, prefix []string,
 				targets[path.String()] = target
 			}
 			target.indexes[index] = struct{}{}
-			child, err := expandArrayUpdatePath(doc, parts[i+1:], append(prefix, strconv.Itoa(index)), filters, targets)
+			child, err := expandArrayUpdatePath(ctx, doc, parts[i+1:], append(prefix, strconv.Itoa(index)), filters, targets)
 			if err != nil {
 				return nil, err
 			}

@@ -3763,3 +3763,76 @@ func TestDeleteLocaleCollation(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, deleted.DeletedCount)
 }
+
+func TestUpdateLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.M{"_id": "A", "name": "École", "rank": "x2"}, bson.M{"_id": "a", "name": "ECOLE", "rank": "x10"}})
+	require.NoError(t, err)
+	locale := bson.M{"locale": "en", "strength": 1, "numericOrdering": true}
+	q := bson.M{"name": "ecole"}
+	pipeline := bson.A{bson.M{"$set": bson.M{"same": bson.M{"$eq": bson.A{"$name", "ecole"}}}}}
+	op := bson.M{"q": q, "u": pipeline, "multi": true, "collation": locale}
+	cmd := bson.D{{"update", c.Name()}, {"updates", bson.A{op}}}
+	explain := func(command bson.D, key string, want int) {
+		t.Helper()
+		var reply bson.M
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "executionStats"}}).Decode(&reply))
+		require.EqualValues(t, want, reply["executionStats"].(bson.M)["executionStages"].(bson.M)[key])
+	}
+	explain(cmd, "nMatched", 2)
+	require.ErrorIs(t, c.FindOne(ctx, bson.M{"same": true}).Err(), mongo.ErrNoDocuments)
+	cmd[1].Value = bson.A{op, bson.M{"q": q, "u": bson.M{"$set": bson.M{"same": false}}, "multi": true}}
+	var reply bson.M
+	require.NoError(t, c.Database().RunCommand(ctx, cmd).Decode(&reply))
+	require.EqualValues(t, 2, reply["n"])
+	n, err := c.CountDocuments(ctx, bson.M{"same": true})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	fam := bson.D{{"findAndModify", c.Name()}, {"query", q}, {"collation", locale}, {"sort", bson.M{"rank": 1}}, {"update", bson.M{"$set": bson.M{"chosen": true}}}, {"new", true}}
+	explain(fam, "nMatched", 1)
+	require.ErrorIs(t, c.FindOne(ctx, bson.M{"chosen": true}).Err(), mongo.ErrNoDocuments)
+	require.NoError(t, c.Database().RunCommand(ctx, fam).Decode(&reply))
+	chosen := reply["value"].(bson.M)
+	require.Equal(t, "A", chosen["_id"])
+	require.Equal(t, true, chosen["chosen"])
+	remove := append(fam[:4:4], bson.E{Key: "remove", Value: true})
+	explain(remove, "nWouldDelete", 1)
+	require.NoError(t, c.Database().RunCommand(ctx, remove).Decode(&reply))
+	require.Equal(t, "A", reply["value"].(bson.M)["_id"])
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": "a"}).Err())
+	op["hint"] = "_id_"
+	cmd[1].Value = bson.A{op, bson.M{"q": q, "u": bson.M{"$inc": bson.M{"count": 1}}, "collation": locale, "upsert": true}}
+	err = c.Database().RunCommand(ctx, append(cmd, bson.E{Key: "ordered", Value: false})).Err()
+	var failure mongo.WriteException
+	require.ErrorAs(t, err, &failure)
+	require.Len(t, failure.WriteErrors, 1)
+	require.EqualValues(t, 238, failure.WriteErrors[0].Code)
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": "a", "count": 1}).Err())
+}
+
+func TestModifierLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1, "low": "item10", "high": "Item2", "tags": bson.A{"École"}, "remove": bson.A{"École", "x"}, "others": bson.A{"École", "x"}, "list": bson.A{"item10"}, "items": bson.A{bson.M{"name": "x"}, bson.M{"name": "École"}}})
+	require.NoError(t, err)
+	opts := options.Update().SetCollation(&options.Collation{Locale: "en", Strength: 1, NumericOrdering: true})
+	_, err = c.UpdateOne(ctx, bson.M{"items.name": "ecole"}, bson.M{
+		"$set": bson.M{"items.$.selected": true},
+		"$min": bson.M{"low": "Item2"}, "$max": bson.M{"high": "item10"},
+		"$addToSet": bson.M{"tags": bson.M{"$each": bson.A{"ecole", "B", "b"}}},
+		"$pull":     bson.M{"remove": "ecole"}, "$pullAll": bson.M{"others": bson.A{"ecole"}},
+		"$push": bson.M{"list": bson.M{"$each": bson.A{"Item2"}, "$sort": 1}},
+	}, opts)
+	require.NoError(t, err)
+	opts.SetArrayFilters(options.ArrayFilters{Filters: []any{bson.M{"entry.name": "ecole"}}})
+	_, err = c.UpdateOne(ctx, bson.M{}, bson.M{"$set": bson.M{"items.$[entry].filtered": true}}, opts)
+	require.NoError(t, err)
+	var doc bson.M
+	require.NoError(t, c.FindOne(ctx, bson.M{}).Decode(&doc))
+	require.Equal(t, "Item2", doc["low"])
+	require.Equal(t, "item10", doc["high"])
+	require.Equal(t, bson.A{"École", "B"}, doc["tags"])
+	require.Equal(t, bson.A{"x"}, doc["remove"])
+	require.Equal(t, bson.A{"x"}, doc["others"])
+	require.Equal(t, bson.A{"Item2", "item10"}, doc["list"])
+	require.Equal(t, bson.A{bson.M{"name": "x"}, bson.M{"name": "École", "selected": true, "filtered": true}}, doc["items"])
+}

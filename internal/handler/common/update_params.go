@@ -74,7 +74,7 @@ type Update struct {
 	Collation    *types.Document `ferretdb:"collation,opt"`
 	ArrayFilters *types.Array    `ferretdb:"arrayFilters,opt"`
 
-	Hint string `ferretdb:"hint,ignored"`
+	Hint any `ferretdb:"hint,opt"`
 }
 
 // UpdateResult is the result type returned from common.UpdateDocument.

@@ -132,15 +132,15 @@ func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			if upsert && hasPositional(update) {
 				err = handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, errPositionalNoMatch)
 			} else if !upsert {
-				update, err = resolvePositional(doc, param.Filter, update)
+				update, err = resolvePositional(ctx, doc, param.Filter, update)
 			}
 
 			var expanded map[string]*arrayUpdateTargets
 			if err == nil {
-				update, expanded, err = resolveArrayUpdates(cmd, doc, update, arrayFilters)
+				update, expanded, err = resolveArrayUpdates(ctx, cmd, doc, update, arrayFilters)
 			}
 			if err == nil {
-				modified, err = processUpdateOperator(cmd, doc, update, upsert, &updatePaths)
+				modified, err = processUpdateOperator(ctx, cmd, doc, update, upsert, &updatePaths)
 				if err == nil && modified && !upsert {
 					updatePaths.Assigned = append(updatePaths.Assigned, wholeValueUpdatePaths(update)...)
 					updatePaths.Assigned = append(updatePaths.Assigned, describeExpandedArrayWrites(doc, expanded)...)
@@ -442,7 +442,7 @@ func expandedArrayIndex(doc *types.Document, key string) string {
 // Returns true if the document is changed.
 // Returns CommandError if the command is findAndModify, otherwise returns WriteError.
 // TODO https://github.com/FerretDB/FerretDB/issues/3044
-func processUpdateOperator(command string, doc, update *types.Document, upsert bool, paths *backends.UpdateJournalPaths) (bool, error) {
+func processUpdateOperator(ctx context.Context, command string, doc, update *types.Document, upsert bool, paths *backends.UpdateJournalPaths) (bool, error) {
 	var docUpdated bool
 	var err error
 
@@ -512,13 +512,13 @@ func processUpdateOperator(command string, doc, update *types.Document, upsert b
 			}
 
 		case "$max":
-			updated, err = processMaxFieldExpression(command, doc, key, value)
+			updated, err = processMaxFieldExpression(ctx, command, doc, key, value)
 			if err != nil {
 				return false, err
 			}
 
 		case "$min":
-			updated, err = processMinFieldExpression(command, doc, key, value)
+			updated, err = processMinFieldExpression(ctx, command, doc, key, value)
 			if err != nil {
 				return false, err
 			}
@@ -541,25 +541,25 @@ func processUpdateOperator(command string, doc, update *types.Document, upsert b
 			}
 
 		case "$push":
-			updated, err = processPushArrayUpdateExpression(command, doc, key, value, paths)
+			updated, err = processPushArrayUpdateExpression(ctx, command, doc, key, value, paths)
 			if err != nil {
 				return false, err
 			}
 
 		case "$addToSet":
-			updated, err = processAddToSetArrayUpdateExpression(command, doc, key, value, paths)
+			updated, err = processAddToSetArrayUpdateExpression(ctx, command, doc, key, value, paths)
 			if err != nil {
 				return false, err
 			}
 
 		case "$pull":
-			updated, err = processPullArrayUpdateExpression(command, doc, key, value)
+			updated, err = processPullArrayUpdateExpression(ctx, command, doc, key, value)
 			if err != nil {
 				return false, err
 			}
 
 		case "$pullAll":
-			updated, err = processPullAllArrayUpdateExpression(command, doc, key, value)
+			updated, err = processPullAllArrayUpdateExpression(ctx, command, doc, key, value)
 			if err != nil {
 				return false, err
 			}
@@ -849,7 +849,7 @@ func processIncFieldExpression(command string, doc *types.Document, incKey strin
 
 // processMaxFieldExpression changes document according to $max operator.
 // If the document was changed it returns true.
-func processMaxFieldExpression(command string, doc *types.Document, maxKey string, maxValue any) (bool, error) {
+func processMaxFieldExpression(ctx context.Context, command string, doc *types.Document, maxKey string, maxValue any) (bool, error) {
 	// maxKey has valid path, checked in ValidateUpdateOperators.
 	path := must.NotFail(types.NewPathFromString(maxKey))
 
@@ -869,7 +869,8 @@ func processMaxFieldExpression(command string, doc *types.Document, maxKey strin
 
 	// if the document value was found, compare it with max value
 	if val != nil {
-		res := types.CompareOrder(val, maxValue, types.Ascending)
+		left, right := comparisonOperands(ctx, val, maxValue)
+		res := types.CompareOrder(left, right, types.Ascending)
 		switch res {
 		case types.Equal, types.Greater:
 			return false, nil
@@ -893,7 +894,7 @@ func processMaxFieldExpression(command string, doc *types.Document, maxKey strin
 
 // processMinFieldExpression changes document according to $min operator.
 // If the document was changed it returns true.
-func processMinFieldExpression(command string, doc *types.Document, minKey string, minValue any) (bool, error) {
+func processMinFieldExpression(ctx context.Context, command string, doc *types.Document, minKey string, minValue any) (bool, error) {
 	// minKey has valid path, checked in ValidateUpdateOperators.
 	path := must.NotFail(types.NewPathFromString(minKey))
 
@@ -913,7 +914,8 @@ func processMinFieldExpression(command string, doc *types.Document, minKey strin
 
 	// if the document value was found, compare it with min value
 	if val != nil {
-		res := types.CompareOrder(val, minValue, types.Ascending)
+		left, right := comparisonOperands(ctx, val, minValue)
+		res := types.CompareOrder(left, right, types.Ascending)
 		switch res {
 		case types.Equal, types.Less:
 			return false, nil

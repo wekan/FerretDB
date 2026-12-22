@@ -58,12 +58,12 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	if err = h.validateMultiReplacement(connCtx, params); err != nil {
 		return nil, err
 	}
-	originalFilters, err := h.prepareUpdates(connCtx, document, params)
+	prepared, err := h.prepareUpdates(connCtx, document, params)
 	if err != nil {
 		return nil, err
 	}
 	writeErrors := types.MakeArray(0)
-	matched, modified, upserted, err := h.updateDocument(connCtx, params, originalFilters, writeErrors)
+	matched, modified, upserted, err := h.updateDocument(connCtx, params, prepared, writeErrors)
 	if err != nil {
 		return nil, handleUpdateError(params.DB, params.Collection, "update", err)
 	}
@@ -88,36 +88,62 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	)
 }
 
+// Keep collation errors per statement so unordered batches can continue.
+type preparedUpdate struct {
+	ctx            context.Context
+	originalFilter *types.Document
+	err            error
+}
+
+func updateCollation(ctx context.Context, command string, collation, filter *types.Document, hinted bool) (context.Context, error) {
+	spec, err := parseCollationValue(command, collation)
+	if err != nil || spec == nil {
+		return ctx, err
+	}
+	if hinted {
+		return ctx, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Locale-aware writes require an unhinted scan", "collation")
+	}
+	transform, err := readComparisonKey(spec)
+	if err != nil {
+		return ctx, err
+	}
+	return common.WithReadCollation(ctx, transform, filter)
+}
+
 // prepareUpdates binds query variables and compiles update pipelines.
-func (h *Handler) prepareUpdates(connCtx context.Context, document *types.Document, params *common.UpdateParams) ([]*types.Document, error) {
+func (h *Handler) prepareUpdates(connCtx context.Context, document *types.Document, params *common.UpdateParams) ([]preparedUpdate, error) {
 	vars, err := h.writeCommandBindings(connCtx, document, params.Let)
 	if err != nil {
 		return nil, err
 	}
-	originalFilters := make([]*types.Document, len(params.Updates))
+	prepared := make([]preparedUpdate, len(params.Updates))
 	for i := range params.Updates {
 		if err := connCtx.Err(); err != nil {
 			return nil, err
 		}
 
 		update := &params.Updates[i]
-		originalFilters[i] = update.Filter
+		ctx, collationErr := updateCollation(connCtx, "update", update.Collation, update.Filter, update.Hint != nil)
+		prepared[i] = preparedUpdate{ctx: ctx, originalFilter: update.Filter, err: collationErr}
+		if collationErr != nil {
+			continue
+		}
 		if err := common.ValidateMatchFilter(update.Filter); err != nil {
 			return nil, err
 		}
 
 		spec, _ := update.UpdateValue.(*types.Array)
-		bindings, query, err := bindUpdateVariables(connCtx, "update", spec, vars, update.C, update.Filter)
+		bindings, query, err := bindUpdateVariables(ctx, "update", spec, vars, update.C, update.Filter)
 		if err != nil {
 			return nil, err
 		}
 		update.Filter = query
-		update.Pipeline, err = compileUpdatePipeline(connCtx, "update", spec, bindings)
+		update.Pipeline, err = compileUpdatePipeline(ctx, "update", spec, bindings)
 		if err != nil {
 			return nil, err
 		}
 	}
-	return originalFilters, nil
+	return prepared, nil
 }
 
 // validateMultiReplacement preserves preflight validation for ordinary collections.
@@ -146,7 +172,7 @@ func (h *Handler) validateMultiReplacement(ctx context.Context, params *common.U
 
 // updateDocument iterate through all documents in collection and update them.
 func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParams,
-	originalFilters []*types.Document, writeErrors *types.Array,
+	prepared []preparedUpdate, writeErrors *types.Array,
 ) (int32, int32, *types.Array, error) {
 	var matched, modified int32
 	var upserted types.Array
@@ -225,7 +251,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 			}
 			continue
 		}
-		if err := requireBinaryCollationValue("update", u.Collation); err != nil {
+		if err := prepared[i].err; err != nil {
 			var commandErr *handlererrors.CommandError
 			if !errors.As(err, &commandErr) {
 				return 0, 0, nil, err
@@ -239,11 +265,12 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 			continue
 		}
 		var qp backends.QueryParams
-		if !h.DisablePushdown {
+		statementCtx := prepared[i].ctx
+		if !h.DisablePushdown && !common.HasReadCollation(statementCtx) {
 			qp.Filter = u.Filter
 		}
 
-		filterCtx, err := common.BindTextIndex(ctx, c, u.Filter)
+		filterCtx, err := common.BindTextIndex(statementCtx, c, u.Filter)
 		if err != nil {
 			return 0, 0, nil, err
 		}
@@ -254,7 +281,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 		}
 
 		if res.TimeSeries != nil {
-			if message := timeSeriesUpdateRestriction(res.TimeSeries, &u, originalFilters[i]); message != "" {
+			if message := timeSeriesUpdateRestriction(res.TimeSeries, &u, prepared[i].originalFilter); message != "" {
 				res.Iter.Close()
 				writeErrors.Append(WriteErrorDocument(&mongo.WriteError{
 					Index: i, Code: int(handlererrors.ErrInvalidOptions), Message: message,
@@ -294,7 +321,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 			defer iter.Close()
 		}
 
-		result, err := common.UpdateDocument(oplog.WithStatements(ctx, i), c, "update", iter, &u, indexChecks)
+		result, err := common.UpdateDocument(oplog.WithStatements(statementCtx, i), c, "update", iter, &u, indexChecks)
 		if err != nil {
 			// A duplicate upsert outside a transaction fails only this statement.
 			var be *backends.Error

@@ -15,6 +15,7 @@
 package common
 
 import (
+	"context"
 	"sort"
 
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -29,6 +30,7 @@ func SortArray(arr *types.Array, sortType types.SortType) {
 
 // arraySorter implements sort.Interface to sort values of arrays.
 type arraySorter struct {
+	ctx      context.Context
 	arr      *types.Array
 	sortType types.SortType
 }
@@ -56,6 +58,9 @@ func (as *arraySorter) Less(i, j int) bool {
 		p = types.Null
 	}
 
+	if as.ctx != nil {
+		p, q = comparisonOperands(as.ctx, p, q)
+	}
 	result := types.CompareOrderForSort(p, q, as.sortType)
 
 	return result == types.Less

@@ -64,6 +64,10 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 	if old, ok := retry.lookup(0); ok {
 		return h.operationReply(connCtx, document, old.Image.DeepCopy())
 	}
+	connCtx, err = findAndModifyCollation(connCtx, document, params)
+	if err != nil {
+		return nil, err
+	}
 	pipeline, err := h.prepareFindAndModify(connCtx, document, params)
 	if err != nil {
 		return nil, err
@@ -121,9 +125,6 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 
 // prepareFindAndModify validates and binds expressions for the command and its explain.
 func (h *Handler) prepareFindAndModify(connCtx context.Context, document *types.Document, params *common.FindAndModifyParams) ([]aggregations.Stage, error) {
-	if err := requireBinaryCollation(document); err != nil {
-		return nil, err
-	}
 	if err := common.ValidateMatchFilter(params.Query); err != nil {
 		return nil, err
 	}
@@ -202,7 +203,7 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 	}
 
 	var qp backends.QueryParams
-	if !h.DisablePushdown {
+	if !h.DisablePushdown && !common.HasReadCollation(ctx) {
 		qp.Filter = params.Query
 	}
 
@@ -376,4 +377,8 @@ func validationErrToUpdateErr(command string, ve *types.ValidationError) error {
 	}
 
 	return common.NewUpdateError(code, ve.Error(), command)
+}
+
+func findAndModifyCollation(ctx context.Context, cmd *types.Document, p *common.FindAndModifyParams) (context.Context, error) {
+	return updateCollation(ctx, cmd.Command(), p.Collation, p.Query, cmd.Has("hint"))
 }

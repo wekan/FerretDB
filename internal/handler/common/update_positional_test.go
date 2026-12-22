@@ -109,7 +109,7 @@ func TestResolvePositional(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := resolvePositional(positionalDoc(), tc.filter, tc.update)
+			got, err := resolvePositional(t.Context(), positionalDoc(), tc.filter, tc.update)
 			if tc.err {
 				var ce *handlererrors.CommandError
 				require.True(t, errors.As(err, &ce), "%v", err)
@@ -135,10 +135,10 @@ func TestPositionalUpdateApplied(t *testing.T) {
 	filter := must.NotFail(types.NewDocument("items.k", "b"))
 	update := must.NotFail(types.NewDocument("$set", must.NotFail(types.NewDocument("items.$.n", int32(20)))))
 
-	resolved, err := resolvePositional(doc, filter, update)
+	resolved, err := resolvePositional(t.Context(), doc, filter, update)
 	require.NoError(t, err)
 
-	_, err = processUpdateOperator("update", doc, resolved, false, nil)
+	_, err = processUpdateOperator(t.Context(), "update", doc, resolved, false, nil)
 	require.NoError(t, err)
 
 	items := must.NotFail(doc.Get("items")).(*types.Array)

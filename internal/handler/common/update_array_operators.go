@@ -15,12 +15,14 @@
 package common
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
 	"strconv"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -191,7 +193,7 @@ func checkUnsuitableValueInArray(command string, array *types.Array, fullPath, p
 // If the document was changed it returns true.
 //
 // It supports the $each modifier together with the $position, $sort and $slice modifiers.
-func processPushArrayUpdateExpression(command string, doc *types.Document, key string, pushVal any, paths *backends.UpdateJournalPaths) (bool, error) {
+func processPushArrayUpdateExpression(ctx context.Context, command string, doc *types.Document, key string, pushVal any, paths *backends.UpdateJournalPaths) (bool, error) {
 	var (
 		each *types.Array
 
@@ -320,7 +322,7 @@ func processPushArrayUpdateExpression(command string, doc *types.Document, key s
 
 	// Step 2: sort the whole array with the $sort modifier.
 	if hasSort {
-		if err = sortPushArray(command, result, sortVal); err != nil {
+		if err = sortPushArray(ctx, command, result, sortVal); err != nil {
 			return false, err
 		}
 	}
@@ -392,7 +394,7 @@ func pushPositionIndex(command string, positionVal any, length int) (int, error)
 //
 // A scalar value of 1 or -1 sorts the whole elements, while a document like {field: 1}
 // sorts arrays of sub-documents by the given field(s).
-func sortPushArray(command string, arr *types.Array, sortVal any) error {
+func sortPushArray(ctx context.Context, command string, arr *types.Array, sortVal any) error {
 	sortDoc, ok := sortVal.(*types.Document)
 	if !ok {
 		// Sort the whole elements by the scalar 1/-1 ordering.
@@ -405,7 +407,7 @@ func sortPushArray(command string, arr *types.Array, sortVal any) error {
 			)
 		}
 
-		SortArray(arr, sortType)
+		sort.Stable(&arraySorter{arr: arr, sortType: sortType, ctx: ctx})
 
 		return nil
 	}
@@ -443,6 +445,7 @@ func sortPushArray(command string, arr *types.Array, sortVal any) error {
 			a := pushSortField(elems[i], paths[k])
 			b := pushSortField(elems[j], paths[k])
 
+			a, b = comparisonOperands(ctx, a, b)
 			switch types.CompareOrderForSort(a, b, sortTypes[k]) {
 			case types.Less:
 				return true
@@ -534,7 +537,7 @@ func slicePushArray(command string, arr *types.Array, sliceVal any) (*types.Arra
 
 // processAddToSetArrayUpdateExpression changes document according to $addToSet array update operator.
 // If the document was changed it returns true.
-func processAddToSetArrayUpdateExpression(command string, doc *types.Document, key string, setVal any, paths *backends.UpdateJournalPaths) (bool, error) {
+func processAddToSetArrayUpdateExpression(ctx context.Context, command string, doc *types.Document, key string, setVal any, paths *backends.UpdateJournalPaths) (bool, error) {
 	var each *types.Array
 
 	if addToSetDoc, ok := setVal.(*types.Document); ok {
@@ -596,17 +599,23 @@ func processAddToSetArrayUpdateExpression(command string, doc *types.Document, k
 
 	empty := array.Len() == 0
 	changed := created
+	locale := aggregations.ReadCollation(ctx)
+	keys := locale.Key(array).(*types.Array)
 
 	for i := range each.Len() {
 		elem := must.NotFail(each.Get(i))
 
-		if array.Contains(elem) {
+		candidate := locale.Key(elem)
+		if keys.Contains(candidate) {
 			continue
 		}
 
 		changed = true
 
 		array.Append(elem)
+		if keys != array {
+			keys.Append(candidate)
+		}
 	}
 
 	if err = doc.SetByPath(path, array); err != nil {
@@ -621,7 +630,7 @@ func processAddToSetArrayUpdateExpression(command string, doc *types.Document, k
 
 // processPullAllArrayUpdateExpression changes document according to $pullAll array update operator.
 // If the document was changed it returns true.
-func processPullAllArrayUpdateExpression(command string, doc *types.Document, key string, pullVal any) (bool, error) {
+func processPullAllArrayUpdateExpression(ctx context.Context, command string, doc *types.Document, key string, pullVal any) (bool, error) {
 	pullArray, ok := pullVal.(*types.Array)
 	if !ok {
 		return false, NewUpdateError(
@@ -673,7 +682,8 @@ func processPullAllArrayUpdateExpression(command string, doc *types.Document, ke
 		for i := array.Len() - 1; i >= 0; i-- {
 			arrayElem := must.NotFail(array.Get(i))
 
-			if types.Compare(arrayElem, pullElem) == types.Equal {
+			left, right := comparisonOperands(ctx, arrayElem, pullElem)
+			if types.Compare(left, right) == types.Equal {
 				array.Remove(i)
 				changed = true
 			}
@@ -689,7 +699,7 @@ func processPullAllArrayUpdateExpression(command string, doc *types.Document, ke
 
 // processPullArrayUpdateExpression changes document according to $pull array update operator.
 // If the document was changed it returns true.
-func processPullArrayUpdateExpression(command string, doc *types.Document, key string, pullVal any) (bool, error) {
+func processPullArrayUpdateExpression(ctx context.Context, command string, doc *types.Document, key string, pullVal any) (bool, error) {
 	path, err := types.NewPathFromString(key)
 	if err != nil {
 		return false, lazyerrors.Error(err)
@@ -722,10 +732,11 @@ func processPullArrayUpdateExpression(command string, doc *types.Document, key s
 	for i := array.Len() - 1; i >= 0; i-- {
 		elem := must.NotFail(array.Get(i))
 
-		matches := types.Compare(elem, pullVal) == types.Equal
+		left, right := comparisonOperands(ctx, elem, pullVal)
+		matches := types.Compare(left, right) == types.Equal
 		if elemDoc, ok := elem.(*types.Document); ok {
 			if pullDoc, ok := pullVal.(*types.Document); ok {
-				matches, err = FilterDocument(elemDoc, pullDoc)
+				matches, err = FilterDocumentContext(ctx, elemDoc, pullDoc)
 				if err != nil {
 					return false, lazyerrors.Error(err)
 				}
