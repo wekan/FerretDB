@@ -1894,7 +1894,7 @@ starts a new batch, processing stops with the missing match error
 | `$changeStream`      | 🟡     | [Collection and database watches](../aggregation-operations/aggregation-stages.md#change-streams) on SQLite and PostgreSQL support durable resume tokens, event filtering, and supported expanded events. SQLite and native PostgreSQL also support deployment watches with `allChangesForCluster: true` on `admin`. |
 | `$collStats`         | ✅     | `storageStats.scale` uses a positive 32-bit factor |
 | `$count`             | ✅    | Supported |
-| `$currentOp`         | ⚠️     | First stage of a database-level pipeline on `admin`. Lists active operations for the current identity with command names, namespaces, and elapsed time. With the local `clusterMonitor` role, set `allUsers: true` to include other identities. Open transactions between statements appear as `type: "idleSession"` with `lsid`, transaction parameters, start and expiry times, and open, active and inactive durations in microseconds. Set `idleSessions: false` to omit them. Set `idleConnections: true` to include idle connections and `idleCursors: true` to include open cursors between batches. `connectionId` matches the ID returned by `hello`. |
+| `$currentOp`         | ⚠️     | First stage of a database-level pipeline on `admin`. Lists active operations for the current identity with command names, namespaces, and elapsed time. With the local `clusterMonitor` or `clusterAdmin` role, set `allUsers: true` to include other identities. Open transactions between statements appear as `type: "idleSession"` with `lsid`, transaction parameters, start and expiry times, and open, active and inactive durations in microseconds. Set `idleSessions: false` to omit them. Set `idleConnections: true` to include idle connections and `idleCursors: true` to include open cursors between batches. `connectionId` matches the ID returned by `hello`. |
 | `$densify`           | ✅     | Supports numeric and date ranges, including Decimal128 bounds and steps. Explicit unpartitioned ranges can generate values on empty input. |
 | `$documents`         | ✅     | First stage of a database-level aggregation or a collectionless `$lookup` or `$unionWith` pipeline. The expression must produce an array of documents. |
 | `$facet`             | ✅     | Named branches include collection-backed `$lookup` and `$unionWith` stages. Inside a `$lookup` pipeline, branches inherit the lookup variables and use the supported scoped pipeline stages. |
@@ -3128,8 +3128,24 @@ FerretDB supports these parts of MongoDB's built-in roles on `admin`.
 | --- | --- | --- |
 | `clusterMonitor` | `inprog`, `listSessions` | Inspect operations and sessions. |
 | `hostManager` | `killop` | Interrupt an operation by ID. |
+| `clusterAdmin` | `inprog`, `killop`, `listDatabases`, `listSessions` | Inspect operations and sessions, interrupt operations and list databases. |
 
-Grant each role separately. Neither grants application data access.
+Grant only the actions needed. For example, use `clusterMonitor` for
+read-only diagnostics. To combine diagnostics with operation cancellation
+and database listing, the setup user can run the following command.
+
+```javascript
+db.getSiblingDB("reports").runCommand({
+  grantRolesToUser: "operator",
+  roles: [{ role: "clusterAdmin", db: "admin" }]
+})
+```
+
+These three local roles grant no application data access. FerretDB
+implements only the listed actions of `clusterAdmin`. Session termination
+across users, server diagnostics such as `serverStatus`, and user management
+still require the setup account.
+
 The legacy `currentOp` command lists all users for a monitor unless
 `$ownOps: true` is set. The aggregation stage defaults to the caller.
 For example, a monitor can inspect active operations across users with

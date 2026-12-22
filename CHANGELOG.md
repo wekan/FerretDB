@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support the `admin.clusterAdmin` built-in role for local SCRAM
+  operation and session listing, operation cancellation and database
+  listing. Report the four supported actions in privilege queries.
+
 - Let native PostgreSQL use visible indexes on unrelated fields while
   another index is hidden. Apply the same planning rules to reads and
   explain, including mixed `$and` and `$or` filters.

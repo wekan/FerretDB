@@ -342,4 +342,27 @@ func TestSessionListingPrivileges(t *testing.T) {
 		denied(c.Err())
 		_ = c.Close(ctx)
 	}
+	require.ErrorAs(t, change("grantRolesToUser", "clusterAdmin"), &ce)
+	require.EqualValues(t, 31, ce.Code)
+	combined := bson.M{"db": "admin", "role": "clusterAdmin"}
+	require.NoError(t, change("grantRolesToUser", combined))
+	denied(admin.RunCommand(ctx, bson.D{{"serverStatus", 1}}).Err())
+	denied(admin.RunCommand(ctx, bson.D{{"killAllSessions", bson.A{bson.M{"user": "absent", "db": "test"}}}}).Err())
+	denied(config.FindOne(ctx, bson.M{}).Err())
+	require.NoError(t, admin.RunCommand(ctx, bson.D{{"listDatabases", 1}, {"authorizedDatabases", false}, {"nameOnly", true}}).Err())
+	require.NoError(t, admin.RunCommand(ctx, bson.D{{"rolesInfo", "clusterAdmin"}, {"showPrivileges", true}}).Decode(&info))
+	def := info["roles"].(bson.A)[0].(bson.M)
+	require.Empty(t, def["roles"])
+	want := bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"inprog", "killop", "listDatabases", "listSessions"}}}
+	require.Equal(t, want, def["privileges"])
+	var status bson.M
+	require.NoError(t, admin.RunCommand(ctx, bson.D{{"connectionStatus", 1}, {"showPrivileges", true}}).Decode(&status))
+	require.Equal(t, want, status["authInfo"].(bson.M)["authenticatedUserPrivileges"])
+	c, err := list("$listSessions", all)
+	require.NoError(t, err)
+	require.True(t, c.Next(ctx))
+	require.NoError(t, change("revokeRolesFromUser", combined))
+	require.False(t, c.Next(ctx))
+	denied(c.Err())
+	denied(admin.RunCommand(ctx, bson.D{{"listDatabases", 1}, {"authorizedDatabases", false}}).Err())
 }

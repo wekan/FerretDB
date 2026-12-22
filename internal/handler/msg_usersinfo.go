@@ -420,7 +420,7 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			refs.Append("read")
 			refs.Append("readWrite")
 			if db == "admin" {
-				refs.Append("readAnyDatabase", "readWriteAnyDatabase", "clusterMonitor", "hostManager")
+				refs.Append("readAnyDatabase", "readWriteAnyDatabase", "clusterMonitor", "hostManager", "clusterAdmin")
 			}
 		}
 	}
@@ -453,7 +453,7 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 				scope = ""
 			}
 			if grant.Monitor || grant.HostManager {
-				appendDiagnosticPrivileges(actions, grant.Monitor, grant.HostManager)
+				appendDiagnosticPrivileges(actions, grant.Monitor, grant.HostManager, grant.ListDatabases)
 			} else {
 				appendDatabasePrivileges(actions, scope, grant.Write)
 			}
@@ -501,7 +501,7 @@ func addInheritedDetails(user *types.Document, roles *types.Array, restrictions 
 
 func databasePrivileges(roles *types.Array) *types.Array {
 	var databases []string
-	var monitor, host bool
+	var monitor, host, list bool
 	write := map[string]bool{}
 	for i := range roles.Len() {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
@@ -514,6 +514,7 @@ func databasePrivileges(roles *types.Array) *types.Array {
 		if grant.Monitor || grant.HostManager {
 			monitor = monitor || grant.Monitor
 			host = host || grant.HostManager
+			list = list || grant.ListDatabases
 			continue
 		}
 		if grant.Global {
@@ -526,11 +527,11 @@ func databasePrivileges(roles *types.Array) *types.Array {
 	}
 	result := types.MakeArray(2 * len(databases))
 	if monitor || host {
-		appendDiagnosticPrivileges(result, monitor, host)
+		appendDiagnosticPrivileges(result, monitor, host, list)
 	}
 	for _, db := range databases {
 		appendDatabasePrivileges(result, db, write[db])
-		if db == "" {
+		if db == "" && !list {
 			appendListDatabases(result)
 		}
 	}
@@ -558,13 +559,19 @@ func appendDatabasePrivileges(result *types.Array, db string, write bool) {
 	}
 }
 
-func appendDiagnosticPrivileges(result *types.Array, monitor, host bool) {
+func appendDiagnosticPrivileges(result *types.Array, monitor, host, list bool) {
 	actions := types.MakeArray(3)
 	if monitor {
-		actions.Append("inprog", "listSessions")
+		actions.Append("inprog")
 	}
 	if host {
 		actions.Append("killop")
+	}
+	if list {
+		actions.Append("listDatabases")
+	}
+	if monitor {
+		actions.Append("listSessions")
 	}
 	resource := must.NotFail(types.NewDocument("cluster", true))
 	result.Append(must.NotFail(types.NewDocument("resource", resource, "actions", actions)))

@@ -453,6 +453,12 @@ func TestInterruptSessionWrite(t *testing.T) {
 }
 
 func TestOperationPrivileges(t *testing.T) {
+	for _, role := range []string{"hostManager", "clusterAdmin"} {
+		t.Run(role, func(t *testing.T) { testOperationPrivileges(t, role) })
+	}
+}
+
+func testOperationPrivileges(t *testing.T, role string) {
 	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
 		t.Skip("requires local SCRAM and change streams")
 	}
@@ -561,6 +567,13 @@ func TestOperationPrivileges(t *testing.T) {
 	denied(admin.RunCommand(ctx, bson.D{{"currentOp", 1}}).Err())
 	require.False(t, legacy(true))
 	denied(client.Database(db.Name()).Collection(coll.Name()).FindOne(ctx, bson.M{}).Err())
+	if role == "clusterAdmin" {
+		grant := bson.M{"role": role, "db": "admin"}
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"updateUser", user}, {"roles", bson.A{grant}}}).Err())
+		require.True(t, legacy(false))
+		denied(client.Database(db.Name()).Collection(coll.Name()).FindOne(ctx, bson.M{}).Err())
+		denied(admin.RunCommand(ctx, bson.D{{"rolesInfo", "hostManager"}}).Err())
+	}
 	require.NoError(t, admin.RunCommand(ctx, kill).Err())
 	select {
 	case err := <-result:

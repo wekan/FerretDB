@@ -27,12 +27,14 @@ type roleKey struct{}
 // DatabaseRole describes a supported data grant. Global grants are defined
 // only on admin, even when assigned to a user from another database.
 type DatabaseRole struct {
-	Global, Write, Monitor, HostManager bool
+	Global, Write, Monitor, HostManager, ListDatabases bool
 }
 
 // LookupDatabaseRole validates the role's defining database.
 func LookupDatabaseRole(db, name string) (DatabaseRole, bool) {
 	switch name {
+	case "clusterAdmin":
+		return DatabaseRole{Monitor: true, HostManager: true, ListDatabases: true}, db == "admin"
 	case "hostManager":
 		return DatabaseRole{HostManager: true}, db == "admin"
 	case "clusterMonitor":
@@ -181,7 +183,7 @@ func CanListAllDatabases(ctx context.Context) bool {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
 		scope := must.NotFail(role.Get("db")).(string)
 		name := must.NotFail(role.Get("role")).(string)
-		if grant, ok := LookupDatabaseRole(scope, name); ok && grant.Global {
+		if grant, ok := LookupDatabaseRole(scope, name); ok && (grant.Global || grant.ListDatabases) {
 			return true
 		}
 	}
@@ -205,14 +207,25 @@ func CanInspectRole(ctx context.Context, db, name string) bool {
 
 // HasClusterAction checks only explicit grants on local SCRAM accounts.
 func HasClusterAction(ctx context.Context, action string) bool {
-	if !HasLocalRoleRestrictions(ctx) {
-		return false
-	}
-	switch action {
-	case "listSessions", "inprog":
-		return CanInspectRole(ctx, "admin", "clusterMonitor")
-	case "killop":
-		return CanInspectRole(ctx, "admin", "hostManager")
+	roles, _ := ctx.Value(roleKey{}).(*types.Array)
+	for i := range roles.Len() {
+		role := must.NotFail(roles.Get(i)).(*types.Document)
+		scope := must.NotFail(role.Get("db")).(string)
+		name := must.NotFail(role.Get("role")).(string)
+		grant, ok := LookupDatabaseRole(scope, name)
+		if !ok {
+			continue
+		}
+		switch action {
+		case "listSessions", "inprog":
+			if grant.Monitor {
+				return true
+			}
+		case "killop":
+			if grant.HostManager {
+				return true
+			}
+		}
 	}
 	return false
 }
