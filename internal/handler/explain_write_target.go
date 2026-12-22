@@ -24,6 +24,7 @@ import (
 	"github.com/cockroachdb/apd/v3"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
@@ -404,6 +405,37 @@ func requireBinaryCollationValue(command string, value any) error {
 			"Only simple binary collation is supported", "collation")
 	}
 	return nil
+}
+
+// readComparisonKey builds one collator per command or cursor.
+func readComparisonKey(spec *types.Document) (func(any) any, error) {
+	// Canonicalize strength (including Decimal128) and explicit
+	// defaults in the same way as index collation metadata.
+	spec = normalizeMergeCollation(spec)
+	if spec.Has("backwards") {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Custom backwards ordering is unsupported for reads", "collation")
+	}
+	c, err := indexcollation.New(spec)
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Unsupported read collation", "collation")
+	}
+	return c.Transform(), nil
+}
+
+// legacyReadCollation keeps count and distinct execution and explain aligned.
+func legacyReadCollation(ctx context.Context, cmd, filter *types.Document) (context.Context, error) {
+	spec, err := parseCommandCollation(cmd)
+	if err != nil || spec == nil {
+		return ctx, err
+	}
+	if cmd.Has("hint") {
+		return ctx, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Locale-aware reads require an unhinted scan", "hint")
+	}
+	transform, err := readComparisonKey(spec)
+	if err != nil {
+		return ctx, err
+	}
+	return common.WithReadCollation(ctx, transform, filter)
 }
 
 // parseCommandCollation validates collation and returns nil for binary comparisons.

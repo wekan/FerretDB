@@ -36,7 +36,7 @@ func FilterIterator(ctx context.Context, iter types.DocumentsIterator, closer *i
 		filter: filter,
 	}
 	if filter.Len() > 0 {
-		if transform, ok := ctx.Value(findCollationKey{}).(func(any) any); ok {
+		if transform, ok := ctx.Value(readCollationKey{}).(func(any) any); ok {
 			res.transform = transform
 			res.filter = transform(filter.DeepCopy()).(*types.Document)
 		}

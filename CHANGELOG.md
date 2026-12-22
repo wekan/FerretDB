@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support locale-aware filters in unhinted `count`, `distinct` and
+  `countDocuments()` reads. Preserve original values during locale-aware
+  distinct deduplication. Apply locale comparisons to aggregation
+  matches and sorts in supported read pipelines.
+
 - Support locale-aware comparisons and sorting for ordinary unhinted
   `find` scans, including numeric ordering, array sort keys, cursor
   continuation and execution statistics. Preserve profiler key counts

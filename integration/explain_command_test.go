@@ -2886,3 +2886,86 @@ func TestFindLocaleCollation(t *testing.T) {
 		}
 	}
 }
+
+func TestCountDistinctLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"name": "École", "label": "Item10", "tags": bson.A{"Item10", "Item2", "item2"}, "obj": bson.M{"v": "É"}, "nested": bson.A{bson.A{"É"}}},
+		bson.M{"name": "ECOLE", "label": "Item2", "tags": bson.A{"ITEM10"}, "obj": bson.M{"v": "e"}, "nested": bson.A{bson.A{"e"}}},
+		bson.M{"name": "other", "tags": bson.A{"item1"}},
+	})
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"name", 1}}})
+	require.NoError(t, err)
+	locale := bson.D{{"locale", "en"}, {"strength", 1}, {"numericOrdering", true}}
+	query := bson.M{"name": "ecole"}
+	count := bson.D{{"count", c.Name()}, {"query", query}, {"collation", locale}}
+	distinct := bson.D{{"distinct", c.Name()}, {"key", "tags"}, {"query", query}, {"collation", locale}}
+	run := func(cmd bson.D) bson.M {
+		t.Helper()
+		var reply bson.M
+		require.NoError(t, c.Database().RunCommand(ctx, cmd).Decode(&reply))
+		return reply
+	}
+	coll := &options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}
+	n, err := c.CountDocuments(ctx, query, options.Count().SetCollation(coll).SetSkip(1).SetLimit(1))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	agg, err := c.Aggregate(ctx, mongo.Pipeline{
+		{{"$match", query}}, {{"$sort", bson.D{{"name", 1}, {"_id", 1}}}}, {{"$count", "total"}},
+	}, options.Aggregate().SetCollation(coll))
+	require.NoError(t, err)
+	var totals []bson.M
+	require.NoError(t, agg.All(ctx, &totals))
+	require.Len(t, totals, 1)
+	require.EqualValues(t, 2, totals[0]["total"])
+	sorted, err := c.Aggregate(ctx, mongo.Pipeline{
+		{{"$match", query}}, {{"$sort", bson.D{{"label", 1}}}}, {{"$limit", 1}},
+	}, options.Aggregate().SetCollation(coll))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, sorted.All(ctx, &rows))
+	require.Len(t, rows, 1)
+	require.Equal(t, "Item2", rows[0]["label"])
+	require.EqualValues(t, 2, run(count)["n"])
+	require.EqualValues(t, 1, run(append(count, bson.E{Key: "skip", Value: 1}, bson.E{Key: "limit", Value: 1}))["n"])
+	require.EqualValues(t, 0, run(bson.D{{"count", c.Name()}, {"query", query}})["n"])
+	values := run(distinct)["values"].(bson.A)
+	require.Len(t, values, 2)
+	require.Contains(t, []string{"Item2", "item2"}, values[0])
+	require.Contains(t, []string{"Item10", "ITEM10"}, values[1])
+	for _, key := range []string{"obj", "nested", "obj.v"} {
+		result := run(bson.D{{"distinct", c.Name()}, {"key", key}, {"collation", locale}})["values"].(bson.A)
+		require.Len(t, result, 1)
+		v := result[0]
+		switch key {
+		case "obj":
+			v = v.(bson.M)["v"]
+		case "nested":
+			v = v.(bson.A)[0]
+		}
+		require.Contains(t, []string{"É", "e"}, v)
+	}
+	if setup.IsMongoDB(t) {
+		return
+	}
+	for _, cmd := range []bson.D{count, distinct} {
+		stats := run(bson.D{{"explain", cmd}, {"verbosity", "executionStats"}})["executionStats"].(bson.M)
+		if cmd[0].Key == "count" {
+			require.EqualValues(t, 2, stats["executionStages"].(bson.M)["nCounted"])
+		} else {
+			require.EqualValues(t, 2, stats["nReturned"])
+		}
+		invalid := append(bson.D{}, cmd...)
+		for i := range invalid {
+			if invalid[i].Key == "query" {
+				invalid[i].Value = bson.M{"name": bson.M{"$regex": "^E"}}
+			}
+		}
+		for _, bad := range []bson.D{invalid, {{"explain", invalid}}} {
+			var failure mongo.CommandError
+			require.ErrorAs(t, c.Database().RunCommand(ctx, bad).Err(), &failure)
+			require.EqualValues(t, 238, failure.Code)
+		}
+	}
+}

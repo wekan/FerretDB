@@ -116,7 +116,8 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 	cmd := params.Command
 	switch cmd.Command() {
 	case "count", "distinct":
-		if err := requireBinaryCollation(cmd); err != nil {
+		connCtx, err = legacyReadCollation(connCtx, cmd, params.Filter)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -249,7 +250,17 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 	}
 	writeCommand := deleteOp != nil || params.Update != nil || params.FindAndModify != nil
 
-	if !h.DisablePushdown {
+	// Aggregate execution validates its stages separately. A locale
+	// filter must not appear as a binary lookup in its storage plan.
+	var localeAggregate bool
+	if params.Aggregate {
+		spec, err := parseCommandCollation(cmd)
+		if err != nil {
+			return nil, err
+		}
+		localeAggregate = spec != nil
+	}
+	if !h.DisablePushdown && !common.HasReadCollation(connCtx) && !localeAggregate {
 		qp.Filter = params.Filter
 	}
 

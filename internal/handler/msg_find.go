@@ -28,7 +28,6 @@ import (
 	"github.com/FerretDB/wire"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
-	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -392,17 +391,11 @@ func (h *Handler) parseFindParams(ctx context.Context, document *types.Document)
 	// Use the canonical binary representation even for explicit "simple".
 	params.Collation = nil
 	if spec != nil {
-		// Canonicalize strength (including Decimal128) and explicit
-		// defaults in the same way as index collation metadata.
-		spec = normalizeMergeCollation(spec)
-		if spec.Has("backwards") {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Custom backwards ordering is unsupported for find", "collation")
-		}
-		c, err := indexcollation.New(spec)
+		transform, err := readComparisonKey(spec)
 		if err != nil {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Unsupported find collation", "collation")
+			return nil, err
 		}
-		if err := params.SetFindCollation(spec, c.Transform()); err != nil {
+		if err := params.SetFindCollation(spec, transform); err != nil {
 			return nil, err
 		}
 	}

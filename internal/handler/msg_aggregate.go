@@ -100,7 +100,8 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return nil, err
 	}
 
-	if err := requireBinaryCollation(document); err != nil {
+	locale, err := parseCommandCollation(document)
+	if err != nil {
 		return nil, err
 	}
 
@@ -237,6 +238,12 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		}
 	}
 	aggregationStages := must.NotFail(iterator.ConsumeValues(pipeline.Iterator()))
+	if locale != nil {
+		connCtx, err = aggregateReadCollation(connCtx, document, aggregationStages, locale)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if referencesSystemVariables(pipeline) {
 		if err := h.bindPipelineSystemVariables(connCtx, aggregationStages); err != nil {
 			return nil, err
@@ -698,7 +705,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 		search := stages.FirstVectorSearch(stagesDocuments)
 		switch {
-		case h.DisablePushdown:
+		case h.DisablePushdown || common.HasReadCollation(ctx):
 		case search != nil && h.VectorPrefilterPushdown:
 			qp.Filter = search.CandidateFilter(h.VectorPrefilterNumeric, h.VectorPrefilterAllNumeric, h.VectorPrefilterDates)
 		case h.EnableNestedPushdown || h.NestedPushdownSuperset || filter == nil:
@@ -1312,4 +1319,44 @@ func aggregateCommandBindings(ctx context.Context, command *types.Document) (*ty
 		return nil, err
 	}
 	return operators.ConstantBindingsContext(ctx, bindings)
+}
+
+// aggregateReadCollation permits stages whose comparison semantics are
+// covered by the read collator. In particular, countDocuments uses a
+// constant grouping key and a sum, so it never groups by binary strings.
+func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline []any, spec *types.Document) (context.Context, error) {
+	unsupported := handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Unsupported aggregation for locale comparison", "collation")
+	if cmd.Has("hint") {
+		return ctx, unsupported
+	}
+	transform, err := readComparisonKey(spec)
+	if err != nil {
+		return ctx, err
+	}
+	var filters []*types.Document
+	for _, raw := range pipeline {
+		stage, ok := raw.(*types.Document)
+		if !ok || stage.Len() != 1 {
+			return ctx, unsupported
+		}
+		name := stage.Command()
+		arg, _ := stage.Get(name)
+		switch name {
+		case "$match":
+			filter, ok := arg.(*types.Document)
+			if !ok {
+				return ctx, unsupported
+			}
+			filters = append(filters, filter)
+		case "$sort", "$skip", "$limit", "$count":
+		case "$group":
+			group, ok := arg.(*types.Document)
+			if !ok || !countingGroup(group) {
+				return ctx, unsupported
+			}
+		default:
+			return ctx, unsupported
+		}
+	}
+	return common.WithReadCollation(ctx, transform, filters...)
 }

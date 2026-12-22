@@ -46,15 +46,15 @@ func (h *Handler) MsgCount(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMs
 	}
 	defer watchOperationSession(connCtx, cursorSession.Context())()
 
-	if err := requireBinaryCollation(document); err != nil {
-		return nil, err
-	}
-
 	params, err := common.GetCountParams(document, h.L)
 	if err != nil {
 		return nil, err
 	}
 
+	connCtx, err = legacyReadCollation(connCtx, document, params.Filter)
+	if err != nil {
+		return nil, err
+	}
 	if err := validateLegacySystemVariables(connCtx, params.Filter); err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func (h *Handler) executeCount(ctx context.Context, c backends.Collection, param
 		IndexHint:    hint,
 		DecodeFields: filterDecodeFields(params.Filter),
 	}
-	if !h.DisablePushdown {
+	if !h.DisablePushdown && !common.HasReadCollation(ctx) {
 		qp.Filter = params.Filter
 	}
 	var candidates *int64

@@ -131,7 +131,34 @@ sorts and inclusion or exclusion projections. Unsupported combinations
 include regex and expression filters, computed or positional projections,
 index hints, explicit bounds, `returnKey`, tailable cursors and custom
 `backwards` ordering. Locale tables can differ from MongoDB's ICU version.
-This option applies to the individual find command.
+The option applies to the individual command.
+
+### Locale-aware counts and distinct values
+
+The same comparison rules apply to unhinted `count` and `distinct`
+commands and their execution statistics. With the following options,
+`École` and `ECOLE` both match `ecole`.
+
+```javascript
+const collation = { locale: "en", strength: 1, numericOrdering: true }
+const query = { name: "ecole" }
+db.schools.countDocuments(query, { collation })
+db.runCommand({ distinct: "schools", key: "tags", query, collation })
+```
+
+Counts include each matching document once, then apply skip and limit.
+Distinct reads expand the selected array and compare its elements using
+locale keys. For example, `["Item10", "Item2", "item2"]` contributes two
+values. FerretDB returns one original spelling per group and orders the
+groups numerically in this example. Dotted paths, embedded documents
+and nested arrays retain their BSON structure.
+
+The aggregation path used by `countDocuments()` supports `$match`,
+`$sort`, `$skip`, `$limit`, `$count` and constant-key `$group` stages
+with numeric constant `$sum` accumulators. Other stages, including
+grouping by field values, require binary collation. Locale-aware
+filters and distinct comparisons run in the handler. Large distinct
+results require memory for both the original values and comparison keys.
 
 ### Update Operators
 
@@ -1981,9 +2008,9 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 
 | Command     | Argument | Status | Comments |
 | ----------- | -------- | ------ | -------- |
-| `aggregate` |          | ✅️    | Accepts explicit binary collation with `locale: "simple"`. Validates numeric strength, including Decimal128, before applying the binary locale. Explain validates collation for read pipelines and pipelines ending in a write stage. Ordinary collection source reads support named and key-pattern hints on SQLite and MySQL/MariaDB. Locale-specific execution is pending. |
-| `count`     |          | ✅     | Supports binary collation with `locale: "simple"` and named or key-pattern index hints on SQLite and MySQL/MariaDB. On SQLite, explicitly hinting a sparse index counts only indexed documents. Native PostgreSQL and shared SQL storage also honor recognized sparse hints for counts. The same rules apply to the aggregation used by driver `countDocuments` calls. |
-| `distinct`  |          | ✅     | Supports binary collation with `locale: "simple"`. |
+| `aggregate` |          | ✅️    | Accepts explicit binary collation with `locale: "simple"`. Validates numeric strength, including Decimal128, before applying the binary locale. Explain validates collation for read pipelines and pipelines ending in a write stage. Ordinary collection source reads support named and key-pattern hints on SQLite and MySQL/MariaDB. See [locale-aware counts and distinct values](#locale-aware-counts-and-distinct-values) for supported read pipelines. |
+| `count`     |          | ✅     | Supports [locale-aware scans](#locale-aware-counts-and-distinct-values). Supports binary collation with `locale: "simple"` and named or key-pattern index hints on SQLite and MySQL/MariaDB. On SQLite, explicitly hinting a sparse index counts only indexed documents. Native PostgreSQL and shared SQL storage also honor recognized sparse hints for counts. The same rules apply to the aggregation used by driver `countDocuments` calls. |
+| `distinct`  |          | ✅     | Supports binary and [locale-aware comparisons](#locale-aware-counts-and-distinct-values). |
 
 ### Aggregation write concern
 

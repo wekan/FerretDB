@@ -62,10 +62,13 @@ newest push, and the platforms each test image publishes from its registry.
   `$reduce` parsing and folding order. Extend cross-backend execution
   tests to remote SQL engines beyond SQLite, PostgreSQL, MySQL, MariaDB,
   Turso, and DuckDB.
-  Add locale-specific aggregation collation and verify collation-aware ranking for array selection and accumulators.
+  Extend locale-aware aggregation beyond match, sort, skip, limit,
+  count and constant-key counting groups. Verify collation-aware
+  ranking for array selection and accumulators.
   Extend locale-specific find execution to expression and regex filters,
   computed projections, tailable cursors and collated index selection.
-  Extend locale-specific comparisons to other read and write commands.
+  Extend locale comparisons to writes and remaining read commands
+  beyond unhinted find, count, distinct and counting pipelines.
   Implement locale-specific collection defaults and index comparison semantics.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.

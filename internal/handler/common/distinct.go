@@ -15,9 +15,11 @@
 package common
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -101,7 +103,7 @@ func GetDistinctParams(document *types.Document, l *slog.Logger) (*DistinctParam
 //
 // If the key is found in the document, and the value is an array, each element of the array is added to the result.
 // Otherwise, the value itself is added to the result.
-func FilterDistinctValues(iter types.DocumentsIterator, key string) (*types.Array, int64, error) {
+func FilterDistinctValues(ctx context.Context, iter types.DocumentsIterator, key string) (*types.Array, int64, error) {
 	values := types.MakeArray(0)
 	path, err := types.NewPathFromString(key)
 	if err != nil {
@@ -151,6 +153,10 @@ func FilterDistinctValues(iter types.DocumentsIterator, key string) (*types.Arra
 		}
 	}
 
+	if transform, ok := ctx.Value(readCollationKey{}).(func(any) any); ok {
+		result, err := collatedDistinctValues(ctx, values, transform)
+		return result, consumed, err
+	}
 	return sortAndDeduplicateDistinctValues(values), consumed, nil
 }
 
@@ -173,4 +179,36 @@ func sortAndDeduplicateDistinctValues(values *types.Array) *types.Array {
 	}
 
 	return distinct
+}
+
+// Compare complete BSON values, including embedded documents and nested
+// arrays. Keep the first original value from each equivalent group.
+func collatedDistinctValues(ctx context.Context, values *types.Array, transform func(any) any) (*types.Array, error) {
+	type entry struct{ key, value any }
+	rows := make([]entry, values.Len())
+	for i := range rows {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		value := must.NotFail(values.Get(i))
+		key := value
+		switch v := value.(type) {
+		case *types.Document:
+			key = v.DeepCopy()
+		case *types.Array:
+			key = v.DeepCopy()
+		}
+		rows[i] = entry{transform(key), value}
+	}
+	slices.SortStableFunc(rows, func(a, b entry) int { return int(types.CompareForAggregation(a.key, b.key)) })
+	result := types.MakeArray(len(rows))
+	for i, r := range rows {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if i == 0 || types.CompareForAggregation(rows[i-1].key, r.key) != types.Equal {
+			result.Append(r.value)
+		}
+	}
+	return result, nil
 }

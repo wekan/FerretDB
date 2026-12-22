@@ -47,10 +47,6 @@ func (h *Handler) MsgDistinct(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 	}
 	defer watchOperationSession(connCtx, cursorSession.Context())()
 
-	if err := requireBinaryCollation(document); err != nil {
-		return nil, err
-	}
-
 	params, err := common.GetDistinctParams(document, h.L)
 	if err != nil {
 		return nil, err
@@ -60,6 +56,10 @@ func (h *Handler) MsgDistinct(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 		var cancel context.CancelFunc
 		connCtx, cancel = context.WithTimeout(connCtx, time.Duration(params.MaxTimeMS)*time.Millisecond)
 		defer cancel()
+	}
+	connCtx, err = legacyReadCollation(connCtx, document, params.Filter)
+	if err != nil {
+		return nil, err
 	}
 	if err := validateLegacySystemVariables(connCtx, params.Filter); err != nil {
 		return nil, err
@@ -99,7 +99,7 @@ func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, ke
 
 	var qp backends.QueryParams
 	qp.Operation = "distinct"
-	if !h.DisablePushdown {
+	if !h.DisablePushdown && !common.HasReadCollation(ctx) {
 		qp.Filter = filter
 	}
 
@@ -109,7 +109,7 @@ func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, ke
 	// every candidate. Keep _id as the document invariant expected by handler
 	// iterators even though distinct does not return it.
 	qp.DecodeFields = distinctDecodeFields(key, filter)
-	if !strings.ContainsRune(key, '.') {
+	if !common.HasReadCollation(ctx) && !strings.ContainsRune(key, '.') {
 		qp.DistinctField = key
 	}
 
@@ -139,7 +139,7 @@ func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, ke
 
 	iter := common.FilterIterator(ctx, iterator.WithCount(queryRes.Iter, candidates), closer, filter)
 
-	return common.FilterDistinctValues(iter, key)
+	return common.FilterDistinctValues(ctx, iter, key)
 }
 
 func distinctDecodeFields(key string, filter *types.Document) []string {
