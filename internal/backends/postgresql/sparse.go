@@ -76,7 +76,7 @@ func automaticSparsePredicate(schema string, indexes metadata.Indexes, filter *t
 	var best *metadata.IndexInfo
 	for i := range indexes {
 		index := &indexes[i]
-		if index.Hidden || !index.Sparse || best != nil && len(index.Key) >= len(best.Key) {
+		if index.Hidden || index.Collation != nil || !index.Sparse || best != nil && len(index.Key) >= len(best.Key) {
 			continue
 		}
 		fields := make([]string, len(index.Key))

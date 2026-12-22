@@ -23,6 +23,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
@@ -70,18 +71,33 @@ func (index IndexInfo) validatePartialIndex() error {
 	if index.PartialFilterExpression == nil {
 		return nil
 	}
-	if index.Unique && index.Collation != nil {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "partial unique indexes require simple collation")
-	}
 	return common.ValidatePartialFilter(nil, index.PartialFilterExpression)
+}
+
+func (index *IndexInfo) initializeCollation() error {
+	if index.Collation == nil {
+		return nil
+	}
+	if _, err := indexcollation.New(index.Collation); err != nil {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, err.Error())
+	}
+	index.CollationKeyVersion = indexcollation.CollationKeyVersion
+	return nil
+}
+
+func (index IndexInfo) checkCollationVersion() error {
+	if index.Collation != nil && index.CollationKeyVersion != indexcollation.CollationKeyVersion {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "rebuild index "+index.Name+" after collation key version change")
+	}
+	return nil
 }
 
 func modifyUnique(ctx context.Context, tx pgx.Tx, schema, table string, target *IndexInfo, change backends.IndexModification, old *backends.PreviousIndexOptions, modified *types.Document) error {
 	if target.Unique {
 		return nil
 	}
-	if target.Name == backends.DefaultIndexName || target.Collation != nil || !target.ordinaryBTree() {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "unique conversion requires a B-tree with simple collation")
+	if target.Name == backends.DefaultIndexName || !target.ordinaryBTree() {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "unique conversion requires a B-tree")
 	}
 	if change.PrepareUnique != nil && *change.PrepareUnique {
 		if err := target.validatePartialIndex(); err != nil {
@@ -95,6 +111,9 @@ func modifyUnique(ctx context.Context, tx pgx.Tx, schema, table string, target *
 	if change.Unique {
 		if !target.PrepareUnique {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Run collMod with prepareUnique=true first.")
+		}
+		if err := target.checkCollationVersion(); err != nil {
+			return err
 		}
 		if err := reportConflicts(ctx, tx, schema, source, *target, old); err != nil {
 			return err
@@ -119,7 +138,11 @@ func modifyUnique(ctx context.Context, tx pgx.Tx, schema, table string, target *
 			return err
 		}
 		target.PrepareUnique = false
+		target.CollationKeyVersion = ""
 	} else {
+		if err := target.initializeCollation(); err != nil {
+			return err
+		}
 		target.PrepareUnique = true
 		if err := createUniqueSparseKeys(ctx, tx, schema, table, *target); err != nil {
 			return err

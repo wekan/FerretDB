@@ -4,8 +4,11 @@
 
 ## Upcoming FerretDB release
 
-- Enforce partial unique B-tree indexes on native PostgreSQL with simple
-  collation. Direct builds, staged conversion and competing updates check
+- Support locale-aware uniqueness on native PostgreSQL for direct builds
+  and staged conversion of ordinary, sparse and partial B-tree indexes.
+  Recreate older binary-enforced indexes to apply their stored locale.
+- Enforce partial unique B-tree indexes on native PostgreSQL.
+  Direct builds, staged conversion and competing updates check
   only matching documents. Recreate older partial unique indexes to remove
   their collection-wide constraint.
 

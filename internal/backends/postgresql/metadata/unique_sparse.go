@@ -25,6 +25,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
@@ -107,8 +108,21 @@ func writeUniqueKeys(ctx context.Context, tx pgx.Tx, schema string, indexes Inde
 		return err
 	}
 	for _, index := range indexes {
-		if index.PartialFilterExpression != nil {
-			matched, err := common.FilterDocumentContext(ctx, doc, index.PartialFilterExpression)
+		var transform func(any) any
+		if index.Collation != nil {
+			c, err := indexcollation.New(index.Collation)
+			if err != nil {
+				return err
+			}
+			transform = c.Transform()
+		}
+		if filter := index.PartialFilterExpression; filter != nil {
+			var matched bool
+			if transform != nil && common.FilterUsesStringComparison(filter) {
+				matched, err = indexcollation.MatchFilter(doc, filter.DeepCopy(), transform)
+			} else {
+				matched, err = common.FilterDocumentContext(ctx, doc, filter)
+			}
 			if err != nil {
 				return err
 			}
@@ -120,7 +134,11 @@ func writeUniqueKeys(ctx context.Context, tx pgx.Tx, schema string, indexes Inde
 		for i, key := range index.Key {
 			paths[i] = strings.Split(key.Field, ".")
 		}
-		keys, err := indexbounds.UniqueFingerprints(doc, paths, index.Sparse)
+		keyDoc := doc
+		if transform != nil {
+			keyDoc = transform(doc.DeepCopy()).(*types.Document)
+		}
+		keys, err := indexbounds.UniqueFingerprints(keyDoc, paths, index.Sparse)
 		if err != nil {
 			return err
 		}

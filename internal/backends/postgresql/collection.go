@@ -795,6 +795,9 @@ func (c *collection) Compact(ctx context.Context, params *backends.CompactParams
 	return new(backends.CompactResult), nil
 }
 
+// SupportsCollatedSparseIndexes enables locale-aware sparse uniqueness.
+func (c *collection) SupportsCollatedSparseIndexes() bool { return c.r.NativePostgreSQL() }
+
 // SupportsSparseIndexes reports support for sparse indexes on native PostgreSQL.
 func (c *collection) SupportsSparseIndexes() bool { return c.r.NativePostgreSQL() }
 

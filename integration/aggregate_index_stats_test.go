@@ -730,7 +730,7 @@ func TestCollModUniquePartial(t *testing.T) {
 }
 
 func TestCollModUniqueCollation(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires collated unique indexes")
 	}
 	for _, tc := range []struct {
@@ -864,8 +864,35 @@ func TestCollModUniqueCollation(t *testing.T) {
 	}
 }
 
+func TestCollModUniqueMixedCollations(t *testing.T) {
+	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires collated unique indexes")
+	}
+	ctx, c := setup.Setup(t)
+	for _, spec := range []struct {
+		field    string
+		strength int
+	}{{"alias", 1}, {"label", 2}} {
+		_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{spec.field, 1}}, Options: options.Index().SetUnique(true).SetCollation(&options.Collation{Locale: "en", Strength: spec.strength})})
+		require.NoError(t, err)
+	}
+	add := func(id int, alias, label string) error {
+		_, err := c.InsertOne(ctx, bson.M{"_id": id, "alias": alias, "label": label})
+		return err
+	}
+	require.NoError(t, add(1, "Café", "Résumé"))
+	require.NoError(t, add(2, "Other", "Resume"))
+	require.True(t, mongo.IsDuplicateKeyError(add(3, "CAFE", "Free")))
+	require.True(t, mongo.IsDuplicateKeyError(add(4, "Free", "RÉSUMÉ")))
+	require.NoError(t, add(5, "Free", "Free"))
+	var stored bson.M
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": 1}).Decode(&stored))
+	require.Equal(t, "Café", stored["alias"])
+	require.Equal(t, "Résumé", stored["label"])
+}
+
 func TestCollModUniqueCollationUnsupported(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) {
+	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) {
 		t.Skip("requires locale option validation")
 	}
 	ctx, c := setup.Setup(t)
@@ -887,7 +914,7 @@ func TestCollModUniqueCollationUnsupported(t *testing.T) {
 }
 
 func TestCollModUniqueSparseCollation(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires collated sparse indexes")
 	}
 	for _, direct := range []bool{false, true} {
@@ -949,7 +976,7 @@ func TestCollModUniqueSparseCollation(t *testing.T) {
 }
 
 func TestCollModUniquePartialCollation(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires collated partial indexes")
 	}
 	for _, direct := range []bool{false, true} {
@@ -1012,7 +1039,7 @@ func TestCollModUniquePartialCollation(t *testing.T) {
 }
 
 func TestCollModUniqueLocaleRange(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires locale-aware partial membership")
 	}
 	for _, tc := range []struct{ name, locale, min, max, inside, outside string }{

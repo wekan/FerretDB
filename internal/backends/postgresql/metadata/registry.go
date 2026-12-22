@@ -1372,12 +1372,17 @@ func (r *Registry) indexesCreate(ctx context.Context, p *pgxpool.Pool, dbName, c
 				}
 				sparseFunctionReady = true
 			}
-			if r.nativePostgreSQL && index.PartialFilterExpression != nil && index.ordinaryBTree() {
+			if r.nativePostgreSQL && (index.PartialFilterExpression != nil || index.Collation != nil) && index.ordinaryBTree() {
 				if err := index.validatePartialIndex(); err != nil {
 					return err
 				}
 				// Keep the PostgreSQL expression index available to ordinary reads.
-				// Enforce uniqueness only in the filtered BSON key table.
+				// Enforce uniqueness in the BSON key table using the index collation.
+				if index.Unique {
+					if err := index.initializeCollation(); err != nil {
+						return err
+					}
+				}
 				index.ConvertedUnique = index.Unique
 			}
 			index.PgIndex = pgIndexName(c.TableName, index.Name, allPgIndexes)
