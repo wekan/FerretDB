@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Filter multikey candidates for sparse uniqueness on MySQL and MariaDB
+  using a fingerprint for every distinct key. New indexes keep scalar
+  lookups indexed and check packed array fingerprints in SQL before
+  fetching documents for BSON comparison.
+
 - Support large `_id` values on native PostgreSQL, including owners of
   prepared and unique keys and conflict reports with an 8 MiB first ID.
   Collections with large IDs switch to a hash exclusion constraint that

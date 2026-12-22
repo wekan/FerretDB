@@ -217,6 +217,9 @@ func checkUniqueSparseIndex(ctx context.Context, tx *fsql.Tx, schema, table stri
 	if !index.sparseDigest() || incoming == nil {
 		return scan("", nil)
 	}
+	if index.multiDigest() {
+		return scanMultiDigests(QuoteIdent(index.HashedColumn()+"_one"), QuoteIdent(index.HashedColumn()), known, scan)
+	}
 	return scanSparseDigests(QuoteIdent(index.HashedColumn()), known, scan)
 }
 
@@ -224,22 +227,40 @@ func checkUniqueSparseIndex(ctx context.Context, tx *fsql.Tx, schema, table stri
 // comparison set. The first query also reads all members without a digest,
 // so multikey rows are compared against every incoming key exactly once.
 func scanSparseDigests(col string, known map[[32]byte][]string, scan func(string, []any) error) error {
+	extra := col + " IS NULL OR "
+	return digestBatches(known, func(args []any) error {
+		predicate := " AND (" + extra + col + " IN (" + strings.Repeat("?,", len(args)-1) + "?))"
+		extra = ""
+		return scan(predicate, args)
+	})
+}
+
+func digestBatches(known map[[32]byte][]string, flush func([]any) error) error {
 	const limit = 1024
 	args := make([]any, 0, min(limit, len(known)))
-	extra := col + " IS NULL OR "
-	flush := func() error { return scan(" AND ("+extra+col+" IN ("+strings.Repeat("?,", len(args)-1)+"?))", args) }
 	for hash := range known {
 		args = append(args, hash[:])
 		if len(args) == limit {
-			if err := flush(); err != nil {
+			if err := flush(args); err != nil {
 				return err
 			}
-			extra = ""
 			args = args[:0]
 		}
 	}
 	if len(args) == 0 {
 		return nil
 	}
-	return flush()
+	return flush(args)
+}
+
+// scanMultiDigests keeps scalar lookups indexed and searches the packed
+// fingerprints of multikey rows in SQL. An unaligned match or collision
+// only adds a candidate. The full BSON comparison decides uniqueness.
+func scanMultiDigests(scalar, packed string, known map[[32]byte][]string, scan func(string, []any) error) error {
+	return digestBatches(known, func(args []any) error {
+		n := len(args)
+		member := "LOCATE(CAST(? AS BINARY), " + packed + ") > 0"
+		predicate := " AND (" + scalar + " IN (" + strings.Repeat("?,", n-1) + "?) OR (" + scalar + " IS NULL AND (" + strings.Repeat(member+" OR ", n-1) + member + ")))"
+		return scan(predicate, append(args, args...))
+	})
 }

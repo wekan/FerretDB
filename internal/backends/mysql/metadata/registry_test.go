@@ -856,7 +856,14 @@ func TestSparseIndexUpgrade(t *testing.T) {
 		return storeCollectionIndexes(ctx, tx, schema, current)
 	}))
 	source := QuoteIdent(schema) + "." + QuoteIdent(c.TableName)
-	for _, doc := range []*types.Document{must.NotFail(types.NewDocument("_id", "absent")), must.NotFail(types.NewDocument("_id", "present", "tag", types.Null))} {
+	multi := func(id string, first int32) *types.Document {
+		return must.NotFail(types.NewDocument("_id", id, "tag", must.NotFail(types.NewArray(first, first+1))))
+	}
+	for _, doc := range []*types.Document{
+		must.NotFail(types.NewDocument("_id", "absent")),
+		must.NotFail(types.NewDocument("_id", "present", "tag", types.Null)),
+		multi("match", 10), multi("unrelated", 20),
+	} {
 		_, err = p.ExecContext(ctx, "INSERT INTO "+source+" ("+DefaultColumn+") VALUES (?)", must.NotFail(sjson.Marshal(doc)))
 		require.NoError(t, err)
 	}
@@ -878,7 +885,26 @@ func TestSparseIndexUpgrade(t *testing.T) {
 		}
 		var n int
 		require.NoError(t, p.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+source+" FORCE INDEX ("+QuoteIdent(idx.Index)+") WHERE "+QuoteIdent(idx.SparseColumn)+"=1").Scan(&n))
-		require.Equal(t, 1, n)
+		require.Equal(t, 3, n)
+		// Check candidate selection itself. A BSON recheck alone would hide a
+		// regression that fetched every multikey document from the server.
+		probe := must.NotFail(types.NewDocument("tag", int64(11)))
+		digest := must.NotFail(HashIndexKeys(probe, Indexes{idx}))[0].([]byte)
+		known := map[[32]byte][]string{[32]byte(digest): nil}
+		require.NoError(t, scanMultiDigests(QuoteIdent(idx.HashedColumn()+"_one"), QuoteIdent(idx.HashedColumn()), known, func(predicate string, args []any) error {
+			var raw []byte
+			rows, err := p.QueryContext(ctx, "SELECT "+DefaultColumn+" FROM "+source+" WHERE "+QuoteIdent(idx.SparseColumn)+"=1"+predicate, args...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			require.True(t, rows.Next())
+			require.NoError(t, rows.Scan(&raw))
+			doc := must.NotFail(sjson.Unmarshal(raw))
+			require.Equal(t, "match", must.NotFail(doc.Get("_id")))
+			require.False(t, rows.Next())
+			return rows.Err()
+		}))
 	}
 	// A second initializer read the old catalog before publication.
 	r.ensureSparseIndexes(ctx, p, schema, stale)
@@ -928,4 +954,37 @@ func TestSparseDigestBatches(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSparseMultiDigests(t *testing.T) {
+	idx := IndexInfo{Unique: true, Sparse: true, SparseColumn: sparseMultiPrefix + "test", Key: []IndexKeyPair{{Field: "values"}}}
+	legacy := idx
+	legacy.SparseColumn = sparseDigestPrefix + "test"
+	keys := func(v any) []any {
+		doc := must.NotFail(types.NewDocument("values", v))
+		return must.NotFail(HashIndexKeys(doc, Indexes{idx, legacy}))
+	}
+	first := keys(int32(3))
+	second := keys(int64(7))
+	require.Equal(t, first[0], first[1])
+	multi := keys(must.NotFail(types.NewArray(int32(3), float64(3), int32(7))))
+	require.Nil(t, multi[1])
+	packed := multi[0].([]byte)
+	require.Len(t, packed, 64)
+	require.ElementsMatch(t, []any{first[0], second[0]}, []any{packed[:32], packed[32:]})
+	known := map[[32]byte][]string{}
+	for i := range 2049 {
+		known[[32]byte{byte(i), byte(i >> 8)}] = nil
+	}
+	seen := 0
+	require.NoError(t, scanMultiDigests("scalar", "packed", known, func(predicate string, args []any) error {
+		n := min(1024, len(known)-seen)
+		require.Len(t, args, 2*n)
+		require.Equal(t, args[:n], args[n:])
+		require.Equal(t, n, strings.Count(predicate, "LOCATE("))
+		require.Equal(t, len(args), strings.Count(predicate, "?"))
+		seen += n
+		return nil
+	}))
+	require.Equal(t, len(known), seen)
 }

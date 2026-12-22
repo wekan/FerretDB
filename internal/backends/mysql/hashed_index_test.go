@@ -119,8 +119,9 @@ func TestMySQLHashedIndexKeys(t *testing.T) {
 		require.NotContains(t, fallback.sql, metadata.QuoteIdent(index.HashedColumn()))
 		var plan string
 		require.NoError(t, db.QueryRowContext(ctx, "EXPLAIN FORMAT=JSON "+query.sql, query.args...).Scan(&plan))
-		require.Contains(t, plan, fmt.Sprintf(`"key": %q`, index.Index))
-		keyParts := regexp.MustCompile(`"used_key_parts"\s*:\s*\[([^]]*)\]`).FindStringSubmatch(plan)
+		// MySQL JSON EXPLAIN v2 renamed the selected index and its key parts.
+		require.Regexp(t, `"(?:key|index_name)"\s*:\s*"`+regexp.QuoteMeta(index.Index)+`"`, plan)
+		keyParts := regexp.MustCompile(`"(?:used_key_parts|key_columns)"\s*:\s*\[([^]]*)\]`).FindStringSubmatch(plan)
 		require.Len(t, keyParts, 2, plan)
 		require.Contains(t, keyParts[1], index.HashedColumn(), plan)
 		for _, key := range keys {
@@ -294,13 +295,22 @@ func TestMySQLSparseMembership(t *testing.T) {
 			_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{array}})
 			require.NoError(t, err)
 			var multi int
-			require.NoError(t, db.QueryRowContext(ctx, q+" AND "+digest+" IS NULL").Scan(&multi))
+			require.NoError(t, db.QueryRowContext(ctx, q+" AND OCTET_LENGTH("+digest+") = 64").Scan(&multi))
 			require.Equal(t, 1, multi)
 			for _, value := range []int64{42, 7} {
 				duplicate := must.NotFail(types.NewDocument("_id", "duplicate", field, value))
 				_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{duplicate}})
 				require.True(t, backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID), "%v", err)
 			}
+			// Replacing the array releases its old keys and claims all new ones.
+			changed := array.DeepCopy()
+			changed.Set(field, must.NotFail(types.NewArray(int32(8), int32(9))))
+			_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{changed}})
+			require.NoError(t, err)
+			_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{must.NotFail(types.NewDocument("_id", "collision", field, int64(9)))}})
+			require.True(t, backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID), "%v", err)
+			_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{array}})
+			require.NoError(t, err)
 			if field == "key" {
 				makeBatch := func(last int64) []*types.Document {
 					batch := make([]*types.Document, 2049)
@@ -325,7 +335,7 @@ func TestMySQLSparseMembership(t *testing.T) {
 			_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{sparse.Name}})
 			require.NoError(t, err)
 			var count int
-			require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=? AND table_name=? AND column_name IN (?,?)", dbName, meta.TableName, sparse.SparseColumn, sparse.HashedColumn()).Scan(&count))
+			require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=? AND table_name=? AND column_name IN (?,?,?)", dbName, meta.TableName, sparse.SparseColumn, sparse.HashedColumn(), sparse.HashedColumn()+"_one").Scan(&count))
 			require.Zero(t, count)
 		})
 	}

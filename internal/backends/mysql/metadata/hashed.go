@@ -84,10 +84,16 @@ func HashIndexKeys(doc *types.Document, indexes []IndexInfo) ([]any, error) {
 			if err != nil {
 				return nil, err
 			}
-			// NULL keeps documents with multiple keys in every candidate scan.
+			// Older columns hold one digest and use NULL for multikey rows.
 			var digest any
 			if len(keys) == 1 {
 				digest = keys[0].Hash[:]
+			} else if index.multiDigest() && len(keys) > 1 {
+				packed := make([]byte, 0, len(keys)*sha256.Size)
+				for _, key := range keys {
+					packed = append(packed, key.Hash[:]...)
+				}
+				digest = packed
 			}
 			values = append(values, digest)
 			continue

@@ -33,8 +33,14 @@ import (
 // The versioned column name distinguishes membership-only catalogs.
 const sparseDigestPrefix = "_ferretdb_sparse_v2_"
 
+const sparseMultiPrefix = "_ferretdb_sparse_v3_"
+
+func (i IndexInfo) multiDigest() bool {
+	return i.Unique && i.Sparse && strings.HasPrefix(i.SparseColumn, sparseMultiPrefix)
+}
+
 func (i IndexInfo) sparseDigest() bool {
-	return i.Unique && i.Sparse && strings.HasPrefix(i.SparseColumn, sparseDigestPrefix)
+	return i.multiDigest() || i.Unique && i.Sparse && strings.HasPrefix(i.SparseColumn, sparseDigestPrefix)
 }
 
 // A dotted key can traverse arrays. Test only its root in SQL and let
@@ -65,15 +71,18 @@ func createSparseIndex(ctx context.Context, db *fsql.DB, schema, table string, i
 	digest := sha256.Sum256([]byte(index.Index))
 	prefix := "_ferretdb_sparse_"
 	if index.Unique {
-		prefix = sparseDigestPrefix
+		prefix = sparseMultiPrefix
 	}
 	index.SparseColumn = fmt.Sprintf("%s%x", prefix, digest[:16])
 	col := QuoteIdent(index.SparseColumn)
 	q := fmt.Sprintf("ALTER TABLE %s.%s ADD COLUMN %s TINYINT GENERATED ALWAYS AS (%s) VIRTUAL", QuoteIdent(schema), QuoteIdent(table), col, strings.Join(terms, " OR "))
 	if index.sparseDigest() {
 		hash := QuoteIdent(index.HashedColumn())
-		q += ", ADD COLUMN " + hash + " BINARY(32) NULL"
-		col += ", " + hash
+		// Keep the equality seek for scalar keys. A NULL scalar marks rows
+		// whose packed list needs a separate membership test.
+		scalar := QuoteIdent(index.HashedColumn() + "_one")
+		q += ", ADD COLUMN " + hash + " LONGBLOB NULL, ADD COLUMN " + scalar + " BINARY(32) GENERATED ALWAYS AS (IF(OCTET_LENGTH(" + hash + ") = 32, " + hash + ", NULL)) VIRTUAL"
+		col += ", " + scalar
 	}
 	q += ", ADD INDEX " + QuoteIdent(index.Index) + " (" + col + ")"
 	_, err := db.ExecContext(ctx, q)
@@ -85,6 +94,9 @@ func dropSparseIndex(ctx context.Context, db *fsql.DB, schema, table string, ind
 		return nil
 	}
 	q := fmt.Sprintf("ALTER TABLE %s.%s DROP INDEX %s, DROP COLUMN %s", QuoteIdent(schema), QuoteIdent(table), QuoteIdent(index.Index), QuoteIdent(index.SparseColumn))
+	if index.multiDigest() {
+		q += ", DROP COLUMN " + QuoteIdent(index.HashedColumn()+"_one")
+	}
 	if index.sparseDigest() {
 		q += ", DROP COLUMN " + QuoteIdent(index.HashedColumn())
 	}

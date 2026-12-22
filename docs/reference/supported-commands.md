@@ -2338,19 +2338,25 @@ values, so it takes space even for documents outside the sparse index.
 
 Find can select a visible sparse index automatically when the filter
 guarantees membership. An explicit hint restricts results to members.
-New unique sparse indexes add a 32-byte BSON key fingerprint to the
-membership index. Inserts and updates maintain it in the write transaction.
-FerretDB looks up as many as 1,024 distinct fingerprints per query under
-the catalog lock. Larger batches use additional queries in the same
-transaction. The first query also reads members without a fingerprint
-and checks them against the entire incoming batch.
-It compares the actual BSON keys to resolve collisions. Documents with
-multiple distinct keys have no single fingerprint, so an array-heavy
-collection may still require many comparisons. Index creation checks all members.
+New unique sparse indexes store a 32-byte fingerprint for each distinct
+BSON key a document produces. For example, an indexed array `[6, 6, 7]`
+stores two fingerprints. Another document containing either `6` or `7`
+conflicts. Updating the array to `[8, 9]` releases the old keys in the
+same transaction.
+
+For single-key rows, MySQL and MariaDB can seek by fingerprint in the
+membership index. For multikey rows, SQL searches the packed fingerprint
+lists and returns matching candidates to FerretDB. This still requires
+scanning those lists on the database server. FerretDB checks the full BSON
+keys to resolve possible collisions. A query checks up to 1,024 incoming
+fingerprints. Larger batches use additional queries under the same catalog
+lock. Index creation checks all members.
 
 Upgrade all writers before building these indexes. Older writers and
 direct SQL updates can leave stale fingerprints and miss duplicates.
-Existing membership-only indexes keep scanning members until recreated.
+Existing membership-only indexes keep scanning members. Older single-key
+fingerprint indexes still fetch every multikey row for BSON comparison.
+Drop and recreate those indexes to enable multikey fingerprint filtering.
 
 New sparse indexes support Unicode root names, including emoji, and
 names containing quotes, backslashes or newlines. For names that require
