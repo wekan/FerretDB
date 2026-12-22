@@ -28,15 +28,46 @@ to the database. **Changing `slowms` or `sampleRate` affects all databases
 on the server.** Defaults are 100 milliseconds and 1. Settings reset on
 restart. Profile records remain in storage.
 
-At level 1 a filter replaces the threshold and sampling rate. Use
-equality, range comparisons or supported partial-index predicates on
-the recorded fields. Level 2 ignores the filter. Disabling profiling
-preserves the filter until explicitly cleared.
+At level 1 a filter replaces the threshold and sampling rate. Level 2
+ignores the filter. Disabling profiling preserves the filter until
+explicitly cleared. A rejected filter leaves the previous settings intact.
 
 ```javascript
 reports.runCommand({ profile: 1, filter: { op: "query", millis: { $gte: 50 } } })
 reports.runCommand({ profile: 0, filter: "unset" })
 ```
+
+To sample 10% of successful queries that examine more than ten
+documents per returned result, compare the counters with `$expr`.
+The positive `nreturned` condition excludes empty results.
+
+```javascript
+reports.runCommand({
+  profile: 1,
+  filter: {
+    op: "query",
+    errCode: { $exists: false },
+    nreturned: { $gt: 0 },
+    $expr: { $gt: ["$docsExamined", { $multiply: [10, "$nreturned"] }] },
+    $sampleRate: 0.1
+  }
+})
+// Run the workload, then disable profiling and remove the filter.
+reports.runCommand({ profile: 0, filter: "unset" })
+```
+
+Filters accept equality, range, type, membership and array predicates,
+including `$ne`, `$nin`, `$not`, `$exists`, `$size` and `$mod`. Combine them
+with `$and`, `$or` and `$nor`. The filter operator `$sampleRate` accepts a
+probability from 0 to 1 and applies only to this filter.
+
+Use `$expr` for comparisons, Boolean logic, arithmetic, `$ifNull`,
+`$isNumber`, `$type` and literals. Expressions see the redacted record.
+Unknown top-level record fields return error 4910200. A known counter
+can still be absent on individual operations. Persistent filters exclude
+JavaScript and regular expression matching.
+
+### Profile retention
 
 FerretDB creates a capped `system.profile` collection with a 1 MiB size
 target and a 4096-document limit. Disable profiling before dropping it.

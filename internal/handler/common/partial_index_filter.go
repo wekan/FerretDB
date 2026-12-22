@@ -80,7 +80,7 @@ func ValidatePartialFilter(opts *backends.TimeSeriesOptions, filter *types.Docum
 							"Cannot translate an empty $all predicate to a time-series bucket filter")
 					}
 				}
-				if !validTimeSeriesTTLOperator(op, arg) {
+				if !validPartialFilterOperator(op, arg) {
 					return unsupportedTimeSeriesTTLOperator(op)
 				}
 			}
@@ -89,7 +89,7 @@ func ValidatePartialFilter(opts *backends.TimeSeriesOptions, filter *types.Docum
 	return nil
 }
 
-func validTimeSeriesTTLOperator(op string, arg any) bool {
+func validPartialFilterOperator(op string, arg any) bool {
 	switch op {
 	case "$eq", "$gt", "$gte", "$lt", "$lte":
 		return true

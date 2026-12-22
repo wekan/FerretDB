@@ -108,12 +108,7 @@ func (h *Handler) MsgProfile(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg,
 	if raw, e := doc.Get("filter"); e == nil {
 		switch v := raw.(type) {
 		case *types.Document:
-			// Accept bounded match predicates only. A persistent filter must not
-			// execute arbitrary expressions on behalf of unrelated connections.
-			if common.ValidatePartialFilter(nil, v) != nil {
-				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Unsupported profiling filter")
-			}
-			if err := common.ValidateMatchFilter(v); err != nil {
+			if err := common.ValidateProfileFilter(v); err != nil {
 				return nil, err
 			}
 			filter = v.DeepCopy()

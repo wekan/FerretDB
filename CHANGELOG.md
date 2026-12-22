@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Compare profiler counters with `$expr`, sample matching operations with
+  `$sampleRate` and support `$nor`, `$not`, `$ne`, `$nin`, `$exists: false`,
+  `$mod` and `$size`. Reject unknown profile fields and malformed branches
+  before replacing the active filter.
+
 - Enforce both BSON byte and document limits on `system.profile`.
   Evict the oldest records first and skip individual records too large
   for the cap. Cover SQLite, PostgreSQL, MySQL, MariaDB, DuckDB and Turso.

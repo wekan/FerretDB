@@ -2035,3 +2035,61 @@ func TestProfilerRetention(t *testing.T) {
 		require.EqualValues(t, 20, count)
 	}
 }
+
+// TestProfilerFilters exercises predicate validation and evaluation on stored metrics.
+func TestProfilerFilters(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) {
+		t.Skip("requires capped profiler storage")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	logs := db.Collection("system.profile")
+	configure := func(filter any) error { return db.RunCommand(ctx, bson.D{{"profile", 1}, {"filter", filter}}).Err() }
+	filter := bson.M{
+		"$nor":        bson.A{bson.M{"op": bson.M{"$ne": "insert"}}},
+		"op":          bson.M{"$nin": bson.A{"query", "remove"}},
+		"errCode":     bson.M{"$exists": false},
+		"ninserted":   bson.M{"$not": bson.M{"$gte": 5}, "$mod": bson.A{2, 0}},
+		"$expr":       bson.M{"$gt": bson.A{"$ninserted", bson.M{"$multiply": bson.A{1, 2}}}},
+		"$sampleRate": 1,
+	}
+	require.NoError(t, configure(filter))
+	var unknown mongo.CommandError
+	require.ErrorAs(t, configure(bson.M{"missingMetric": 1}), &unknown)
+	require.EqualValues(t, 4910200, unknown.Code)
+	for _, bad := range []bson.M{
+		{"$nor": bson.A{}}, {"$or": bson.A{bson.M{"op": "insert"}, bson.M{"$where": "true"}}},
+		{"op": bson.M{"$not": bson.M{}}}, {"op": bson.M{"$nin": "query"}},
+		{"ninserted": bson.M{"$mod": bson.A{0, 1}}}, {"indexesUsed": bson.M{"$size": -1}},
+		{"$expr": bson.M{"$gt": bson.A{1}}}, {"$expr": bson.M{"$eq": bson.A{"$missingMetric", 1}}},
+		{"$expr": bson.M{"$gt": bson.A{1, bson.M{"$function": bson.M{}}}}},
+		{"$sampleRate": 2},
+		{"op": bson.M{"$not": bson.M{"$regex": "query"}}},
+		{"op": bson.M{"$nin": bson.A{primitive.Regex{Pattern: "query"}}}},
+	} {
+		require.Error(t, configure(bad), "%v", bad)
+	}
+	for n := 1; n <= 6; n++ {
+		docs := make([]any, n)
+		for i := range docs {
+			docs[i] = bson.M{"v": i}
+		}
+		_, err := c.InsertMany(ctx, docs)
+		require.NoError(t, err)
+	}
+	require.NoError(t, configure(bson.M{"$sampleRate": 0}))
+	require.NoError(t, c.FindOne(ctx, bson.M{}).Err())
+	require.NoError(t, configure(bson.M{"$expr": bson.M{"$gt": bson.A{"$docsExamined", "$nreturned"}}, "execStats.indexesUsed": bson.M{"$size": 0}}))
+	cur, err := c.Aggregate(ctx, mongo.Pipeline{{{"$group", bson.M{"_id": nil, "total": bson.M{"$sum": "$v"}}}}})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}, {"filter", "unset"}}).Err())
+	cur, err = logs.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 2, "%v", rows)
+	require.EqualValues(t, 4, rows[0]["ninserted"])
+	require.EqualValues(t, 21, rows[1]["docsExamined"])
+}
