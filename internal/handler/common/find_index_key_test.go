@@ -106,6 +106,19 @@ func TestProfileFindKeysRanges(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, n)
 	}
+	inner := must.NotFail(types.NewArray(doc("$or", shared)))
+	outer := must.NotFail(types.NewArray(doc("group", int32(1)), doc("$and", inner)))
+	wrapped := doc("$and", outer)
+	counter := FindKeyCounter(&FindParams{Filter: wrapped}, index, nil)
+	require.NotNil(t, counter)
+	for group, want := range map[int32]int{1: 3, 2: 0} {
+		hits, err := counter(t.Context(), doc("group", group, "obj", doc("n", arr)))
+		require.NoError(t, err)
+		require.Equal(t, want, hits)
+	}
+	require.True(t, wrapped.Has("$and"))
+	outer.Append(doc("$or", shared))
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: wrapped}, index, nil))
 	branches := types.MakeArray(2)
 	branches.Append(doc("obj.n", doc("$gte", int32(2))), doc("obj.n", doc("$lt", int32(5))))
 	conjunct := &FindParams{Filter: doc("group", int32(1), "$and", branches)}

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Count overlapping intervals once when a single `$or` on an ordinary
+  secondary index appears inside nested `$and` clauses. Apply shared
+  prefix constraints to each branch without changing the query.
+
 - Preserve ordinary secondary index counts for repeated conditions on
   a non-indexed field across `$and` branches. Check each condition for
   SQL filtering before reporting a count, regardless of branch order.

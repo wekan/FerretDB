@@ -2500,6 +2500,12 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 	require.EqualValues(t, 2, rows[0]["keysExamined"], "%v", rows)
 	rows = profile(bson.M{"$or": bson.A{bson.M{"v": bson.M{"$elemMatch": interval}}, bson.M{"v": "e"}, bson.M{"v": "f"}}}, options.Find())
 	require.EqualValues(t, 3, rows[0]["keysExamined"], "%v", rows)
+	rows = profile(bson.M{"$and": bson.A{
+		bson.M{"$or": bson.A{bson.M{"v": bson.M{"$elemMatch": interval}}, bson.M{"v": "e"}, bson.M{"v": "f"}}},
+		bson.M{"$expr": false},
+	}}, options.Find())
+	require.EqualValues(t, 3, rows[0]["keysExamined"], "%v", rows)
+	require.EqualValues(t, 0, rows[0]["nreturned"])
 	rows = profile(bson.M{"v": bson.M{"$in": bson.A{"d", "e", "d"}}}, options.Find())
 	require.EqualValues(t, 2, rows[0]["keysExamined"], "%v", rows)
 	rows = profile(bson.M{"v": bson.M{"$gte": "d"}}, options.Find().SetSort(bson.D{{"v", 1}}).SetProjection(bson.M{"_id": 1}).SetLimit(1))

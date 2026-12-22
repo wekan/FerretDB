@@ -865,7 +865,18 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 	if index == nil || index.Collation != nil || p.Collation != nil {
 		return nil
 	}
-	if filter := backends.ProfileKeyFilter(p.Filter); filter != p.Filter {
+	// Expose one union nested in a conjunction before splitting branches.
+	// Keep multiple independent unions unmeasured rather than multiplying
+	// their branches. Only the accounting copy is normalized.
+	filter := backends.ProfileKeyFilter(p.Filter)
+	if filter.Len() > 0 && filter.Has("$and") {
+		normalized := types.MakeDocument(filter.Len())
+		if !collectProfileBounds(filter, normalized) {
+			return nil
+		}
+		filter = normalized
+	}
+	if filter != p.Filter {
 		copyParams := *p
 		copyParams.Filter = filter
 		p = &copyParams

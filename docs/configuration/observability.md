@@ -468,8 +468,11 @@ A top-level `$or` can combine intervals on the same index. For example,
 with an index on `{ tenant: 1, score: 1 }`, the filter
 `{ tenant: "east", $or: [{ score: { $lt: 3 } }, { score: 2 }] }`
 counts each matching key in the east tenant once, including a score
-of 2 that matches both branches. If any branch requires an unmeasured
-access path, the profiler omits the combined count.
+of 2 that matches both branches. The equivalent nested filter
+`{ $and: [{ tenant: "east" }, { $or: [{ score: { $lt: 3 } }, { score: 2 }] }] }`
+uses the same counting rules. If any branch requires an unmeasured
+access path or the conjunction contains multiple independent unions,
+the profiler omits the combined count.
 
 The profiler needs all indexed fields, including trailing fields of a
 compound index, to reconstruct array entries. It omits counts for

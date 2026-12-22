@@ -83,8 +83,8 @@ newest push, and the platforms each test image publishes from its registry.
   are added, recheck each foreign collection on cursor continuation.
 
 - Extend `profile` key counts for ordinary secondary indexes to
-  collation, unions spanning multiple indexes, mixed nested `$and` and `$or`,
-  and incomplete decoded keys.
+  collation, unions spanning multiple indexes, multiple independent `$or`
+  groups inside `$and`, nested branch-specific unions and incomplete decoded keys.
   Extend hashed counts to unconstrained prefixes, ranges, additional field
   predicates inside `$and` and shared SQL automatic hash plans. Measure keys discarded by
   SQL filters when storage statistics permit. Investigate MongoDB interval
