@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -18,6 +19,7 @@ type ProfileFilter struct {
 	doc          *types.Document
 	patterns     map[types.Regex]*types.CompiledRegex
 	count, bytes int
+	scoped       bool
 }
 type profileFilterKey struct{}
 
@@ -40,7 +42,7 @@ func (p *ProfileFilter) Document() *types.Document { return p.doc.DeepCopy() }
 
 // Match shares one deadline across all patterns and array elements.
 func (p *ProfileFilter) Match(ctx context.Context, doc *types.Document) (bool, error) {
-	if len(p.patterns) > 0 {
+	if p.scoped || len(p.patterns) > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 10*time.Millisecond)
 		defer cancel()
@@ -96,11 +98,16 @@ func (p *ProfileFilter) validateProfileClauses(filter *types.Document) error {
 				return err
 			}
 		case "$expr":
-			if err := validateProfileExpression(value); err != nil {
+			if err := p.validateProfileExpression(value); err != nil {
 				return err
 			}
 			// Validate syntax without evaluating branches against a nil record.
 			if err := validateGraphFilterExpression(value); err != nil {
+				return err
+			}
+			// Only the redacted record and locally declared variables are in scope.
+			scope := map[string]bool{"ROOT": true, "CURRENT": true, "SEARCH_META": false}
+			if err := operators.ValidateExpressionVariables(value, scope); err != nil {
 				return err
 			}
 		default:
@@ -204,7 +211,7 @@ func (p *ProfileFilter) validateProfilePredicates(doc *types.Document) error {
 
 // Restrict expressions to approved operations on the redacted profile record.
 // Check nested operands before calling the expression parser, which can fold constants.
-func validateProfileExpression(value any) error {
+func (p *ProfileFilter) validateProfileExpression(value any) error {
 	switch v := value.(type) {
 	case *types.Document:
 		// Named $cond arguments, $switch options and individual branches
@@ -215,7 +222,7 @@ func validateProfileExpression(value any) error {
 				if strings.HasPrefix(key, "$") {
 					return unsupportedProfileFilter()
 				}
-				if err := validateProfileExpression(must.NotFail(v.Get(key))); err != nil {
+				if err := p.validateProfileExpression(must.NotFail(v.Get(key))); err != nil {
 					return err
 				}
 			}
@@ -228,25 +235,40 @@ func validateProfileExpression(value any) error {
 		switch op {
 		case "$literal", "$const":
 			return nil
+		case "$let", "$map", "$filter", "$reduce":
+			p.scoped = true
+			return p.validateProfileExpression(must.NotFail(v.Get(op)))
 		case "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$and", "$or", "$not",
 			"$add", "$subtract", "$multiply", "$divide", "$mod", "$ifNull", "$abs", "$isNumber", "$type",
 			"$cond", "$switch", "$round", "$trunc", "$ceil", "$floor",
 			"$in", "$isArray", "$size", "$arrayElemAt", "$first", "$last", "$indexOfArray",
 			"$concat", "$strcasecmp", "$strLenBytes", "$strLenCP", "$substrBytes", "$substrCP",
-			"$toLower", "$toUpper", "$indexOfBytes", "$indexOfCP":
-			return validateProfileExpression(must.NotFail(v.Get(op)))
+			"$toLower", "$toUpper", "$indexOfBytes", "$indexOfCP",
+			"$convert", "$toBool", "$toDate", "$toDecimal", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString", "$toUUID",
+			"$dateAdd", "$dateSubtract", "$dateDiff", "$dateTrunc", "$dateFromParts", "$dateToParts", "$dateFromString", "$dateToString",
+			"$year", "$month", "$week", "$dayOfYear", "$dayOfMonth", "$dayOfWeek", "$isoDayOfWeek", "$isoWeek", "$isoWeekYear",
+			"$hour", "$minute", "$second", "$millisecond":
+			return p.validateProfileExpression(must.NotFail(v.Get(op)))
 		default:
 			return unsupportedProfileFilter()
 		}
 	case *types.Array:
 		for i := range v.Len() {
-			if err := validateProfileExpression(must.NotFail(v.Get(i))); err != nil {
+			if err := p.validateProfileExpression(must.NotFail(v.Get(i))); err != nil {
 				return err
 			}
 		}
 	case string:
 		path, ref := strings.CutPrefix(v, "$")
 		if !ref {
+			return nil
+		}
+		if variable, ok := strings.CutPrefix(path, "$"); ok {
+			name, field, nested := strings.Cut(variable, ".")
+			if nested && (name == "ROOT" || name == "CURRENT") {
+				return validateProfilePath(field)
+			}
+			// Validate lexical scope after walking the complete expression.
 			return nil
 		}
 		return validateProfilePath(path)

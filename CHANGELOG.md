@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support dates, type conversions, `$let`, `$map`, `$filter` and `$reduce` in
+  profiler expressions. Check variable scope and redacted record paths
+  before installing a filter. Scoped filters share the 10 ms per-record
+  deadline with regular expressions.
+
 - Support `$cond`, `$switch`, array membership and access, rounding and
   string expressions in profiler filters. Validate field references in
   every branch and evaluate only the selected result on each record.

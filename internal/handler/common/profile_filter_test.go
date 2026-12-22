@@ -7,6 +7,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -160,6 +161,80 @@ func TestProfileExpressions(t *testing.T) {
 		doc("$switch", doc("branches", arr(doc("case", true)))),
 		doc("$cond", arr(true, false)), doc("$in", arr("$op")),
 		doc("$cond", doc("if", true, "then", true, "else", doc("field", true, "$function", doc()))),
+	} {
+		_, err := CompileProfileFilter(doc("$expr", expr))
+		require.Error(t, err, "%v", expr)
+	}
+}
+
+func TestProfileExpressionScopes(t *testing.T) {
+	t.Parallel()
+	doc := func(a ...any) *types.Document { return must.NotFail(types.NewDocument(a...)) }
+	arr := func(a ...any) *types.Array { return must.NotFail(types.NewArray(a...)) }
+	eq := func(a, b any) *types.Document { return doc("$eq", arr(a, b)) }
+	ts := time.Date(2024, 2, 29, 23, 15, 12, 345000000, time.UTC)
+	record := doc("ts", ts, "op", "query", "millis", int32(12), "indexesUsed", arr("tenant", "rank"))
+	floor := doc("$dateTrunc", doc("date", "$ts", "unit", "hour"))
+	dateText := doc("$dateToString", doc("date", "$ts", "format", "%Y-%m-%d"))
+	scoped, err := CompileProfileFilter(doc("$expr", doc("$map", doc("input", "$indexesUsed", "in", "$$this"))))
+	require.NoError(t, err)
+	require.True(t, scoped.scoped)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	match, err := scoped.Match(ctx, record)
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, match)
+	// Helsinki is two hours ahead of UTC on this date.
+	vars := doc("hour", doc("$hour", doc("date", "$$ROOT.ts", "timezone", "Europe/Helsinki")),
+		"count", doc("$convert", doc("input", "$$CURRENT.ninserted", "to", "long", "onNull", int32(0))))
+	outside := doc("$or", arr(doc("$lt", arr("$$hour", int32(8))), doc("$gte", arr("$$hour", int32(18)))))
+	body := doc("$and", arr(doc("$gte", arr("$$count", int32(100))), outside))
+	afterHours, err := CompileProfileFilter(doc("$expr", doc("$let", doc("vars", vars, "in", body))))
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		at   time.Time
+		want bool
+	}{
+		{ts, true}, {ts.Add(7 * time.Hour), false}, {ts.Add(17 * time.Hour), true},
+	} {
+		matched, err := afterHours.Match(t.Context(), doc("ts", tc.at, "ninserted", int32(100)))
+		require.NoError(t, err)
+		require.Equal(t, tc.want, matched)
+	}
+	for _, expr := range []*types.Document{
+		eq("$$ROOT.op", "$$CURRENT.op"),
+		eq(doc("$year", "$ts"), int32(2024)),
+		eq(doc("$dayOfMonth", doc("date", "$ts", "timezone", "+02:00")), int32(1)),
+		eq(doc("$dateDiff", doc("startDate", floor, "endDate", "$ts", "unit", "minute")), int32(15)),
+		eq(doc("$dateAdd", doc("startDate", doc("$dateSubtract", doc("startDate", "$ts", "unit", "day", "amount", int32(1))), "unit", "day", "amount", int32(1))), "$ts"),
+		eq(dateText, "2024-02-29"),
+		eq(doc("$dateFromString", doc("dateString", dateText)), doc("$dateFromParts", doc("year", int32(2024), "month", int32(2), "day", int32(29)))),
+		eq(doc("$let", doc("vars", doc("parts", doc("$dateToParts", doc("date", "$ts"))), "in", "$$parts.millisecond")), int32(345)),
+		eq(doc("$convert", doc("input", "$op", "to", "int", "onError", int32(-1))), int32(-1)),
+		eq(doc("$convert", doc("input", "$errCode", "to", "int", "onNull", int32(0))), int32(0)),
+		eq(doc("$toDate", doc("$toLong", "$ts")), "$ts"),
+		eq(doc("$toInt", doc("$toString", "$millis")), "$millis"),
+		eq(doc("$toDouble", doc("$toDecimal", "$millis")), 12.0),
+		eq(doc("$toBool", "$millis"), true),
+		eq(doc("$map", doc("input", "$indexesUsed", "as", "idx", "in", doc("$toUpper", "$$idx"))), arr("TENANT", "RANK")),
+		eq(doc("$filter", doc("input", "$indexesUsed", "cond", eq("$$this", "rank"))), arr("rank")),
+		eq(doc("$reduce", doc("input", "$indexesUsed", "initialValue", int32(0), "in", doc("$add", arr("$$value", doc("$strLenCP", "$$this"))))), int32(10)),
+	} {
+		f, err := CompileProfileFilter(doc("$expr", expr))
+		require.NoError(t, err, "%v", expr)
+		matched, err := f.Match(t.Context(), record)
+		require.NoError(t, err, "%v", expr)
+		require.True(t, matched, "%v", expr)
+	}
+	for _, expr := range []*types.Document{
+		eq("$$ROOT.missingMetric", true), eq("$$CURRENT.missingMetric", true),
+		doc("$let", doc("vars", doc("a", true, "b", "$$a"), "in", "$$b")),
+		doc("$let", doc("vars", doc("x", "$op"), "in", "$$y")),
+		doc("$filter", doc("input", "$$this", "cond", true)),
+		doc("$map", doc("input", "$indexesUsed", "as", "idx", "in", "$$this")),
+		doc("$reduce", doc("input", "$indexesUsed", "initialValue", "$$value", "in", "$$this")),
+		doc("$convert", doc("input", int32(1), "to", "int", "onError", doc("$function", doc()))),
+		doc("$dateAdd", doc("startDate", "$ts", "amount", int32(1))),
 	} {
 		_, err := CompileProfileFilter(doc("$expr", expr))
 		require.Error(t, err, "%v", expr)

@@ -114,6 +114,49 @@ Other supported expressions include the following.
   Length, substring and search support bytes (`$strLenBytes`, `$substrBytes`,
   `$indexOfBytes`) and code points (`$strLenCP`, `$substrCP`, `$indexOfCP`).
 
+### Dates, conversions and variables
+
+To record large inserts outside business hours in Helsinki, extract the
+local hour from the record timestamp. Convert the insert count to a long
+and use zero when the operation has no insert count.
+
+```javascript
+reports.runCommand({
+  profile: 1,
+  filter: {
+    $expr: {
+      $let: {
+        vars: {
+          hour: { $hour: { date: "$$ROOT.ts", timezone: "Europe/Helsinki" } },
+          count: { $convert: { input: "$$CURRENT.ninserted", to: "long", onNull: 0 } }
+        },
+        in: {
+          $and: [
+            { $gte: ["$$count", 100] },
+            { $or: [{ $lt: ["$$hour", 8] }, { $gte: ["$$hour", 18] }] }
+          ]
+        }
+      }
+    }
+  }
+})
+// Run the workload, then disable profiling and remove the filter.
+reports.runCommand({ profile: 0, filter: "unset" })
+```
+
+- Date expressions include calendar and ISO week extraction, `$dateAdd`,
+  `$dateSubtract`, `$dateDiff`, `$dateTrunc`, `$dateFromParts`, `$dateToParts`,
+  `$dateFromString` and `$dateToString`.
+- Use `$convert` with `onError` and `onNull` for fallback values. Shorthands
+  include `$toBool`, `$toDate`, `$toDecimal`, `$toDouble`, `$toInt`, `$toLong`,
+  `$toObjectId`, `$toString` and `$toUUID`.
+- `$$ROOT` and `$$CURRENT` refer to the redacted record. Variables declared
+  together in `$let.vars` can reference outer bindings. They become visible
+  together in `in`. An undefined variable returns error 17276.
+- `$map`, `$filter` and `$reduce` can process arrays such as `$indexesUsed`.
+  Filters with these operators or `$let` share a 10 ms deadline per record
+  with any regular expressions. A timeout skips the record.
+
 ### Regular expressions in profiler filters
 
 To capture reads of collections whose names begin with `orders`, use

@@ -2228,6 +2228,35 @@ func TestProfilerFilters(t *testing.T) {
 	require.Len(t, rows, 1, "%v", rows)
 	require.EqualValues(t, 2, rows[0]["ninserted"])
 
+	require.NoError(t, logs.Drop(ctx))
+	scoped := bson.M{"$let": bson.M{
+		"vars": bson.M{
+			"count": bson.M{"$convert": bson.M{"input": "$$CURRENT.ninserted", "to": "long", "onNull": 0}},
+			"year":  bson.M{"$year": bson.M{"date": "$$ROOT.ts", "timezone": "UTC"}},
+		},
+		"in": bson.M{"$and": bson.A{
+			bson.M{"$gte": bson.A{"$$year", 2000}},
+			bson.M{"$eq": bson.A{"$$count", 2}},
+		}},
+	}}
+	require.NoError(t, configure(bson.M{"$expr": scoped}))
+	for ref, code := range map[string]int32{"$$ROOT.unknown": 4910200, "$$CURRENT.unknown": 4910200, "$$count": 17276} {
+		var ce mongo.CommandError
+		require.ErrorAs(t, configure(bson.M{"$expr": bson.M{"$cond": bson.A{true, true, ref}}}), &ce)
+		require.Equal(t, code, ce.Code, ref)
+	}
+	require.NoError(t, c.FindOne(ctx, bson.M{}).Err())
+	_, err = c.InsertOne(ctx, bson.M{"v": 13})
+	require.NoError(t, err)
+	_, err = c.InsertMany(ctx, []any{bson.M{"v": 14}, bson.M{"v": 15}})
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}, {"filter", "unset"}}).Err())
+	cur, err = logs.Find(ctx, bson.M{})
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 1, "%v", rows)
+	require.EqualValues(t, 2, rows[0]["ninserted"])
 }
 
 func TestProfilerCompoundHash(t *testing.T) {
