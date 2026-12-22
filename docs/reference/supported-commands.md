@@ -2864,8 +2864,17 @@ query parameters. An update may send the same ID several times.
 For a legacy collection with the previous 255-character ID column, the
 first large-ID insert can require `ALTER TABLE` privileges and a table
 rebuild. Perform that first insert outside a transaction. The schema
-change commits separately and can remain even if the insert fails. Test
-the upgrade on a copy first if other indexes include the old ID column.
+change commits separately and can remain even if the insert fails. The same
+`ALTER TABLE` rebuilds FerretDB compound indexes that reference the
+full legacy ID column. It preserves field order, sort directions and
+prefix lengths on other fields. A unique compound index containing
+`_id` remains unique because FerretDB enforces uniqueness of the full
+ID. Its SQL prefix index allows distinct IDs with a common prefix.
+
+If an unmanaged B-tree indexes the full legacy ID column, the upgrade
+stops before changing the table. Review that index with your database
+administrator and migrate it to an explicit ID prefix before retrying.
+A unique prefix can reject distinct IDs. Test on a copy first.
 
 Before converting an older partial index, check `listIndexes` for the
 expected `partialFilterExpression`. Earlier versions could omit this

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Fix MySQL and MariaDB error 1170 when upgrading legacy collections
+  with compound indexes on `_id`. Rebuild affected indexes in the same
+  table alteration and retain their names, field order and directions.
+
 - Support long secondary keys on MySQL and MariaDB. Index bounded
   prefixes and compare full BSON keys for ordinary unique indexes,
   including compound and multikey indexes. Recreating indexes widens

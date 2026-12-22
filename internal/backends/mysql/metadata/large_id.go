@@ -17,6 +17,7 @@ package metadata
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
@@ -29,19 +30,87 @@ const shortIDColumn = backends.ReservedPrefix + "short_id"
 // Keep full IDs available for equality, update, delete and range predicates.
 // Only the physical access path uses a prefix. A separate unique index
 // enforces ordinary IDs without serializing their inserts.
-func installIDIndex(ctx context.Context, db *fsql.DB, schema, table, name string, upgrade bool) error {
+func installIDIndex(ctx context.Context, db *fsql.DB, schema string, c *Collection, name string, upgrade bool) error {
 	col := QuoteIdent(SafeColumnName("_id"))
 	key := QuoteIdent(name)
 	alter := "ADD COLUMN "
 	if upgrade {
-		alter = "DROP INDEX " + key + ", MODIFY COLUMN "
+		rebuild, err := legacyIDIndexes(ctx, db, schema, c, name)
+		if err != nil {
+			return err
+		}
+		alter = rebuild + "DROP INDEX " + key + ", MODIFY COLUMN "
 	}
-	q := "ALTER TABLE " + QuoteIdent(schema) + "." + QuoteIdent(table) + " " + alter +
+	q := "ALTER TABLE " + QuoteIdent(schema) + "." + QuoteIdent(c.TableName) + " " + alter +
 		col + " LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin GENERATED ALWAYS AS (" + IDColumn + ") VIRTUAL, " +
 		"ADD COLUMN " + shortIDColumn + " VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin GENERATED ALWAYS AS (IF(CHAR_LENGTH(" + IDColumn + ")<=255," + IDColumn + ",NULL)) VIRTUAL, " +
 		"ADD UNIQUE INDEX " + shortIDColumn + " (" + shortIDColumn + "), ADD INDEX " + key + " (" + col + "(255))"
 	_, err := db.ExecContext(ctx, q)
 	return err
+}
+
+// legacyIDIndexes rebuilds unprefixed secondary B-trees in the same ALTER
+// that widens _id. Preserve physical names, directions and other prefixes.
+// Even a unique compound key containing _id is already unique by full ID.
+// Enforcing uniqueness on its prefix would reject distinct long IDs.
+func legacyIDIndexes(ctx context.Context, db *fsql.DB, schema string, c *Collection, primary string) (string, error) {
+	id := SafeColumnName("_id")
+	rows, err := db.QueryContext(ctx, `SELECT s.index_name, s.column_name, COALESCE(s.sub_part,0), s.collation
+		FROM information_schema.statistics s
+		WHERE s.table_schema=? AND s.table_name=? AND s.index_name<>? AND s.index_type='BTREE'
+		AND EXISTS (SELECT 1 FROM information_schema.statistics i
+			WHERE i.table_schema=s.table_schema AND i.table_name=s.table_name AND i.index_name=s.index_name
+			AND i.column_name=? AND i.sub_part IS NULL)
+		ORDER BY s.index_name, s.seq_in_index`, schema, c.TableName, primary, id)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	known := make(map[string]bool, len(c.Indexes))
+	for _, idx := range c.Indexes {
+		known[idx.Index] = true
+	}
+	var ddl strings.Builder
+	var current string
+	var parts []string
+	flush := func() {
+		if len(parts) == 0 {
+			return
+		}
+		key := QuoteIdent(current)
+		fmt.Fprintf(&ddl, "DROP INDEX %s, ADD INDEX %s (%s), ", key, key, strings.Join(parts, ", "))
+		parts = parts[:0]
+	}
+	for rows.Next() {
+		var name, col, order string
+		var prefix int
+		if err := rows.Scan(&name, &col, &prefix, &order); err != nil {
+			return "", err
+		}
+		if !known[name] {
+			return "", fmt.Errorf("cannot upgrade _id with unmanaged index %q", name)
+		}
+		if name != current {
+			flush()
+			current = name
+		}
+		if col == id {
+			prefix = 255
+		}
+		part := QuoteIdent(col)
+		if prefix > 0 {
+			part += fmt.Sprintf("(%d)", prefix)
+		}
+		if order == "D" {
+			part += " DESC"
+		}
+		parts = append(parts, part)
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	flush()
+	return ddl.String(), nil
 }
 
 // LargeIDs returns the serialized IDs that may not fit the short index.
@@ -91,7 +160,7 @@ func EnsureLargeIDs(ctx context.Context, db *fsql.DB, schema string, c *Collecti
 	}
 	for _, idx := range c.Indexes {
 		if idx.Name == backends.DefaultIndexName {
-			err := installIDIndex(ctx, db, schema, c.TableName, idx.Index, true)
+			err := installIDIndex(ctx, db, schema, c, idx.Index, true)
 			if err != nil {
 				if ok, _ := ready(); ok {
 					return nil

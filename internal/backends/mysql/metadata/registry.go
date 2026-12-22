@@ -1141,7 +1141,7 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 
 		index.Index = mysqlIndexName
 		if index.Name == backends.DefaultIndexName {
-			if err := installIDIndex(ctx, p, dbName, c.TableName, index.Index, false); err != nil {
+			if err := installIDIndex(ctx, p, dbName, c, index.Index, false); err != nil {
 				return err
 			}
 			createdIndexes = append(createdIndexes, index)

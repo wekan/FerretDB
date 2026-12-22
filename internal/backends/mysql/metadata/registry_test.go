@@ -998,7 +998,7 @@ func TestLargeIDUpgrade(t *testing.T) {
 	c := &Collection{TableName: "legacy", Indexes: Indexes{{Name: backends.DefaultIndexName, Index: "legacy_id", Unique: true}}}
 	table := QuoteIdent(schema) + "." + QuoteIdent(c.TableName)
 	col := QuoteIdent(SafeColumnName("_id"))
-	_, err := p.ExecContext(ctx, "CREATE TABLE "+table+" ("+DefaultColumn+" JSON, "+col+" VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin AS ("+IDColumn+") VIRTUAL, UNIQUE INDEX legacy_id ("+col+"))")
+	_, err := p.ExecContext(ctx, "CREATE TABLE "+table+" ("+DefaultColumn+" JSON, "+col+" VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin AS ("+IDColumn+") VIRTUAL, UNIQUE INDEX legacy_id ("+col+"), tenant VARCHAR(12) DEFAULT 'a', INDEX legacy_pair (tenant(5), "+col+" DESC), UNIQUE INDEX legacy_unique ("+col+", tenant))")
 	require.NoError(t, err)
 	add := func(id string) error {
 		doc := must.NotFail(types.NewDocument("_id", id))
@@ -1010,11 +1010,23 @@ func TestLargeIDUpgrade(t *testing.T) {
 		require.ErrorContains(t, EnsureLargeIDs(tx.Context(ctx), p, schema, c), "outside a transaction")
 		return nil
 	}))
+	require.ErrorContains(t, EnsureLargeIDs(ctx, p, schema, c), "unmanaged index")
+	c.Indexes = append(c.Indexes, Indexes{{Name: "pair", Index: "legacy_pair"}, {Name: "unique", Index: "legacy_unique", Unique: true}}...)
 	require.NoError(t, EnsureLargeIDs(ctx, p, schema, c))
 	require.NoError(t, EnsureLargeIDs(ctx, p, schema, c))
 	require.Error(t, add("short"))
 	prefix := strings.Repeat("x", 1024)
 	require.NoError(t, add(prefix+"a"))
+	require.NoError(t, add(prefix+"z"))
+	var layout string
+	require.NoError(t, p.QueryRowContext(ctx, `SELECT GROUP_CONCAT(CONCAT(sub_part,collation) ORDER BY seq_in_index)
+		FROM information_schema.statistics WHERE table_schema=? AND table_name=? AND index_name='legacy_pair'`, schema, c.TableName).Scan(&layout))
+	require.Equal(t, "5A,255D", layout)
+	var count int
+	for _, name := range []string{"legacy_pair", "legacy_unique"} {
+		require.NoError(t, p.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" FORCE INDEX ("+name+") WHERE tenant='a' AND "+col+" IS NOT NULL").Scan(&count))
+		require.Equal(t, 3, count)
+	}
 	check := func(values ...string) error {
 		docs := make([]*types.Document, len(values))
 		for i, v := range values {
