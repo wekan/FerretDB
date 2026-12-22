@@ -76,6 +76,22 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 		return nil, handleUpdateError(params.DB, params.Collection, "findAndModify", err)
 	}
 
+	if m, ok := connCtx.Value(profileModifyKey{}).(*profileModify); ok {
+		m.executed = true
+		m.remove = params.Remove
+		switch {
+		case params.Remove:
+			m.deleted = res.modified
+		case res.upserted != nil:
+			m.upserted = 1
+		default:
+			m.matched = res.modified
+			if res.changed {
+				m.modified = 1
+			}
+		}
+	}
+
 	lastError := must.NotFail(types.NewDocument(
 		"n", res.modified,
 	))

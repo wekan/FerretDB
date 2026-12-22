@@ -177,6 +177,28 @@ func (h *Handler) MsgProfile(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg,
 	return documentOpMsg(reply)
 }
 
+type profileModifyKey struct{}
+
+// The reply's lastErrorObject.n includes unchanged matches. Capture the
+// actual outcome during execution without retaining either document image.
+type profileModify struct {
+	executed, remove                     bool
+	matched, modified, upserted, deleted int32
+}
+
+func (m *profileModify) appendTo(doc *types.Document) {
+	if !m.executed {
+		return
+	}
+	if m.remove {
+		doc.Set("ndeleted", m.deleted)
+		return
+	}
+	doc.Set("nMatched", m.matched)
+	doc.Set("nModified", m.modified)
+	doc.Set("nUpserted", m.upserted)
+}
+
 // Capture only namespace, timing and result statistics. Neither client-supplied documents nor
 // authentication fields should enter the profiler.
 func (h *Handler) profileCommand(name string, inner func(context.Context, *wire.OpMsg) (*wire.OpMsg, error)) func(context.Context, *wire.OpMsg) (*wire.OpMsg, error) {
@@ -196,6 +218,9 @@ func (h *Handler) profileCommand(name string, inner func(context.Context, *wire.
 		}
 		if collection == "" || strings.HasPrefix(collection, "system.") || header.Get("autocommit") != nil || p.level(db) == 0 {
 			return inner(ctx, msg)
+		}
+		if name == "findAndModify" || name == "findandmodify" {
+			ctx = context.WithValue(ctx, profileModifyKey{}, new(profileModify))
 		}
 		start := time.Now()
 		reply, err := inner(ctx, msg)
@@ -234,7 +259,9 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 		op = "remove"
 	}
 	doc := must.NotFail(types.NewDocument("_id", types.NewObjectID(), "ts", now.UTC(), "op", op, "ns", dbName+"."+collection, "millis", millis, "command", must.NotFail(types.NewDocument(name, collection, "$db", dbName))))
-	if result, err := reply.Section0(); err == nil {
+	if m, ok := ctx.Value(profileModifyKey{}).(*profileModify); ok {
+		m.appendTo(doc)
+	} else if result, err := reply.Section0(); err == nil {
 		profileResults(doc, name, id, result)
 	}
 	if level == 1 && filter != nil {

@@ -83,9 +83,9 @@ newest push, and the platforms each test image publishes from its registry.
   are added, recheck each foreign collection on cursor continuation.
 
 - Extend `profile` to transaction statements, command errors, query plan
-  statistics, documents and keys examined, findAndModify counters
-  and additional MongoDB filter expressions. Verify capped
-  retention and concurrent profiler changes across server processes.
+  statistics, documents and keys examined, and additional MongoDB filter
+  expressions. Verify capped retention and concurrent profiler changes
+  across server processes.
   Extend profile reads to aggregation with scoped source checks.
 
 - Improve find key reporting for planner choices among competing indexes,

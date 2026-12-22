@@ -61,7 +61,12 @@ the batch. The profiler omits document contents and generated upsert IDs.
 | `insert` | `ninserted` |
 | `update` | `nMatched` excludes upserts, `nModified` excludes unchanged matches, `nUpserted` counts new documents |
 | `delete` | `ndeleted` |
+| `findAndModify` | `ndeleted` for removal, otherwise `nMatched`, `nModified` and `nUpserted` |
 | `find`, `aggregate`, `getMore` | `nreturned` counts documents in this batch, including zero for an empty batch |
+
+A `findAndModify` record uses `op: "command"`. An unchanged match has
+`nMatched: 1` and `nModified: 0`. Replaying a cached retryable reply omits
+these counters because the server did not execute another write.
 
 An open cursor has a `cursorid`. The last batch sets `cursorExhausted` to
 `true`. A final `getMore` retains the requested cursor ID so you can group

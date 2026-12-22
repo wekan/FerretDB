@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Profile `findAndModify` matches, modifications, upserts and removals.
+  Unchanged matches count toward `nMatched` alone.
+
 - Record write counts, cursor IDs, batch sizes and cursor exhaustion in
   `system.profile`. Level 1 filters can select operations by these fields.
 

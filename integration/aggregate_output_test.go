@@ -1441,6 +1441,16 @@ func TestDatabaseProfiler(t *testing.T) {
 	var found []bson.M
 	require.NoError(t, cur.All(ctx, &found))
 	require.Len(t, found, 4)
+	for _, v := range []int{3, 5, 6, 7} {
+		err = c.FindOneAndUpdate(ctx, bson.M{"v": v}, bson.M{"$set": bson.M{"v": 5}}, options.FindOneAndUpdate().SetUpsert(v == 7).SetReturnDocument(options.After)).Err()
+		if v == 6 {
+			require.ErrorIs(t, err, mongo.ErrNoDocuments)
+		} else {
+			require.NoError(t, err)
+		}
+	}
+	require.NoError(t, c.FindOneAndDelete(ctx, bson.M{"v": 5}).Err())
+	require.ErrorIs(t, c.FindOneAndDelete(ctx, bson.M{"v": 8}).Err(), mongo.ErrNoDocuments)
 	profile(1, bson.E{Key: "filter", Value: bson.M{"nreturned": 1}})
 	_, err = c.CountDocuments(ctx, bson.M{})
 	require.NoError(t, err)
@@ -1451,7 +1461,7 @@ func TestDatabaseProfiler(t *testing.T) {
 	require.NoError(t, err)
 	rows = nil
 	require.NoError(t, cur.All(ctx, &rows))
-	require.Len(t, rows, 7, "%v", rows)
+	require.Len(t, rows, 13, "%v", rows)
 	require.EqualValues(t, 2, rows[0]["ninserted"])
 	require.EqualValues(t, 2, rows[1]["nMatched"])
 	require.EqualValues(t, 1, rows[1]["nModified"])
@@ -1465,8 +1475,19 @@ func TestDatabaseProfiler(t *testing.T) {
 	require.Equal(t, id, rows[5]["cursorid"])
 	require.Equal(t, true, rows[5]["cursorExhausted"])
 	require.EqualValues(t, 1, rows[5]["nreturned"])
-	require.Equal(t, "command", rows[6]["op"])
-	require.EqualValues(t, 1, rows[6]["nreturned"])
-	require.NotContains(t, rows[6], "cursorid")
+	for i, counts := range [][3]int{{1, 1, 0}, {1, 0, 0}, {0, 0, 0}, {0, 0, 1}} {
+		row := rows[6+i]
+		require.Equal(t, "command", row["op"])
+		require.EqualValues(t, counts[0], row["nMatched"])
+		require.EqualValues(t, counts[1], row["nModified"])
+		require.EqualValues(t, counts[2], row["nUpserted"])
+		require.NotContains(t, row, "ndeleted")
+	}
+	require.EqualValues(t, 1, rows[10]["ndeleted"])
+	require.EqualValues(t, 0, rows[11]["ndeleted"])
+	require.NotContains(t, rows[10], "nMatched")
+	require.Equal(t, "command", rows[12]["op"])
+	require.EqualValues(t, 1, rows[12]["nreturned"])
+	require.NotContains(t, rows[12], "cursorid")
 	require.NoError(t, logs.Drop(ctx))
 }
