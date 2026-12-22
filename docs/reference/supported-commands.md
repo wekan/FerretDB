@@ -127,7 +127,24 @@ use more memory and CPU than binary comparisons. Explicit
 
 Supported predicates include equality, ranges, membership, logical
 groups, `$exists`, `$size`, `$all`, `$elemMatch` and supported `$expr`
-expressions. Combine `$expr` with field predicates at the query root or
+expressions. You can also combine a locale-aware comparison with `$type`,
+`$mod`, `$bitsAllClear`, `$bitsAllSet`, `$bitsAnyClear`, `$bitsAnySet`,
+`$geoWithin`, `$within` or `$geoIntersects`. These predicates inspect the
+original BSON values. Type names and geometry keywords remain case-sensitive.
+The query also accepts `$comment` and `$sampleRate`.
+
+```javascript
+db.schools.find({
+  name: { $type: "string", $eq: "ecole" },
+  flags: { $bitsAllSet: 5 },
+  location: { $geoWithin: { $centerSphere: [[0, 0], 0.01] } }
+}).collation({ locale: "en", strength: 1 })
+```
+
+This query accepts both `École` and `ECOLE` when bits 0 and 2 are set
+and the point lies within 0.01 radians of the origin.
+
+Combine `$expr` with field predicates at the query root or
 inside `$and`, `$or` and `$nor`. For example, this filter matches an
 `OPEN` school with label `Item2` and excludes one with label `Item20`.
 

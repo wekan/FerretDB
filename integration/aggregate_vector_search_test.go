@@ -727,7 +727,9 @@ func TestVectorLocaleCollation(t *testing.T) {
 	inline := bson.A{bson.M{"$documents": bson.A{bson.M{"label": "École"}, bson.M{"label": "other"}}}, bson.M{"$match": bson.M{"label": "ecole"}}}
 	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"aggregate", 1}, {"pipeline", inline}, {"cursor", bson.M{}}, {"collation", bson.M{"locale": "en", "strength": 1}}}).Decode(&reply))
 	require.Len(t, reply["cursor"].(bson.M)["firstBatch"], 1)
-	spec["filter"] = bson.M{"label": bson.M{"$type": "string"}}
+	spec["filter"] = bson.M{"label": bson.M{"$eq": "ecole", "$type": "string"}}
+	require.Equal(t, expected, run(search, project))
+	spec["filter"] = bson.M{"label": bson.M{"$unsupported": "string"}}
 	_, err = c.Aggregate(ctx, []bson.M{search}, opts)
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)

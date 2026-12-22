@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Allow locale-aware filters to combine string comparisons with BSON
+  type checks, modulo and bit tests, geospatial containment and intersection,
+  `$comment` and `$sampleRate`. Preserve the original predicate operands.
+
 - Preserve change stream collation across batches and apply it to
   required-image filters. Support locale-aware stages after collection
   and index statistics, search index listings, current operations and

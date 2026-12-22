@@ -111,8 +111,8 @@ func collatableFilter(filter *types.Document) bool {
 	for _, k := range filter.Keys() {
 		v := must.NotFail(filter.Get(k))
 		switch k {
-		case "$text", "$where":
-			// The text matcher and JavaScript runtime consume original BSON values.
+		case "$text", "$where", "$comment", "$sampleRate":
+			// These operators do not use locale comparison keys.
 			continue
 		case "$expr":
 			if !CollatableOperand(v) {
@@ -147,6 +147,10 @@ func collatableField(v any) bool {
 		for _, name := range value.Keys() {
 			if strings.HasPrefix(name, "$") {
 				switch name {
+				case "$type", "$mod", "$bitsAllClear", "$bitsAllSet", "$bitsAnyClear", "$bitsAnySet",
+					"$geoWithin", "$within", "$geoIntersects":
+					// Type names, masks and geometry operators are literal syntax.
+					continue
 				case "$and", "$or", "$nor", "$not", "$eq", "$ne", "$in", "$nin", "$gt", "$gte", "$lt", "$lte", "$exists", "$size", "$all", "$elemMatch", "$regex", "$options":
 				default:
 					return false

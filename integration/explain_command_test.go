@@ -2897,7 +2897,7 @@ func TestCountDistinctLocaleCollation(t *testing.T) {
 	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"name", 1}}})
 	require.NoError(t, err)
 	locale := bson.D{{"locale", "en"}, {"strength", 1}, {"numericOrdering", true}}
-	query := bson.M{"name": "ecole"}
+	query := bson.M{"name": bson.M{"$eq": "ecole", "$type": "string"}}
 	count := bson.D{{"count", c.Name()}, {"query", query}, {"collation", locale}}
 	distinct := bson.D{{"distinct", c.Name()}, {"key", "tags"}, {"query", query}, {"collation", locale}}
 	run := func(cmd bson.D) bson.M {
@@ -2958,7 +2958,7 @@ func TestCountDistinctLocaleCollation(t *testing.T) {
 		invalid := append(bson.D{}, cmd...)
 		for i := range invalid {
 			if invalid[i].Key == "query" {
-				invalid[i].Value = bson.M{"name": bson.M{"$type": "string"}}
+				invalid[i].Value = bson.M{"name": bson.M{"$unsupported": "string"}}
 			}
 		}
 		for _, bad := range []bson.D{invalid, {{"explain", invalid}}} {
@@ -3273,7 +3273,9 @@ func TestLookupLocaleCollation(t *testing.T) {
 	require.Len(t, counts, 1)
 	require.EqualValues(t, 3, counts[0]["n"])
 
-	join["pipeline"] = bson.A{bson.M{"$match": bson.M{"name": bson.M{"$type": "string"}}}}
+	join["pipeline"] = bson.A{bson.M{"$match": bson.M{"name": bson.M{"$eq": "ecole", "$type": "string"}}}}
+	require.Len(t, run(1, locale), 2)
+	join["pipeline"] = bson.A{bson.M{"$match": bson.M{"name": bson.M{"$unsupported": "string"}}}}
 	_, err = c.Aggregate(ctx, mongo.Pipeline{{{"$lookup", join}}}, locale)
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)
@@ -3315,7 +3317,9 @@ func TestGraphLocaleCollation(t *testing.T) {
 	require.Len(t, run(locale), 1)
 	graph["restrictSearchWithMatch"] = bson.M{"status": bson.M{"$regex": "^Open$"}}
 	require.Len(t, run(locale), 1)
-	graph["restrictSearchWithMatch"] = bson.M{"status": bson.M{"$type": "string"}}
+	graph["restrictSearchWithMatch"] = bson.M{"status": bson.M{"$type": "string", "$eq": "open"}}
+	require.Len(t, run(locale), 1)
+	graph["restrictSearchWithMatch"] = bson.M{"status": bson.M{"$unsupported": "string"}}
 	_, err = c.Aggregate(ctx, pipeline, locale)
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)
@@ -3418,7 +3422,11 @@ func TestProjectionLocaleCollation(t *testing.T) {
 	require.Equal(t, false, result["_id"])
 	require.Equal(t, "missing", result["chosen"])
 	require.NotContains(t, result, "tags")
-	bad := bson.M{"tags": bson.M{"$elemMatch": bson.M{"name": bson.M{"$type": "string"}}}}
+	typed := bson.M{"tags": bson.M{"$elemMatch": bson.M{"name": bson.M{"$type": "string", "$eq": "blue"}}}}
+	result = nil
+	require.NoError(t, c.FindOne(ctx, bson.M{"name": "ecole", "tags.name": "blue"}, options.FindOne().SetProjection(typed).SetCollation(locale)).Decode(&result))
+	require.Equal(t, bson.A{bson.M{"name": "Blúe"}}, result["tags"])
+	bad := bson.M{"tags": bson.M{"$elemMatch": bson.M{"name": bson.M{"$unsupported": "string"}}}}
 	_, err = c.Find(ctx, bson.M{}, options.Find().SetProjection(bad).SetCollation(locale))
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)
@@ -4073,4 +4081,56 @@ func TestMembershipLocaleCollation(t *testing.T) {
 	var docs []bson.M
 	require.NoError(t, cur.All(ctx, &docs))
 	require.Len(t, docs, 2)
+}
+
+func TestPredicateLocaleCollation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	point := func(x int) bson.M { return bson.M{"type": "Point", "coordinates": bson.A{x, 0}} }
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "name": "École", "n": 5, "loc": point(0), "xy": bson.A{0, 0}},
+		bson.M{"_id": 2, "name": "ECOLE", "n": 2, "loc": point(5), "xy": bson.A{5, 0}},
+		bson.M{"_id": 3, "name": "Other", "n": 5, "loc": point(0), "xy": bson.A{0, 0}},
+	})
+	require.NoError(t, err)
+	locale := &options.Collation{Locale: "en", Strength: 1}
+	for _, tc := range []struct {
+		op, field string
+		arg       any
+	}{
+		{"$type", "n", "int"}, {"$mod", "n", bson.A{2, 1}},
+		{"$bitsAllSet", "n", 5}, {"$bitsAnySet", "n", bson.A{0, 2}},
+		{"$bitsAllClear", "n", 2}, {"$bitsAnyClear", "n", 2},
+		{"$geoWithin", "loc", bson.M{"$centerSphere": bson.A{bson.A{0, 0}, 0.01}}},
+		{"$geoWithin", "xy", bson.M{"$box": bson.A{bson.A{-1, -1}, bson.A{1, 1}}}},
+		{"$within", "xy", bson.M{"$center": bson.A{bson.A{0, 0}, 1}}},
+		{"$geoIntersects", "loc", bson.M{"$geometry": point(0)}},
+	} {
+		t.Run(tc.op+"/"+tc.field, func(t *testing.T) {
+			filter := bson.M{"name": bson.M{"$eq": "ecole", "$type": "string"}, tc.field: bson.M{tc.op: tc.arg}, "$comment": "locale"}
+			cur, err := c.Find(ctx, filter, options.Find().SetCollation(locale))
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			want := 1
+			if tc.op == "$type" {
+				want = 2
+			}
+			require.Len(t, rows, want)
+			if want == 1 {
+				require.Equal(t, "École", rows[0]["name"])
+			}
+			cnt, err := c.CountDocuments(ctx, filter, options.Count().SetCollation(locale))
+			require.NoError(t, err)
+			require.EqualValues(t, want, cnt)
+			values, err := c.Distinct(ctx, "name", filter, options.Distinct().SetCollation(locale))
+			require.NoError(t, err)
+			require.Len(t, values, 1)
+		})
+	}
+	n, err := c.CountDocuments(ctx, bson.M{"name": "ecole", "$sampleRate": 1.0}, options.Count().SetCollation(locale))
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	_, err = c.Find(ctx, bson.M{"name": bson.M{"$type": "STRING"}}, options.Find().SetCollation(locale))
+	require.Error(t, err)
 }

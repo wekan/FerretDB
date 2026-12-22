@@ -202,7 +202,7 @@ func TestFusionLocaleCollation(t *testing.T) {
 		bson.M{"_id": 4, "label": "other", "key": "A1"},
 	})
 	require.NoError(t, err)
-	match := bson.M{"$match": bson.M{"label": "ecole"}}
+	match := bson.M{"$match": bson.M{"label": bson.M{"$eq": "ecole", "$type": "string"}}}
 	eq := bson.M{"$eq": bson.A{"É", "e"}}
 	for _, stage := range []string{"$rankFusion", "$scoreFusion"} {
 		branch := bson.A{match, bson.M{"$sort": bson.M{"key": 1}}}
@@ -234,7 +234,7 @@ func TestFusionLocaleCollation(t *testing.T) {
 					require.Equal(t, int32(238), ce.Code)
 				}
 			}
-			branch[0] = bson.M{"$match": bson.M{"label": bson.M{"$type": "string"}}}
+			branch[0] = bson.M{"$match": bson.M{"label": bson.M{"$unsupported": "string"}}}
 			assertUnsupported()
 			if stage == "$scoreFusion" {
 				branch[0] = match

@@ -69,7 +69,8 @@ newest push, and the platforms each test image publishes from its registry.
   Extend error 121 exception coverage beyond TestExpressionValidationDetails
   and TestExpressionOperatorFailures, including malformed date strings,
   other conversion errors and nested invalid operands.
-  Check remaining query predicates.
+  Check remaining query predicates, including the interaction of locale
+  comparisons with `$jsonSchema` enumeration and unique array elements.
   Verify validator races at remote SQL isolation levels and on
   backend-specific write paths outside local insert/update transactions.
   Extend local database grants to remaining built-ins, custom roles,
