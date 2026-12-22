@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Count logical keys across independent `$or` groups and branch-specific
+  nested unions on one ordinary index. Deduplicate overlapping array keys
+  within each cursor batch. Limit expansion to 1,024 generated combinations
+  per counter and omit the measurement when expansion exceeds that limit.
+
 - Count overlapping intervals once when a single `$or` on an ordinary
   secondary index appears inside nested `$and` clauses. Apply shared
   prefix constraints to each branch without changing the query.

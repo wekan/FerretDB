@@ -2414,10 +2414,11 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 	require.NoError(t, err)
 	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}}, Options: options.Index().SetName("by_v")})
 	require.NoError(t, err)
+	hint := "by_v"
 	profile := func(filter bson.M, opts *options.FindOptions) []bson.M {
 		t.Helper()
 		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
-		cur, err := c.Find(ctx, filter, opts.SetHint("by_v").SetBatchSize(1))
+		cur, err := c.Find(ctx, filter, opts.SetHint(hint).SetBatchSize(1))
 		require.NoError(t, err)
 		var got []bson.M
 		require.NoError(t, cur.All(ctx, &got))
@@ -2522,6 +2523,32 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 	require.EqualValues(t, 0, rows[0]["nreturned"])
 	rows = profile(bson.M{"v": "b", "extra": false}, options.Find())
 	require.NotContains(t, rows[0], "keysExamined")
+
+	hint = "group_v"
+	_, err = c.InsertMany(ctx, []any{
+		bson.M{"group": "a", "v": bson.A{"d", "d", "e"}},
+		bson.M{"group": "b", "v": "e"},
+		bson.M{"group": "c", "v": "d"},
+	})
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"group", 1}, {"v", 1}}, Options: options.Index().SetName(hint),
+	})
+	require.NoError(t, err)
+	values := bson.A{bson.M{"v": "d"}, bson.M{"v": bson.M{"$in": bson.A{"d", "e"}}}}
+	rows = profile(bson.M{"$and": bson.A{
+		bson.M{"$or": bson.A{bson.M{"group": "a"}, bson.M{"group": "b"}}},
+		bson.M{"$or": values},
+	}}, options.Find())
+	require.Len(t, rows, 3)
+	for i, want := range []int{2, 1, 0} {
+		require.EqualValues(t, want, rows[i]["keysExamined"], "%v", rows)
+	}
+	rows = profile(bson.M{"$or": bson.A{
+		bson.M{"group": "a", "$or": values}, bson.M{"group": "b", "v": "d"},
+	}}, options.Find())
+	require.Len(t, rows, 2)
+	require.EqualValues(t, 2, rows[0]["keysExamined"], "%v", rows)
 }
 
 // TestProfilerSecondarySources exercises stores that select an ordinary

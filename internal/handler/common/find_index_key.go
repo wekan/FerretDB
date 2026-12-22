@@ -858,6 +858,96 @@ func ReturnKeyIterator(ctx context.Context, source types.DocumentsIterator, proj
 	}), nil
 }
 
+// profileAlternatives distributes conjunctions only in the profiler copy.
+// Charge products of independent unions against a shared budget before
+// allocating them. A flat union needs no expansion.
+func profileAlternatives(filter *types.Document, budget *int) []*types.Document {
+	filter = backends.ProfileKeyFilter(filter)
+	if filter.Len() == 0 || !filter.Has("$and") && !filter.Has("$or") {
+		return []*types.Document{filter}
+	}
+	if _, dup := filter.DuplicateKey(); dup {
+		return nil
+	}
+	local := types.MakeDocument(filter.Len())
+	var groups [][]*types.Document
+	for _, field := range filter.Keys() {
+		value, _ := filter.Get(field)
+		if field != "$and" && field != "$or" {
+			local.Set(field, value)
+			continue
+		}
+		clauses, ok := value.(*types.Array)
+		if !ok || clauses.Len() == 0 {
+			return nil
+		}
+		var union []*types.Document
+		for i := range clauses.Len() {
+			child, ok := must.NotFail(clauses.Get(i)).(*types.Document)
+			if !ok {
+				return nil
+			}
+			parts := profileAlternatives(child, budget)
+			if len(parts) == 0 {
+				return nil
+			}
+			if field == "$and" {
+				groups = append(groups, parts)
+				continue
+			}
+			for _, part := range parts {
+				if part.Len() == 0 {
+					return nil
+				}
+			}
+			union = append(union, parts...)
+		}
+		if field == "$or" {
+			groups = append(groups, union)
+		}
+	}
+	// Merge common constraints once, including separate range endpoints.
+	var alternatives []*types.Document
+	for _, group := range groups {
+		if len(group) == 1 {
+			if !collectProfileBounds(group[0], local) {
+				return nil
+			}
+			continue
+		}
+		if alternatives == nil {
+			alternatives = group
+			continue
+		}
+		if len(group) > *budget/len(alternatives) {
+			return nil
+		}
+		*budget -= len(group) * len(alternatives)
+		product := make([]*types.Document, 0, len(group)*len(alternatives))
+		for _, left := range alternatives {
+			for _, right := range group {
+				merged := types.MakeDocument(left.Len() + right.Len())
+				if !collectProfileBounds(left, merged) || !collectProfileBounds(right, merged) {
+					return nil
+				}
+				product = append(product, merged)
+			}
+		}
+		alternatives = product
+	}
+	if alternatives == nil {
+		return []*types.Document{local}
+	}
+	if local.Len() > 0 {
+		for i, branch := range alternatives {
+			clauses := types.MakeArray(2)
+			clauses.Append(local, branch)
+			alternatives[i] = must.NotFail(types.NewDocument("$and", clauses))
+		}
+	}
+	return alternatives
+}
+
 // FindKeyCounter measures ordinary index entries before the result filter,
 // projection and skip. Reject plans with predicates that could discard keys
 // inside storage before they reach the profiler.
@@ -865,52 +955,10 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 	if index == nil || index.Collation != nil || p.Collation != nil {
 		return nil
 	}
-	// Expose one union nested in a conjunction before splitting branches.
-	// Keep multiple independent unions unmeasured rather than multiplying
-	// their branches. Only the accounting copy is normalized.
-	filter := backends.ProfileKeyFilter(p.Filter)
-	if filter.Len() > 0 && filter.Has("$and") {
-		normalized := types.MakeDocument(filter.Len())
-		if !collectProfileBounds(filter, normalized) {
-			return nil
-		}
-		filter = normalized
-	}
-	if filter != p.Filter {
-		copyParams := *p
-		copyParams.Filter = filter
-		p = &copyParams
-	}
-	filters := []*types.Document{p.Filter}
-	if p.Filter.Len() > 0 && p.Filter.Has("$or") {
-		if _, duplicate := p.Filter.DuplicateKey(); duplicate {
-			return nil
-		}
-		raw, _ := p.Filter.Get("$or")
-		union, ok := raw.(*types.Array)
-		if !ok || union.Len() == 0 {
-			return nil
-		}
-		filters, ok = unionFilters(union, nil)
-		if !ok {
-			return nil
-		}
-		if p.Filter.Len() > 1 {
-			// Keep common prefix constraints in every branch, without modifying
-			// the request or distributing multiple independent disjunctions.
-			shared := types.MakeDocument(p.Filter.Len() - 1)
-			for _, field := range p.Filter.Keys() {
-				if field != "$or" {
-					value, _ := p.Filter.Get(field)
-					shared.Set(field, value)
-				}
-			}
-			for i, branch := range filters {
-				clauses := types.MakeArray(2)
-				clauses.Append(shared, branch)
-				filters[i] = must.NotFail(types.NewDocument("$and", clauses))
-			}
-		}
+	budget := 1024
+	filters := profileAlternatives(p.Filter, &budget)
+	if len(filters) == 0 {
+		return nil
 	}
 	branches := make([]*profileKeyBranch, len(filters))
 	for i, filter := range filters {

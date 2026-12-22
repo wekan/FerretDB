@@ -470,9 +470,29 @@ with an index on `{ tenant: 1, score: 1 }`, the filter
 counts each matching key in the east tenant once, including a score
 of 2 that matches both branches. The equivalent nested filter
 `{ $and: [{ tenant: "east" }, { $or: [{ score: { $lt: 3 } }, { score: 2 }] }] }`
-uses the same counting rules. If any branch requires an unmeasured
-access path or the conjunction contains multiple independent unions,
-the profiler omits the combined count.
+uses the same counting rules. A nested union inside one branch inherits
+only the conditions that apply to that branch.
+
+Independent groups can also use one compound index. For example, with
+the same tenant and score index, this query combines two tenant choices
+with two overlapping score conditions.
+
+```javascript
+db.results.find({
+  $and: [
+    { $or: [{ tenant: "east" }, { tenant: "west" }] },
+    { $or: [{ score: 2 }, { score: { $in: [2, 4] } }] }
+  ]
+}).hint({ tenant: 1, score: 1 })
+```
+
+A document with tenant `"east"` and scores `[2, 2, 4]` in the `score` field
+contributes two distinct keys. Each batch reports the keys it reads.
+If any branch requires an unmeasured access path, the profiler omits the
+combined count. To bound planning work, it also omits the count when
+combining independent groups would generate more than 1,024 combinations
+in total, including intermediate products. This limit applies to profiler
+accounting only. It leaves the query and its results unchanged.
 
 The profiler needs all indexed fields, including trailing fields of a
 compound index, to reconstruct array entries. It omits counts for

@@ -117,6 +117,36 @@ func TestProfileFindKeysRanges(t *testing.T) {
 		require.Equal(t, want, hits)
 	}
 	require.True(t, wrapped.Has("$and"))
+	or := func(parts ...any) *types.Document { return doc("$or", must.NotFail(types.NewArray(parts...))) }
+	and := func(parts ...any) *types.Document { return doc("$and", must.NotFail(types.NewArray(parts...))) }
+	groups := or(doc("group", int32(1)), doc("group", int32(2)))
+	independent := and(groups, doc("$or", shared))
+	specific := or(doc("group", int32(1), "$or", shared), doc("group", int32(2), "obj.n", int32(2)))
+	for _, tc := range []struct {
+		filter *types.Document
+		want   []int
+	}{
+		{independent, []int{3, 3, 0}},
+		{specific, []int{3, 1, 0}},
+	} {
+		counter := FindKeyCounter(&FindParams{Filter: tc.filter}, index, nil)
+		require.NotNil(t, counter)
+		for i, want := range tc.want {
+			hits, err := counter(t.Context(), doc("group", int32(i+1), "obj", doc("n", arr)))
+			require.NoError(t, err)
+			require.Equal(t, want, hits)
+		}
+	}
+	large := types.MakeArray(33)
+	for i := range 33 {
+		large.Append(doc("group", int32(i)))
+	}
+	values := types.MakeArray(33)
+	for i := range 33 {
+		values.Append(doc("obj.n", int32(i)))
+	}
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: and(doc("$or", large), doc("$or", values))}, index, nil))
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: or(groups, doc("$expr", true))}, index, nil))
 	outer.Append(doc("$or", shared))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: wrapped}, index, nil))
 	branches := types.MakeArray(2)
