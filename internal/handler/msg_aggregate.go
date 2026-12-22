@@ -646,7 +646,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			params = new(backends.QueryParams)
 		}
 		params.Operation = "aggregate"
-		if h.DisablePushdown {
+		if h.DisablePushdown || common.HasReadCollation(ctx) {
 			params.Filter = nil
 		} else if search != nil && h.VectorPrefilterPushdown {
 			params.Filter = search.CandidateFilter(h.VectorPrefilterNumeric, h.VectorPrefilterAllNumeric, h.VectorPrefilterDates)
@@ -1415,8 +1415,20 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 					return ctx, unsupported
 				}
 			}
-		case "$sort", "$skip", "$limit", "$count", "$densify", "$unset", "$unwind":
-		case "$project", "$set", "$addFields", "$sortByCount", "$fill", "$replaceRoot", "$replaceWith":
+		case "$vectorSearch":
+			spec, ok := arg.(*types.Document)
+			if !ok {
+				return ctx, unsupported
+			}
+			if value, err := spec.Get("filter"); err == nil {
+				filter, ok := value.(*types.Document)
+				if !ok {
+					return ctx, unsupported
+				}
+				filters = append(filters, filter)
+			}
+		case "$sort", "$skip", "$limit", "$count", "$densify", "$unset", "$unwind", "$sample":
+		case "$project", "$set", "$addFields", "$sortByCount", "$fill", "$replaceRoot", "$replaceWith", "$score", "$redact", "$documents":
 			if !common.CollatableOperand(arg) {
 				return ctx, unsupported
 			}

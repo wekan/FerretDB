@@ -71,8 +71,14 @@ func CollatableOperand(value any) bool {
 				switch k {
 				case "$literal", "$const":
 					continue
-				case "$function", "$meta":
-					// JavaScript comparisons and metadata need separate handling.
+				case "$meta":
+					switch must.NotFail(v.Get(k)) {
+					case "vectorSearchScore", "score", "scoreDetails":
+						continue
+					default:
+						return false
+					}
+				case "$function":
 					return false
 				}
 				// Built-in expressions evaluate original BSON. Operators that

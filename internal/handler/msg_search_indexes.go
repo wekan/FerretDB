@@ -476,16 +476,17 @@ func bindVectorSearch(ctx context.Context, db backends.Database, name string, se
 		if err != nil {
 			return err
 		}
-		var filter backends.VectorCandidateFilter
-		if predicate := search.Filter(); predicate.Len() != 0 {
-			filter = func(doc *types.Document) (bool, error) {
-				if candidates != nil {
-					(*candidates)++
-				}
-				return common.FilterDocument(doc, predicate)
-			}
-		}
 		search.UseNativeCandidates(func(ctx context.Context, query []float64, count int, visit func(*types.Document) error) error {
+			var filter backends.VectorCandidateFilter
+			if predicate := search.Filter(); predicate.Len() != 0 {
+				filter = func(doc *types.Document) (bool, error) {
+					if candidates != nil {
+						(*candidates)++
+					}
+					return common.FilterDocumentContext(ctx, doc, predicate)
+				}
+			}
+
 			// Filtered candidates were already counted before applying the predicate.
 			if candidates != nil && filter == nil {
 				next := visit

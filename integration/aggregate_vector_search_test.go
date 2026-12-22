@@ -675,3 +675,70 @@ func TestAggregateVectorSearchHNSW(t *testing.T) {
 	_, err = find(false, nil)
 	require.ErrorContains(t, err, "Search index does not exist")
 }
+
+func TestVectorLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "label": "Other", "embedding": bson.A{1, 0}},
+		bson.M{"_id": 2, "label": "École", "embedding": bson.A{0, 1}},
+		bson.M{"_id": 3, "label": "ECOLE", "embedding": bson.A{-1, 0}},
+	})
+	require.NoError(t, err)
+	loc := &options.Collation{Locale: "en", Strength: 1}
+	opts := options.Aggregate().SetCollation(loc).SetBatchSize(1)
+	run := func(stages ...bson.M) []bson.M {
+		t.Helper()
+		cur, err := c.Aggregate(ctx, stages, opts)
+		require.NoError(t, err)
+		var docs []bson.M
+		require.NoError(t, cur.All(ctx, &docs))
+		return docs
+	}
+	create := func(name, method string) {
+		t.Helper()
+		vector := bson.M{"type": "vector", "path": "embedding", "numDimensions": 2, "similarity": "cosine"}
+		if method != "" {
+			vector["indexingMethod"] = method
+		}
+		def := bson.M{"fields": bson.A{vector, bson.M{"type": "filter", "path": "label"}}}
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"createSearchIndexes", c.Name()}, {"indexes", bson.A{bson.M{"name": name, "type": "vectorSearch", "definition": def}}}}).Err())
+	}
+	create("labels", "")
+	spec := bson.M{"path": "embedding", "queryVector": bson.A{1, 0}, "limit": 2, "exact": true, "index": "labels", "filter": bson.M{"label": "ecole"}}
+	search := bson.M{"$vectorSearch": spec}
+	project := bson.M{"$project": bson.M{"label": 1, "similarity": bson.M{"$meta": "vectorSearchScore"}}}
+	expected := []bson.M{{"_id": int32(2), "label": "École", "similarity": 0.5}, {"_id": int32(3), "label": "ECOLE", "similarity": 0.0}}
+	require.Equal(t, expected, run(search, project))
+	union := bson.M{"$unionWith": bson.M{"coll": c.Name(), "pipeline": bson.A{search, project}}}
+	require.Equal(t, expected, run(bson.M{"$match": bson.M{"_id": 99}}, union))
+	eq := bson.M{"$eq": bson.A{"$label", "ecole"}}
+	for _, norm := range []string{"none", "minMaxScaler"} {
+		score := bson.M{"$score": bson.M{"score": bson.M{"$cond": bson.A{eq, 1, 0}}, "normalization": norm, "scoreDetails": true}}
+		docs := run(score, bson.M{"$project": bson.M{"s": bson.M{"$meta": "score"}, "details": bson.M{"$meta": "scoreDetails"}}}, bson.M{"$sort": bson.M{"_id": 1}})
+		require.Len(t, docs, 3)
+		for i, want := range []float64{0, 1, 1} {
+			require.Equal(t, want, docs[i]["s"])
+			require.Equal(t, want, docs[i]["details"].(bson.M)["rawScore"])
+		}
+	}
+	docs := run(bson.M{"$redact": bson.M{"$cond": bson.A{eq, "$$KEEP", "$$PRUNE"}}}, bson.M{"$sample": bson.M{"size": 3}})
+	require.Len(t, docs, 2)
+	var reply bson.M
+	inline := bson.A{bson.M{"$documents": bson.A{bson.M{"label": "École"}, bson.M{"label": "other"}}}, bson.M{"$match": bson.M{"label": "ecole"}}}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"aggregate", 1}, {"pipeline", inline}, {"cursor", bson.M{}}, {"collation", bson.M{"locale": "en", "strength": 1}}}).Decode(&reply))
+	require.Len(t, reply["cursor"].(bson.M)["firstBatch"], 1)
+	spec["filter"] = bson.M{"label": bson.M{"$type": "string"}}
+	_, err = c.Aggregate(ctx, []bson.M{search}, opts)
+	var failure mongo.CommandError
+	require.ErrorAs(t, err, &failure)
+	require.EqualValues(t, 238, failure.Code)
+	if setup.IsPostgreSQL(t) && os.Getenv("TEST_POSTGRESQL_VECTOR") != "" {
+		create("ann", "hnsw")
+		delete(spec, "exact")
+		spec["index"] = "ann"
+		spec["numCandidates"] = 1
+		spec["limit"] = 1
+		spec["filter"] = bson.M{"label": "ecole"}
+		require.Equal(t, expected[:1], run(search, project))
+	}
+}

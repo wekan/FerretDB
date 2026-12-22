@@ -90,8 +90,8 @@ func newScore(stage *types.Document) (aggregations.Stage, error) {
 	return result, nil
 }
 
-func (s *scoreStage) rawScore(doc *types.Document) (float64, error) {
-	value, err := operators.EvaluateExpressionPreservingMissing(s.expression, doc)
+func (s *scoreStage) rawScore(ctx context.Context, doc *types.Document) (float64, error) {
+	value, err := operators.EvaluateExpressionPreservingMissingContext(ctx, s.expression, doc)
 	if err != nil {
 		return 0, err
 	}
@@ -121,7 +121,7 @@ func (s *scoreStage) scoredDocument(doc *types.Document, raw, score float64) *ty
 func (s *scoreStage) Process(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
 	source := iterator.WithContext(ctx, input)
 	if s.normalization == "minMaxScaler" {
-		return s.scalePipeline(source, closer)
+		return s.scalePipeline(ctx, source, closer)
 	}
 
 	result := iterator.ForFunc(func() (struct{}, *types.Document, error) {
@@ -129,7 +129,7 @@ func (s *scoreStage) Process(ctx context.Context, input types.DocumentsIterator,
 		if err != nil {
 			return key, nil, err
 		}
-		raw, err := s.rawScore(doc)
+		raw, err := s.rawScore(ctx, doc)
 		if err != nil {
 			return key, nil, err
 		}
@@ -141,7 +141,7 @@ func (s *scoreStage) Process(ctx context.Context, input types.DocumentsIterator,
 
 // scalePipeline evaluates each score once and uses the extrema of the complete
 // input stream. Unlike the other normalizations, it must read the stream first.
-func (s *scoreStage) scalePipeline(input types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+func (s *scoreStage) scalePipeline(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
 	type scored struct {
 		doc *types.Document
 		raw float64
@@ -156,7 +156,7 @@ func (s *scoreStage) scalePipeline(input types.DocumentsIterator, closer *iterat
 		if err != nil {
 			return nil, err
 		}
-		raw, err := s.rawScore(doc)
+		raw, err := s.rawScore(ctx, doc)
 		if err != nil {
 			return nil, err
 		}

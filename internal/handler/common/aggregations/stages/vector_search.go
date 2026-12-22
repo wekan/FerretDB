@@ -438,7 +438,7 @@ func (s *VectorSearch) ProcessWithStats(ctx context.Context, iter types.Document
 			return nil
 		}
 		if s.filter != nil {
-			matches, err := common.FilterDocument(doc, s.filter)
+			matches, err := common.FilterDocumentContext(ctx, doc, s.filter)
 			if err != nil {
 				return err
 			}

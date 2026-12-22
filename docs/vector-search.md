@@ -59,6 +59,31 @@ pgvector 0.8 or newer, iterative scanning can continue past invisible rows
 until it finds enough candidates or reaches the scan budget. Exact requests
 use exact ranking.
 
+### Locale-aware vector filters
+
+On FerretDB storage backends, set `collation` on the aggregation command.
+The following filter accepts both `École` and `ECOLE`. The output keeps
+the stored spelling.
+
+```javascript
+db.items.aggregate([
+  { $vectorSearch: {
+      path: "embedding",
+      queryVector: [1, 0],
+      exact: true,
+      limit: 5,
+      filter: { label: "ecole" }
+  } },
+  { $project: { label: 1, similarity: { $meta: "vectorSearchScore" } } }
+], { collation: { locale: "en", strength: 1 } })
+```
+
+The locale affects string comparisons in the filter. Vector distances
+and similarity scores use the same numerical calculations as a binary
+query. A non-simple collation disables binary SQL prefiltering, including
+in nested pipelines. PostgreSQL HNSW checks the locale-aware filter
+before counting a hit toward `numCandidates`.
+
 ### Named vector search indexes
 
 Create and manage local definitions with `createSearchIndexes`,
@@ -384,6 +409,11 @@ each item and put the tenant predicate in `$vectorSearch.filter`. The stage
 ranks only items belonging to that tenant. A later `$match` would let other
 tenants' items occupy the top results before filtering.
 
+Keep binary comparisons for string tenant identifiers. A locale that
+ignores case or accents could make two distinct tenant IDs compare equal.
+If labels need locale comparisons in the same pipeline, use a BSON ObjectId
+for the tenant key and validate it against the authenticated membership.
+
 This example uses three-dimensional embeddings. The server provisions
 membership records in `tenantMemberships` and assigns `tenantId` when writing
 items. Keep both fields under server control and load this method only on the
@@ -432,7 +462,7 @@ Meteor.methods({
         },
       },
       { $project: { _id: 1, title: 1 } },
-    ], { maxTimeMS: 2000 }).toArray();
+    ], { maxTimeMS: 2000, collation: { locale: 'simple' } }).toArray();
   },
 });
 

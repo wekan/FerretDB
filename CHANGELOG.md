@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Apply aggregation collation to vector prefilters, including nested
+  pipelines and PostgreSQL HNSW candidate selection. Support score and
+  vector score metadata, `$score`, `$redact`, `$sample` and `$documents`
+  in locale-aware pipelines.
+
 - Extend automatic collated index selection to dotted paths, including
   sibling array predicates and shared `$elemMatch` conditions. Select
   sparse and partial indexes when the query proves membership. Check
