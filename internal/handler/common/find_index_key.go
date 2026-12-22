@@ -52,9 +52,12 @@ type projectionBranch struct {
 	plan        *IndexProjection
 }
 
+// ProjectionCollation returns an index encoder and whether its locale matches the query.
+type ProjectionCollation func(*types.Document) (func(any) any, bool, error)
+
 // PlanIndexProjection chooses a visible ordinary index for key requests.
 // Explicit hints retain priority and are validated by the backend.
-func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindParams) (*IndexProjection, error) {
+func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindParams, locale ProjectionCollation) (*IndexProjection, error) {
 	if !p.ReturnKey && p.Projection.Len() == 0 {
 		return nil, nil
 	}
@@ -91,7 +94,7 @@ func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindP
 	if plan, err := spatialProjection(p, list.Indexes); err != nil || plan != nil {
 		return plan, err
 	}
-	plan, err := singleIndexProjection(p, list.Indexes)
+	plan, err := singleIndexProjection(p, list.Indexes, locale)
 	if err != nil || plan != nil || p.Hint != nil {
 		return plan, err
 	}
@@ -147,7 +150,7 @@ func planUnion(p *FindParams, indexes []backends.IndexInfo, branches *types.Arra
 		child.Filter = branch
 		child.Sort = nil
 		child.ReturnKey = true
-		scan, err := singleIndexProjection(&child, indexes)
+		scan, err := singleIndexProjection(&child, indexes, nil)
 		if err != nil || scan == nil {
 			return nil, err
 		}
@@ -257,7 +260,7 @@ func (r projectionRank) betterPrefix(best projectionRank, idx, selected *backend
 	return idx.CatalogOrder < selected.CatalogOrder
 }
 
-func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexProjection, error) {
+func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo, locale ProjectionCollation) (*IndexProjection, error) {
 	var selected *backends.IndexInfo
 	var reverse bool
 	var best projectionRank
@@ -343,7 +346,7 @@ func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexP
 		p.Hint = selected.Name
 	}
 	if len(peers) == 0 {
-		return projectionScan(selected, p, reverse)
+		return projectionScan(selected, p, reverse, locale)
 	}
 	var competing []projectionBranch
 	// Even identical equality prefixes may expand different array suffixes.
@@ -363,7 +366,7 @@ func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexP
 		for _, k := range peer.idx.Key[:best.equal] {
 			prefix.Set(k.Field, indexCondition(p.Filter, k.Field))
 		}
-		scan, err := projectionScan(peer.idx, p, peer.reverse)
+		scan, err := projectionScan(peer.idx, p, peer.reverse, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -375,14 +378,24 @@ func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexP
 	return &IndexProjection{competing: competing}, nil
 }
 
-func projectionScan(selected *backends.IndexInfo, p *FindParams, reverse bool) (*IndexProjection, error) {
-	bounds, err := indexbounds.New(selected.Key, p.Min, p.Max, true)
+func projectionScan(selected *backends.IndexInfo, p *FindParams, reverse bool, locale ProjectionCollation) (*IndexProjection, error) {
+	var transform func(any) any
+	var comparisons *FindParams
+	var mismatch bool
+	if locale != nil && (p.Collation != nil || selected.Collation.Len() != 0) {
+		encode, compatible, err := locale(selected.Collation)
+		if err != nil {
+			return nil, err
+		}
+		transform, comparisons, mismatch = encode, p, !compatible
+	}
+	bounds, err := indexbounds.NewWithTransform(selected.Key, p.Min, p.Max, true, transform)
 	if err != nil {
 		return nil, err
 	}
 	plan := &IndexProjection{keys: selected.Key, bounds: bounds, reverse: reverse}
 	if p.Min.Len() == 0 && p.Max.Len() == 0 {
-		plan.matches = indexPredicate(selected.Key, p.Filter)
+		plan.matches = projectionPredicate(selected.Key, p.Filter, comparisons, mismatch)
 	}
 	return plan, nil
 }
@@ -476,6 +489,10 @@ func sharesBoundPath(field, other, scope string) bool {
 // Compound bounds on siblings of a multikey path require a shared
 // $elemMatch. Otherwise separate array elements may satisfy the filter.
 func indexPredicate(keys []backends.IndexKeyPair, filter *types.Document) func([]any) bool {
+	return projectionPredicate(keys, filter, nil, false)
+}
+
+func projectionPredicate(keys []backends.IndexKeyPair, filter *types.Document, p *FindParams, mismatch bool) func([]any) bool {
 	var tests []*types.Document
 	type boundPath struct{ field, scope string }
 	roots := map[string]boundPath{}
@@ -503,6 +520,23 @@ func indexPredicate(keys []backends.IndexKeyPair, filter *types.Document) func([
 		}
 		tests = append(tests, must.NotFail(types.NewDocument("v", v)))
 	}
+	var checks []func(string) bool
+	if p != nil {
+		checks = make([]func(string) bool, len(tests))
+		for i, test := range tests {
+			if !FilterUsesStringComparison(test) {
+				continue
+			}
+			if !mismatch && p.comparisonKey != nil {
+				v, _ := test.Get("v")
+				checks[i], _ = p.localeIndexCondition(v)
+			}
+			if checks[i] == nil {
+				tests = tests[:i]
+				break
+			}
+		}
+	}
 	if len(tests) == 0 {
 		return nil
 	}
@@ -511,6 +545,13 @@ func indexPredicate(keys []backends.IndexKeyPair, filter *types.Document) func([
 			return false
 		}
 		for i, test := range tests {
+			if checks != nil && checks[i] != nil {
+				text, ok := values[i].(string)
+				if !ok || !checks[i](text) {
+					return false
+				}
+				continue
+			}
 			ok, err := FilterDocument(must.NotFail(types.NewDocument("v", values[i])), test)
 			if err != nil || !ok {
 				return false
@@ -1420,7 +1461,7 @@ func compileProfileBranch(p *FindParams, index *backends.IndexInfo, decoded []st
 			return nil
 		}
 	}
-	plan, err := projectionScan(index, p, false)
+	plan, err := projectionScan(index, p, false, nil)
 	if err != nil {
 		return nil
 	}

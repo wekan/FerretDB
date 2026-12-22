@@ -170,8 +170,8 @@ db.schools.find(
 ```
 
 Use ordinary field sorts or a `textScore` sort with `$text`. Locale-aware
-finds support `textScore` projections. They reject `returnKey` and custom
-`backwards` ordering. Locale tables can differ from MongoDB's ICU version.
+finds support `returnKey` and projections for `textScore`, `indexKey`,
+`sortKey` and `recordId`. Custom `backwards` ordering remains unsupported. Locale tables can differ from MongoDB's ICU version.
 The option applies to the individual command.
 
 ### Automatic selection of collated indexes
@@ -1129,6 +1129,25 @@ metadata. With `returnKey`, ordinary projections are ignored and
 requested sort keys are retained. Automatic selection considers leading
 filter fields and compatible sorts. Use a hint for predictable key fields
 when multiple indexes qualify.
+
+For locale-aware finds, `returnKey` and `$meta: "indexKey"` reflect the
+selected index's collation. A binary index returns the original string.
+A collated index returns an opaque comparison key. Sort metadata uses
+the query's collation. FerretDB's encoding can differ from MongoDB's ICU
+keys. Keep the original field for display and avoid comparing key bytes
+across servers or versions.
+
+```javascript
+const locale = { locale: "en", strength: 1 };
+db.schools.createIndex({ name: 1 }, { name: "local", collation: locale });
+db.schools.find({ name: "ecole" }, {
+  name: 1, key: { $meta: "indexKey" }, order: { $meta: "sortKey" }
+}).collation(locale).hint("local").sort({ name: 1 })
+```
+
+With scalar names `École` and `ecole`, the result preserves both spellings
+and gives them equal index keys. For an indexed array, an equality bound
+can select a matching element even when another element sorts first.
 
 A hinted `2d` scan or planar `$geoWithin` query can return an eight-byte
 BSON binary key (subtype 128). FerretDB computes the geohash in the handler

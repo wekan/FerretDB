@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support `returnKey` and index, sort and record ID metadata in locale-aware
+  finds. Project the selected index's comparison keys for collated B-tree
+  scans, including matching array elements and bounded scans.
+
 - Allow `$jsonSchema` in locale-aware filters. Keep binary string equality
   for `enum` and `uniqueItems` while applying the requested locale to
   neighboring field comparisons and distinct results.

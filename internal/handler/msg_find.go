@@ -120,9 +120,17 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	if err != nil {
 		return nil, err
 	}
+	projectionLocale := func(index *types.Document) (func(any) any, bool, error) {
+		spec, _ := params.Collation.(*types.Document)
+		if index.Len() == 0 {
+			return nil, spec == nil, nil
+		}
+		transform, err := readComparisonKey(index)
+		return transform, indexCollationsEqual(index, spec), err
+	}
 	var lookup *common.IndexProjection
-	if near == nil && cInfo.IndexBounds && cInfo.Name != "" {
-		lookup, err = common.PlanIndexProjection(connCtx, coll, params)
+	if near == nil && params.Collation == nil && cInfo.IndexBounds && cInfo.Name != "" {
+		lookup, err = common.PlanIndexProjection(connCtx, coll, params, projectionLocale)
 		if err != nil {
 			return nil, indexHintError(err)
 		}
@@ -134,6 +142,16 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 
 	if err := h.planFindIndex(connCtx, coll, qp, params, &cInfo); err != nil {
 		return nil, err
+	}
+	// A locale scan has already selected its index. Project that exact scan,
+	// without asking the binary planner to select a different index.
+	if near == nil && params.Collation != nil && qp.IndexHint != nil && cInfo.IndexBounds {
+		project := *params
+		project.Hint = qp.IndexHint
+		lookup, err = common.PlanIndexProjection(connCtx, coll, &project, projectionLocale)
+		if err != nil {
+			return nil, indexHintError(err)
+		}
 	}
 	if lookup != nil {
 		qp.DecodeFields = nil

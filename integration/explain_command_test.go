@@ -2879,11 +2879,11 @@ func TestFindLocaleCollation(t *testing.T) {
 	require.NoError(t, cur.All(ctx, &got))
 	require.Len(t, got, 3)
 	require.Equal(t, []any{"Z", "Å", "Ä"}, []any{got[0]["letter"], got[1]["letter"], got[2]["letter"]})
-	if !setup.IsMongoDB(t) {
-		var failure mongo.CommandError
-		require.ErrorAs(t, c.Database().RunCommand(ctx, append(cmd, bson.E{Key: "returnKey", Value: true})).Err(), &failure)
-		require.EqualValues(t, 238, failure.Code)
-	}
+	cur, err = c.Find(ctx, filter, options.Find().SetCollation(locale).SetReturnKey(true).SetHint(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	got = nil
+	require.NoError(t, cur.All(ctx, &got))
+	require.Equal(t, []bson.M{{}, {}}, got)
 }
 
 func TestCountDistinctLocaleCollation(t *testing.T) {
@@ -4133,4 +4133,59 @@ func TestPredicateLocaleCollation(t *testing.T) {
 	require.EqualValues(t, 2, n)
 	_, err = c.Find(ctx, bson.M{"name": bson.M{"$type": "STRING"}}, options.Find().SetCollation(locale))
 	require.Error(t, err)
+}
+
+func TestKeyLocaleCollation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	locale := &options.Collation{Locale: "en", Strength: 1}
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "name": "École"},
+		bson.M{"_id": 2, "name": "ecole"},
+		bson.M{"_id": 3, "name": bson.A{"A", "ECOLE", "Z"}},
+		bson.M{"_id": 4, "name": "other"},
+	})
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{"name", 1}}, Options: options.Index().SetName("local").SetCollation(locale)},
+		{Keys: bson.D{{"name", 1}}, Options: options.Index().SetName("binary")},
+	})
+	require.NoError(t, err)
+	run := func(o *options.FindOptions) []bson.M {
+		t.Helper()
+		cur, err := c.Find(ctx, bson.M{"name": "ecole"}, o.SetCollation(locale).SetBatchSize(1))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Len(t, rows, 3)
+		return rows
+	}
+	keys := run(options.Find().SetHint("local").SetReturnKey(true))
+	key := keys[0]["name"]
+	require.IsType(t, "", key)
+	require.NotEqual(t, "École", key)
+	for _, row := range keys {
+		require.Equal(t, bson.M{"name": key}, row)
+	}
+	if !setup.IsMongoDB(t) {
+		require.Equal(t, keys, run(options.Find().SetReturnKey(true)))
+	}
+	bounded := run(options.Find().SetHint("local").SetMin(bson.D{{"name", "ÉCOLE"}}).SetMax(bson.D{{"name", "f"}}).SetReturnKey(true))
+	require.Equal(t, keys, bounded)
+	simple := run(options.Find().SetHint("binary").SetReturnKey(true))
+	require.ElementsMatch(t, []bson.M{{"name": "A"}, {"name": "École"}, {"name": "ecole"}}, simple)
+	project := bson.M{"name": 1, "rid": bson.M{"$meta": "recordId"}, "idx": bson.M{"$meta": "indexKey"}, "order": bson.M{"$meta": "sortKey"}}
+	rows := run(options.Find().SetHint("local").SetSort(bson.D{{"name", 1}}).SetProjection(project))
+	for _, row := range rows {
+		require.Equal(t, bson.M{"name": key}, row["idx"])
+		require.IsType(t, int64(0), row["rid"])
+		if row["_id"] == int32(1) {
+			require.Equal(t, "École", row["name"])
+			require.Equal(t, bson.A{key}, row["order"])
+		}
+	}
+	rows = run(options.Find().SetHint(bson.D{{"$natural", 1}}).SetProjection(bson.M{"name": 1, "idx": bson.M{"$meta": "indexKey"}}))
+	for _, row := range rows {
+		require.NotContains(t, row, "idx")
+	}
 }

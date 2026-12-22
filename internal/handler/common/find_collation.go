@@ -19,7 +19,7 @@ import (
 func (p *FindParams) SetFindCollation(spec, filter *types.Document, transform func(any) any) error {
 	unsupported := handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
 		"Locale collation requires supported find comparisons and projections", "collation")
-	if p.ReturnKey || !collatableFilter(filter) || (p.Let != nil && !CollatableOperand(p.Let)) {
+	if !collatableFilter(filter) || (p.Let != nil && !CollatableOperand(p.Let)) {
 		return unsupported
 	}
 	// A tail resumes by record ID. A field sort could move new records
@@ -48,6 +48,11 @@ func (p *FindParams) SetFindCollation(spec, filter *types.Document, transform fu
 	for _, field := range fields {
 		if expr, ok := field.value.(*types.Document); ok && expr.Len() == 1 {
 			switch expr.Command() {
+			case projectionMeta:
+				switch must.NotFail(expr.Get(projectionMeta)) {
+				case metaIndexKey, metaSortKey, metaRecordID:
+					continue
+				}
 			case projectionSlice:
 				continue
 			case projectionElemMatch:
