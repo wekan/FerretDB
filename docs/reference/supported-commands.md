@@ -2509,7 +2509,7 @@ A conflict leaves the previous constraint in force. The index was already
 unique, so the reply omits `unique_new`. No `prepareUnique` step is needed.
 Repeating the command on an upgraded index leaves it unchanged.
 
-#### Partial uniqueness on SQLite and shared SQL
+#### Partial uniqueness on SQLite, native PostgreSQL and shared SQL
 
 To reserve an email address only among active accounts in the same tenant,
 create a partial unique B-tree index on an ordinary collection.
@@ -2527,11 +2527,16 @@ Deactivating it frees that key. The same filter limits conflict reports and
 write checks during staged conversion. Omit `sparse`.
 
 For example, setting `active` to true checks the tenant and email even if
-neither field changed. Both backends support [collated uniqueness](#collated-uniqueness-on-sqlite-and-shared-sql).
+neither field changed. Native PostgreSQL uses simple collation. Its SQL
+expression index still covers the collection. FerretDB maintains a separate
+table of matching keys and serializes conflicting updates. Route all writes
+through FerretDB to keep this table current. SQLite and shared SQL also
+support [collated uniqueness](#collated-uniqueness-on-sqlite-and-shared-sql).
 
 Older releases could enforce a partial unique index across the whole
 collection. On shared SQL, use the [scalar index upgrade](#upgrading-shared-sql-scalar-unique-indexes)
-to apply the filter. On SQLite, pause writes and recreate the index. Reissuing the same `createIndex`
+to apply the filter. On SQLite and native PostgreSQL, upgrade all writers,
+pause writes and recreate the index. Reissuing the same `createIndex`
 command alone leaves the old constraint in place.
 
 #### Partial index reads on SQLite and shared SQL
@@ -2758,9 +2763,9 @@ For [collated uniqueness](#collated-uniqueness-on-sqlite-and-shared-sql), use a 
 B-tree with supported locale options. Use either the name or the complete
 key pattern to select one index.
 
-Native PostgreSQL supports ordinary and sparse B-tree indexes with simple
-collation, including compound and multikey indexes. Partial filters and
-locale-aware conversion are pending. Preparation scans the collection
+Native PostgreSQL supports ordinary, sparse and partial B-tree indexes
+with simple collation, including compound and multikey indexes.
+Preparation scans the collection
 under a write lock and builds an auxiliary table of BSON keys. Keep all
 writers on the upgraded version and write through FerretDB. PostgreSQL's
 original index remains non-unique at the SQL level. FerretDB serializes
@@ -2904,7 +2909,7 @@ table of BSON keys for the lifetime of the constraint.
 |                                   |                                | `key`                     | ✅     |                                                           |
 |                                   |                                | `name`                    | ✅️    |                                                           |
 |                                   |                                | `unique`                  | ✅     | [Shared SQL key comparisons and upgrades](#unique-b-tree-indexes-on-shared-sql) |
-|                                   |                                | `partialFilterExpression` | ⚠️     | [Partial uniqueness on SQLite and shared SQL](#partial-uniqueness-on-sqlite-and-shared-sql) |
+|                                   |                                | `partialFilterExpression` | ⚠️     | [Partial uniqueness on SQLite, native PostgreSQL and shared SQL](#partial-uniqueness-on-sqlite-native-postgresql-and-shared-sql) |
 |                                   |                                | `sparse`                  | ⚠️     | Ordinary keys without expiration on SQLite and shared SQL, including [collated uniqueness](#collated-uniqueness-on-sqlite-and-shared-sql). Native PostgreSQL, MySQL and MariaDB require ordinary keys without collation or expiration. |
 |                                   |                                | `expireAfterSeconds`      | ⚠️     | Ordinary single-field TTL cleanup checks BSON date index keys, including multikey, dotted, and positional paths, and honors partial filters. SQLite, native PostgreSQL, MySQL, and the shared SQL backend recheck the current index policy and document inside the deletion transaction. The shared SQL path was verified through the MongoDB endpoint on Turso and DuckDB. Native PostgreSQL and the MySQL backend persist TTL settings for newly created indexes. Cleanup was verified on MySQL 8.4.13 and MariaDB 12.3.4. Earlier versions discarded the TTL setting on those backends. Time-series TTL supports metadata-only partial filters on SQLite. |
 |                                   |                                | `hidden`                  | ⚠️     | SQLite, native PostgreSQL, MySQL and shared SQL keep hidden indexes updated and enforce uniqueness. Queries cannot hint hidden indexes. MySQL excludes them with `IGNORE INDEX` while allowing other indexes. While any index is hidden, native PostgreSQL scans the collection for queries and explain, even when another index is visible. When a hidden index exists and FerretDB selects no visible index, SQLite falls back to a table scan. |

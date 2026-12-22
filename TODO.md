@@ -276,10 +276,11 @@ newest push, and the platforms each test image publishes from its registry.
   Unhinted whole-collection fast counts leave counters unchanged, and hinted
   document counts increment them.
 - **Staged uniqueness:** extend conversion to MySQL and HANA DocStore.
-  Add native PostgreSQL conversion for partial and collated indexes.
+  Add native PostgreSQL conversion for collated indexes.
   Handle oversized PostgreSQL `_id` keys beyond native B-tree limits and
-  preserve conflict owner order across updates and table rewrites. Verify staged conversion and locale-aware index rebuilds
-  on hosted shared SQL dialects.
+  preserve conflict owner order across updates and table rewrites.
+  Verify staged conversion and locale-aware index rebuilds on hosted
+  shared SQL dialects.
 - **Index visibility:**
   Extend index visibility edits to native HANA DocStore hash indexes.
   Verify the text index visibility lifecycle on a live HANA DocStore server.

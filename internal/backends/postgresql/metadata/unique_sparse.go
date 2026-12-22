@@ -25,6 +25,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -106,6 +107,15 @@ func writeUniqueKeys(ctx context.Context, tx pgx.Tx, schema string, indexes Inde
 		return err
 	}
 	for _, index := range indexes {
+		if index.PartialFilterExpression != nil {
+			matched, err := common.FilterDocumentContext(ctx, doc, index.PartialFilterExpression)
+			if err != nil {
+				return err
+			}
+			if !matched {
+				continue
+			}
+		}
 		paths := make([][]string, len(index.Key))
 		for i, key := range index.Key {
 			paths[i] = strings.Split(key.Field, ".")

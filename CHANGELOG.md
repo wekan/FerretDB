@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Enforce partial unique B-tree indexes on native PostgreSQL with simple
+  collation. Direct builds, staged conversion and competing updates check
+  only matching documents. Recreate older partial unique indexes to remove
+  their collection-wide constraint.
+
 - Stage, cancel, check and finalize unique B-tree indexes on native
   PostgreSQL with `collMod`. Support ordinary and sparse multikey indexes
   with simple collation, serialize competing writes, and report successful

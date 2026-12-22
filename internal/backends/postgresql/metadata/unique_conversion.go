@@ -23,6 +23,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -59,12 +60,33 @@ func (w *WriteIndexes) BeforeUpdate(ctx context.Context, tx pgx.Tx, schema strin
 	return nil
 }
 
+func (index IndexInfo) ordinaryBTree() bool {
+	return !slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Text || k.Hashed || k.Plane2D || k.Sphere2D })
+}
+
+// Older catalogs may contain unchecked filters. Validate them before
+// preparing the index even when the collection has no documents.
+func (index IndexInfo) validatePartialIndex() error {
+	if index.PartialFilterExpression == nil {
+		return nil
+	}
+	if index.Unique && index.Collation != nil {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "partial unique indexes require simple collation")
+	}
+	return common.ValidatePartialFilter(nil, index.PartialFilterExpression)
+}
+
 func modifyUnique(ctx context.Context, tx pgx.Tx, schema, table string, target *IndexInfo, change backends.IndexModification, old *backends.PreviousIndexOptions, modified *types.Document) error {
 	if target.Unique {
 		return nil
 	}
-	if target.Name == backends.DefaultIndexName || target.Collation != nil || target.PartialFilterExpression != nil || slices.ContainsFunc(target.Key, func(k IndexKeyPair) bool { return k.Text || k.Hashed || k.Plane2D || k.Sphere2D }) {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "unique conversion requires a simple B-tree without a partial filter")
+	if target.Name == backends.DefaultIndexName || target.Collation != nil || !target.ordinaryBTree() {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "unique conversion requires a B-tree with simple collation")
+	}
+	if change.PrepareUnique != nil && *change.PrepareUnique {
+		if err := target.validatePartialIndex(); err != nil {
+			return err
+		}
 	}
 	source := pgx.Identifier{schema, table}.Sanitize()
 	if _, err := tx.Exec(ctx, "LOCK TABLE "+source+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {

@@ -1286,7 +1286,7 @@ func IndexFieldTypeExpr(field string) string {
 func (r *Registry) indexCreateSQL(dbName, tableName string, index IndexInfo) string {
 	q := "CREATE "
 
-	if index.Unique && !index.Sparse {
+	if index.Unique && !index.Sparse && !index.ConvertedUnique {
 		q += "UNIQUE "
 	}
 
@@ -1372,11 +1372,19 @@ func (r *Registry) indexesCreate(ctx context.Context, p *pgxpool.Pool, dbName, c
 				}
 				sparseFunctionReady = true
 			}
+			if r.nativePostgreSQL && index.PartialFilterExpression != nil && index.ordinaryBTree() {
+				if err := index.validatePartialIndex(); err != nil {
+					return err
+				}
+				// Keep the PostgreSQL expression index available to ordinary reads.
+				// Enforce uniqueness only in the filtered BSON key table.
+				index.ConvertedUnique = index.Unique
+			}
 			index.PgIndex = pgIndexName(c.TableName, index.Name, allPgIndexes)
 			if _, err := exec.Exec(ctx, r.indexCreateSQL(dbName, c.TableName, index)); err != nil {
 				return MapHashedIndexError(err)
 			}
-			if index.Sparse && index.Unique {
+			if index.hasUniqueKeys() {
 				if err := createUniqueSparseKeys(ctx, exec.(pgx.Tx), dbName, c.TableName, index); err != nil {
 					return err
 				}

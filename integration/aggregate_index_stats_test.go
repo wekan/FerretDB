@@ -676,7 +676,7 @@ func TestCollModUniqueConflictOrder(t *testing.T) {
 }
 
 func TestCollModUniquePartial(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires partial uniqueness")
 	}
 	for _, direct := range []bool{false, true} {
@@ -1110,7 +1110,7 @@ func TestCollModUniqueWrites(t *testing.T) {
 }
 
 func TestCollModUniquePartialCompound(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires partial uniqueness")
 	}
 	ctx, c := setup.Setup(t)
@@ -1180,5 +1180,49 @@ func TestCollModUniqueConcurrent(t *testing.T) {
 			}
 		}
 		require.Equal(t, 1, successes)
+	}
+}
+
+func TestCollModUniquePartialConcurrent(t *testing.T) {
+	if !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires concurrent partial index updates")
+	}
+	ctx, c := setup.Setup(t)
+	const writers = 8
+	for i := range writers {
+		_, err := c.InsertOne(ctx, bson.M{"_id": i, "tenant": 1, "alias": "shared", "enabled": false})
+		require.NoError(t, err)
+	}
+	_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{"tenant", 1}, {"alias", 1}},
+		Options: options.Index().SetName("active").SetPartialFilterExpression(bson.M{"enabled": true}),
+	})
+	require.NoError(t, err)
+	for _, option := range []string{"prepareUnique", "unique"} {
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "active", option: true}}}).Err())
+		start := make(chan struct{})
+		done := make(chan error, writers)
+		for i := range writers {
+			go func() {
+				<-start
+				_, err := c.UpdateByID(ctx, i, bson.M{"$set": bson.M{"enabled": true}})
+				done <- err
+			}()
+		}
+		close(start)
+		successes := 0
+		for range writers {
+			if err := <-done; err == nil {
+				successes++
+			} else {
+				require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+			}
+		}
+		require.Equal(t, 1, successes)
+		// Failed claims must roll back their document updates. Releasing the
+		// winning claim must let any of the same writers compete again.
+		res, err := c.UpdateMany(ctx, bson.M{"enabled": true}, bson.M{"$set": bson.M{"enabled": false}})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, res.ModifiedCount)
 	}
 }
