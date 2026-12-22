@@ -16,6 +16,7 @@ package common
 
 import (
 	"context"
+	"slices"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -27,18 +28,29 @@ type roleKey struct{}
 // DatabaseRole describes a supported data grant. Global grants are defined
 // only on admin, even when assigned to a user from another database.
 type DatabaseRole struct {
-	Global, Write, Monitor, HostManager, ListDatabases bool
+	Global, Write  bool
+	ClusterActions []string
+}
+
+// Keep the advertised privileges and command checks on the same action list.
+var monitorActions = []string{
+	"getCmdLineOpts", "getDefaultRWConcern", "getParameter", "hostInfo", "inprog",
+	"listDatabases", "listSessions", "replSetGetConfig", "replSetGetStatus", "serverStatus",
+}
+
+var clusterActions = map[string][]string{
+	"clusterMonitor": monitorActions,
+	"clusterManager": {"getDefaultRWConcern", "listSessions", "replSetGetConfig", "replSetGetStatus"},
+	"hostManager":    {"killop"},
+	"clusterAdmin":   slices.Concat(monitorActions, []string{"killop"}),
 }
 
 // LookupDatabaseRole validates the role's defining database.
 func LookupDatabaseRole(db, name string) (DatabaseRole, bool) {
+	if actions, ok := clusterActions[name]; ok {
+		return DatabaseRole{ClusterActions: actions}, db == "admin"
+	}
 	switch name {
-	case "clusterAdmin":
-		return DatabaseRole{Monitor: true, HostManager: true, ListDatabases: true}, db == "admin"
-	case "hostManager":
-		return DatabaseRole{HostManager: true}, db == "admin"
-	case "clusterMonitor":
-		return DatabaseRole{Monitor: true}, db == "admin"
 	case "read", "readWrite":
 		return DatabaseRole{Write: name == "readWrite"}, true
 	case "readAnyDatabase", "readWriteAnyDatabase":
@@ -114,7 +126,7 @@ func HasDatabaseRole(ctx context.Context, db string, write bool) bool {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
 		scope := must.NotFail(role.Get("db")).(string)
 		grant, ok := LookupDatabaseRole(scope, must.NotFail(role.Get("role")).(string))
-		if !ok || grant.Monitor || grant.HostManager || write && !grant.Write {
+		if !ok || len(grant.ClusterActions) > 0 || write && !grant.Write {
 			continue
 		}
 		if grant.Global {
@@ -183,7 +195,7 @@ func CanListAllDatabases(ctx context.Context) bool {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
 		scope := must.NotFail(role.Get("db")).(string)
 		name := must.NotFail(role.Get("role")).(string)
-		if grant, ok := LookupDatabaseRole(scope, name); ok && (grant.Global || grant.ListDatabases) {
+		if grant, ok := LookupDatabaseRole(scope, name); ok && (grant.Global || slices.Contains(grant.ClusterActions, "listDatabases")) {
 			return true
 		}
 	}
@@ -213,18 +225,8 @@ func HasClusterAction(ctx context.Context, action string) bool {
 		scope := must.NotFail(role.Get("db")).(string)
 		name := must.NotFail(role.Get("role")).(string)
 		grant, ok := LookupDatabaseRole(scope, name)
-		if !ok {
-			continue
-		}
-		switch action {
-		case "listSessions", "inprog":
-			if grant.Monitor {
-				return true
-			}
-		case "killop":
-			if grant.HostManager {
-				return true
-			}
+		if ok && slices.Contains(grant.ClusterActions, action) {
+			return true
 		}
 	}
 	return false

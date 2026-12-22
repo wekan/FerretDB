@@ -460,8 +460,7 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	case "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase",
 		"dropDatabase", "collMod", "compact", "validate", "replSetInitiate",
 		"killAllSessions", "killAllSessionsByPattern",
-		"getCmdLineOpts", "getDefaultRWConcern", "getLog", "getParameter", "hostInfo", "serverStatus",
-		"replSetGetConfig", "replSetGetStatus", "getFreeMonitoringStatus", "setFreeMonitoring":
+		"getLog", "getFreeMonitoringStatus", "setFreeMonitoring":
 		if !setup {
 			return deny()
 		}
@@ -483,6 +482,20 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 		return deny()
 	}
 	ctx = common.WithUserRoles(ctx, roles)
+	switch name {
+	case "getCmdLineOpts", "getDefaultRWConcern", "getParameter", "hostInfo", "serverStatus", "replSetGetConfig", "replSetGetStatus":
+		if !common.HasClusterAction(ctx, name) {
+			return deny()
+		}
+		header, err := msg.Section0()
+		if err != nil {
+			return nil, err
+		}
+		if header.Get("$db") != "admin" {
+			return deny()
+		}
+		return ctx, nil
+	}
 	// Catalog writes can require a write grant even when they do not
 	// advance the applied timestamp through operationReply.
 	write := false

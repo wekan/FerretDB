@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Add local SCRAM `clusterManager` access to session listing, default
+  concerns and replica set inspection. Existing `clusterMonitor` and
+  `clusterAdmin` grants now include server diagnostics. Review these
+  assignments before upgrading. Merge overlapping cluster privileges.
+
 - Support the `admin.clusterAdmin` built-in role for local SCRAM
   operation and session listing, operation cancellation and database
   listing. Report the four supported actions in privilege queries.

@@ -930,8 +930,8 @@ supported user databases. Neither role grants data access to `local` or
 management still apply. A role defined on the wrong database returns
 `RoleNotFound` (31).
 
-For cross-user session diagnostics, grant the
-[`clusterMonitor` role on admin](#session-listing-privileges).
+For cross-user session diagnostics, see the
+[cluster roles on admin](#session-listing-privileges).
 
 A role string uses the account database. Use an object for another database.
 `updateUser` replaces the role list when supplied. Repeating a grant or
@@ -969,10 +969,13 @@ rights. Use the setup account for the following commands.
   **An empty array or any pattern without either selector matches all sessions**,
   including a pattern containing only `users` or `roles`. To select named users,
   pass a nonempty array of `{ user, db }` documents to `killAllSessions`.
-- Server diagnostics include `serverStatus`, `hostInfo`, `getLog`,
-  `getCmdLineOpts`, `getParameter` and `getDefaultRWConcern`.
-- Replica set inspection and monitoring include `replSetGetConfig`,
-  `replSetGetStatus`, `getFreeMonitoringStatus` and `setFreeMonitoring`.
+- Log access and free monitoring include `getLog`, `getFreeMonitoringStatus`
+  and `setFreeMonitoring`.
+
+For delegated server diagnostics, grant a [cluster role](#operation-cancellation)
+and run the commands on `admin`. Replica set inspection requires a configured
+replica set name. `getCmdLineOpts` returns the compatibility response with
+an empty `parsed` document.
 
 Run `renameCollection` on `admin` with both collection names qualified.
 For example, a user with `readWrite` on `reports` can run
@@ -1031,8 +1034,10 @@ Do not use these checks as a tenant security boundary.
 
 #### Session listing privileges
 
-The local SCRAM implementation of `clusterMonitor` grants the
-`listSessions` and [`inprog`](#operation-cancellation) cluster actions. It does not grant application data
+The local SCRAM roles `clusterManager`, `clusterMonitor` and `clusterAdmin`
+grant `listSessions`. For session listing and replica set inspection without
+cross-user operation listing, use `clusterManager`. The other two roles also
+grant [`inprog`](#operation-cancellation). None grants application data
 access, direct reads of `config.system.sessions`, or session termination.
 As the setup user, grant the role to an existing account in `reports`.
 
@@ -3126,9 +3131,15 @@ FerretDB supports these parts of MongoDB's built-in roles on `admin`.
 
 | Role | Supported actions | Cross-user access |
 | --- | --- | --- |
-| `clusterMonitor` | `inprog`, `listSessions` | Inspect operations and sessions. |
+| `clusterManager` | `getDefaultRWConcern`, `listSessions`, `replSetGetConfig`, `replSetGetStatus` | Inspect sessions, default concerns and replica set state. |
+| `clusterMonitor` | All supported `clusterManager` actions plus `getCmdLineOpts`, `getParameter`, `hostInfo`, `inprog`, `listDatabases`, `serverStatus` | Inspect operations, server diagnostics and database names. |
 | `hostManager` | `killop` | Interrupt an operation by ID. |
-| `clusterAdmin` | `inprog`, `killop`, `listDatabases`, `listSessions` | Inspect operations and sessions, interrupt operations and list databases. |
+| `clusterAdmin` | All supported `clusterMonitor` actions plus `killop` | Inspect and interrupt operations. |
+
+**Upgrade note** — Existing `clusterMonitor` and `clusterAdmin` grants now
+allow more server diagnostics. Review assignments before upgrading.
+Use `connectionStatus` with `showPrivileges: true` to check the combined
+actions on the current connection.
 
 Grant only the actions needed. For example, use `clusterMonitor` for
 read-only diagnostics. To combine diagnostics with operation cancellation
@@ -3141,9 +3152,9 @@ db.getSiblingDB("reports").runCommand({
 })
 ```
 
-These three local roles grant no application data access. FerretDB
+These four local roles grant no application data access. FerretDB
 implements only the listed actions of `clusterAdmin`. Session termination
-across users, server diagnostics such as `serverStatus`, and user management
+across users, log access and user management
 still require the setup account.
 
 The legacy `currentOp` command lists all users for a monitor unless

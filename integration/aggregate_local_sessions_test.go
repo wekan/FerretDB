@@ -226,7 +226,7 @@ func TestSessionListingPrivileges(t *testing.T) {
 	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
 		t.Skip("requires local SCRAM and persistent sessions")
 	}
-	s := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{SessionRefreshInterval: 100 * time.Millisecond}})
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{ReplSetName: "integration", SessionRefreshInterval: 100 * time.Millisecond}})
 	ctx, db := s.Ctx, s.Collection.Database()
 	user := "monitor_" + primitive.NewObjectID().Hex()
 	role := bson.M{"db": "admin", "role": "clusterMonitor"}
@@ -282,7 +282,25 @@ func TestSessionListingPrivileges(t *testing.T) {
 	denied(err)
 	var info bson.M
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"rolesInfo", "clusterMonitor"}, {"showPrivileges", true}}).Decode(&info))
-	require.Contains(t, info["roles"].(bson.A)[0].(bson.M)["privileges"], bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"inprog", "listSessions"}})
+	monitorActions := bson.A{"getCmdLineOpts", "getDefaultRWConcern", "getParameter", "hostInfo", "inprog", "listDatabases", "listSessions", "replSetGetConfig", "replSetGetStatus", "serverStatus"}
+	require.Contains(t, info["roles"].(bson.A)[0].(bson.M)["privileges"], bson.M{"resource": bson.M{"cluster": true}, "actions": monitorActions})
+	diagnostics := func(manager bool) {
+		t.Helper()
+		for _, cmd := range []bson.D{{{"getDefaultRWConcern", 1}}, {{"replSetGetConfig", 1}}, {{"replSetGetStatus", 1}}} {
+			require.NoError(t, admin.RunCommand(ctx, cmd).Err(), cmd)
+		}
+		for _, cmd := range []bson.D{{{"getParameter", "*"}}, {{"getCmdLineOpts", 1}}, {{"hostInfo", 1}}, {{"serverStatus", 1}}, {{"listDatabases", 1}, {"authorizedDatabases", false}, {"nameOnly", true}}} {
+			err := admin.RunCommand(ctx, cmd).Err()
+			if manager {
+				denied(err)
+			} else {
+				require.NoError(t, err, cmd)
+			}
+		}
+		denied(admin.RunCommand(ctx, bson.D{{"getLog", "global"}}).Err())
+		denied(client.Database(db.Name()).RunCommand(ctx, bson.D{{"serverStatus", 1}}).Err())
+	}
+	diagnostics(false)
 	var cursors []*mongo.Cursor
 	for _, stage := range []string{"$listLocalSessions", "$listSessions"} {
 		for _, tc := range []struct {
@@ -346,14 +364,14 @@ func TestSessionListingPrivileges(t *testing.T) {
 	require.EqualValues(t, 31, ce.Code)
 	combined := bson.M{"db": "admin", "role": "clusterAdmin"}
 	require.NoError(t, change("grantRolesToUser", combined))
-	denied(admin.RunCommand(ctx, bson.D{{"serverStatus", 1}}).Err())
+	diagnostics(false)
 	denied(admin.RunCommand(ctx, bson.D{{"killAllSessions", bson.A{bson.M{"user": "absent", "db": "test"}}}}).Err())
 	denied(config.FindOne(ctx, bson.M{}).Err())
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"listDatabases", 1}, {"authorizedDatabases", false}, {"nameOnly", true}}).Err())
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"rolesInfo", "clusterAdmin"}, {"showPrivileges", true}}).Decode(&info))
 	def := info["roles"].(bson.A)[0].(bson.M)
 	require.Empty(t, def["roles"])
-	want := bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"inprog", "killop", "listDatabases", "listSessions"}}}
+	want := bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"getCmdLineOpts", "getDefaultRWConcern", "getParameter", "hostInfo", "inprog", "killop", "listDatabases", "listSessions", "replSetGetConfig", "replSetGetStatus", "serverStatus"}}}
 	require.Equal(t, want, def["privileges"])
 	var status bson.M
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"connectionStatus", 1}, {"showPrivileges", true}}).Decode(&status))
@@ -365,4 +383,33 @@ func TestSessionListingPrivileges(t *testing.T) {
 	require.False(t, c.Next(ctx))
 	denied(c.Err())
 	denied(admin.RunCommand(ctx, bson.D{{"listDatabases", 1}, {"authorizedDatabases", false}}).Err())
+	denied(admin.RunCommand(ctx, bson.D{{"serverStatus", 1}}).Err())
+	manager := bson.M{"role": "clusterManager", "db": "admin"}
+	require.NoError(t, change("grantRolesToUser", manager))
+	diagnostics(true)
+	denied(admin.RunCommand(ctx, bson.D{{"currentOp", 1}}).Err())
+	denied(client.Database("admin").Collection("items").FindOne(ctx, bson.M{}).Err())
+	c, err = list("$listLocalSessions", all)
+	require.NoError(t, err)
+	require.True(t, c.Next(ctx))
+	require.NoError(t, c.Close(ctx))
+	require.NoError(t, change("grantRolesToUser", role))
+	require.NoError(t, admin.RunCommand(ctx, bson.D{{"connectionStatus", 1}, {"showPrivileges", true}}).Decode(&status))
+	require.Equal(t, bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": monitorActions}}, status["authInfo"].(bson.M)["authenticatedUserPrivileges"])
+	require.NoError(t, change("revokeRolesFromUser", role))
+	global := bson.M{"role": "readAnyDatabase", "db": "admin"}
+	require.NoError(t, change("grantRolesToUser", global))
+	require.NoError(t, admin.RunCommand(ctx, bson.D{{"connectionStatus", 1}, {"showPrivileges", true}}).Decode(&status))
+	var cluster []bson.M
+	for _, v := range status["authInfo"].(bson.M)["authenticatedUserPrivileges"].(bson.A) {
+		priv := v.(bson.M)
+		if priv["resource"].(bson.M)["cluster"] == true {
+			cluster = append(cluster, priv)
+		}
+	}
+	require.Len(t, cluster, 1)
+	require.Equal(t, bson.A{"getDefaultRWConcern", "listDatabases", "listSessions", "replSetGetConfig", "replSetGetStatus"}, cluster[0]["actions"])
+	require.NoError(t, change("revokeRolesFromUser", global))
+	require.NoError(t, change("revokeRolesFromUser", manager))
+	denied(admin.RunCommand(ctx, bson.D{{"replSetGetStatus", 1}}).Err())
 }
