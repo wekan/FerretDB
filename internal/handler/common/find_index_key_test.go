@@ -242,7 +242,35 @@ func TestProfileFindKeysRanges(t *testing.T) {
 	}
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: nested}, index, []string{"group"}))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: query}, index, []string{"group"}))
-	require.Nil(t, FindKeyCounter(&FindParams{Filter: and(query, doc("group", int32(1)))}, index, nil))
+	overlap := FindKeyCounter(&FindParams{Filter: and(query, doc("group", int32(1)))}, index, nil)
+	require.NotNil(t, overlap)
+	for group, want := range map[int32]int{1: 4, 2: 0} {
+		got, err := overlap(t.Context(), doc("group", group, "obj", doc("n", arr)))
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	_, overlapErr := overlap(t.Context(), doc("group", arr, "obj", doc("n", int32(1))))
+	require.Error(t, overlapErr)
+	// Two mixed unions on the same path exceed the product budget.
+	other := types.MakeArray(35)
+	for i := range 34 {
+		other.Append(doc("group", int32(i+30)))
+	}
+	other.Append(doc("group", doc("$gt", int32(60))))
+	mixedOverlap := FindKeyCounter(&FindParams{Filter: and(doc("$or", large), doc("$or", other))}, index, nil)
+	require.NotNil(t, mixedOverlap)
+	for group, want := range map[int32]int{29: 0, 30: 4, 32: 4, 33: 0, 61: 0} {
+		got, err := mixedOverlap(t.Context(), doc("group", group, "obj", doc("n", arr)))
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	pointsOverlap := FindKeyCounter(&FindParams{Filter: and(groups, or(doc("group", int32(2)), doc("group", int32(3))))}, index, nil)
+	require.NotNil(t, pointsOverlap)
+	for group, want := range map[int32]int{1: 0, 2: 4, 3: 0} {
+		got, err := pointsOverlap(t.Context(), doc("group", group, "obj", doc("n", arr)))
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: and(query, doc("missing", true))}, index, nil))
 	wider := &backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "tenant"}, {Field: "group"}, {Field: "obj.n"}}}
 	skipped := FindKeyCounter(&FindParams{Filter: query}, wider, nil)
@@ -303,7 +331,13 @@ func TestProfileFindKeysRanges(t *testing.T) {
 	require.Equal(t, 4, hits)
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: or(groups, doc("$expr", true))}, index, nil))
 	outer.Append(doc("$or", shared))
-	require.Nil(t, FindKeyCounter(&FindParams{Filter: wrapped}, index, nil))
+	repeated := FindKeyCounter(&FindParams{Filter: wrapped}, index, nil)
+	require.NotNil(t, repeated)
+	_, err = repeated(t.Context(), doc("group", int32(1), "obj", doc("n", arr)))
+	require.Error(t, err)
+	_, err = repeated(t.Context(), doc("group", int32(1), "obj", must.NotFail(types.NewArray(doc("n", int32(2))))))
+	require.Error(t, err)
+
 	branches := types.MakeArray(2)
 	branches.Append(doc("obj.n", doc("$gte", int32(2))), doc("obj.n", doc("$lt", int32(5))))
 	conjunct := &FindParams{Filter: doc("group", int32(1), "$and", branches)}

@@ -497,10 +497,29 @@ pair together to avoid counting keys from unrelated tenants.
 
 For mixed ranges and compound alternatives, the profiler generates at
 most 1,024 combinations per expansion pass, including intermediate
-products. Above that limit, it can test independent groups directly on
-each compound key. Groups must use separate top-level paths. Each branch
+products. Above that limit, it can test groups directly on each
+compound key, including groups that share scalar fields. Each branch
 can constrain different positions, including fields after an omitted
 leading or middle field.
+
+When two groups constrain the same scalar field, the key must satisfy
+both groups. For example, on an index over tenant and score, only the
+west tenant qualifies here.
+
+```javascript
+db.results.find({
+  $and: [
+    { $or: [{ tenant: "east" }, { tenant: "west" }] },
+    { $or: [{ tenant: "west" }, { tenant: "north" }] }
+  ]
+}).hint({ tenant: 1, score: 1 })
+```
+
+A document with `tenant: "west"` and `score: [2, 2, 4]` contributes two
+keys. A document with `tenant: ["east", "north"]` and `score: 2` can match through
+different array elements. When evaluating groups directly, the profiler
+omits the count if a shared path crosses an array. This also applies
+to dotted paths through arrays of documents.
 
 For example, consider an index on `{ tenant: 1, group: 1, score: 1 }`.
 One group lists 35 allowed tenant and group pairs. Another lists 35
@@ -509,7 +528,6 @@ key without generating 1,225 branches. A key that satisfies two score
 intervals still contributes one hit. A tenant from one pair and a group
 from another pair do not qualify unless that combination is also listed.
 
-The same rule applies when an outer `$or` includes that product.
 For example, with `pairs` and `intervals` holding the two lists above,
 the following query adds a single exception.
 
@@ -546,9 +564,9 @@ in the full index. A document in group b contributes zero. The same
 rule applies if only group is specified. The logical count does not
 indicate whether the storage engine can seek past the omitted fields.
 
-If a branch needs an unmeasured access path or the groups cannot be
-checked independently above the limit, the profiler omits the combined
-count. The query and its results are unchanged.
+If a branch needs an unmeasured access path or the profiler cannot
+resolve the bounds of all groups, it omits the combined count.
+The query and its results are unchanged.
 
 The profiler needs all indexed fields, including trailing fields of a
 compound index, to reconstruct array entries. It omits counts for

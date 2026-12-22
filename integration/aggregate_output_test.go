@@ -2662,6 +2662,21 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 	for i, want := range []int{2, 1, 0} {
 		require.EqualValues(t, want, rows[i]["keysExamined"], "%v", rows)
 	}
+	// The common group predicate intersects the first union. Only v
+	// expands into multiple keys, so both d and e remain measurable.
+	rows = profile(bson.M{"group": "a", "$and": bson.A{bson.M{"$or": groups}, bson.M{"$or": choices}}}, options.Find())
+	require.Len(t, rows, 2)
+	require.EqualValues(t, 2, rows[0]["keysExamined"], "%v", rows)
+	require.EqualValues(t, 0, rows[1]["keysExamined"])
+	// d and e can come from different array elements. Keep returning
+	// the document without publishing a false zero for their intersection.
+	rows = profile(bson.M{"v": "e", "$and": bson.A{
+		bson.M{"$or": groups}, bson.M{"$or": choices},
+		bson.M{"$or": bson.A{bson.M{"v": "d"}, bson.M{"v": "x"}}},
+	}}, options.Find())
+	require.Len(t, rows, 2)
+	require.EqualValues(t, 1, rows[0]["nreturned"])
+	require.NotContains(t, rows[0], "keysExamined")
 	// The nested product overlaps a/d and the outer union adds c/d.
 	rows = profile(bson.M{"$or": bson.A{
 		bson.M{"$and": bson.A{bson.M{"$or": groups}, bson.M{"$or": choices}}},

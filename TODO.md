@@ -84,7 +84,7 @@ newest push, and the platforms each test image publishes from its registry.
 
 - Extend `profile` key counts for ordinary secondary indexes to
   collation, unions spanning multiple indexes and incomplete decoded keys.
-  Extend large union counts to groups with overlapping paths.
+  Resolve multikey bounds for union groups that share array paths.
   Verify automatic hash plans on remote shared SQL services.
   Measure keys discarded by SQL filters when storage statistics permit.
   Investigate MongoDB interval

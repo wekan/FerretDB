@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Count logical index keys for overlapping scalar predicates in
+  conjunctive groups of unions, including products above the expansion
+  limit. Omit ambiguous counts when separate groups can match different
+  elements of a shared array path.
+
 - Count logical keys for ordinary compound index scans when filters
   skip leading or middle fields. Check each union branch at its own
   index positions and include unconstrained fields when distinguishing

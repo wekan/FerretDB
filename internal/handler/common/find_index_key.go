@@ -1040,7 +1040,7 @@ func profileFactors(filter, common *types.Document, groups *[]*types.Array) bool
 
 // profileFactor represents either a leaf, a union, or a conjunction.
 // A leaf selects its constrained positions. A group tracks all positions
-// used by any child, so independent groups cannot bind the same path.
+// used by any child to detect shared paths in conjunctions.
 // Positions are relative to the full index even inside a nested union.
 type profileFactor struct {
 	positions []int
@@ -1050,7 +1050,7 @@ type profileFactor struct {
 	slot      int
 }
 
-func compileProfileFactor(filter *types.Document, index *backends.IndexInfo, leaves *[]*profileKeyBranch) *profileFactor {
+func compileProfileFactor(filter *types.Document, index *backends.IndexInfo, leaves *[]*profileKeyBranch, shared map[string]bool) *profileFactor {
 	common := types.MakeDocument(0)
 	var groups []*types.Array
 	if !profileFactors(filter, common, &groups) {
@@ -1084,7 +1084,7 @@ func compileProfileFactor(filter *types.Document, index *backends.IndexInfo, lea
 			if !ok {
 				return nil
 			}
-			part := compileProfileFactor(child, index, leaves)
+			part := compileProfileFactor(child, index, leaves, shared)
 			if part == nil {
 				return nil
 			}
@@ -1105,16 +1105,22 @@ func compileProfileFactor(filter *types.Document, index *backends.IndexInfo, lea
 		return children[0]
 	}
 	result := &profileFactor{children: children}
-	roots := make(map[string]bool)
+	// Only an intersection across different children needs an array
+	// check. Repeated paths within a union are alternatives.
+	owners := make(map[string]*profileFactor)
+	used := make([]bool, len(index.Key))
 	for _, part := range children {
 		for _, pos := range part.positions {
 			root, _, _ := strings.Cut(index.Key[pos].Field, ".")
-			if roots[root] {
-				return nil
+			if owner := owners[root]; owner != nil && owner != part {
+				shared[root] = true
 			}
-			roots[root] = true
+			owners[root] = part
+			if !used[pos] {
+				used[pos] = true
+				result.positions = append(result.positions, pos)
+			}
 		}
-		result.positions = append(result.positions, part.positions...)
 	}
 	return result
 }
@@ -1151,15 +1157,31 @@ func factoredKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []stri
 		return nil
 	}
 	var leaves []*profileKeyBranch
-	root := compileProfileFactor(p.Filter, index, &leaves)
+	shared := make(map[string]bool)
+	root := compileProfileFactor(p.Filter, index, &leaves, shared)
 	if root == nil {
 		return nil
+	}
+	var checks []profileRange
+	for _, pos := range root.positions {
+		path := index.Key[pos].Field
+		name, _, _ := strings.Cut(path, ".")
+		if shared[name] {
+			checks = append(checks, profileRange{path: strings.Split(path, ".")})
+		}
 	}
 	return func(ctx context.Context, doc *types.Document) (int, error) {
 		if predicate := index.PartialFilterExpression; predicate != nil {
 			member, err := FilterDocumentContext(ctx, doc, predicate)
 			if err != nil || !member {
 				return 0, err
+			}
+		}
+		// Different elements may satisfy separate conditions. The
+		// profiler cannot infer a single key intersection in that case.
+		for _, check := range checks {
+			if check.hasArray(doc) {
+				return 0, errors.New("cannot intersect multikey profile bounds")
 			}
 		}
 		active := make([]bool, len(leaves))
@@ -1189,11 +1211,10 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 	}
 	budget := profileExpansionLimit
 	filters := profileAlternatives(p.Filter, &budget)
-	if budget < 0 {
+	// Even a small product can have alternatives that cannot merge
+	// into one BSON predicate, such as intersecting point lists.
+	if budget < 0 || len(filters) == 0 {
 		return factoredKeyCounter(p, index, decoded)
-	}
-	if len(filters) == 0 {
-		return nil
 	}
 	branches := make([]*profileKeyBranch, len(filters))
 	for i, filter := range filters {
