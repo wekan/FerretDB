@@ -518,7 +518,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 				continue
 			}
 			if writeStage == "$merge" && !explainExecution {
-				merge, err = h.prepareAggregateMerge(connCtx, dbName, must.NotFail(d.Get(writeStage)), vars)
+				merge, err = h.prepareAggregateMerge(connCtx, dbName, must.NotFail(d.Get(writeStage)), vars, collation)
 				if err != nil {
 					return nil, err
 				}
@@ -1464,6 +1464,20 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 					return ctx, unsupported
 				}
 				filters = append(filters, filter)
+			}
+		case "$out":
+			// The output namespace is literal. Only the input pipeline compares values.
+		case "$merge":
+			if merge, ok := arg.(*types.Document); ok {
+				if bindings, err := merge.Get("let"); err == nil && !common.CollatableOperand(bindings) {
+					return ctx, unsupported
+				}
+				mode, _ := merge.Get("whenMatched")
+				if updates, ok := mode.(*types.Array); ok {
+					for j := range updates.Len() {
+						pending = append(pending, must.NotFail(updates.Get(j)))
+					}
+				}
 			}
 		case "$search", "$searchMeta":
 			// Search uses its index analyzer and exact filters independently of collation.

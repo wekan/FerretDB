@@ -571,6 +571,10 @@ current document.
 
 ## Write results to a collection with $out
 
+The input pipeline uses the aggregate command's collation. For example,
+with numeric ordering enabled, a filter of `{ status: { $gte: "open10" } }`
+excludes `open2`. The output retains the original BSON values.
+
 Use `$out` as the final stage to write the pipeline results to a new
 regular collection.
 
@@ -650,7 +654,32 @@ default and uses up to 100 MiB of BSON input when disk use is disabled.
 After a document-level write error, FerretDB attempts the remaining writes
 in that batch and returns the batch error before starting the next batch.
 Successful writes remain in the destination. Batch boundaries use an
-estimate of BSON write size. Binary collation is supported for execution.
+estimate of BSON write size.
+
+For locale-aware matching, use the same collation on the destination
+unique index and the aggregation. A different strength or numeric
+ordering can make the index ineligible and cause error 51183.
+
+```javascript
+const locale = { locale: "en", strength: 1, numericOrdering: true };
+db.summary.createIndex({ account: 1 }, { unique: true, collation: locale });
+db.orders.aggregate([
+  { $match: { status: { $gte: "open10" } } },
+  { $unset: "_id" },
+  { $merge: {
+      into: "summary", on: "account",
+      let: { active: { $eq: ["$status", "OPEN10"] } },
+      whenMatched: [{ $set: { active: "$$active" } }],
+      whenNotMatched: "discard"
+  } }
+], { collation: locale });
+```
+
+An incoming `ecole` matches a stored `École`. The update above leaves the
+stored spelling intact. FerretDB checks the result of a matched pipeline
+against the original destination key and rejects key changes with error 66.
+The command collation also applies to comparisons in `let` and the matched
+pipeline.
 
 ## Explain a $merge target
 

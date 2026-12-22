@@ -37,15 +37,15 @@ import (
 )
 
 type aggregateMerge struct {
-	db, collection      string
-	keys                []types.Path
-	matched, notMatched string
-	pipeline            *types.Array
-	let, vars           *types.Document
+	db, collection       string
+	keys                 []types.Path
+	matched, notMatched  string
+	pipeline             *types.Array
+	let, vars, collation *types.Document
 }
 
-func (h *Handler) prepareAggregateMerge(ctx context.Context, dbName string, target any, vars *types.Document) (*aggregateMerge, error) {
-	m := &aggregateMerge{matched: "merge", notMatched: "insert", vars: vars}
+func (h *Handler) prepareAggregateMerge(ctx context.Context, dbName string, target any, vars, collation *types.Document) (*aggregateMerge, error) {
+	m := &aggregateMerge{matched: "merge", notMatched: "insert", vars: vars, collation: collation}
 	keyNames := []string{"_id"}
 	if spec, ok := target.(*types.Document); ok {
 		target = must.NotFail(spec.Get("into"))
@@ -125,7 +125,7 @@ func (h *Handler) mergeDestination(ctx context.Context, m *aggregateMerge) (back
 		return nil, err
 	default:
 		for _, index := range indexes.Indexes {
-			if mergeIndexSupportsKeys(index, keys, nil) {
+			if mergeIndexSupportsKeys(index, keys, m.collation) {
 				return coll, nil
 			}
 		}
@@ -417,7 +417,11 @@ func (h *Handler) mergeDocument(ctx context.Context, m *aggregateMerge, coll bac
 			if err != nil {
 				return err
 			}
-			pipeline = append(pipeline, mergeCheckKeys{keys: m.keys, source: doc, maxSize: int64(h.MaxBsonObjectSizeBytes)})
+			check := &mergeCheckKeys{keys: m.keys, original: doc, maxSize: int64(h.MaxBsonObjectSizeBytes)}
+			if common.HasReadCollation(ctx) && (len(m.keys) != 1 || m.keys[0].String() != "_id") {
+				pipeline = append([]aggregations.Stage{mergeCaptureKeys{check}}, pipeline...)
+			}
+			pipeline = append(pipeline, check)
 		}
 		result, err := h.findAndModifyDocument(ctx, params, pipeline, false)
 		if err != nil {
@@ -451,14 +455,30 @@ func (h *Handler) mergeDocument(ctx context.Context, m *aggregateMerge, coll bac
 	return handleUpdateError(m.db, m.collection, "findAndModify", err)
 }
 
-// mergeCheckKeys validates the result of a whenMatched pipeline before it is written.
-type mergeCheckKeys struct {
-	keys    []types.Path
-	source  *types.Document
-	maxSize int64
+// A collated match can have a different spelling from the incoming key.
+// Snapshot the target before the single-document update pipeline runs.
+type mergeCaptureKeys struct{ check *mergeCheckKeys }
+
+func (capture mergeCaptureKeys) Process(_ context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+	out := iterator.ForFunc(func() (struct{}, *types.Document, error) {
+		key, doc, err := iter.Next()
+		if err == nil {
+			capture.check.original = doc.DeepCopy()
+		}
+		return key, doc, err
+	})
+	closer.Add(out)
+	return out, nil
 }
 
-func (check mergeCheckKeys) Process(_ context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+// mergeCheckKeys validates the result of a whenMatched pipeline before it is written.
+type mergeCheckKeys struct {
+	keys     []types.Path
+	original *types.Document
+	maxSize  int64
+}
+
+func (check *mergeCheckKeys) Process(_ context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
 	out := iterator.ForFunc(func() (struct{}, *types.Document, error) {
 		key, doc, err := iter.Next()
 		if err != nil {
@@ -469,7 +489,7 @@ func (check mergeCheckKeys) Process(_ context.Context, iter types.DocumentsItera
 				continue // The update pipeline preserves and validates _id.
 			}
 			value := mergeKeyValue(doc, path)
-			if value == nil || types.Compare(value, mergeKeyValue(check.source, path)) != types.Equal {
+			if value == nil || types.Compare(value, mergeKeyValue(check.original, path)) != types.Equal {
 				return key, nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrImmutableField,
 					"$merge update pipeline would modify an 'on' field: "+path.String())
 			}

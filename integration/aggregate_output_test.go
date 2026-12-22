@@ -2903,3 +2903,45 @@ func TestProfilerIndexMembership(t *testing.T) {
 		scan("active", options.Index().SetPartialFilterExpression(bson.M{"active": true}), 3)
 	}
 }
+
+func TestOutputLocaleCollation(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	db := source.Database()
+	target := db.Collection("localized")
+	locale := &options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}
+	_, err := source.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "key": "ecole", "status": "OPEN10"},
+		bson.M{"_id": 2, "key": "other", "status": "open2"},
+	})
+	require.NoError(t, err)
+	_, err = target.InsertOne(ctx, bson.M{"_id": 9, "key": "École"})
+	require.NoError(t, err)
+	_, err = target.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"key", 1}}, Options: options.Index().SetUnique(true).SetCollation(locale)})
+	require.NoError(t, err)
+	match := bson.M{"$match": bson.M{"status": bson.M{"$gte": "open10"}}}
+	output := db.Collection("selected")
+	run := func(last bson.M, collation *options.Collation) error {
+		cur, err := source.Aggregate(ctx, []bson.M{match, {"$unset": "_id"}, last}, options.Aggregate().SetCollation(collation))
+		if err != nil {
+			return err
+		}
+		return cur.Close(ctx)
+	}
+	require.NoError(t, run(bson.M{"$out": output.Name()}, locale))
+	count, err := output.CountDocuments(ctx, bson.M{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
+	require.NoError(t, output.FindOne(ctx, bson.M{"key": "ecole"}).Err())
+	fields := bson.M{"accepted": "$$accepted", "same": bson.M{"$eq": bson.A{"$key", "$$new.key"}}}
+	merge := bson.M{"$merge": bson.M{"into": target.Name(), "on": "key", "let": bson.M{"new": "$$ROOT", "accepted": bson.M{"$eq": bson.A{"$status", "open10"}}}, "whenMatched": bson.A{bson.M{"$set": fields}}, "whenNotMatched": "fail"}}
+	require.NoError(t, run(merge, locale))
+	require.NoError(t, target.FindOne(ctx, bson.M{"_id": 9, "key": "École", "accepted": true, "same": true}).Err())
+	var ce mongo.CommandError
+	require.ErrorAs(t, run(merge, &options.Collation{Locale: "en", Strength: 2, NumericOrdering: true}), &ce)
+	require.EqualValues(t, 51183, ce.Code)
+	fields["key"] = "other"
+	require.ErrorAs(t, run(merge, locale), &ce)
+	require.EqualValues(t, 66, ce.Code)
+	require.NoError(t, target.FindOne(ctx, bson.M{"_id": 9, "key": "École"}).Err())
+}

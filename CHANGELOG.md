@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support locale-aware input pipelines for `$out` and `$merge`. Match
+  destination keys using the command collation, check the unique index
+  again at execution and preserve immutable keys in matched pipelines.
+
 - Support collation alongside `$search`, `$searchMeta` and `$text` and
   expose search and text scores to locale-aware expressions. Preserve
   analyzer settings and exact search filters. Defer metadata access
