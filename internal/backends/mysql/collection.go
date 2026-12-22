@@ -194,7 +194,7 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 			indexes = meta.HashedIndexes()
 		}
 		var fields []string
-		hashes, hashArgs, fields, hashIndex = hashedNarrowing(filter, indexes)
+		hashes, hashArgs, fields, hashIndex = hashedNarrowing(filter, indexes, hintedHash)
 		filter = backends.WithoutHashedIndexFields(filter, fields)
 	}
 

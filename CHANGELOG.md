@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support hinted compound hash lookups across omitted prefix fields on
+  SQLite, PostgreSQL, MySQL and MariaDB. Count confirmed logical index
+  hits before collision checks and keep automatic selection limited to
+  complete prefixes.
+
 - Count shared SQL hash bucket lookups with missing or partially
   specified prefix fields when a hint selects the index. Recheck the
   supplied fields before counting collisions. Keep automatic hash

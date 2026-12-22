@@ -42,7 +42,12 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document, require
 				field = key.Field
 				break
 			}
-			condition, values := hashedPrefixCondition(key.Field, backends.HashedEqualityValues(filter, key.Field))
+			operands := backends.HashedEqualityValues(filter, key.Field)
+			if requiredIndex != "" && len(operands) == 0 {
+				// Search across prefix values without removing residual conditions.
+				continue
+			}
+			condition, values := hashedPrefixCondition(key.Field, operands)
 			if condition == "" || len(args)+len(values) > 512 {
 				break
 			}

@@ -83,7 +83,7 @@ func TestPostgreSQLHashedSearchPlan(t *testing.T) {
 			filter := must.NotFail(types.NewDocument("$and", must.NotFail(types.NewArray(
 				must.NotFail(types.NewDocument("tenant", tc.prefix)), must.NotFail(types.NewDocument("value", 7.9)),
 			))))
-			condition, args, fields := hashedWhere(&p, schema, meta.Indexes, filter)
+			condition, args, fields := hashedWhere(&p, schema, meta.Indexes, filter, false)
 			require.Equal(t, []string{"tenant", "value"}, fields)
 			require.Equal(t, tc.args, args)
 			require.Equal(t, fmt.Sprintf("$%d", len(args)+1), p.Next())
@@ -108,13 +108,23 @@ func TestPostgreSQLHashedSearchPlan(t *testing.T) {
 			require.Contains(t, indexCondition, "_ferretdb_hashed_key")
 		})
 	}
+	t.Run("OmittedPrefix", func(t *testing.T) {
+		var p metadata.Placeholder
+		filter := must.NotFail(types.NewDocument("value", 7.1))
+		where, _, _ := hashedWhere(&p, schema, meta.Indexes, filter, false)
+		require.Empty(t, where)
+		where, args, fields := hashedWhere(&p, schema, meta.Indexes, filter, true)
+		require.Contains(t, where, "_ferretdb_hashed_key")
+		require.Equal(t, []string{"value"}, fields)
+		require.Equal(t, []any{int64(9174449368162552349)}, args)
+	})
 	t.Run("Disjunction", func(t *testing.T) {
 		filter := must.NotFail(types.NewDocument("$or", must.NotFail(types.NewArray(
 			must.NotFail(types.NewDocument("tenant", "org", "value", 7.1)),
 			must.NotFail(types.NewDocument("tenant", "other", "value", 8.9)),
 		))))
 		var p metadata.Placeholder
-		where, args, fields := hashedWhere(&p, schema, meta.Indexes, filter)
+		where, args, fields := hashedWhere(&p, schema, meta.Indexes, filter, false)
 		require.Equal(t, []string{"tenant", "value"}, fields)
 		require.Len(t, args, 4)
 		require.Contains(t, where, "IN ($1, $2)")
@@ -126,7 +136,7 @@ func TestPostgreSQLHashedSearchPlan(t *testing.T) {
 			must.NotFail(types.NewDocument("tenant", "org", "value", 7.1)),
 			must.NotFail(types.NewDocument("tenant", "other")),
 		))))
-		where, _, _ = hashedWhere(&p, schema, meta.Indexes, unsafe)
+		where, _, _ = hashedWhere(&p, schema, meta.Indexes, unsafe, false)
 		require.Empty(t, where)
 	})
 

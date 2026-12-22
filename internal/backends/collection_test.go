@@ -750,6 +750,8 @@ func TestHashedKeyAccounting(t *testing.T) {
 	for _, field := range []string{"region", "tenant"} {
 		partial := backends.QueryParams{Filter: doc(field, types.Null, "group", "key")}
 		require.False(t, partial.KeyPerCandidateLookup(gapped))
+		partial.IndexHint = "compound"
+		require.True(t, partial.KeyPerCandidateLookup(gapped))
 		prefix, ok := partial.HashBucketPrefix(gapped)
 		require.True(t, ok)
 		require.Equal(t, doc(field, types.Null), prefix)

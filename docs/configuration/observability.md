@@ -657,9 +657,9 @@ Some numeric operands need two hashes. If the lookup exceeds that
 budget or an automatic lookup lacks a prefix, the planner can still
 narrow candidates internally without reporting a named hash scan.
 
-Shared SQL stores the hashed field separately. An explicit hint can
-therefore select a bucket even when the query omits some or all prefix
-fields. For example, with an index on rank, tenant and hashed value,
+An explicit hint can select a bucket even when the query omits some
+or all prefix fields. This works on SQLite, PostgreSQL, MySQL, MariaDB
+and shared SQL storage. For example, with an index on rank, tenant and hashed value,
 this query checks every rank within the east tenant.
 
 ```javascript
@@ -670,8 +670,14 @@ db.results.find({ tenant: "east", value: 7.1 })
 With 7.1 and 7.9 in the east tenant, the profiler counts two keys and
 the query returns one document. Omitting `tenant` as well would search
 all tenants. Setting `tenant: null` instead restricts the count to null
-or missing tenants. Native SQL backends still require the complete
-prefix for hash equality counts.
+or missing tenants.
+
+Shared SQL stores the hashed component separately. Native SQL engines
+may scan the entire hinted index to locate matching buckets when the
+first field is unconstrained. The logical count includes bucket hits
+that pass any supplied prefix conditions. It excludes unrelated entries
+visited during the physical scan. A collection scan reports zero index
+keys even when the client supplied a hint.
 
 For an ordinary shared SQL range scan,
 supply the index hint and explicit `min` or `max` bounds. Combining those

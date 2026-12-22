@@ -28,7 +28,7 @@ import (
 
 // hashedWhere uses the expression index to find candidates. The original filter
 // still runs in Go, including the comparison that eliminates hash collisions.
-func hashedWhere(p *metadata.Placeholder, schema string, indexes metadata.Indexes, filter *types.Document) (string, []any, []string) {
+func hashedWhere(p *metadata.Placeholder, schema string, indexes metadata.Indexes, filter *types.Document, hinted bool) (string, []any, []string) {
 	if filter.Len() == 0 {
 		return "", nil, nil
 	}
@@ -41,6 +41,11 @@ func hashedWhere(p *metadata.Placeholder, schema string, indexes metadata.Indexe
 		var args []any
 		for _, key := range index.Key {
 			values := backends.HashedEqualityValues(filter, key.Field)
+			// A hint can scan the hash buckets across unconstrained prefixes.
+			// Keep any non-equality condition in the residual filter.
+			if hinted && !key.Hashed && len(values) == 0 {
+				continue
+			}
 			if len(values) == 0 || len(args)+len(values) > 512 {
 				break
 			}
@@ -156,7 +161,7 @@ func (c *collection) prepareIndexedRead(p *metadata.Placeholder, meta *metadata.
 			indexes = metadata.Indexes{*hinted}
 		}
 		var fields []string
-		hashes, hashArgs, fields = hashedWhere(p, c.dbName, indexes, filter)
+		hashes, hashArgs, fields = hashedWhere(p, c.dbName, indexes, filter, hinted != nil)
 		filter = backends.WithoutHashedIndexFields(filter, fields)
 	}
 

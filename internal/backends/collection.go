@@ -278,7 +278,9 @@ func (p *QueryParams) KeyPerCandidateLookup(index IndexInfo) bool {
 		}
 		return p.SingleIDEquality()
 	}
-	prefix, ok := p.HashedLookupPrefix(index)
+	// Only explicit hints allow native SQL to search across missing
+	// prefix fields. The caller must confirm the hash predicate ran.
+	prefix, ok := p.hashPrefix(index, p.IndexHint != nil)
 	if p.PlanStats != nil {
 		p.PlanStats.HashPrefix = prefix
 	}

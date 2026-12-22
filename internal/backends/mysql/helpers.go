@@ -149,7 +149,7 @@ func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...
 				info := index.BackendInfo()
 				stats.AddIndex(info)
 				access, _ := row.Get("type")
-				equality := access == "const" || access == "ref" || access == "eq_ref" || query.hashEquality && (access == "range" || access == "ref_or_null")
+				equality := access == "const" || access == "ref" || access == "eq_ref" || query.hashEquality && (access == "range" || access == "ref_or_null" || access == "index")
 				matchingIndex := info.Name == backends.DefaultIndexName || query.hashEquality && query.hashedIndex.Index == physical
 				// Repeated predicates share one hash plan for the original filter.
 				var fields []string
@@ -171,7 +171,7 @@ func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...
 						return false
 					}
 					if !checkedHash {
-						_, _, fields, _ = hashedNarrowing(params.Filter, meta.HashedIndexes())
+						_, _, fields, _ = hashedNarrowing(params.Filter, meta.HashedIndexes(), false)
 						checkedHash = true
 					}
 					for _, field := range fields {

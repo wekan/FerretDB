@@ -25,7 +25,7 @@ import (
 
 // hashedNarrowing uses native hash columns only to select candidates. Exact
 // BSON equality, including rechecking hash collisions, stays in the handler.
-func hashedNarrowing(filter *types.Document, indexes metadata.Indexes) (string, []any, []string, metadata.IndexInfo) {
+func hashedNarrowing(filter *types.Document, indexes metadata.Indexes, hinted bool) (string, []any, []string, metadata.IndexInfo) {
 	if filter.Len() == 0 {
 		return "", nil, nil, metadata.IndexInfo{}
 	}
@@ -37,6 +37,17 @@ func hashedNarrowing(filter *types.Document, indexes metadata.Indexes) (string, 
 		var args []any
 		for _, key := range index.Key {
 			values := backends.HashedEqualityValues(filter, key.Field)
+			// A hint can scan the hash buckets across unconstrained prefixes.
+			// Keep any non-equality condition in the residual filter.
+			if hinted && !key.Hashed && len(values) == 0 {
+				// FORCE INDEX alone may still produce a table scan. Include
+				// every generated leading value, including missing fields.
+				if len(clauses) == 0 {
+					col := metadata.QuoteIdent(metadata.SafeColumnName(key.Field))
+					clauses = append(clauses, "("+col+" IS NULL OR "+col+" >= '')")
+				}
+				continue
+			}
 			if len(values) == 0 || len(args)+len(values) > 512 {
 				break
 			}

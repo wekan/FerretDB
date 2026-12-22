@@ -48,6 +48,7 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 	defer rows.Close()
 	seen := make(map[string]bool)
 	searches := 0
+	var hashScan bool
 	indexes := make([]string, 0)
 	for rows.Next() {
 		var id, parent, unused int
@@ -111,7 +112,8 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 							return true
 						})
 						eligible := len(indexes) == 0 && lookup.KeyPerCandidateLookup(info)
-						stats.KeyPerCandidate = eligible && (target == "SEARCH "+meta.TableName || target == "SCAN "+meta.TableName && stats.HashPrefix != nil)
+						hashScan = eligible && target == "SCAN "+meta.TableName && info.Name != backends.DefaultIndexName
+						stats.KeyPerCandidate = hashScan || eligible && target == "SEARCH "+meta.TableName
 					}
 				}
 				seen[index.Name] = true
@@ -128,7 +130,7 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 		}
 		return nil
 	}
-	if stats != nil && searches != 1 && stats.HashPrefix == nil {
+	if stats != nil && searches != 1 && stats.HashPrefix == nil && !hashScan {
 		stats.KeyPerCandidate = false
 	}
 	return indexes
