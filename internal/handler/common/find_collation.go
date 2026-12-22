@@ -111,6 +111,10 @@ func collatableFilter(filter *types.Document) bool {
 	for _, k := range filter.Keys() {
 		v := must.NotFail(filter.Get(k))
 		switch k {
+		case "$jsonSchema":
+			// Schema equality is binary even when sibling predicates use a locale.
+			// The schema matcher validates its own keywords and literal values.
+			continue
 		case "$text", "$where", "$comment", "$sampleRate":
 			// These operators do not use locale comparison keys.
 			continue

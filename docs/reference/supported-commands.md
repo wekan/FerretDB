@@ -169,8 +169,8 @@ db.schools.find(
 ).collation({ locale: "en", strength: 1, numericOrdering: true })
 ```
 
-Use ordinary field sorts. Unsupported combinations include
-`$meta` projections, `returnKey` and custom
+Use ordinary field sorts or a `textScore` sort with `$text`. Locale-aware
+finds support `textScore` projections. They reject `returnKey` and custom
 `backwards` ordering. Locale tables can differ from MongoDB's ICU version.
 The option applies to the individual command.
 
@@ -723,6 +723,27 @@ const order = {
 db.orders.find(order)
 db.orders.aggregate([{ $match: order }])
 ```
+
+A query can combine a locale-aware field comparison with `$jsonSchema`.
+The schema compares strings using binary equality, including inside
+arrays and embedded documents. For example, `enum: ["École", "ecole"]`
+contains two distinct values even at English strength 1. Repeating the
+same spelling in an enum raises error 9.
+
+```javascript
+db.schools.find({
+  name: "ecole",
+  $jsonSchema: {
+    required: ["tags"],
+    properties: { tags: { bsonType: "array", uniqueItems: true } }
+  }
+}).collation({ locale: "en", strength: 1 })
+```
+
+This matches a school named `École` with tags `["a", "A"]` and excludes
+one with tags `["a", "a"]`. The same rules apply to `$match` and update
+filters. A subsequent `distinct` operation still uses its requested
+collation to compare the values it returns.
 
 Fields declared in `properties` are optional unless listed in `required`.
 Use `bsonType` for BSON-specific types. A rule such as `minimum` only

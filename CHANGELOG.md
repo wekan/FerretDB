@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Allow `$jsonSchema` in locale-aware filters. Keep binary string equality
+  for `enum` and `uniqueItems` while applying the requested locale to
+  neighboring field comparisons and distinct results.
+
 - Allow locale-aware filters to combine string comparisons with BSON
   type checks, modulo and bit tests, geospatial containment and intersection,
   `$comment` and `$sampleRate`. Preserve the original predicate operands.

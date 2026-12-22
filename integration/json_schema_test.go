@@ -1041,3 +1041,59 @@ func TestExpressionOperatorFailures(t *testing.T) {
 	_, err = c.InsertOne(ctx, bson.M{"label": "ok", "values": bson.A{1, 2}})
 	require.NoError(t, err)
 }
+
+func TestSchemaLocaleCollation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "name": "École", "tags": bson.A{"a", "A"}},
+		bson.M{"_id": 2, "name": "ecole", "tags": bson.A{"a", "a"}},
+		bson.M{"_id": 3, "name": "ECOLE", "tags": bson.A{bson.M{"v": "a"}, bson.M{"v": "A"}}},
+		bson.M{"_id": 4, "name": "other", "tags": bson.A{"a", "A"}},
+	})
+	require.NoError(t, err)
+	locale := &options.Collation{Locale: "en", Strength: 1}
+	filter := func(props bson.M) bson.M {
+		return bson.M{"$and": bson.A{bson.M{"name": "ecole"}, bson.M{"$jsonSchema": bson.M{"properties": props}}}}
+	}
+	for _, tc := range []struct {
+		name, field string
+		rule        bson.M
+		want        []int32
+	}{
+		{"Enum", "name", bson.M{"enum": bson.A{"ecole"}}, []int32{2}},
+		{"DistinctSpellings", "name", bson.M{"enum": bson.A{"École", "ecole"}}, []int32{1, 2}},
+		{"UniqueItems", "tags", bson.M{"uniqueItems": true}, []int32{1, 3}},
+		{"ArrayOrder", "tags", bson.M{"enum": bson.A{bson.A{"A", "a"}}}, []int32{}},
+		{"Nested", "tags", bson.M{"enum": bson.A{bson.A{bson.M{"v": "a"}, bson.M{"v": "A"}}}}, []int32{3}},
+		{"Pattern", "name", bson.M{"pattern": "^E"}, []int32{3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := filter(bson.M{tc.field: tc.rule})
+			cur, err := c.Find(ctx, q, options.Find().SetSort(bson.D{{"_id", 1}}).SetBatchSize(1).SetCollation(locale))
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			ids := make([]int32, len(rows))
+			for i, r := range rows {
+				ids[i] = r["_id"].(int32)
+			}
+			require.Equal(t, tc.want, ids)
+			n, err := c.CountDocuments(ctx, q, options.Count().SetCollation(locale))
+			require.NoError(t, err)
+			require.EqualValues(t, len(tc.want), n)
+			values, err := c.Distinct(ctx, "name", q, options.Distinct().SetCollation(locale))
+			require.NoError(t, err)
+			require.Len(t, values, min(1, len(tc.want)))
+		})
+	}
+	dup := filter(bson.M{"name": bson.M{"enum": bson.A{"ecole", "ecole"}}})
+	_, err = c.Find(ctx, dup, options.Find().SetCollation(locale))
+	var ce mongo.CommandError
+	require.ErrorAs(t, err, &ce)
+	require.EqualValues(t, 9, ce.Code)
+	q := filter(bson.M{"tags": bson.M{"uniqueItems": true}})
+	res, err := c.UpdateMany(ctx, q, bson.M{"$set": bson.M{"selected": true}}, options.Update().SetCollation(locale))
+	require.NoError(t, err)
+	require.EqualValues(t, 2, res.ModifiedCount)
+}
