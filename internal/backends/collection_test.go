@@ -701,6 +701,26 @@ func TestHashedKeyAccounting(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, doc("tenant", "east"), prefix)
 	require.True(t, lookup.KeyPerCandidateLookup(compound))
+	tags := doc("tags", doc("$size", int32(2)))
+	nested := doc("$and", arr(filter, tags))
+	query := backends.QueryParams{Filter: nested, PlanStats: new(backends.QueryPlanStats)}
+	blockedNested := query.ProfileLookup(compound, func(*types.Document) bool { return false })
+	require.False(t, blockedNested.KeyPerCandidateLookup(compound))
+	require.Nil(t, query.PlanStats.LookupFilter)
+	verified := query.ProfileLookup(compound, func(extra *types.Document) bool {
+		require.Equal(t, tags, extra)
+		return true
+	})
+	require.True(t, verified.KeyPerCandidateLookup(compound))
+	require.Equal(t, doc("tenant", "east"), query.PlanStats.HashPrefix)
+	require.Equal(t, doc("group", doc("$in", arr("key")), "tenant", doc("$eq", "east")), query.PlanStats.LookupFilter)
+	require.Same(t, nested, query.Filter)
+	for _, repeated := range []string{"tenant", "group"} {
+		q := backends.QueryParams{Filter: doc("$and", arr(nested, doc(repeated, "other"))), PlanStats: new(backends.QueryPlanStats)}
+		rejected := q.ProfileLookup(compound, func(*types.Document) bool { return true })
+		require.False(t, rejected.KeyPerCandidateLookup(compound))
+		require.Nil(t, q.PlanStats.LookupFilter)
+	}
 	for _, tenant := range []any{int32(42), int64(42), 42.0, types.Null, types.Binary{}} {
 		stats := new(backends.QueryPlanStats)
 		q := backends.QueryParams{Filter: doc("tenant", doc("$eq", tenant), "group", "key"), PlanStats: stats}

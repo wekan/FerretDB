@@ -584,7 +584,22 @@ FerretDB cannot simply ignore it when measuring the union.
 
 A hinted lookup of `{ tenant: "east", value: 7.1, tags: { $size: 2 } }`
 can examine two keys and return no documents if the east bucket holds
-7.1 and 7.9 and neither document has two tags.
+7.1 and 7.9 and neither document has two tags. The same count applies
+when the application puts those conditions in separate `$and` branches.
+
+```javascript
+db.results.find({
+  $and: [
+    { tenant: "east" },
+    { value: 7.1 },
+    { $and: [{ tags: { $size: 2 } }] }
+  ]
+}).hint({ tenant: 1, value: "hashed", rank: -1 })
+```
+
+The profiler checks each prefix and hash field once. Repeating an
+indexed constraint in another branch makes the count unavailable.
+The handler still checks the complete original filter.
 
 For automatic and hinted secondary index scans, FerretDB counts hits
 before any extra field conditions that the backend confirms run after
@@ -600,7 +615,7 @@ checks each condition separately. For example, with an index on `v`,
 can examine a key even though no array satisfies both sizes. If SQL can
 discard candidates for either condition, FerretDB omits the count.
 
-The flat query also works with verified automatic hash lookups on SQLite,
+Flat and nested conditions work with verified automatic hash lookups on SQLite,
 PostgreSQL, MySQL and MariaDB. On shared SQL backends, automatic
 measurement covers eligible sparse and partial membership scans.
 Use a hint for hash lookups there. For an ordinary shared SQL range scan,

@@ -169,12 +169,12 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		if err := conn.QueryRow(ctx, "EXPLAIN (FORMAT JSON) "+q, args...).Scan(&plan); err == nil {
 			params.PlanStats.IndexesUsed = queryPlanIndexes(plan, meta.Indexes, meta.TableName, params)
 			consumed := backends.ProfileKeyFilter(filter).Len() == 0
-			if lookup := params.PlanStats.LookupFilter; lookup != nil && filter.Len() > 0 {
+			if lookup := params.PlanStats.LookupFilter; params.PlanStats.KeyPerCandidate && lookup != nil && filter.Len() > 0 {
 				// A hash lookup must have consumed every indexed field, even when
 				// additional handler-only predicates remain in the filter.
 				consumed = true
 				for _, field := range lookup.Keys() {
-					if filter.Has(field) {
+					if filter.Has(field) || len(backends.HashedEqualityValues(filter, field)) > 0 {
 						consumed = false
 						break
 					}

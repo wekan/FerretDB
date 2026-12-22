@@ -2346,14 +2346,23 @@ func TestProfilerCompoundHash(t *testing.T) {
 		{"east", 7.1, 2, nil, bson.M{"tags": bson.M{"$size": 2}}},
 		{"east", 7.1, 2, nil, bson.M{"$expr": bson.M{"$eq": bson.A{"$rank", 99999}}}},
 	}
+	nested := lookup{tenant: "east", operand: 7.1, hits: 2, residual: bson.M{
+		"$and": bson.A{bson.M{"tags": bson.M{"$size": 2}}},
+	}}
+	cases = append(cases, nested)
 	hinted := len(cases)
 	if !setup.IsSQLStore(t) {
+		cases = append(cases, nested)
 		cases = append(cases, lookup{tenant: "east", operand: 7.1, hits: 2, residual: bson.M{"tags": bson.M{"$size": 2}}})
 	}
 	for i, tc := range cases {
 		filter := bson.M{"tenant": tc.tenant, "value": tc.operand}
-		for field, value := range tc.residual {
-			filter[field] = value
+		if _, wrapped := tc.residual["$and"]; wrapped {
+			filter = bson.M{"$and": bson.A{bson.M{"tenant": tc.tenant}, bson.M{"value": tc.operand}, tc.residual}}
+		} else {
+			for field, value := range tc.residual {
+				filter[field] = value
+			}
 		}
 		opts := options.Find()
 		if i < hinted {

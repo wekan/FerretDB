@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Count hash bucket hits before additional field checks inside nested
+  `$and` clauses when the backend verifies those checks run after the
+  lookup. Reject ambiguous repeated prefix or hash constraints.
+
 - Count large compound index unions when some branches omit trailing
   fields. Apply each branch's own prefix to array keys and omit counts
   if combining branches would leave a gap in the index prefix.

@@ -169,17 +169,21 @@ func (p QueryParams) ProfileLookup(index IndexInfo, afterRead func(*types.Docume
 	if index.Name == DefaultIndexName || p.Filter.Len() == 0 || p.Filter.Len() == 1 && !p.Filter.Has("$and") {
 		return p
 	}
-	// Hash plans use the original field names to verify which conditions
-	// storage consumed. Keep that proof limited to flat lookups.
-	if p.Filter.Has("$and") && slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Hashed }) {
-		return p
-	}
 	extra := types.MakeDocument(0)
 	lookup := profileIndexConditions(p.Filter, index, extra, afterRead)
 	if lookup == nil {
 		return p
 	}
 	if lookup.Len() > 0 && extra.Len() > 0 && afterRead(extra) {
+		// Expose the indexed paths to storage's residual-filter check.
+		// A repeated hash or prefix field cannot be flattened safely.
+		if lookup.Has("$and") && slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Hashed }) {
+			flat := types.MakeDocument(len(index.Key))
+			if !collectLookupEqualities(lookup, flat, len(index.Key)) {
+				return p
+			}
+			lookup = flat
+		}
 		p.Filter = lookup
 		if p.PlanStats != nil {
 			p.PlanStats.LookupFilter = lookup
