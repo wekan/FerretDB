@@ -62,8 +62,8 @@ newest push, and the platforms each test image publishes from its registry.
   `$reduce` parsing and folding order. Extend cross-backend execution
   tests to remote SQL engines beyond SQLite, PostgreSQL, MySQL, MariaDB,
   Turso, and DuckDB.
-  Extend locale-aware aggregation to remaining expressions such as string functions,
-  and stages beyond match,
+  Extend locale-aware aggregation to $meta, JavaScript expressions and
+  stages beyond match,
   sort, skip, limit, count, group, project, set, addFields, setWindowFields,
   lookup, graphLookup and unionWith.
   Extend locale-specific find execution to collated index selection.

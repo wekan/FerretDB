@@ -291,10 +291,33 @@ db.schools.aggregate([
 ], { collation: { locale: "en", strength: 1 } })
 ```
 
-Other supported expression operators include
-`$literal`, `$const`, `$sortArray`, `$minN`, `$maxN`, `$firstN`, `$lastN`,
-`$top`, `$bottom`, `$topN` and `$bottomN`. Other expression operators,
-JavaScript accumulators and other pipeline stages require binary collation.
+Locale-aware reads accept FerretDB's registered built-in expressions in
+supported stages, filters and projections, subject to the usual operator
+and stage restrictions. The exceptions are `$function` and `$meta`.
+JavaScript accumulators also require binary collation.
+
+### String expressions and collation
+
+String functions operate on the original text. For example, `École` has
+five code points and six UTF-8 bytes. Searching for lowercase `e` with
+`$indexOfCP` returns 4, while `$indexOfBytes` returns 5. The same exact
+matching applies to `$split`, `$replaceOne` and `$replaceAll`.
+`$strcasecmp` retains its ASCII case comparison.
+
+Comparisons and grouping use the command locale on the resulting values.
+For example, the following pipeline groups `" École "` and `"ECOLE"`
+together when both documents have the same year.
+
+```javascript
+db.schools.aggregate([
+  { $group: {
+      _id: { $concat: [
+        { $trim: { input: "$name" } }, "-", { $toString: "$year" }
+      ] },
+      count: { $sum: 1 }
+  } }
+], { collation: { locale: "en", strength: 1 } })
+```
 
 ### Locale-aware joins
 

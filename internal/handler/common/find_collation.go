@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -69,13 +70,13 @@ func CollatableOperand(value any) bool {
 				switch k {
 				case "$literal", "$const":
 					continue
-				case "$regexMatch", "$regexFind", "$regexFindAll",
-					"$map", "$filter", "$reduce", "$let",
-					"$setUnion", "$setIntersection", "$setDifference", "$setEquals", "$setIsSubset",
-					"$cond", "$ifNull", "$switch", "$and", "$or", "$not", "$allElementsTrue", "$anyElementTrue",
-					"$cmp", "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$indexOfArray", "$min", "$max",
-					"$sortArray", "$minN", "$maxN", "$firstN", "$lastN", "$top", "$bottom", "$topN", "$bottomN":
-				default:
+				case "$function", "$meta":
+					// JavaScript comparisons and metadata need separate handling.
+					return false
+				}
+				// Built-in expressions evaluate original BSON. Operators that
+				// compare values obtain comparison keys from the operation context.
+				if _, ok := operators.Operators[k]; !ok {
 					return false
 				}
 			}

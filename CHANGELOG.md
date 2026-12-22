@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Allow built-in string, conversion, arithmetic and array expressions in
+  locale-aware reads. Preserve original text and byte offsets during string
+  operations and apply collation when comparing or grouping their results.
+  Check aggregate command variables for unsupported expressions too.
+
 - Support regex predicates alongside locale-aware comparisons in read
   filters and array projections. Match original text with the supplied
   regex options, including in `$regexMatch`, `$regexFind` and `$regexFindAll`.

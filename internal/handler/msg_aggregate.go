@@ -1328,6 +1328,9 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 	if cmd.Has("hint") {
 		return ctx, unsupported
 	}
+	if bindings, err := cmd.Get("let"); err == nil && !common.CollatableOperand(bindings) {
+		return ctx, unsupported
+	}
 	transform, err := readComparisonKey(spec)
 	if err != nil {
 		return ctx, err

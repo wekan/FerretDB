@@ -3061,7 +3061,7 @@ func TestGroupLocaleCollation(t *testing.T) {
 	require.Len(t, rows, 2)
 	require.Equal(t, true, rows[0]["_id"])
 	require.EqualValues(t, 2, rows[0]["n"])
-	_, err = c.Aggregate(ctx, mongo.Pipeline{{{"$group", bson.M{"_id": bson.M{"$strcasecmp": bson.A{"$name", "ecole"}}}}}}, locale)
+	_, err = c.Aggregate(ctx, mongo.Pipeline{{{"$group", bson.M{"_id": bson.M{"$meta": "textScore"}}}}}, locale)
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)
 	require.EqualValues(t, 238, failure.Code)
@@ -3107,7 +3107,10 @@ func TestWindowLocaleCollation(t *testing.T) {
 	rows = run(locale)
 	require.EqualValues(t, 3, rows[0]["pos"])
 	require.EqualValues(t, 1, rows[3]["pos"])
-	window["partitionBy"] = bson.M{"$strcasecmp": bson.A{"$team", "ecole"}}
+	window["partitionBy"] = bson.M{"$concat": bson.A{"Team ", "$team"}}
+	rows = run(locale)
+	require.EqualValues(t, 3, rows[0]["pos"])
+	window["partitionBy"] = bson.M{"$meta": "textScore"}
 	_, err = c.Aggregate(ctx, pipeline, locale)
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)
@@ -3368,7 +3371,7 @@ func TestMixedLocaleCollation(t *testing.T) {
 	rows = nil
 	require.NoError(t, cur.All(ctx, &rows))
 	require.Len(t, rows, 3)
-	bad := bson.M{"status": "open", "$or": bson.A{bson.M{"$expr": bson.M{"$strcasecmp": bson.A{"$name", "ecole"}}}}}
+	bad := bson.M{"status": "open", "$or": bson.A{bson.M{"$expr": bson.M{"$meta": "textScore"}}}}
 	_, err = c.Find(ctx, bad, options.Find().SetCollation(locale))
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)
@@ -3538,4 +3541,61 @@ func TestRegexLocaleCollation(t *testing.T) {
 	require.Equal(t, bson.A{row["first"]}, row["all"])
 	_, err = c.Find(ctx, bson.M{"name": bson.M{"$regex": "("}}, options.Find().SetCollation(locale))
 	require.Error(t, err)
+}
+
+func TestStringLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "name": " École ", "label": "Item2", "year": 2024},
+		bson.M{"_id": 2, "name": "ECOLE", "label": "Item10", "year": 2024},
+	})
+	require.NoError(t, err)
+	locale := &options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}
+	trimmed := bson.M{"$trim": bson.M{"input": "$name"}}
+	key := bson.M{"$concat": bson.A{trimmed, "-", bson.M{"$toString": "$year"}}}
+	same := bson.M{"$eq": bson.A{key, "ecole-2024"}}
+	projection := bson.M{
+		"same": same, "key": key,
+		"upper":      bson.M{"$toUpper": "$label"},
+		"lower":      bson.M{"$toLower": "$label"},
+		"ascii":      bson.M{"$strcasecmp": bson.A{"$label", "ITEM2"}},
+		"bytes":      bson.M{"$strLenBytes": trimmed},
+		"points":     bson.M{"$strLenCP": trimmed},
+		"prefix":     bson.M{"$substrCP": bson.A{trimmed, 0, 1}},
+		"raw":        bson.M{"$substrBytes": bson.A{trimmed, 0, 2}},
+		"exact":      bson.M{"$replaceAll": bson.M{"input": trimmed, "find": "e", "replacement": "!"}},
+		"split":      bson.M{"$split": bson.A{trimmed, "e"}},
+		"offset":     bson.M{"$indexOfCP": bson.A{trimmed, "e"}},
+		"byteOffset": bson.M{"$indexOfBytes": bson.A{trimmed, "e"}},
+		"rank":       bson.M{"$add": bson.A{1, bson.M{"$cond": bson.A{same, 2, 0}}}},
+	}
+	var row bson.M
+	err = c.FindOne(ctx, bson.M{"_id": 1, "$expr": same}, options.FindOne().SetProjection(projection).SetCollation(locale)).Decode(&row)
+	require.NoError(t, err)
+	want := bson.M{"_id": int32(1), "same": true, "key": "École-2024", "upper": "ITEM2", "lower": "item2", "ascii": int32(0),
+		"bytes": int32(6), "points": int32(5), "prefix": "É", "raw": "É", "exact": "Écol!", "split": bson.A{"Écol", ""},
+		"offset": int32(4), "byteOffset": int32(5), "rank": int32(3)}
+	require.Equal(t, want, row)
+	pipeline := mongo.Pipeline{
+		{{"$sort", bson.D{{"_id", 1}}}},
+		{{"$group", bson.M{"_id": key, "labels": bson.M{"$push": "$label"}}}},
+		{{"$project", bson.M{"first": bson.M{"$arrayElemAt": bson.A{bson.M{"$sortArray": bson.M{"input": "$labels", "sortBy": 1}}, 0}}, "size": bson.M{"$size": "$labels"}}}},
+	}
+	run := func(opts ...*options.AggregateOptions) []bson.M {
+		t.Helper()
+		cur, err := c.Aggregate(ctx, pipeline, opts...)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		return rows
+	}
+	require.Len(t, run(), 2)
+	require.Equal(t, []bson.M{{"_id": "École-2024", "first": "Item2", "size": int32(2)}}, run(options.Aggregate().SetCollation(locale)))
+	// Validate command variables even when the pipeline never reads them.
+	bindings := bson.M{"hidden": bson.M{"$cond": bson.A{true, "ok", bson.M{"$function": bson.M{"body": "function(){return 1}", "args": bson.A{}, "lang": "js"}}}}}
+	_, err = c.Aggregate(ctx, pipeline, options.Aggregate().SetCollation(locale).SetLet(bindings))
+	var failure mongo.CommandError
+	require.ErrorAs(t, err, &failure)
+	require.EqualValues(t, 238, failure.Code)
+
 }
