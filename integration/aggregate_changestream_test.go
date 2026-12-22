@@ -16,6 +16,7 @@ package integration
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -3270,4 +3271,135 @@ func TestCollModIndexEvents(t *testing.T) {
 	check(bson.M{"expireAfterSeconds": int64(90)}, bson.M{})
 	require.NoError(t, run(bson.M{"expireAfterSeconds": 60, "hidden": true}, false))
 	check(bson.M{"expireAfterSeconds": int64(60), "hidden": true}, bson.M{"expireAfterSeconds": int64(90), "hidden": false})
+}
+
+func TestStreamLocaleCollation(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires native change journal")
+	}
+	parent, c := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	defer cancel()
+	locale := options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}
+	pipeline := mongo.Pipeline{
+		{{"$match", bson.M{"operationType": "INSERT", "fullDocument.name": "ecole"}}},
+		{{"$set", bson.M{"early": bson.M{"$lt": bson.A{"$fullDocument.key", "item10"}}}}},
+	}
+	opts := options.ChangeStream().SetCollation(locale).SetBatchSize(1).SetMaxAwaitTime(50 * time.Millisecond)
+	stream, err := c.Watch(ctx, pipeline, opts)
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+	_, err = c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "name": "École", "key": "Item2"},
+		bson.M{"_id": 2, "name": "other", "key": "Item3"},
+		bson.M{"_id": 3, "name": "ECOLE", "key": "Item10"},
+	})
+	require.NoError(t, err)
+	next := func(s *mongo.ChangeStream, id int, name string, early bool) {
+		t.Helper()
+		if !s.Next(ctx) {
+			t.Fatalf("expected event %d, stream error %v", id, s.Err())
+		}
+		var event bson.M
+		require.NoError(t, s.Decode(&event))
+		require.EqualValues(t, id, event["documentKey"].(bson.M)["_id"])
+		require.Equal(t, name, event["fullDocument"].(bson.M)["name"])
+		require.Equal(t, early, event["early"])
+	}
+	next(stream, 1, "École", true)
+	token := append(bson.Raw(nil), stream.ResumeToken()...)
+	next(stream, 3, "ECOLE", false)
+	require.NoError(t, stream.Close(ctx))
+	replay, err := c.Watch(ctx, pipeline, opts.SetResumeAfter(token))
+	require.NoError(t, err)
+	defer replay.Close(ctx)
+	next(replay, 3, "ECOLE", false)
+	required, err := c.Watch(ctx, mongo.Pipeline{{{"$match", bson.M{"operationType": "UPDATE"}}}}, options.ChangeStream().SetCollation(locale).SetFullDocumentBeforeChange(options.Required).SetMaxAwaitTime(50*time.Millisecond))
+	require.NoError(t, err)
+	defer required.Close(ctx)
+	_, err = c.UpdateOne(ctx, bson.M{"_id": 1}, bson.M{"$set": bson.M{"key": "updated"}})
+	require.NoError(t, err)
+	for range 6 {
+		require.False(t, required.TryNext(ctx))
+		if required.Err() != nil {
+			break
+		}
+	}
+	var ce mongo.CommandError
+	require.ErrorAs(t, required.Err(), &ce)
+	require.EqualValues(t, 47, ce.Code)
+}
+
+func TestSourceLocaleCollation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	for i, name := range []string{"École10", "ECOLE2"} {
+		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{fmt.Sprintf("key%d", i), 1}}, Options: options.Index().SetName(name)})
+		require.NoError(t, err)
+	}
+	opts := options.Aggregate().SetCollation(&options.Collation{Locale: "en", Strength: 1, NumericOrdering: true})
+	run := func(stages ...bson.M) []bson.M {
+		t.Helper()
+		cur, err := c.Aggregate(ctx, stages, opts)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		return rows
+	}
+	indexCur, err := c.Aggregate(ctx, bson.A{bson.M{"$indexStats": bson.M{}}, bson.M{"$match": bson.M{"name": bson.M{"$in": bson.A{"ecole2", "ecole10"}}}}, bson.M{"$sort": bson.M{"name": 1}}}, opts)
+	var rows []bson.M
+	if err != nil && (setup.IsSQLStore(t) || setup.IsMySQL(t)) {
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.EqualValues(t, 238, ce.Code)
+		require.Contains(t, ce.Message, "native index usage counters")
+	} else {
+		require.NoError(t, err)
+		require.NoError(t, indexCur.All(ctx, &rows))
+		require.Len(t, rows, 2)
+		require.Equal(t, "ECOLE2", rows[0]["name"])
+		require.Equal(t, "École10", rows[1]["name"])
+	}
+	ns := c.Database().Name() + "." + c.Name()
+	rows = run(bson.M{"$collStats": bson.M{"count": bson.M{}}}, bson.M{"$match": bson.M{"ns": strings.ToUpper(ns)}})
+	require.Len(t, rows, 1)
+	require.Equal(t, ns, rows[0]["ns"])
+	if setup.IsMongoDB(t) {
+		return
+	}
+	spec := bson.M{"name": "École", "definition": bson.M{"mappings": bson.M{"dynamic": true}}}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"createSearchIndexes", c.Name()}, {"indexes", bson.A{spec}}}).Err())
+	rows = run(bson.M{"$listSearchIndexes": bson.M{}}, bson.M{"$match": bson.M{"name": "ecole"}})
+	require.Len(t, rows, 1)
+	require.Equal(t, "École", rows[0]["name"])
+	require.Empty(t, run(bson.M{"$listSearchIndexes": bson.M{"name": "ecole"}}))
+
+	client := c.Database().Client()
+	admin := client.Database("admin")
+	cur, err := admin.Aggregate(ctx, bson.A{bson.M{"$currentOp": bson.M{"localOps": true}}, bson.M{"$match": bson.M{"type": "OP", "active": true, "command.aggregate": 1}}}, opts)
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.NotEmpty(t, rows)
+	require.Equal(t, "op", rows[0]["type"])
+	for _, stage := range []string{"$listLocalSessions", "$listSessions"} {
+		pipeline := bson.A{bson.M{stage: bson.M{}}, bson.M{"$set": bson.M{"same": bson.M{"$eq": bson.A{"É", "e"}}}}}
+		if stage == "$listSessions" {
+			cur, err = client.Database("config").Collection("system.sessions").Aggregate(ctx, pipeline, opts)
+		} else {
+			cur, err = admin.Aggregate(ctx, pipeline, opts)
+		}
+		require.NoError(t, err)
+		rows = nil
+		require.NoError(t, cur.All(ctx, &rows))
+		if stage == "$listLocalSessions" {
+			require.NotEmpty(t, rows)
+		}
+		for _, row := range rows {
+			require.Equal(t, true, row["same"])
+		}
+	}
 }

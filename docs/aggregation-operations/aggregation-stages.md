@@ -691,6 +691,28 @@ the comparison. See the [MongoDB 8.0 collation locale defaults](https://www.mong
 
 ## Change streams
 
+On SQLite and PostgreSQL, a watch keeps its collation for subsequent
+`getMore` batches. Event predicates and computed fields use that locale,
+including metadata filters checked when a required image is unavailable.
+Resume tokens, collection names and document lookups keep their exact
+identity. When reopening a stream, supply the same pipeline and collation
+alongside the saved token.
+
+```javascript
+const pipeline = [
+  { $match: { operationType: "insert", "fullDocument.name": "ecole" } },
+  { $set: { early: { $lt: ["$fullDocument.key", "item10"] } } }
+];
+const options = { collation: { locale: "en", strength: 1, numericOrdering: true } };
+const stream = db.items.watch(pipeline, options);
+// After processing an event, save its original _id as the resume token.
+// To resume, use db.items.watch(pipeline, { ...options, resumeAfter: token }).
+```
+
+This watch accepts both `École` and `ECOLE`. An event with key `Item2`
+has `early: true`. If a matching event lacks a required image, FerretDB
+reports error 47.
+
 Planner explain validates the change stream options and watch namespace
 without opening a cursor. On native journals, execution explain reads the
 initial batch up to the journal position captured for the explain. It reports

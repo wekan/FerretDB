@@ -1465,6 +1465,9 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 				}
 				filters = append(filters, filter)
 			}
+		case "$changeStream", "$changeStreamSplitLargeEvent", "$collStats", "$indexStats", "$listSearchIndexes",
+			"$currentOp", "$listLocalSessions", "$listSessions":
+			// Source options and resume tokens stay literal. Validate subsequent stages normally.
 		case "$out":
 			// The output namespace is literal. Only the input pipeline compares values.
 		case "$merge":

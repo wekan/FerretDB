@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Preserve change stream collation across batches and apply it to
+  required-image filters. Support locale-aware stages after collection
+  and index statistics, search index listings, current operations and
+  session listings.
+
 - Allow `$function`, JavaScript `$accumulator` and `$where` with locale-aware
   queries. Apply collation to MongoDB expression arguments and comparisons
   around JavaScript calls while preserving the original values in JavaScript.

@@ -1086,5 +1086,10 @@ func explainExecutionSummary(returned int64, start time.Time) *types.Document {
 }
 
 func isLocaleSensitivePlan(first *types.Document) bool {
-	return first.Has("$geoNear") || first.Has("$rankFusion") || first.Has("$scoreFusion")
+	switch first.Command() {
+	case "$geoNear", "$rankFusion", "$scoreFusion", "$changeStream", "$collStats", "$indexStats",
+		"$listSearchIndexes", "$currentOp", "$listLocalSessions", "$listSessions":
+		return true
+	}
+	return false
 }

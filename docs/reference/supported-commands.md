@@ -474,6 +474,27 @@ for `searchScore`, `textScore`, `vectorSearchScore`, `score` and `scoreDetails`.
 apply to `$score` expressions before normalization, and to `$redact`
 decisions at each document level.
 
+### Metadata and change stream collation
+
+A command collation also applies to stages following `$collStats`,
+`$indexStats`, `$listSearchIndexes`, `$currentOp`, `$listLocalSessions`
+and `$listSessions`. Each source still requires backend support. For example,
+`$indexStats` returns error 238 without native index usage counters.
+
+Source options keep their exact meaning. For example,
+`{ $listSearchIndexes: { name: "ecole" } }` selects that exact index name.
+To match `École` too, list the indexes and then compare their names.
+
+```javascript
+db.items.aggregate([
+  { $listSearchIndexes: {} },
+  { $match: { name: "ecole" } }
+], { collation: { locale: "en", strength: 1 } })
+```
+
+[Change stream filters](../aggregation-operations/aggregation-stages.md#change-streams)
+retain the watch collation across batches on SQLite and PostgreSQL.
+
 ### JavaScript and collation
 
 MongoDB expressions in `$function.args` use the operation locale. JavaScript

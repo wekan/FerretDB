@@ -790,6 +790,8 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	// getMore supplies a fresh request deadline, but comparisons belong to the watch.
+	requestCtx = aggregations.WithCollation(requestCtx, aggregations.ReadCollation(c.ctx))
 	ctx, cancel := context.WithCancel(requestCtx)
 	defer cancel()
 	stop := context.AfterFunc(c.ctx, cancel)
@@ -1000,7 +1002,7 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 			var commandErr *handlererrors.CommandError
 			if errors.As(err, &commandErr) && commandErr.Code() == handlererrors.ErrNoMatchingDocument {
 				for _, filter := range c.options.imagePreFilters {
-					matches, filterErr := common.FilterDocument(event, filter)
+					matches, filterErr := common.FilterDocumentContext(ctx, event, filter)
 					if filterErr != nil {
 						return nil, filterErr
 					}
