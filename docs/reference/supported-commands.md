@@ -2455,6 +2455,29 @@ returning results. Older keys remain eligible until the row is rewritten.
 An unbounded hint can still show a collection scan.
 The local suite exercises these plans on Turso and DuckDB.
 
+#### Unique B-tree indexes on shared SQL
+
+New ordinary unique indexes use the same BSON comparisons for direct
+builds and staged conversion. For example, each tenant can reserve its
+own set of aliases.
+
+```javascript
+db.accounts.createIndex({ tenant: 1, aliases: 1 }, { unique: true })
+db.accounts.insertOne({ tenant: 7, aliases: ["sam", "sam", "lee"] })
+db.accounts.insertOne({ tenant: 8, aliases: ["sam"] })
+```
+
+A second account in tenant 7 cannot claim either alias. Repeating an
+alias within one document is allowed. A missing field and explicit null
+reserve the same key in a non-sparse index. Equivalent numeric values
+also conflict across BSON number types, including inside embedded documents.
+
+Existing scalar unique indexes retain their previous behavior. To upgrade,
+back up the collection and stop writes. Check for duplicate array elements
+across documents, missing or null keys, and equivalent numeric values.
+Resolve conflicts before dropping and recreating the index. Use the same
+FerretDB version on all writers.
+
 #### Partial uniqueness on SQLite and shared SQL
 
 To reserve an email address only among active accounts in the same tenant,
@@ -2711,8 +2734,10 @@ SQL dialects still need live verification.
 
 On shared SQL, preparing an ordinary unfiltered index replaces its scalar lookup
 entries with complete BSON tuples under the collection write lock.
-Queries may scan more documents while the index is prepared and after
-conversion. Canceling preparation restores any previous scalar lookups. Allow time
+Queries may scan more documents during preparation. After conversion,
+new and updated rows also store leading-field lookup keys. Older rows
+remain candidates until rewritten. Canceling preparation restores any
+previous scalar lookups. Allow time
 for a collection scan during preparation and cancellation. Upgrade all
 writers before preparing an index so they enforce the new key format.
 
@@ -2832,7 +2857,7 @@ table of BSON keys for the lifetime of the constraint.
 |                                   | `indexes`                      |                           | ✅     |                                                           |
 |                                   |                                | `key`                     | ✅     |                                                           |
 |                                   |                                | `name`                    | ✅️    |                                                           |
-|                                   |                                | `unique`                  | ✅     |                                                           |
+|                                   |                                | `unique`                  | ✅     | [Shared SQL key comparisons and upgrades](#unique-b-tree-indexes-on-shared-sql) |
 |                                   |                                | `partialFilterExpression` | ⚠️     | [Partial uniqueness on SQLite and shared SQL](#partial-uniqueness-on-sqlite-and-shared-sql) |
 |                                   |                                | `sparse`                  | ⚠️     | Ordinary keys without expiration on SQLite and shared SQL, including [collated uniqueness](#collated-uniqueness-on-sqlite-and-shared-sql). Native PostgreSQL, MySQL and MariaDB require ordinary keys without collation or expiration. |
 |                                   |                                | `expireAfterSeconds`      | ⚠️     | Ordinary single-field TTL cleanup checks BSON date index keys, including multikey, dotted, and positional paths, and honors partial filters. SQLite, native PostgreSQL, MySQL, and the shared SQL backend recheck the current index policy and document inside the deletion transaction. The shared SQL path was verified through the MongoDB endpoint on Turso and DuckDB. Native PostgreSQL and the MySQL backend persist TTL settings for newly created indexes. Cleanup was verified on MySQL 8.4.13 and MariaDB 12.3.4. Earlier versions discarded the TTL setting on those backends. Time-series TTL supports metadata-only partial filters on SQLite. |

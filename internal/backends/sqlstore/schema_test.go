@@ -691,6 +691,18 @@ func testDocuments(t *testing.T, ctx context.Context, c *collection) {
 	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{makeDoc("c", "first")}})
 	require.True(t, backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID), "%v", err)
 
+	// Verify physical lookup coverage without the handler's final filter.
+	checkLookup := func(text, id string) {
+		t.Helper()
+		res, err := c.Query(ctx, &backends.QueryParams{Filter: must.NotFail(types.NewDocument("text", text))})
+		require.NoError(t, err)
+		rows, err := iterator.ConsumeValues(res.Iter)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.Equal(t, id, must.NotFail(rows[0].Get("_id")))
+	}
+	checkLookup("first", "a")
+
 	count, err := c.CountAll(ctx, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, count.Count)
@@ -703,6 +715,7 @@ func testDocuments(t *testing.T, ctx context.Context, c *collection) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, updated.Updated)
 
+	checkLookup("edited", "b")
 	idFilter, err := types.NewDocument("_id", "b")
 	require.NoError(t, err)
 	point, err := c.Query(ctx, &backends.QueryParams{Filter: idFilter})
@@ -769,6 +782,10 @@ func testDocuments(t *testing.T, ctx context.Context, c *collection) {
 	_, _, err = res.Iter.Next()
 	require.ErrorIs(t, err, iterator.ErrIteratorDone)
 
+	// The equality fixture contains several documents without a text field.
+	// Those would share the null key of the preceding unique index.
+	_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{unique.Name}})
+	require.NoError(t, err)
 	testEqualityIndex(t, ctx, c)
 	testHashedIndex(t, ctx, &collection{db: c.db, dialect: c.dialect, database: c.database, name: "hashed_documents"})
 }

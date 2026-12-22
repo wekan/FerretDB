@@ -205,17 +205,18 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			case !errors.Is(err, sql.ErrNoRows):
 				return err
 			}
-			if index.PartialFilterExpression != nil && !slices.ContainsFunc(index.Key, func(k backends.IndexKeyPair) bool { return k.Text || k.Plane2D || k.Sphere2D || k.Hashed }) {
+			ordinary := !slices.ContainsFunc(index.Key, func(k backends.IndexKeyPair) bool { return k.Text || k.Plane2D || k.Sphere2D || k.Hashed })
+			if ordinary && index.PartialFilterExpression != nil {
 				if err := common.ValidatePartialFilter(nil, index.PartialFilterExpression); err != nil {
 					return err
 				}
 				index.PartialKeys = index.Collation == nil
-				if index.Unique {
-					index.ConvertedUnique = true
-				}
 			}
+			// ConvertedUnique marks complete BSON tuple storage. Older definitions
+			// without this flag retain their original scalar constraints until rebuilt.
+			index.ConvertedUnique = ordinary && index.Unique && !index.Sparse
 			if index.Collation != nil && (index.Unique || ordinarySparse(index)) {
-				if slices.ContainsFunc(index.Key, func(k backends.IndexKeyPair) bool { return k.Text || k.Plane2D || k.Sphere2D || k.Hashed }) {
+				if !ordinary {
 					return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "collated uniqueness requires a B-tree index")
 				}
 				index.CollationKeyVersion = indexcollation.CollationKeyVersion
@@ -231,26 +232,11 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			if err := indexes.addGeoHistory(index); err != nil {
 				return err
 			}
-			if ordinarySparse(index) || index.PartialKeys || index.ConvertedUnique {
-				idx, err := makeSparseIndex(key[:], index)
-				if err != nil {
-					return err
-				}
-				indexes.sparse = []sparseIndex{idx}
-			} else if hashed, ok := hashedEqualityIndex(key[:], index); ok {
-				indexes.equality = []equalityIndex{hashed}
-			} else if leading := equalityField(index); leading != "" {
-				indexes.equality = []equalityIndex{{key: key[:], field: leading}}
+			if err := indexes.addIndexKeys(key[:], index); err != nil {
+				return err
 			}
 			if _, err := tx.ExecContext(ctx, query, id, key[:], plannerField(index), c.dialect.binaryValue(raw)); err != nil {
 				return err
-			}
-			if index.Unique && !ordinarySparse(index) && !index.ConvertedUnique {
-				unique, err := makeUniqueIndex(index)
-				if err != nil {
-					return err
-				}
-				indexes.unique = []uniqueIndex{unique}
 			}
 			if paths := indexbounds.ValidationPaths(index); len(paths) != 0 {
 				indexes.validation = [][][]string{paths}

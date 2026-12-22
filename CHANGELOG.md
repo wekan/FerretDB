@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Enforce BSON key uniqueness on new ordinary shared SQL indexes. Direct
+  builds now check array elements, missing and null keys, and equivalent
+  numeric values while preserving leading-field lookups. Rebuild legacy
+  scalar unique indexes to adopt the new comparisons.
+
 - Apply locale-aware uniqueness on shared SQL for direct builds and staged
   conversion, including sparse and partial B-tree indexes. Rebuild stored
   comparison keys on version changes and roll back a conflicting rebuild.

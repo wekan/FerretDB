@@ -728,3 +728,54 @@ func TestFindIndexBoundsComposite(t *testing.T) {
 		})
 	}
 }
+
+func TestUniqueIndexDirectTuples(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("shared SQL direct unique builds")
+	}
+	ctx, c := setup.Setup(t)
+	add := func(id, tenant int, values ...any) error {
+		doc := bson.M{"_id": id, "tenant": tenant}
+		if len(values) > 0 {
+			doc["data"] = bson.M{"key": values[0]}
+		}
+		_, err := c.InsertOne(ctx, doc)
+		return err
+	}
+	dup := func(err error) { t.Helper(); require.True(t, mongo.IsDuplicateKeyError(err), "%v", err) }
+	build := func() error {
+		_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"data.key", -1}}, Options: options.Index().SetName("candidate").SetUnique(true)})
+		return err
+	}
+	require.NoError(t, add(1, 1, bson.A{1, 1, 2}))
+	require.NoError(t, add(2, 1, 2.0))
+	dup(build())
+	_, err := c.DeleteOne(ctx, bson.M{"_id": 2})
+	require.NoError(t, err)
+	require.NoError(t, build())
+	require.NoError(t, build())
+	dup(add(2, 1, int64(1)))
+	require.NoError(t, add(2, 2, int64(1)))
+	require.NoError(t, add(3, 1))
+	dup(add(4, 1, nil))
+	dup(add(4, 1))
+	require.NoError(t, add(4, 1, bson.A{}))
+	dup(add(5, 1, bson.A{}))
+	require.NoError(t, add(5, 1, bson.M{"v": int32(3)}))
+	dup(add(6, 1, bson.M{"v": float64(3)}))
+	_, err = c.UpdateByID(ctx, 2, bson.M{"$set": bson.M{"tenant": 1}})
+	dup(err)
+	require.NoError(t, c.FindOne(ctx, bson.M{"tenant": 2, "_id": 2}).Err())
+	_, err = c.UpdateByID(ctx, 1, bson.M{"$pull": bson.M{"data.key": 2}})
+	require.NoError(t, err)
+	require.NoError(t, add(6, 1, 2))
+	cur, err := c.Find(ctx, bson.M{"tenant": 1}, options.Find().SetHint("candidate"))
+	require.NoError(t, err)
+	var docs []bson.M
+	require.NoError(t, cur.All(ctx, &docs))
+	require.Len(t, docs, 5)
+	_, err = c.Indexes().DropOne(ctx, "candidate")
+	require.NoError(t, err)
+	require.NoError(t, add(7, 1, nil))
+}

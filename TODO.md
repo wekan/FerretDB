@@ -277,7 +277,8 @@ newest push, and the platforms each test image publishes from its registry.
   document counts increment them.
 - **Staged uniqueness:** extend conversion to native PostgreSQL, MySQL and
   HANA DocStore. Verify staged conversion and locale-aware index rebuilds
-  on hosted shared SQL dialects.
+  on hosted shared SQL dialects. Add migration checks for legacy scalar
+  unique indexes before rebuilding them with BSON comparisons.
 - **Index visibility:**
   Extend index visibility edits to native HANA DocStore hash indexes.
   Verify the text index visibility lifecycle on a live HANA DocStore server.

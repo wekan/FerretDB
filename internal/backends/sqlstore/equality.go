@@ -144,7 +144,7 @@ type equalityIndex struct {
 // equalityField returns the leading field for which the index can supply
 // candidates. Special indexes retain their usual handler fallback.
 func equalityField(index backends.IndexInfo) string {
-	if index.PrepareUnique || index.ConvertedUnique || len(index.Key) == 0 || index.PartialFilterExpression != nil || index.Collation != nil {
+	if index.PrepareUnique || index.Sparse || len(index.Key) == 0 || index.PartialFilterExpression != nil || index.Collation != nil {
 		return ""
 	}
 	key := index.Key[0]
@@ -327,28 +327,39 @@ func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int
 			result.validation = append(result.validation, paths)
 		}
 
-		if ordinarySparse(index) || index.PartialKeys || index.PrepareUnique || index.ConvertedUnique {
-			idx, err := makeSparseIndex(key, index)
-			if err != nil {
-				return result, err
-			}
-			result.sparse = append(result.sparse, idx)
-			continue
-		}
-		if hashed, ok := hashedEqualityIndex(key, index); ok {
-			result.equality = append(result.equality, hashed)
-		} else if field := equalityField(index); field != "" {
-			result.equality = append(result.equality, equalityIndex{key: key, field: field})
-		}
-		if index.Unique {
-			unique, err := makeUniqueIndex(index)
-			if err != nil {
-				return result, err
-			}
-			result.unique = append(result.unique, unique)
+		if err := result.addIndexKeys(key, index); err != nil {
+			return result, err
 		}
 	}
 	return result, rows.Err()
+}
+
+// Use the same key layout for the initial build and subsequent writes.
+// A finalized ordinary unique index stores both complete tuple fingerprints
+// and leading-field lookup keys. Rows from older conversions without lookup
+// coverage continue through the handler for exact filtering.
+func (indexes *documentIndexes) addIndexKeys(key []byte, index backends.IndexInfo) error {
+	tuples := ordinarySparse(index) || index.PartialKeys || index.PrepareUnique || index.ConvertedUnique
+	if tuples {
+		idx, err := makeSparseIndex(key, index)
+		if err != nil {
+			return err
+		}
+		indexes.sparse = append(indexes.sparse, idx)
+	}
+	if hashed, ok := hashedEqualityIndex(key, index); ok {
+		indexes.equality = append(indexes.equality, hashed)
+	} else if field := equalityField(index); field != "" {
+		indexes.equality = append(indexes.equality, equalityIndex{key: key, field: field})
+	}
+	if index.Unique && !tuples {
+		unique, err := makeUniqueIndex(index)
+		if err != nil {
+			return err
+		}
+		indexes.unique = append(indexes.unique, unique)
+	}
+	return nil
 }
 
 func (c *collection) putDocumentIndexKeys(ctx context.Context, tx *sql.Tx, id int64, document []byte, doc *types.Document, indexes documentIndexes) error {
