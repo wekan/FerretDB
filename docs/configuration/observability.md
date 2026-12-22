@@ -543,7 +543,13 @@ before any extra field conditions that the backend confirms run after
 the storage read. For example, an automatic lookup on `v` for
 `{ v: "c", tags: { $size: 2 } }` examines one key if one document has
 `v: "c"`, even when that document has no tags and the query returns
-nothing. This also applies to verified automatic hash lookups on SQLite,
+nothing. With an ordinary secondary index, writing the same query as
+`{ v: "c", $and: [{ tags: { $size: 2 } }] }` preserves that count.
+FerretDB keeps separate upper and lower bounds on indexed fields.
+Repeated conditions on the same non-indexed field can leave the count
+unavailable.
+
+The flat query also works with verified automatic hash lookups on SQLite,
 PostgreSQL, MySQL and MariaDB. On shared SQL backends, automatic
 measurement covers eligible sparse and partial membership scans.
 Use a hint for hash lookups there. For an ordinary shared SQL range scan,

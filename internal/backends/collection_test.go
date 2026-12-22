@@ -747,3 +747,29 @@ func TestProfileRecordOrder(t *testing.T) {
 	}
 	require.Error(t, backends.OrderProfileRecords(docs, math.MaxInt64))
 }
+
+func TestProfileLookupConjunction(t *testing.T) {
+	t.Parallel()
+	doc := func(args ...any) *types.Document { return must.NotFail(types.NewDocument(args...)) }
+	arr := func(args ...any) *types.Array { return must.NotFail(types.NewArray(args...)) }
+	index := backends.IndexInfo{Name: "by_v", Key: []backends.IndexKeyPair{{Field: "v"}}}
+	key := doc("v", "c")
+	size := doc("tags", doc("$size", int32(2)))
+	filter := doc("$and", arr(key, doc("$and", arr(size))))
+	p := backends.QueryParams{Filter: filter, PlanStats: new(backends.QueryPlanStats)}
+	p.ProfileLookup(index, func(*types.Document) bool { return false })
+	require.Nil(t, p.PlanStats.LookupFilter)
+	lookup := p.ProfileLookup(index, func(extra *types.Document) bool {
+		require.Equal(t, size, extra)
+		return true
+	})
+	require.Equal(t, doc("$and", arr(key)), lookup.Filter)
+	require.Same(t, lookup.Filter, p.PlanStats.LookupFilter)
+	require.Equal(t, doc("$and", arr(key, doc("$and", arr(size)))), p.Filter)
+	for _, invalid := range []any{arr(), true, arr(false), arr(size, size), arr(size, doc("$or", arr(key, size)))} {
+		q := backends.QueryParams{Filter: doc("v", "c", "$and", invalid), PlanStats: new(backends.QueryPlanStats)}
+		result := q.ProfileLookup(index, func(*types.Document) bool { return true })
+		require.Nil(t, q.PlanStats.LookupFilter)
+		require.Same(t, q.Filter, result.Filter)
+	}
+}

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Count ordinary secondary index hits before non-indexed conditions
+  nested in `$and` when the backend verifies those checks run after
+  storage reads. Preserve separate range endpoints and batch totals.
+
 - Preserve profiler key counts for secondary index bounds and confirmed
   hash lookups when nested `$and` clauses include handler-only expressions,
   schema checks or comments. Keep duplicate hash constraints unmeasured.

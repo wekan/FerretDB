@@ -166,24 +166,18 @@ func ProfileKeyFilter(filter *types.Document) *types.Document {
 // ProfileLookup returns a copy for key accounting only. The caller must
 // establish that no extra field can discard a row before the handler.
 func (p QueryParams) ProfileLookup(index IndexInfo, afterRead func(*types.Document) bool) QueryParams {
-	if p.Filter.Len() < 2 || index.Name == DefaultIndexName {
+	if index.Name == DefaultIndexName || p.Filter.Len() == 0 || p.Filter.Len() == 1 && !p.Filter.Has("$and") {
 		return p
 	}
-	if _, dup := p.Filter.DuplicateKey(); dup {
+	// Hash plans use the original field names to verify which conditions
+	// storage consumed. Keep that proof limited to flat lookups.
+	if p.Filter.Has("$and") && slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Hashed }) {
 		return p
 	}
-	p.Filter = ProfileKeyFilter(p.Filter)
-	lookup, extra := types.MakeDocument(len(index.Key)), types.MakeDocument(0)
-	for _, field := range p.Filter.Keys() {
-		if strings.HasPrefix(field, "$") {
-			return p
-		}
-		value, _ := p.Filter.Get(field)
-		if slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Field == field }) {
-			lookup.Set(field, value)
-		} else {
-			extra.Set(field, value)
-		}
+	extra := types.MakeDocument(0)
+	lookup := profileIndexConditions(p.Filter, index, extra)
+	if lookup == nil {
+		return p
 	}
 	if lookup.Len() > 0 && extra.Len() > 0 && afterRead(extra) {
 		p.Filter = lookup
@@ -192,6 +186,54 @@ func (p QueryParams) ProfileLookup(index IndexInfo, afterRead func(*types.Docume
 		}
 	}
 	return p
+}
+
+// profileIndexConditions preserves separate bounds on the same indexed
+// field. Check the other fields together as a flat conjunction so the
+// backend also considers narrowing paths that only handle top-level fields.
+// Reject repeated extra fields instead of overwriting an earlier condition.
+func profileIndexConditions(filter *types.Document, index IndexInfo, extra *types.Document) *types.Document {
+	if _, dup := filter.DuplicateKey(); dup {
+		return nil
+	}
+	filter = ProfileKeyFilter(filter)
+	lookup := types.MakeDocument(filter.Len())
+	for _, field := range filter.Keys() {
+		value, _ := filter.Get(field)
+		switch {
+		case field == "$and":
+			clauses, ok := value.(*types.Array)
+			if !ok || clauses.Len() == 0 {
+				return nil
+			}
+			keys := types.MakeArray(clauses.Len())
+			for i := range clauses.Len() {
+				branch, ok := must.NotFail(clauses.Get(i)).(*types.Document)
+				if !ok {
+					return nil
+				}
+				part := profileIndexConditions(branch, index, extra)
+				if part == nil {
+					return nil
+				}
+				if part.Len() > 0 {
+					keys.Append(part)
+				}
+			}
+			if keys.Len() > 0 {
+				lookup.Set(field, keys)
+			}
+		case strings.HasPrefix(field, "$"):
+			return nil
+		case slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Field == field }):
+			lookup.Set(field, value)
+		case extra.Has(field):
+			return nil
+		default:
+			extra.Set(field, value)
+		}
+	}
+	return lookup
 }
 
 // SingleIDEquality excludes ranges, residual predicates and cursor bounds
