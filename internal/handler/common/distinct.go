@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"slices"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -153,7 +154,7 @@ func FilterDistinctValues(ctx context.Context, iter types.DocumentsIterator, key
 		}
 	}
 
-	if transform, ok := ctx.Value(readCollationKey{}).(func(any) any); ok {
+	if transform := aggregations.ReadCollation(ctx); transform != nil {
 		result, err := collatedDistinctValues(ctx, values, transform)
 		return result, consumed, err
 	}
@@ -183,7 +184,7 @@ func sortAndDeduplicateDistinctValues(values *types.Array) *types.Array {
 
 // Compare complete BSON values, including embedded documents and nested
 // arrays. Keep the first original value from each equivalent group.
-func collatedDistinctValues(ctx context.Context, values *types.Array, transform func(any) any) (*types.Array, error) {
+func collatedDistinctValues(ctx context.Context, values *types.Array, transform aggregations.Collation) (*types.Array, error) {
 	type entry struct{ key, value any }
 	rows := make([]entry, values.Len())
 	for i := range rows {
@@ -191,14 +192,7 @@ func collatedDistinctValues(ctx context.Context, values *types.Array, transform 
 			return nil, err
 		}
 		value := must.NotFail(values.Get(i))
-		key := value
-		switch v := value.(type) {
-		case *types.Document:
-			key = v.DeepCopy()
-		case *types.Array:
-			key = v.DeepCopy()
-		}
-		rows[i] = entry{transform(key), value}
+		rows[i] = entry{transform.Key(value), value}
 	}
 	slices.SortStableFunc(rows, func(a, b entry) int { return int(types.CompareForAggregation(a.key, b.key)) })
 	result := types.MakeArray(len(rows))

@@ -46,6 +46,11 @@ func newCollectArrays(name string) newAccumulatorFunc {
 func (c *collectArrays) accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error) {
 	defer iter.Close()
 	result := types.MakeArray(0)
+	keys := result
+	collation := aggregations.ReadCollation(ctx)
+	if c.name == "$setUnion" && collation != nil {
+		keys = types.MakeArray(0)
+	}
 	for {
 		_, doc, err := iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
@@ -81,12 +86,16 @@ func (c *collectArrays) accumulateContext(ctx context.Context, iter types.Docume
 			}
 			element := must.NotFail(array.Get(i))
 			if c.name == "$setUnion" {
-				index, err := result.FindEqualForAggregationContext(ctx, element, 0, result.Len())
+				key := collation.Key(element)
+				index, err := keys.FindEqualForAggregationContext(ctx, key, 0, keys.Len())
 				if err != nil {
 					return nil, err
 				}
 				if index >= 0 {
 					continue
+				}
+				if collation != nil {
+					keys.Append(key)
 				}
 			}
 			result.Append(element)

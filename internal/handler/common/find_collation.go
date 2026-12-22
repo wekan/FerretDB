@@ -7,12 +7,11 @@ import (
 	"context"
 	"strings"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
-
-type readCollationKey struct{}
 
 // SetFindCollation prepares a cursor-local collator after command validation.
 // Only transform queries where every string value is a comparison operand.
@@ -78,7 +77,7 @@ func (p *FindParams) WithFindCollation(ctx context.Context) context.Context {
 	if p.comparisonKey == nil {
 		return ctx
 	}
-	return context.WithValue(ctx, readCollationKey{}, p.comparisonKey)
+	return aggregations.WithCollation(ctx, p.comparisonKey)
 }
 
 // WithReadCollation checks every filter before enabling locale comparisons.
@@ -88,8 +87,8 @@ func WithReadCollation(ctx context.Context, transform func(any) any, filters ...
 			return ctx, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Unsupported filter for locale comparison", "collation")
 		}
 	}
-	return context.WithValue(ctx, readCollationKey{}, transform), nil
+	return aggregations.WithCollation(ctx, transform), nil
 }
 
 // HasReadCollation disables binary storage shortcuts for locale comparisons.
-func HasReadCollation(ctx context.Context) bool { return ctx.Value(readCollationKey{}) != nil }
+func HasReadCollation(ctx context.Context) bool { return aggregations.ReadCollation(ctx) != nil }

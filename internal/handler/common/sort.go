@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -163,7 +164,7 @@ func NewContextDocumentSort(ctx context.Context, sortDoc *types.Document) (*Docu
 	if err != nil {
 		return nil, err
 	}
-	spec.transform, _ = ctx.Value(readCollationKey{}).(func(any) any)
+	spec.transform = aggregations.ReadCollation(ctx)
 	if text != nil {
 		spec.textScore = func(doc *types.Document) (float64, error) {
 			return textSearchScore(ctx, doc, text)

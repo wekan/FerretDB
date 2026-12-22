@@ -1322,8 +1322,7 @@ func aggregateCommandBindings(ctx context.Context, command *types.Document) (*ty
 }
 
 // aggregateReadCollation permits stages whose comparison semantics are
-// covered by the read collator. In particular, countDocuments uses a
-// constant grouping key and a sum, so it never groups by binary strings.
+// covered by the read collator.
 func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline []any, spec *types.Document) (context.Context, error) {
 	unsupported := handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Unsupported aggregation for locale comparison", "collation")
 	if cmd.Has("hint") {
@@ -1349,9 +1348,13 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 			}
 			filters = append(filters, filter)
 		case "$sort", "$skip", "$limit", "$count":
+		case "$project", "$set", "$addFields":
+			if !collatableOperand(arg) {
+				return ctx, unsupported
+			}
 		case "$group":
 			group, ok := arg.(*types.Document)
-			if !ok || !countingGroup(group) {
+			if !ok || !collatableGroup(group) {
 				return ctx, unsupported
 			}
 		default:
@@ -1359,4 +1362,57 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 		}
 	}
 	return common.WithReadCollation(ctx, transform, filters...)
+}
+
+// collatableGroup only admits accumulators that can preserve locale semantics.
+func collatableGroup(group *types.Document) bool {
+	for _, field := range group.Keys() {
+		value := must.NotFail(group.Get(field))
+		if field != "_id" {
+			acc, ok := value.(*types.Document)
+			if !ok || acc.Len() != 1 {
+				return false
+			}
+			switch acc.Command() {
+			case "$addToSet", "$avg", "$bottom", "$bottomN", "$concatArrays", "$count",
+				"$first", "$firstN", "$last", "$lastN", "$max", "$maxN", "$median", "$mergeObjects",
+				"$min", "$minN", "$percentile", "$push", "$setUnion", "$stdDevPop", "$stdDevSamp",
+				"$sum", "$top", "$topN":
+				value = must.NotFail(acc.Get(acc.Command()))
+			default:
+				return false
+			}
+		}
+		if !collatableOperand(value) {
+			return false
+		}
+	}
+	return true
+}
+
+func collatableOperand(value any) bool {
+	switch v := value.(type) {
+	case *types.Document:
+		for _, k := range v.Keys() {
+			if strings.HasPrefix(k, "$") {
+				switch k {
+				case "$literal", "$const":
+					continue
+				case "$sortArray", "$minN", "$maxN", "$firstN", "$lastN", "$top", "$bottom", "$topN", "$bottomN":
+				default:
+					return false
+				}
+			}
+			if !collatableOperand(must.NotFail(v.Get(k))) {
+				return false
+			}
+		}
+	case *types.Array:
+		for i := range v.Len() {
+			if !collatableOperand(must.NotFail(v.Get(i))) {
+				return false
+			}
+		}
+	}
+	return true
 }

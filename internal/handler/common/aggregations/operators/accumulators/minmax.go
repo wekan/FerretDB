@@ -97,7 +97,8 @@ func newMinMax(max bool, name string, args ...any) (Accumulator, error) {
 }
 
 func (m *minMax) accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error) {
-	var found any
+	collation := aggregations.ReadCollation(ctx)
+	var found, foundKey any
 	var any_ bool
 
 	for {
@@ -133,14 +134,15 @@ func (m *minMax) accumulateContext(ctx context.Context, iter types.DocumentsIter
 			continue
 		}
 
+		key := collation.Key(value)
 		if !any_ {
-			found, any_ = value, true
+			found, foundKey, any_ = value, key, true
 			continue
 		}
 
-		cmp := types.CompareOrder(value, found, types.Ascending)
+		cmp := types.CompareOrder(key, foundKey, types.Ascending)
 		if (m.max && cmp == types.Greater) || (!m.max && cmp == types.Less) {
-			found = value
+			found, foundKey = value, key
 		}
 	}
 

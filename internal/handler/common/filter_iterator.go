@@ -18,6 +18,7 @@ import (
 	"context"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -36,7 +37,7 @@ func FilterIterator(ctx context.Context, iter types.DocumentsIterator, closer *i
 		filter: filter,
 	}
 	if filter.Len() > 0 {
-		if transform, ok := ctx.Value(readCollationKey{}).(func(any) any); ok {
+		if transform := aggregations.ReadCollation(ctx); transform != nil {
 			res.transform = transform
 			res.filter = transform(filter.DeepCopy()).(*types.Document)
 		}

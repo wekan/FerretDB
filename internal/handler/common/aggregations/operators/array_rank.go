@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -169,15 +170,18 @@ func (o *arrayRank) processWithContext(ctx context.Context, doc *types.Document)
 	}
 
 	if !o.multiple {
+		collation := aggregations.ReadCollation(ctx)
 		best := must.NotFail(arr.Get(0))
+		bestKey := collation.Key(best)
 		for i := 1; i < arr.Len(); i++ {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 			value := must.NotFail(arr.Get(i))
-			order := o.sort.compare(value, best)
+			key := collation.Key(value)
+			order := o.sort.compare(key, bestKey)
 			if (!o.bottom && order == types.Less) || (o.bottom && order == types.Greater) {
-				best = value
+				best, bestKey = value, key
 			}
 		}
 		return best, nil

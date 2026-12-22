@@ -92,6 +92,11 @@ func newPushSet(set bool, name string, args ...any) (Accumulator, error) {
 func (p *push) accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error) {
 	defer iter.Close()
 	array := types.MakeArray(0)
+	keys := array
+	collation := aggregations.ReadCollation(ctx)
+	if p.set && collation != nil {
+		keys = types.MakeArray(0)
+	}
 
 	for {
 		_, doc, err := iter.Next()
@@ -128,12 +133,16 @@ func (p *push) accumulateContext(ctx context.Context, iter types.DocumentsIterat
 		}
 
 		if p.set {
-			index, err := array.FindEqualForAggregationContext(ctx, value, 0, array.Len())
+			key := collation.Key(value)
+			index, err := keys.FindEqualForAggregationContext(ctx, key, 0, keys.Len())
 			if err != nil {
 				return nil, err
 			}
 			if index >= 0 {
 				continue
+			}
+			if collation != nil {
+				keys.Append(key)
 			}
 		}
 		array.Append(value)

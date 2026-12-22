@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -195,16 +196,17 @@ func RankArrayValues(values []any, n int64, largest bool) *types.Array {
 // RankArrayValuesContext checks cancellation during selection and ordering.
 func RankArrayValuesContext(ctx context.Context, values []any, n int64, largest bool) (*types.Array, error) {
 	count := BoundedArrayCount(n, len(values))
+	collation := aggregations.ReadCollation(ctx)
 	ranked := make(rankedArrayValues, 0, count)
 	for index, value := range values {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		candidate := rankedArrayValue{value: value, index: index, largest: largest}
+		candidate := rankedArrayValue{key: collation.Key(value), value: value, index: index, largest: largest}
 		if len(ranked) < count {
 			heap.Push(&ranked, candidate)
 		} else if count > 0 {
-			order := types.CompareForAggregation(value, ranked[0].value)
+			order := types.CompareForAggregation(candidate.key, ranked[0].key)
 			if (!largest && order == types.Less) || (largest && order == types.Greater) {
 				ranked[0] = candidate
 				heap.Fix(&ranked, 0)
@@ -226,6 +228,7 @@ func RankArrayValuesContext(ctx context.Context, values []any, n int64, largest 
 }
 
 type rankedArrayValue struct {
+	key     any
 	value   any
 	index   int
 	largest bool
@@ -234,7 +237,7 @@ type rankedArrayValue struct {
 // compare orders the least desirable retained values first. On equal values,
 // the ascending multiset removes its last entry for $minN and first for $maxN.
 func (a rankedArrayValue) compare(b rankedArrayValue) int {
-	order := int(types.CompareForAggregation(a.value, b.value))
+	order := int(types.CompareForAggregation(a.key, b.key))
 	if order == 0 {
 		order = a.index - b.index
 	}

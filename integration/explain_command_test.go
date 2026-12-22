@@ -2969,3 +2969,95 @@ func TestCountDistinctLocaleCollation(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "name": "École", "label": "Item10", "tags": bson.A{"Blue", "RED"}},
+		bson.M{"_id": 2, "name": "ECOLE", "label": "Item2", "tags": bson.A{"blue", "red"}},
+		bson.M{"_id": 3, "name": "Third", "label": "Item3", "tags": bson.A{"Green"}},
+	})
+	require.NoError(t, err)
+	locale := options.Aggregate().SetCollation(&options.Collation{Locale: "en", Strength: 1, NumericOrdering: true})
+	run := func(key any, opts ...*options.AggregateOptions) []bson.M {
+		t.Helper()
+		cur, err := c.Aggregate(ctx, mongo.Pipeline{
+			{{"$sort", bson.D{{"_id", 1}}}},
+			{{"$group", bson.D{
+				{"_id", key}, {"n", bson.M{"$sum": 1}},
+				{"names", bson.M{"$addToSet": "$name"}}, {"all", bson.M{"$push": "$name"}},
+				{"min", bson.M{"$min": "$label"}}, {"max", bson.M{"$max": "$label"}},
+				{"low", bson.M{"$minN": bson.M{"input": "$label", "n": 2}}},
+				{"high", bson.M{"$maxN": bson.M{"input": "$label", "n": 2}}},
+				{"first", bson.M{"$top": bson.M{"sortBy": bson.D{{"label", 1}}, "output": "$name"}}},
+				{"last", bson.M{"$bottom": bson.M{"sortBy": bson.D{{"label", 1}}, "output": "$name"}}},
+			}}},
+			{{"$sort", bson.D{{"n", -1}}}},
+		}, opts...)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		return rows
+	}
+	require.Len(t, run("$name"), 3)
+	for _, key := range []any{"$name", bson.M{"school": "$name"}, "$tags"} {
+		rows := run(key, locale)
+		require.Len(t, rows, 2)
+		row := rows[0]
+		require.EqualValues(t, 2, row["n"])
+		require.Equal(t, bson.A{"École"}, row["names"])
+		require.Equal(t, bson.A{"École", "ECOLE"}, row["all"])
+		require.Equal(t, "Item2", row["min"])
+		require.Equal(t, "Item10", row["max"])
+		require.Equal(t, bson.A{"Item2", "Item10"}, row["low"])
+		require.Equal(t, bson.A{"Item10", "Item2"}, row["high"])
+		require.Equal(t, "ECOLE", row["first"])
+		require.Equal(t, "École", row["last"])
+		switch key {
+		case "$name":
+			require.Equal(t, "École", row["_id"])
+		case "$tags":
+			require.Equal(t, bson.A{"Blue", "RED"}, row["_id"])
+		default:
+			require.Equal(t, bson.M{"school": "École"}, row["_id"])
+		}
+	}
+	if setup.IsMongoDB(t) {
+		return
+	}
+	cur, err := c.Aggregate(ctx, mongo.Pipeline{
+		{{"$sort", bson.D{{"_id", 1}}}},
+		{{"$group", bson.D{{"_id", nil}, {"tags", bson.M{"$setUnion": "$tags"}}}}},
+	}, locale)
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 1)
+	require.ElementsMatch(t, bson.A{"Blue", "RED", "Green"}, rows[0]["tags"])
+	values := bson.A{"Item10", "Item2", "item2"}
+	cur, err = c.Aggregate(ctx, mongo.Pipeline{
+		{{"$limit", 1}},
+		{{"$set", bson.M{"items": values}}},
+		{{"$addFields", bson.M{"ordered": bson.M{"$sortArray": bson.M{"input": "$items", "sortBy": 1}}}}},
+		{{"$project", bson.M{"items": 1, "ordered": 1,
+			"first": bson.M{"$top": bson.M{"input": "$items", "sortBy": 1}},
+			"high":  bson.M{"$maxN": bson.M{"input": "$items", "n": 1}},
+			"low":   bson.M{"$minN": bson.M{"input": "$items", "n": 1}},
+			"last":  bson.M{"$bottomN": bson.M{"input": "$items", "n": 1, "sortBy": 1}},
+		}}},
+	}, locale)
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 1)
+	require.Equal(t, values, rows[0]["items"])
+	require.Equal(t, bson.A{"Item2", "item2", "Item10"}, rows[0]["ordered"])
+	require.Equal(t, "Item2", rows[0]["first"])
+	require.Equal(t, bson.A{"Item10"}, rows[0]["high"])
+	require.Equal(t, bson.A{"Item2"}, rows[0]["low"])
+	require.Equal(t, bson.A{"Item10"}, rows[0]["last"])
+	_, err = c.Aggregate(ctx, mongo.Pipeline{{{"$group", bson.M{"_id": bson.M{"$eq": bson.A{"$name", "ecole"}}}}}}, locale)
+	var failure mongo.CommandError
+	require.ErrorAs(t, err, &failure)
+	require.EqualValues(t, 238, failure.Code)
+}

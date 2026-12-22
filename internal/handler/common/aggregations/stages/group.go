@@ -244,7 +244,7 @@ func validateGroupKey(groupKey any) error {
 // groupDocuments groups documents into groups using group key. If group key contains expressions
 // or operators, they are evaluated before using it as the group key of documents.
 func (g *group) groupDocuments(ctx context.Context, iter types.DocumentsIterator) ([]groupedDocuments, error) {
-	var m groupMap
+	m := groupMap{collation: aggregations.ReadCollation(ctx)}
 
 	for {
 		_, doc, err := iter.Next()
@@ -375,32 +375,36 @@ func evaluateDocument(ctx context.Context, expr, doc *types.Document, nestedFiel
 
 // groupedDocuments contains group key and the documents for that group.
 type groupedDocuments struct {
-	groupID   any
-	documents []*types.Document
+	comparisonKey any
+	groupID       any
+	documents     []*types.Document
 }
 
 // groupMap holds groups of documents.
 type groupMap struct {
-	docs []groupedDocuments
+	collation aggregations.Collation
+	docs      []groupedDocuments
 }
 
 // addOrAppend adds a groupID documents pair if the groupID does not exist,
 // if the groupID exists it appends the documents to the slice.
 func (m *groupMap) addOrAppend(groupKey any, docs ...*types.Document) {
+	key := m.collation.Key(groupKey)
 	for i, g := range m.docs {
 		// groupID is a distinct key and can be any BSON type including array and Binary,
 		// so we cannot use structure like map.
 		// Compare is used to check if groupID exists in groupMap, because
 		// numbers are grouped for the same value regardless of their number type.
-		if types.CompareForAggregation(groupKey, g.groupID) == types.Equal {
+		if types.CompareForAggregation(key, g.comparisonKey) == types.Equal {
 			m.docs[i].documents = append(m.docs[i].documents, docs...)
 			return
 		}
 	}
 
 	m.docs = append(m.docs, groupedDocuments{
-		groupID:   groupKey,
-		documents: docs,
+		groupID:       groupKey,
+		comparisonKey: key,
+		documents:     docs,
 	})
 }
 

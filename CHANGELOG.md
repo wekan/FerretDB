@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Group equivalent strings with the requested aggregation locale,
+  including nested document and array keys. Preserve original values
+  in set accumulators and ranked results. Support locale-aware array
+  sorting and selection in `$project`, `$set` and `$addFields`.
+
 - Support locale-aware filters in unhinted `count`, `distinct` and
   `countDocuments()` reads. Preserve original values during locale-aware
   distinct deduplication. Apply locale comparisons to aggregation

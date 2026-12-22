@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -300,6 +301,27 @@ var (
 // sortedValues uses a stable merge sort so a canceled operation can stop
 // even during the last merge. The source array may be shared or frozen.
 func sortedValues(ctx context.Context, arr *types.Array, compare func(any, any) types.CompareResult) ([]any, error) {
+	if collation := aggregations.ReadCollation(ctx); collation != nil {
+		// Compute comparison keys once and retain original elements on ties.
+		type entry struct{ key, value any }
+		rows := make([]entry, arr.Len())
+		for i := range rows {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			v := must.NotFail(arr.Get(i))
+			rows[i] = entry{collation.Key(v), v}
+		}
+		ordered, err := sortutil.StableSortContext(ctx, rows, func(a, b entry) int { return int(compare(a.key, b.key)) })
+		if err != nil {
+			return nil, err
+		}
+		values := make([]any, len(ordered))
+		for i, row := range ordered {
+			values[i] = row.value
+		}
+		return values, nil
+	}
 	values := make([]any, arr.Len())
 	for i := range values {
 		if i%256 == 0 {

@@ -21,6 +21,7 @@ import (
 	"errors"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -117,6 +118,7 @@ func (r *rankSelection) accumulateContext(ctx context.Context, iter types.Docume
 		}
 	}
 
+	collation := aggregations.ReadCollation(ctx)
 	h := ranksHeap{sort: r.sort, bottom: r.bottom}
 	for order := int64(0); ; order++ {
 		_, doc, err := iter.Next()
@@ -134,7 +136,7 @@ func (r *rankSelection) accumulateContext(ctx context.Context, iter types.Docume
 		if value == nil {
 			value = types.Null
 		}
-		key, err := r.sort.Key(doc)
+		key, err := r.sort.Key(collation.Key(doc).(*types.Document))
 		if err != nil {
 			return nil, err
 		}
