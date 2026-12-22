@@ -550,7 +550,7 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	}
 	if collection == profileCollection && common.HasDatabaseAdmin(ctx, target) {
 		switch name {
-		case "find", "getMore", "count", "distinct", "listIndexes", "collStats", "drop":
+		case "find", "getMore", "aggregate", "count", "distinct", "listIndexes", "collStats", "drop":
 			return ctx, nil
 		}
 	}

@@ -1174,7 +1174,8 @@ permissions across application databases and unrestricted database
 listing. Neither role permits maintenance in `admin`, `config`, `local`
 or on `system.*` collections except for [database profiling](../configuration/observability.md#database-profiling).
 On an application database these roles can configure the profiler, read
-`system.profile` with `find`, `getMore`, `count` and `distinct`, inspect its
+`system.profile` with `find`, `getMore`, `count`, `distinct` and
+[read-only aggregation](../configuration/observability.md#summarizing-profiler-records), inspect its
 statistics and indexes, and drop it after disabling profiling. Plan cache
 management and `applyOps` are outside the supported subset. The `$listSearchIndexes`
 aggregation stage still requires read access.

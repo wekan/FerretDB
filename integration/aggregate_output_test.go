@@ -1415,11 +1415,46 @@ func TestDatabaseProfiler(t *testing.T) {
 	}
 	_, err = logs.InsertOne(ctx, bson.M{"fake": true})
 	denied(err)
+	count, err := logs.CountDocuments(ctx, bson.M{"op": "insert"})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, count)
+	grouped, err := logs.Aggregate(ctx, mongo.Pipeline{
+		{{"$facet", bson.M{"byOp": bson.A{bson.M{"$group": bson.M{"_id": "$op", "total": bson.M{"$sum": 1}}}}}}},
+		{{"$unwind", "$byOp"}},
+		{{"$replaceWith", "$byOp"}},
+	})
+	require.NoError(t, err)
+	var totals []bson.M
+	require.NoError(t, grouped.All(ctx, &totals))
+	require.Len(t, totals, 2)
+	for _, row := range totals {
+		require.EqualValues(t, 2, row["total"])
+	}
+	lookup := bson.D{{"$lookup", bson.M{"from": c.Name(), "localField": "_id", "foreignField": "_id", "as": "data"}}}
+	for _, stage := range []bson.D{
+		lookup, {{"$unionWith", c.Name()}}, {{"$facet", bson.M{"nested": bson.A{lookup}}}},
+		{{"$out", "copy"}}, {{"$merge", "copy"}}, {{"$changeStream", bson.M{}}},
+	} {
+		_, err = logs.Aggregate(ctx, mongo.Pipeline{stage})
+		denied(err)
+	}
+	_, err = client.Database("ungranted").Collection("system.profile").CountDocuments(ctx, bson.M{})
+	denied(err)
+	batch, err := logs.Aggregate(ctx, mongo.Pipeline{{{"$project", bson.M{"op": 1}}}}, options.Aggregate().SetBatchSize(1))
+	require.NoError(t, err)
+	require.True(t, batch.Next(ctx))
+	require.True(t, batch.Next(ctx))
+	require.NotZero(t, batch.ID())
 	cur, err = logs.Find(ctx, bson.M{}, options.Find().SetBatchSize(1))
 	require.NoError(t, err)
 	require.True(t, cur.Next(ctx))
 	require.NotZero(t, cur.ID())
 	setRole("read")
+	require.False(t, batch.Next(ctx))
+	denied(batch.Err())
+	_ = batch.Close(ctx)
+	_, err = logs.CountDocuments(ctx, bson.M{})
+	denied(err)
 	require.False(t, cur.Next(ctx))
 	denied(cur.Err())
 	_ = cur.Close(ctx)

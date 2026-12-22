@@ -51,10 +51,30 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		return nil, lazyerrors.Error(err)
 	}
 
-	if err := authorizeReadSources(connCtx, document); err != nil {
-		return nil, err
+	if !profileReadPipeline(connCtx, document) {
+		if err := authorizeReadSources(connCtx, document); err != nil {
+			return nil, err
+		}
 	}
 	return h.runAggregate(connCtx, document, false, msg.Flags.FlagSet(wire.OpMsgMoreToCome))
+}
+
+// Only a direct aggregate can use the database admin grant. In particular,
+// explain must not infer the authorized database from an embedded command.
+// getMore rechecks the profile grant, so no branch may read another source.
+func profileReadPipeline(ctx context.Context, command *types.Document) bool {
+	target, _ := command.Get("aggregate")
+	if target != profileCollection {
+		return false
+	}
+	db, _ := command.Get("$db")
+	name, _ := db.(string)
+	if !common.HasDatabaseAdmin(ctx, name) {
+		return false
+	}
+	raw, _ := command.Get("pipeline")
+	pipeline, ok := raw.(*types.Array)
+	return ok && diagnosticTransforms(pipeline, 0, true)
 }
 
 // runAggregate executes a pipeline for either a cursor reply or an explain summary.

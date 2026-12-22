@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Allow local database administrators to summarize `system.profile` with
+  read-only aggregation pipelines and driver `countDocuments` calls.
+  Check the grant again on each cursor batch.
+
 - Profile `findAndModify` matches, modifications, upserts and removals.
   Unchanged matches count toward `nMatched` alone.
 

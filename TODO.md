@@ -86,7 +86,6 @@ newest push, and the platforms each test image publishes from its registry.
   statistics, documents and keys examined, and additional MongoDB filter
   expressions. Verify capped retention and concurrent profiler changes
   across server processes.
-  Extend profile reads to aggregation with scoped source checks.
 
 - Improve find key reporting for planner choices among competing indexes,
   including skew beyond the document trial window.

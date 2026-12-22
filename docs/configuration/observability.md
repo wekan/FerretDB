@@ -51,6 +51,31 @@ return a command error. Recording is best effort. A busy backend or
 a profiling write exceeding 250 ms can leave gaps. The profiler is
 unsuitable for auditing.
 
+### Summarizing profiler records
+
+To compare recorded activity by collection and operation, group the
+samples and sort by cumulative time. The totals cover only the samples
+still in the capped collection.
+
+```javascript
+const samples = reports.getCollection("system.profile")
+samples.countDocuments({ op: "query" })
+samples.aggregate([
+  { $group: {
+    _id: { collection: "$ns", operation: "$op" },
+    samples: { $sum: 1 },
+    totalMillis: { $sum: "$millis" }
+  } },
+  { $sort: { totalMillis: -1 } }
+])
+```
+
+Local database administrators can filter, project, group, sort and count
+profile records. A single level of `$facet` can combine summaries. Each
+branch must use only the input records. Stages that read other collections,
+open change streams or write results are excluded. FerretDB checks the
+database grant again for each `getMore` request.
+
 ### Result statistics
 
 Each record summarizes one command. Batched writes report totals across
