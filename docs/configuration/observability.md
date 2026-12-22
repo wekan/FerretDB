@@ -50,15 +50,38 @@ reports.createCollection("system.profile", { capped: true, size: 4194304, max: 1
 ```
 
 Each record includes `ts`, `ns`, `op`, `millis` and a command summary
-limited to the command name, collection and database. Query bodies,
-documents and credentials are omitted.
+with the command name, collection, database and applicable transaction
+fields. Query bodies, documents, session IDs and credentials are omitted.
 
 The profiler covers collection-level find, getMore, aggregate, count,
 distinct, insert, update, delete and findAndModify commands. It skips
-system collections and explicit transaction statements. Recording
-is best effort. A busy backend or
+system collections. Recording is best effort. A busy backend or
 a profiling write exceeding 250 ms can leave gaps. The profiler is
 unsuitable for auditing.
+
+### Transaction statements
+
+To capture statements executed inside explicit transactions, filter on
+`command.autocommit`. Run the following commands outside the transaction.
+
+```javascript
+reports.runCommand({ profile: 1, filter: { "command.autocommit": false } })
+// Run the transaction and commit or abort it before reading the records.
+reports.getCollection("system.profile").find(
+  { "command.autocommit": false },
+  { ts: 1, ns: 1, command: 1, nreturned: 1, ninserted: 1 }
+).sort({ $natural: -1 })
+reports.runCommand({ profile: 0, filter: "unset" })
+```
+
+The first statement carries `command.startTransaction: true`. Statements
+also carry `command.txnNumber`, which can repeat across sessions.
+FerretDB buffers up to 1 MiB of redacted BSON per transaction across
+databases. Records that exceed the remaining space are skipped.
+After commit or rollback, the profiler has 250 ms to write the buffered
+records independently of the data changes. An aborted insert can therefore
+show `ninserted: 1` even though the document is absent. Commit and abort
+commands themselves have no collection-level record.
 
 ### Failed commands
 

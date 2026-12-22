@@ -2259,3 +2259,73 @@ func TestTransactionCommitRecovery(t *testing.T) {
 	require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", 1}}).Err())
 	require.ErrorIs(t, coll.FindOne(ctx, bson.D{{"_id", 2}}).Err(), mongo.ErrNoDocuments)
 }
+
+// TestProfilerTransactions checks that aborting data changes preserves diagnostics.
+func TestProfilerTransactions(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires transactions and capped profiler storage")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	require.NoError(t, db.CreateCollection(ctx, c.Name()))
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	sc := mongo.NewSessionContext(ctx, sess)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 1}, {"filter", bson.M{"command.autocommit": false}}}).Err())
+	for id := 1; id <= 2; id++ {
+		require.NoError(t, sess.StartTransaction())
+		_, err = c.InsertOne(sc, bson.M{"_id": id, "secret": "private payload"})
+		require.NoError(t, err)
+		require.NoError(t, c.FindOne(sc, bson.M{"_id": id}).Err())
+		if id == 1 {
+			require.NoError(t, sess.AbortTransaction(sc))
+		} else {
+			require.NoError(t, sess.CommitTransaction(sc))
+		}
+	}
+	require.ErrorIs(t, c.FindOne(ctx, bson.M{"_id": 1}).Err(), mongo.ErrNoDocuments)
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": 2}).Err())
+	// A read-only transaction completes its cursor on getMore.
+	require.NoError(t, sess.StartTransaction())
+	batch, err := c.Find(sc, bson.D{}, options.Find().SetBatchSize(1))
+	require.NoError(t, err)
+	id := batch.ID()
+	require.NotZero(t, id)
+	var found []bson.M
+	require.NoError(t, batch.All(sc, &found))
+	require.Len(t, found, 1)
+	require.NoError(t, sess.CommitTransaction(sc))
+
+	// A write error rolls back storage before the client explicitly aborts.
+	require.NoError(t, sess.StartTransaction())
+	_, err = c.InsertOne(sc, bson.M{"_id": 2})
+	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+	require.NoError(t, sess.AbortTransaction(sc))
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}, {"filter", "unset"}}).Err())
+	cur, err := db.Collection("system.profile").Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 7, "%v", rows)
+	require.Equal(t, id, rows[4]["cursorid"])
+	require.Equal(t, id, rows[5]["cursorid"])
+	require.Equal(t, true, rows[5]["cursorExhausted"])
+	require.Equal(t, "getmore", rows[5]["op"])
+	require.Equal(t, rows[4]["command"].(bson.M)["txnNumber"], rows[5]["command"].(bson.M)["txnNumber"])
+	require.EqualValues(t, 0, rows[6]["ninserted"])
+	require.Equal(t, "insert", rows[6]["op"])
+	for i := 0; i < 4; i += 2 {
+		require.EqualValues(t, 1, rows[i]["ninserted"])
+		require.EqualValues(t, 1, rows[i+1]["nreturned"])
+		insert := rows[i]["command"].(bson.M)
+		find := rows[i+1]["command"].(bson.M)
+		require.Equal(t, true, insert["startTransaction"])
+		require.NotContains(t, find, "startTransaction")
+		require.IsType(t, int64(0), find["txnNumber"])
+		require.Equal(t, insert["txnNumber"], find["txnNumber"])
+		require.NotContains(t, insert, "documents")
+		require.NotContains(t, find, "filter")
+		require.NotContains(t, insert, "lsid")
+	}
+}

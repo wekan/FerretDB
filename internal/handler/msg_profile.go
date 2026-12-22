@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
@@ -334,7 +335,7 @@ func (h *Handler) profileCommand(name string, inner func(context.Context, *wire.
 		if name == "getMore" {
 			collection, _ = header.Get("collection").(string)
 		}
-		if collection == "" || strings.HasPrefix(collection, "system.") || header.Get("autocommit") != nil || p.level(db) == 0 {
+		if collection == "" || strings.HasPrefix(collection, "system.") || p.level(db) == 0 {
 			return inner(ctx, msg)
 		}
 		switch name {
@@ -356,7 +357,15 @@ func (h *Handler) profileCommand(name string, inner func(context.Context, *wire.
 			return reply, nil
 		}
 		id, _ := header.Get("getMore").(int64)
-		h.recordProfile(ctx, db, collection, name, start, id, reply, failure)
+		command := must.NotFail(types.NewDocument(name, collection, "$db", db))
+		if inTransaction(ctx) {
+			command.Set("autocommit", false)
+			command.Set("txnNumber", header.Get("txnNumber"))
+			if header.Get("startTransaction") == true {
+				command.Set("startTransaction", true)
+			}
+		}
+		h.recordProfile(ctx, db, collection, name, start, id, reply, failure, command)
 		return reply, err
 	}
 }
@@ -381,7 +390,7 @@ func profileFailure(ctx context.Context, err error) handlererrors.ErrorCode {
 	return code
 }
 
-func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name string, start time.Time, id int64, reply *wire.OpMsg, failure handlererrors.ErrorCode) {
+func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name string, start time.Time, id int64, reply *wire.OpMsg, failure handlererrors.ErrorCode, command *types.Document) {
 	now := time.Now()
 	millis := now.Sub(start).Milliseconds()
 	p := &h.profiler
@@ -407,7 +416,7 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 	case "delete":
 		op = "remove"
 	}
-	doc := must.NotFail(types.NewDocument("_id", types.NewObjectID(), "ts", now.UTC(), "op", op, "ns", dbName+"."+collection, "millis", millis, "command", must.NotFail(types.NewDocument(name, collection, "$db", dbName))))
+	doc := must.NotFail(types.NewDocument("_id", types.NewObjectID(), "ts", now.UTC(), "op", op, "ns", dbName+"."+collection, "millis", millis, "command", command))
 	if failure != 0 {
 		doc.Set("ok", float64(0))
 		doc.Set("errCode", int32(failure))
@@ -456,14 +465,53 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 			return
 		}
 	}
+	if pending, ok := ctx.Value(transactionProfilesKey{}).(*transactionProfiles); ok {
+		pending.add(dbName, doc)
+		return
+	}
 	release, err := h.lockMutation(ctx)
 	if err != nil {
 		return
 	}
 	defer release()
-	if p.level(dbName) != level {
+	if p.level(dbName) == level {
+		h.writeProfiles(ctx, dbName, []*types.Document{doc})
+	}
+}
+
+type transactionProfilesKey struct{}
+
+// The session serializes statements. Bound queued records to the default
+// profiler collection size and retain only the redacted documents.
+type transactionProfiles struct {
+	size      int
+	databases map[string][]*types.Document
+}
+
+func (p *transactionProfiles) add(db string, doc *types.Document) {
+	size := int(bson.DocumentSize(doc))
+	if p.size+size > 1<<20 {
 		return
 	}
+	if p.databases == nil {
+		p.databases = make(map[string][]*types.Document)
+	}
+	p.size += size
+	p.databases[db] = append(p.databases[db], doc)
+}
+
+func (h *Handler) flushTransactionProfiles(ctx context.Context, p *transactionProfiles) {
+	ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	for db, docs := range p.databases {
+		if ctx.Err() != nil {
+			return
+		}
+		h.writeProfiles(ctx, db, docs)
+	}
+}
+
+func (h *Handler) writeProfiles(ctx context.Context, dbName string, docs []*types.Document) {
 	db, err := h.Backend.Database(dbName)
 	if err != nil {
 		return
@@ -472,7 +520,7 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 	if err != nil {
 		return
 	}
-	if _, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}}); err == nil {
+	if _, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: docs}); err == nil {
 		h.trimCappedByCount(ctx, db, profileCollection)
 	}
 }

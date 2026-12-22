@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Profile collection statements in explicit transactions, including
+  cursor continuations. Preserve redacted statement metrics after commit
+  or rollback and support filtering by transaction flags and number.
+
 - Include foreign reads in the final aggregation profiler record. The
   `execStats` document reports cumulative input and output counts, collection
   scans and distinct index names across batches. The primary collection

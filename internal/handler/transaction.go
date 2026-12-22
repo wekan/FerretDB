@@ -182,6 +182,7 @@ func transactionCursorExecution(request context.Context, closer *iterator.MultiC
 // gatedTransaction keeps other mutations from reading an older snapshot
 // and overwriting a committed transaction with a stale replacement.
 type gatedTransaction struct {
+	profiles transactionProfiles
 	backends.Transaction
 	release  func()
 	applied  *localOperationClock
@@ -194,7 +195,7 @@ func (tx *gatedTransaction) Context(ctx context.Context) context.Context {
 	if tx.readOnly {
 		ctx = context.WithValue(ctx, readOnlyTransactionKey{}, true)
 	}
-	return tx.Transaction.Context(ctx)
+	return tx.Transaction.Context(context.WithValue(ctx, transactionProfilesKey{}, &tx.profiles))
 }
 
 func (tx *gatedTransaction) ContextForDatabase(ctx context.Context, db string) (context.Context, error) {
@@ -202,7 +203,7 @@ func (tx *gatedTransaction) ContextForDatabase(ctx context.Context, db string) (
 	if !ok {
 		return nil, session.ErrTransactionDatabaseMismatch
 	}
-	return multi.ContextForDatabase(ctx, db)
+	return multi.ContextForDatabase(context.WithValue(ctx, transactionProfilesKey{}, &tx.profiles), db)
 }
 
 func (tx *gatedTransaction) RequireDurableCommit(ctx context.Context) error {
@@ -518,7 +519,16 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				}
 				return nil, err
 			}
-			return &gatedTransaction{Transaction: tx, release: release, applied: &h.applied, readOnly: restricted}, nil
+			gated := &gatedTransaction{Transaction: tx, applied: &h.applied, readOnly: restricted}
+			info := conninfo.Get(ctx)
+			gated.release = func() {
+				defer release()
+				// Storage has finished, but the mutation gate still protects capped writes.
+				if gated.profiles.size != 0 {
+					h.flushTransactionProfiles(conninfo.Ctx(context.Background(), info), &gated.profiles)
+				}
+			}
+			return gated, nil
 		}
 	}
 
