@@ -270,7 +270,14 @@ When two FerretDB instances share a SQLite, PostgreSQL, MySQL or MariaDB databas
 committed `collMod` change to an existing validator or its settings is
 visible to the next write check and `listCollections` outside a transaction.
 This also applies when adding a validator to an existing collection.
-A write already in progress may still use the previous rule.
+On these backends and shared SQL storage, inserts and updates that pass
+the initial check compare the rule with the one visible in the write
+transaction. If another client installed a stricter rule before that
+snapshot, a document that fails the new rule receives error 121. A change
+to `moderate` uses the document before the update. Unchanged rules keep
+the initial decision, including for `$sampleRate`. An operation already
+rejected at the initial check does not retry if the rule is later relaxed.
+An existing transaction may still see its earlier snapshot.
 
 On rejection, error 121 includes `errInfo.failingDocumentId` when the
 document has an `_id`. For a standalone `$jsonSchema` validator, inspect

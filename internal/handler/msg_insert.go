@@ -282,7 +282,7 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		if err := connCtx.Err(); err != nil {
 			return nil, err
 		}
-		if _, err = c.InsertAll(oplog.WithStatements(connCtx, docsIndexes...), &backends.InsertAllParams{Docs: docs}); err == nil {
+		if _, err = c.InsertAll(oplog.WithStatements(connCtx, docsIndexes...), &backends.InsertAllParams{Recheck: indexChecks.RecheckValidation(nil), Docs: docs}); err == nil {
 			inserted += int32(len(docs))
 			for _, idx := range docsIndexes {
 				retry.save(idx, 0, nil, nil)
@@ -309,7 +309,8 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 
 			if !transactional {
 				_, err = c.InsertAll(oplog.WithStatements(connCtx, docsIndexes[j]), &backends.InsertAllParams{
-					Docs: []*types.Document{doc},
+					Recheck: indexChecks.RecheckValidation(nil),
+					Docs:    []*types.Document{doc},
 				})
 			}
 			if err == nil {
@@ -326,6 +327,14 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 			case backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID):
 				writeError.Code = int(handlererrors.ErrDuplicateKeyInsert)
 				writeError.Message = fmt.Sprintf(`E11000 duplicate key error collection: %s.%s`, params.DB, params.Collection)
+			case errors.As(err, &commandErr) && commandErr.Code() == handlererrors.ErrDocumentValidationFailure:
+				writeError.Code = int(commandErr.Code())
+				writeError.Message = commandErr.Err().Error()
+				if failure, ok := commandErr.Err().(*handlererrors.ValidationFailure); ok {
+					if info := budget.take(failure.Info); info != nil {
+						validationInfo[docsIndexes[j]] = info
+					}
+				}
 			case errors.As(err, &measurementErr):
 				writeError.Code = int(handlererrors.ErrBadValue)
 				writeError.Message = measurementErr.Error()

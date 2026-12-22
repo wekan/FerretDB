@@ -38,6 +38,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata/pool"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -1617,6 +1618,18 @@ func (r *Registry) withCollectionSettings(
 	}
 	r.colls[dbName][name] = c
 	return nil
+}
+
+// RecheckValidation reads the rule in the same SQLite snapshot as the write.
+func (c *Collection) RecheckValidation(ctx context.Context, tx *fsql.Tx, check backends.ValidationRecheck, docs []*types.Document) error {
+	if check == nil {
+		return nil
+	}
+	current := *c
+	if err := readIndexSettings(ctx, tx, &current); err != nil {
+		return err
+	}
+	return check(ctx, current.Settings.Validation, docs)
 }
 
 // readIndexSettings reloads the committed metadata while holding the SQLite

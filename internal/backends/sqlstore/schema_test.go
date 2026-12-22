@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -115,6 +116,32 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		defer cancel()
 		_ = c.dropDatabase(cleanup, database)
 	}()
+
+	t.Run("WriteValidationSnapshot", func(t *testing.T) {
+		// Another client creates the collection after preflight but before the insert.
+		const name = "validated"
+		var stale common.IndexChecks
+		rule, err := common.ParseValidation(must.NotFail(types.NewDocument("validator", must.NotFail(types.NewDocument("active", true)))))
+		require.NoError(t, err)
+		require.NoError(t, c.createCollection(ctx, database, &backends.CreateCollectionParams{Name: name, Validation: rule}))
+		defer func() { require.NoError(t, c.dropCollection(ctx, database, name)) }()
+		coll := collection{db: db, dialect: dialect, database: database, name: name}
+		doc := must.NotFail(types.NewDocument("_id", int32(1)))
+		check := func(err error) {
+			t.Helper()
+			var ce *handlererrors.CommandError
+			require.ErrorAs(t, err, &ce)
+			require.Equal(t, handlererrors.ErrDocumentValidationFailure, ce.Code())
+		}
+		_, err = coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}, Recheck: stale.RecheckValidation(nil)})
+		check(err)
+		valid := doc.DeepCopy()
+		valid.Set("active", true)
+		_, err = coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{valid}, Recheck: stale.RecheckValidation(nil)})
+		require.NoError(t, err)
+		_, err = coll.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc}, Recheck: stale.RecheckValidation(valid)})
+		check(err)
+	})
 
 	t.Run("CheckedRename", func(t *testing.T) {
 		const source, target = "staged_rename", "rename_target"

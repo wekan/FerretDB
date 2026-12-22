@@ -101,6 +101,40 @@ func TestSharedValidationCatalog(t *testing.T) {
 				t.Helper()
 				require.NoError(t, db.(backends.ValidationDatabase).SetValidation(ctx, "orders", patch))
 			}
+			// Pause after preflight and let a second connection commit collMod.
+			stale, err := common.LoadIndexChecks(ctx, orders)
+			require.NoError(t, err)
+			order := func(id, qty int32) *types.Document { return must.NotFail(types.NewDocument("_id", id, "qty", qty)) }
+			_, err = orders.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{order(1, 1), order(2, 0)}})
+			require.NoError(t, err)
+			_, err = stale.ValidateWrite(ctx, order(3, 0), nil)
+			require.NoError(t, err)
+			set(writer, rule)
+			rejectWrite := func(err error) {
+				t.Helper()
+				var ce *handlererrors.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.Equal(t, handlererrors.ErrDocumentValidationFailure, ce.Code())
+				var failure *handlererrors.ValidationFailure
+				require.ErrorAs(t, ce.Err(), &failure)
+				require.NotNil(t, failure.Info)
+			}
+			_, err = orders.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{order(4, 1), order(3, 0)}, Recheck: stale.RecheckValidation(nil)})
+			rejectWrite(err)
+			// The valid prefix must have rolled back too.
+			_, err = orders.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{order(4, 1)}, Recheck: stale.RecheckValidation(nil)})
+			require.NoError(t, err)
+			update := func(id, qty int32) error {
+				_, err := orders.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{order(id, -1)}, Recheck: stale.RecheckValidation(order(id, qty))})
+				return err
+			}
+			rejectWrite(update(1, 1))
+			set(writer, backends.ValidationOptions{Level: "moderate"})
+			require.NoError(t, update(2, 0))
+			rejectWrite(update(1, 1))
+			bypass := common.WithValidationBypass(ctx, must.NotFail(types.NewDocument("bypassDocumentValidation", true)))
+			_, err = orders.InsertAll(bypass, &backends.InsertAllParams{Docs: []*types.Document{order(3, 0)}, Recheck: stale.RecheckValidation(nil)})
+			require.NoError(t, err)
 			set(writer, rule)
 			check(rule, true)
 			set(reader, backends.ValidationOptions{Action: "warn"})

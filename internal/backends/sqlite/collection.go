@@ -335,6 +335,9 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	}
 
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		if err := meta.RecheckValidation(ctx, tx, params.Recheck, params.Docs); err != nil {
+			return err
+		}
 		if c.name == backends.SearchIndexCatalogName {
 			for _, doc := range params.Docs {
 				if err := ctx.Err(); err != nil {
@@ -433,6 +436,9 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 	q := fmt.Sprintf(`UPDATE %q SET %s = %s WHERE %s = ?`, meta.TableName, metadata.DefaultColumn, value, idColumn)
 
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		if err := meta.RecheckValidation(ctx, tx, params.Recheck, params.Docs); err != nil {
+			return err
+		}
 		var position, databasePosition int64
 		var databaseJournal string
 		var recording bool

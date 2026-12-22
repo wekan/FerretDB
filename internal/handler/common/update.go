@@ -91,7 +91,7 @@ func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			return nil, err
 		}
 		var previous *types.Document
-		if !upsert && indexChecks.rule.moderate {
+		if !upsert && (c != nil || indexChecks.rule.moderate) {
 			previous = doc.DeepCopy()
 		}
 		replacement := param.Pipeline == nil && !param.HasUpdateOperators
@@ -106,7 +106,10 @@ func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 				doc = doc.DeepCopy()
 			}
 			if isFindAndModify {
-				result.Matched.Doc = doc.DeepCopy()
+				result.Matched.Doc = previous
+				if previous == nil {
+					result.Matched.Doc = doc.DeepCopy()
+				}
 			}
 		}
 
@@ -172,7 +175,7 @@ func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 		}
 		if upsert {
 			if c != nil {
-				if _, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}}); err != nil {
+				if _, err = c.InsertAll(ctx, &backends.InsertAllParams{Recheck: indexChecks.RecheckValidation(nil), Docs: []*types.Document{doc}}); err != nil {
 					return nil, lazyerrors.Error(err)
 				}
 			}
@@ -182,7 +185,7 @@ func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			return result, nil
 		} else if modified {
 			if c != nil {
-				params := &backends.UpdateAllParams{Docs: []*types.Document{doc}, Replacement: replacement, UpdatePaths: updatePaths}
+				params := &backends.UpdateAllParams{Recheck: indexChecks.RecheckValidation(previous), Docs: []*types.Document{doc}, Replacement: replacement, UpdatePaths: updatePaths}
 				if replacement && !types.Identical(originalID, must.NotFail(doc.Get("_id"))) {
 					params.OriginalIDs = []any{originalID}
 				}

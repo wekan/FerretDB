@@ -169,7 +169,7 @@ func (h *Handler) writeAggregateOutput(ctx context.Context, output *aggregateOut
 			batch = append(batch, doc)
 		}
 		if len(batch) == cap(batch) || done && len(batch) != 0 {
-			if _, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: batch}); err != nil {
+			if _, err := coll.InsertAll(ctx, &backends.InsertAllParams{Recheck: checks.RecheckValidation(nil), Docs: batch}); err != nil {
 				if backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID) {
 					return handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateKeyInsert, "E11000 duplicate key error in $out")
 				}

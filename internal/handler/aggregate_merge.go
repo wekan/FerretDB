@@ -447,7 +447,7 @@ func (h *Handler) mergeDocument(ctx context.Context, m *aggregateMerge, coll bac
 	if code, err := checks.ValidateWrite(ctx, doc, nil); err != nil {
 		return handlererrors.NewCommandError(code, err)
 	}
-	_, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
+	_, err := coll.InsertAll(ctx, &backends.InsertAllParams{Recheck: checks.RecheckValidation(nil), Docs: []*types.Document{doc}})
 	return handleUpdateError(m.db, m.collection, "findAndModify", err)
 }
 

@@ -42,7 +42,7 @@ func PrepareWriteIndexKeys(ctx context.Context, tx pgx.Tx, dbName string, collec
 	if err := readCollectionMetadata(ctx, tx, dbName, &current); err != nil {
 		return nil, err
 	}
-	work := new(WriteIndexes)
+	work := &WriteIndexes{Validation: current.Validation}
 	for _, index := range current.Indexes {
 		if index.hasUniqueKeys() {
 			if err := index.checkCollationVersion(); err != nil {

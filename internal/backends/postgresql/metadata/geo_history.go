@@ -135,9 +135,10 @@ type geoWrite struct {
 
 // WriteIndexes holds the index work for a single transaction.
 type WriteIndexes struct {
-	sparse   Indexes
-	previous map[string][]string
-	geo      []geoWrite
+	Validation backends.ValidationOptions
+	sparse     Indexes
+	previous   map[string][]string
+	geo        []geoWrite
 }
 
 // Record runs after an insert or update actually wrote the document.

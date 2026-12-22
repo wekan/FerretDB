@@ -252,9 +252,14 @@ func (cc *collectionContract) Explain(ctx context.Context, params *ExplainParams
 	return res, err
 }
 
+// ValidationRecheck checks a batch against the catalog in the write transaction.
+// Internal writes without a handler validation snapshot leave it nil.
+type ValidationRecheck func(context.Context, ValidationOptions, []*types.Document) error
+
 // InsertAllParams represents the parameters of Collection.InsertAll method.
 type InsertAllParams struct {
-	Docs []*types.Document
+	Recheck ValidationRecheck
+	Docs    []*types.Document
 }
 
 // InsertAllResult represents the results of Collection.InsertAll method.
@@ -292,7 +297,8 @@ func (cc *collectionContract) InsertAll(ctx context.Context, params *InsertAllPa
 
 // UpdateAllParams represents the parameters of Collection.Update method.
 type UpdateAllParams struct {
-	Docs []*types.Document
+	Recheck ValidationRecheck
+	Docs    []*types.Document
 	// OriginalIDs optionally supplies the stored identifiers in Docs order.
 	// Use it when the resulting BSON encoding of an identifier changes.
 	OriginalIDs []any

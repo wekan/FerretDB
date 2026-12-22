@@ -436,6 +436,11 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			}
 		}
 
+		if params.Recheck != nil {
+			if err := params.Recheck(ctx, current.Validation, params.Docs); err != nil {
+				return err
+			}
+		}
 		if err := metadata.ValidateWriteIndexKeys(current.Indexes, params.Docs); err != nil {
 			return err
 		}
@@ -502,6 +507,11 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 	}
 
 	err = metadata.InIndexWriteTransaction(ctx, p, c.dbName, meta.TableName, params.Docs, false, func(tx *fsql.Tx, current *metadata.Collection) error {
+		if params.Recheck != nil {
+			if err := params.Recheck(ctx, current.Validation, params.Docs); err != nil {
+				return err
+			}
+		}
 		if err := metadata.ValidateWriteIndexKeys(current.Indexes, params.Docs); err != nil {
 			return err
 		}

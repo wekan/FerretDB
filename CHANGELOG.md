@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Recheck collection validation settings inside insert and update
+  transactions on SQLite, native PostgreSQL, MySQL, MariaDB and shared
+  SQL storage. A rule installed after the initial check can now reject
+  the write. Preserve authorized bypass, moderate validation and the
+  original decision for unchanged rules.
+
 - Persist collection validators on MySQL and MariaDB. Apply `create` and
   `collMod` settings to write checks, expose them through `listCollections`
   and commit TTL and validator changes together. Preserve both capped

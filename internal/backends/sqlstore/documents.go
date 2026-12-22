@@ -280,11 +280,11 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	if len(params.Docs) == 0 {
 		return &backends.InsertAllResult{}, nil
 	}
-	err := c.insert(ctx, params.Docs)
+	err := c.insert(ctx, params)
 	if ctx.Err() == nil && backends.ErrorCodeIs(err, backends.ErrorCodeCollectionAlreadyExists) {
 		// A concurrent first insert created the collection. Retry in a fresh
 		// transaction, since a duplicate may have invalidated the first one.
-		err = c.insert(ctx, params.Docs)
+		err = c.insert(ctx, params)
 	}
 	if err != nil {
 		return nil, err
@@ -292,8 +292,24 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	return &backends.InsertAllResult{}, nil
 }
 
-func (c *collection) insert(ctx context.Context, docs []*types.Document) error {
+func (c *collection) recheckValidation(ctx context.Context, tx *sql.Tx, id int64, check backends.ValidationRecheck, docs []*types.Document) error {
+	if check == nil {
+		return nil
+	}
+	catalog := catalog{db: tx, dialect: c.dialect}
+	options, err := catalog.optionsByCollectionID(ctx, id)
+	if err != nil {
+		return err
+	}
+	return check(ctx, options.Validation, docs)
+}
+
+func (c *collection) insert(ctx context.Context, params *backends.InsertAllParams) error {
+	docs := params.Docs
 	return c.writeDocuments(ctx, true, func(tx *sql.Tx, id int64) error {
+		if err := c.recheckValidation(ctx, tx, id, params.Recheck, docs); err != nil {
+			return err
+		}
 		if c.name == backends.SearchIndexCatalogName {
 			catalog := catalog{db: tx, dialect: c.dialect}
 			for _, doc := range docs {
@@ -343,6 +359,9 @@ func (c *collection) insert(ctx context.Context, docs []*types.Document) error {
 func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllParams) (*backends.UpdateAllResult, error) {
 	result := new(backends.UpdateAllResult)
 	err := c.writeDocuments(ctx, false, func(tx *sql.Tx, id int64) error {
+		if err := c.recheckValidation(ctx, tx, id, params.Recheck, params.Docs); err != nil {
+			return err
+		}
 		indexes, err := c.loadDocumentIndexes(ctx, tx, id)
 		if err != nil {
 			return err

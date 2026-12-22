@@ -291,6 +291,11 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			if err != nil {
 				return err
 			}
+			if params.Recheck != nil {
+				if err := params.Recheck(ctx, work.Validation, params.Docs); err != nil {
+					return err
+				}
+			}
 		}
 		if c.name == backends.SearchIndexCatalogName {
 			for _, doc := range params.Docs {
@@ -400,6 +405,11 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 			work, err = metadata.PrepareWriteIndexKeys(ctx, tx, c.dbName, meta, params.Docs)
 			if err != nil {
 				return err
+			}
+			if params.Recheck != nil {
+				if err := params.Recheck(ctx, work.Validation, params.Docs); err != nil {
+					return err
+				}
 			}
 		}
 		if params.Replacement {

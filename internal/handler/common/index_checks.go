@@ -31,9 +31,10 @@ type textIndexCheck struct {
 
 // IndexChecks validates geospatial keys and text language overrides.
 type IndexChecks struct {
-	rule documentRule
-	geo  GeoIndexChecks
-	text []textIndexCheck
+	validation backends.ValidationOptions
+	rule       documentRule
+	geo        GeoIndexChecks
+	text       []textIndexCheck
 }
 
 func newIndexChecks(indexes []backends.IndexInfo, geo bool) (IndexChecks, error) {
@@ -72,6 +73,7 @@ func LoadIndexChecks(ctx context.Context, collection backends.Collection) (Index
 	if err != nil {
 		return IndexChecks{}, err
 	}
+	checks.validation = result.Validation
 	checks.rule, err = loadRule(ctx, result.Validation)
 	return checks, err
 }
@@ -133,6 +135,31 @@ func (checks IndexChecks) Validate(doc *types.Document) (handlererrors.ErrorCode
 		}
 	}
 	return 0, nil
+}
+
+// RecheckValidation preserves the original decision for unchanged rules,
+// including random expressions. Updates supply the pre-image for moderate
+// validation, even if the earlier rule was strict or absent.
+func (checks IndexChecks) RecheckValidation(old *types.Document) backends.ValidationRecheck {
+	snapshot := checks.validation
+	return func(ctx context.Context, current backends.ValidationOptions, docs []*types.Document) error {
+		if current == snapshot {
+			return nil
+		}
+		rule, err := loadRule(ctx, current)
+		if err != nil {
+			return err
+		}
+		for _, doc := range docs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if code, err := rule.check(ctx, doc, old); err != nil {
+				return handlererrors.NewCommandError(code, err)
+			}
+		}
+		return nil
+	}
 }
 
 // ValidateWrite checks the document validator and index constraints before storing a post-image.
