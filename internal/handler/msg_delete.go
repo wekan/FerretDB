@@ -189,7 +189,7 @@ func (h *Handler) visitDeleteMatches(ctx context.Context, c backends.Collection,
 	if !h.DisablePushdown {
 		qp.Filter = p.Filter
 	}
-	q, err := c.Query(ctx, &qp)
+	q, err := queryWriteTargets(ctx, c, &qp)
 	if err != nil {
 		return lazyerrors.Error(err)
 	}

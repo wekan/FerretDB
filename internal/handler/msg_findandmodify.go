@@ -211,7 +211,7 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 		return nil, err
 	}
 
-	queryRes, err := c.Query(ctx, &qp)
+	queryRes, err := queryWriteTargets(ctx, c, &qp)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}

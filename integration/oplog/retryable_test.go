@@ -151,18 +151,34 @@ func TestOplogRetryReplay(t *testing.T) {
 	update := bson.D{{"update", name}, {"updates", bson.A{
 		bson.M{"q": id(2), "u": inc}, bson.M{"q": id(3), "u": inc, "upsert": true}, bson.M{"q": id(8), "u": inc},
 	}}}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
 	run(101, update)
 	reply := run(101, update)
 	require.EqualValues(t, 2, reply["n"])
 	require.EqualValues(t, 1, reply["nModified"])
 	require.Equal(t, bson.A{int32(0), int32(1)}, reply["retriedStmtIds"])
 	require.Equal(t, bson.A{bson.M{"index": int32(1), "_id": int32(3)}}, reply["upserted"])
+	// Measure the unmatched statement alone. Storage engines differ in
+	// how many candidates they return for a missing numeric _id.
+	run(101, bson.D{{"update", name}, {"updates", bson.A{bson.M{"q": id(8), "u": inc}}}, {"stmtId", 2}})
 	modify := bson.D{{"findAndModify", name}, {"query", id(2)}, {"update", inc}}
 	first := run(102, modify)
 	require.EqualValues(t, 1, first["value"].(bson.M)["x"])
 	again := run(102, modify)
 	require.Equal(t, first["value"], again["value"])
 	require.EqualValues(t, 0, again["retriedStmtId"])
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	profiles, err := db.Collection("system.profile").Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	var samples []bson.M
+	require.NoError(t, profiles.All(ctx, &samples))
+	require.Len(t, samples, 5)
+	// Only the unmatched statement executes during a partial replay.
+	require.Greater(t, samples[0]["docsExamined"].(int64), samples[1]["docsExamined"].(int64))
+	require.Equal(t, samples[2]["docsExamined"], samples[1]["docsExamined"])
+	require.EqualValues(t, 1, samples[3]["docsExamined"])
+	require.NotContains(t, samples[4], "docsExamined")
+	require.NotContains(t, samples[4], "nModified")
 	var actual bson.M
 	require.NoError(t, c.FindOne(ctx, id(2)).Decode(&actual))
 	require.EqualValues(t, 2, actual["x"])

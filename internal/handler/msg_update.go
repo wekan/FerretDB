@@ -248,7 +248,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 			return 0, 0, nil, err
 		}
 
-		res, err := c.Query(ctx, &qp)
+		res, err := queryWriteTargets(ctx, c, &qp)
 		if err != nil {
 			return 0, 0, nil, lazyerrors.Error(err)
 		}

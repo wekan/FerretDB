@@ -18,6 +18,7 @@ import (
 	"context"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,6 +29,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/FerretDB/wire"
 	"github.com/FerretDB/wire/wirebson"
@@ -190,6 +192,38 @@ func measureProfileRead(ctx context.Context) *explainReadStats {
 	return r.stats
 }
 
+// queryWriteTargets measures only executed statement scans. A batch may
+// reuse a cached retry result for some statements and execute the rest.
+func queryWriteTargets(ctx context.Context, c backends.Collection, qp *backends.QueryParams) (*backends.QueryResult, error) {
+	r, _ := ctx.Value(profileReadKey{}).(*profileRead)
+	if r == nil {
+		return c.Query(ctx, qp)
+	}
+	var plan backends.QueryPlanStats
+	qp.PlanStats = &plan
+	result, err := c.Query(ctx, qp)
+	if err != nil {
+		return nil, err
+	}
+	if r.stats == nil {
+		r.stats = new(explainReadStats)
+	}
+	result.Iter = iterator.WithCount(result.Iter, &r.stats.candidates)
+	if plan.IndexesUsed != nil {
+		indexes := r.stats.plan.IndexesUsed
+		if indexes == nil {
+			indexes = make([]string, 0, len(plan.IndexesUsed))
+		}
+		for _, index := range plan.IndexesUsed {
+			if !slices.Contains(indexes, index) {
+				indexes = append(indexes, index)
+			}
+		}
+		r.stats.plan.IndexesUsed = indexes
+	}
+	return result, nil
+}
+
 type profileModifyKey struct{}
 
 // The reply's lastErrorObject.n includes unchanged matches. Capture the
@@ -233,10 +267,11 @@ func (h *Handler) profileCommand(name string, inner func(context.Context, *wire.
 			return inner(ctx, msg)
 		}
 		switch name {
-		case "find", "getMore", "aggregate", "count", "distinct":
+		case "find", "getMore", "aggregate", "count", "distinct", "update", "delete", "findAndModify", "findandmodify":
 			ctx = context.WithValue(ctx, profileReadKey{}, new(profileRead))
-		case "findAndModify", "findandmodify":
-			ctx = context.WithValue(ctx, profileModifyKey{}, new(profileModify))
+			if name == "findAndModify" || name == "findandmodify" {
+				ctx = context.WithValue(ctx, profileModifyKey{}, new(profileModify))
+			}
 		}
 		start := time.Now()
 		reply, err := inner(ctx, msg)

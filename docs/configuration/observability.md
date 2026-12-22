@@ -105,6 +105,17 @@ it applies its own filters and skips. This matches `nCandidatesRead` in
 FerretDB's execution statistics. A storage engine may filter rows internally
 before returning candidates. A fast count that needs no documents reports zero.
 
+For `update`, `delete` and `findAndModify`, `docsExamined` counts candidates
+read to select write targets. Two statements that each scan the same five
+documents report ten, even if the second update changes nothing.
+`indexesUsed` combines the index names reported for those scans without
+duplicates. Validation and index maintenance are outside this count.
+
+In replica-set mode, a retry can reuse some statement results and execute
+others. Only the newly executed scans contribute to `docsExamined`.
+A fully cached reply omits the field. The update and delete result counts
+still reflect the reply, including cached results.
+
 Each cursor batch reports its own work. A sort can consume all documents
 in the first batch. A document read ahead at the BSON size limit counts
 toward the batch that fetched it, even if the next batch returns it.

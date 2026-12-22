@@ -1591,6 +1591,29 @@ func TestDatabaseProfiler(t *testing.T) {
 	require.EqualValues(t, 1, rows[4]["nreturned"])
 	require.NoError(t, logs.Drop(ctx))
 
+	// Two multi updates scan five documents each, even though the second
+	// changes nothing. A sorted findAndModify must consume every candidate.
+	profile(2)
+	update := bson.M{"q": bson.M{}, "u": bson.M{"$set": bson.M{"seen": true}}, "multi": true}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"update", c.Name()}, {"updates", bson.A{update, update}}}).Err())
+	require.NoError(t, c.FindOneAndUpdate(ctx, bson.M{}, bson.M{"$set": bson.M{"seen": false}}, options.FindOneAndUpdate().SetSort(bson.D{{"v", 1}})).Err())
+	profile(1, bson.E{Key: "filter", Value: bson.M{"docsExamined": 2}})
+	one := bson.M{"q": bson.M{}, "limit": 1}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"delete", c.Name()}, {"deletes", bson.A{one, one}}}).Err())
+	profile(0, bson.E{Key: "filter", Value: "unset"})
+	cur, err = logs.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 3, "%v", rows)
+	require.EqualValues(t, 10, rows[0]["docsExamined"])
+	require.EqualValues(t, 10, rows[0]["nMatched"])
+	require.EqualValues(t, 5, rows[0]["nModified"])
+	require.EqualValues(t, 5, rows[1]["docsExamined"])
+	require.EqualValues(t, 2, rows[2]["docsExamined"])
+	require.EqualValues(t, 2, rows[2]["ndeleted"])
+	require.NoError(t, logs.Drop(ctx))
+
 	// A pre-created collection must be capped. Use a small document limit to
 	// verify immediate oldest-first eviction independently of size cleanup.
 	require.NoError(t, db.CreateCollection(ctx, "system.profile"))

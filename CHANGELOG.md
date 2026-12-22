@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Profile documents examined when selecting update, delete and
+  `findAndModify` targets. Accumulate scans across batches of statements
+  and exclude work already satisfied by retry history.
+
 - Profile aggregation input documents per batch, including foreign reads
   and native pgvector HNSW candidates rejected by filters. Support
   `docsExamined` filters on aggregation records.
