@@ -563,7 +563,7 @@ func testOperationPrivileges(t *testing.T, role string) {
 	denied(err)
 	var info bson.M
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"rolesInfo", "hostManager"}, {"showPrivileges", true}}).Decode(&info))
-	require.Equal(t, bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"killAnySession", "killop"}}}, info["roles"].(bson.A)[0].(bson.M)["privileges"])
+	require.Equal(t, bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"killAnyCursor", "killAnySession", "killop"}}}, info["roles"].(bson.A)[0].(bson.M)["privileges"])
 	denied(admin.RunCommand(ctx, bson.D{{"currentOp", 1}}).Err())
 	require.False(t, legacy(true))
 	denied(client.Database(db.Name()).Collection(coll.Name()).FindOne(ctx, bson.M{}).Err())
@@ -582,5 +582,76 @@ func testOperationPrivileges(t *testing.T, role string) {
 		require.EqualValues(t, 11601, ce.Code)
 	case <-wait.Done():
 		t.Fatal("cross-user killOp did not interrupt getMore")
+	}
+}
+
+func TestCursorKillPrivileges(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local SCRAM")
+	}
+	s := setup.SetupWithOpts(t, nil)
+	ctx, coll := s.Ctx, s.Collection
+	db := coll.Database()
+	_, err := coll.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	const user = "cursor_operator"
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"createUser", user}, {"pwd", "test-pass"}, {"roles", bson.A{}}}).Err())
+	defer func() { require.NoError(t, db.RunCommand(ctx, bson.D{{"dropUser", user}}).Err()) }()
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(s.MongoDBURI).SetAuth(options.Credential{AuthSource: db.Name(), Username: user, Password: "test-pass", AuthMechanism: "SCRAM-SHA-256"}))
+	require.NoError(t, err)
+	defer client.Disconnect(ctx)
+	operator := client.Database(db.Name())
+	setRole := func(name string) {
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"updateUser", user}, {"roles", bson.A{bson.M{"role": name, "db": "admin"}}}}).Err())
+	}
+	for _, role := range []string{"hostManager", "clusterAdmin"} {
+		var first struct{ Cursor struct{ ID int64 } }
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"find", coll.Name()}, {"batchSize", 0}}).Decode(&first))
+		id := first.Cursor.ID
+		require.NotZero(t, id)
+		kill := func(target *mongo.Database, collection string, allowed bool) {
+			t.Helper()
+			var reply bson.M
+			require.NoError(t, target.RunCommand(ctx, bson.D{{"killCursors", collection}, {"cursors", bson.A{id}}}).Decode(&reply))
+			if allowed {
+				require.Equal(t, bson.A{id}, reply["cursorsKilled"])
+				require.Empty(t, reply["cursorsNotFound"])
+			} else {
+				require.Empty(t, reply["cursorsKilled"])
+				require.Equal(t, bson.A{id}, reply["cursorsNotFound"])
+			}
+		}
+		setRole("clusterMonitor")
+		kill(operator, coll.Name(), false)
+		setRole(role)
+		kill(operator, coll.Name()+"_other", false)
+		kill(client.Database(db.Name()+"_other"), coll.Name(), false)
+		var ce mongo.CommandError
+		more := bson.D{{"getMore", id}, {"collection", coll.Name()}}
+		require.ErrorAs(t, operator.RunCommand(ctx, more).Err(), &ce)
+		require.EqualValues(t, 13, ce.Code)
+		require.Error(t, operator.RunCommand(ctx, bson.D{{"killCursors", coll.Name()}, {"cursors", bson.A{id, "bad"}}}).Err())
+		setRole("clusterManager")
+		kill(operator, coll.Name(), false)
+		setRole(role)
+		kill(operator, coll.Name(), true)
+		kill(operator, coll.Name(), false)
+		require.ErrorAs(t, db.RunCommand(ctx, more).Err(), &ce)
+		require.EqualValues(t, 43, ce.Code)
+
+		// The cluster privilege does not cross transaction lifetimes.
+		sess, err := db.Client().StartSession()
+		require.NoError(t, err)
+		tx := mongo.NewSessionContext(ctx, sess)
+		require.NoError(t, sess.StartTransaction())
+		cur, err := coll.Find(tx, bson.D{}, options.Find().SetBatchSize(0))
+		require.NoError(t, err)
+		id = cur.ID()
+		require.NotZero(t, id)
+		kill(operator, coll.Name(), false)
+		require.True(t, cur.Next(tx), cur.Err())
+		require.NoError(t, cur.Close(tx))
+		require.NoError(t, sess.AbortTransaction(ctx))
+		sess.EndSession(ctx)
 	}
 }

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Grant `killAnyCursor` to local SCRAM `hostManager` and `clusterAdmin`
+  on `admin`. Review existing assignments before upgrading. These roles
+  can now close other users' cursors within the original namespace and
+  transaction scope. Cursor reads still require ownership.
+
 - Grant `killAnySession` to local SCRAM `hostManager` and `clusterAdmin`
   on `admin`. Review existing assignments before upgrading because both
   roles can now end other users' sessions. Reject delegated session

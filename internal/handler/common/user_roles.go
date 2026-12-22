@@ -41,8 +41,8 @@ var monitorActions = []string{
 var clusterActions = map[string][]string{
 	"clusterMonitor": monitorActions,
 	"clusterManager": {"getDefaultRWConcern", "listSessions", "replSetGetConfig", "replSetGetStatus"},
-	"hostManager":    {"killAnySession", "killop"},
-	"clusterAdmin":   slices.Concat(monitorActions, []string{"killAnySession", "killop"}),
+	"hostManager":    {"killAnyCursor", "killAnySession", "killop"},
+	"clusterAdmin":   slices.Concat(monitorActions, []string{"killAnyCursor", "killAnySession", "killop"}),
 }
 
 // LookupDatabaseRole validates the role's defining database.

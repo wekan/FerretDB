@@ -53,6 +53,7 @@ func (h *Handler) MsgKillCursors(connCtx context.Context, msg *wire.OpMsg) (*wir
 	}
 
 	owner := cursorOwner(connCtx)
+	killAny := common.HasClusterAction(connCtx, "killAnyCursor")
 
 	cursors, err := common.GetRequiredParam[*types.Array](document, "cursors")
 	if err != nil {
@@ -97,7 +98,7 @@ func (h *Handler) MsgKillCursors(connCtx context.Context, msg *wire.OpMsg) (*wir
 	lifetime := session.TransactionLifetime(connCtx)
 	for _, id := range ids {
 		cursor := h.cursors.Get(id)
-		if cursor == nil || cursor.DB != db || cursor.Collection != collection || cursor.Owner != owner || cursor.Transaction != lifetime {
+		if cursor == nil || cursor.DB != db || cursor.Collection != collection || cursor.Transaction != lifetime || (cursor.Owner != owner && !killAny) {
 			cursorsNotFound.Append(id)
 			continue
 		}

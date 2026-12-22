@@ -371,7 +371,7 @@ func TestSessionListingPrivileges(t *testing.T) {
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"rolesInfo", "clusterAdmin"}, {"showPrivileges", true}}).Decode(&info))
 	def := info["roles"].(bson.A)[0].(bson.M)
 	require.Empty(t, def["roles"])
-	want := bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"getCmdLineOpts", "getDefaultRWConcern", "getParameter", "hostInfo", "inprog", "killAnySession", "killop", "listDatabases", "listSessions", "replSetGetConfig", "replSetGetStatus", "serverStatus"}}}
+	want := bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"getCmdLineOpts", "getDefaultRWConcern", "getParameter", "hostInfo", "inprog", "killAnyCursor", "killAnySession", "killop", "listDatabases", "listSessions", "replSetGetConfig", "replSetGetStatus", "serverStatus"}}}
 	require.Equal(t, want, def["privileges"])
 	var status bson.M
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"connectionStatus", 1}, {"showPrivileges", true}}).Decode(&status))

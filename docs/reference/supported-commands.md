@@ -1009,6 +1009,23 @@ These joins read from the same database. Each `getMore` checks the current
 database-wide read grant. After revocation, the cursor owner can still
 release the cursor with `killCursors`.
 
+Local SCRAM accounts with `hostManager` or `clusterAdmin` on `admin`
+can also close another user's cursor with `killAnyCursor`. Run the
+command against the cursor's original database and collection. Pass the
+cursor ID as a 64-bit integer.
+
+```javascript
+db.getSiblingDB("reports").runCommand({
+  killCursors: "daily",
+  cursors: [NumberLong("123456789")]
+})
+```
+
+Check `cursorsKilled` for the IDs closed. An incorrect namespace,
+a different transaction or a missing grant returns the ID in
+`cursorsNotFound`. FerretDB validates the complete list of IDs before
+closing any cursor. The privilege does not authorize `getMore`.
+
 Use `reports.runCommand({ rolesInfo: "read" })` to inspect a direct grant.
 A selector can also be a `{ role, db }` document or an array mixing both
 forms. If any requested grant is missing from an ordinary account, the
@@ -1464,8 +1481,9 @@ interrupting the old account's operations then requires a cross-user grant. Revo
 requests on the existing connection.
 
 A replacement account or a same-named user from another database receives
-`CursorNotFound` from `getMore` and a `cursorsNotFound` entry from
-`killCursors`. This also applies to sessionless cursors and change streams.
+`CursorNotFound` from `getMore`. For `killCursors`, the ID appears in
+`cursorsNotFound` unless the caller has `killAnyCursor`. This also applies
+to sessionless cursors and change streams.
 
 Transaction cursors close when the transaction ends. Expiring a session
 cancels its cursors and rolls back an open transaction. Reusing the logical
@@ -3148,13 +3166,13 @@ FerretDB supports these parts of MongoDB's built-in roles on `admin`.
 | --- | --- | --- |
 | `clusterManager` | `getDefaultRWConcern`, `listSessions`, `replSetGetConfig`, `replSetGetStatus` | Inspect sessions, default concerns and replica set state. |
 | `clusterMonitor` | All supported `clusterManager` actions plus `getCmdLineOpts`, `getParameter`, `hostInfo`, `inprog`, `listDatabases`, `serverStatus` | Inspect operations, server diagnostics and database names. |
-| `hostManager` | `killAnySession`, `killop` | End sessions and interrupt operations. |
-| `clusterAdmin` | All supported `clusterMonitor` and `hostManager` actions | Inspect and interrupt operations and end sessions. |
+| `hostManager` | `killAnyCursor`, `killAnySession`, `killop` | Close cursors, end sessions and interrupt operations. |
+| `clusterAdmin` | All supported `clusterMonitor` and `hostManager` actions | Inspect and interrupt operations, close cursors and end sessions. |
 
 **Upgrade note** — Existing `clusterMonitor` and `clusterAdmin` grants now
 allow more server diagnostics. Existing `hostManager` and `clusterAdmin`
-grants now allow termination of all users’ sessions. Review assignments
-before upgrading.
+grants now allow closing other users' cursors and ending their sessions.
+Review assignments before upgrading.
 Use `connectionStatus` with `showPrivileges: true` to check the combined
 actions on the current connection.
 
