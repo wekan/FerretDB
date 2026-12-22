@@ -203,6 +203,27 @@ at English strength 1, `{ $indexOfArray: [["A", "a"], "A", 1] }` returns
 1 because the search starts at the second element. Locale-aware array
 search scans the requested range in input order.
 
+Set expressions use the same locale to remove duplicates, combine arrays
+and check membership. This covers `$setUnion`, `$setIntersection`,
+`$setDifference`, `$setEquals` and `$setIsSubset`. For example, with
+English strength 1, `{ $setDifference: [["Blue", "Green"], ["BLUE"]] }`
+returns `["Green"]`. Nested arrays and documents remain whole set elements.
+
+Use these comparisons in `$cond`, `$switch`, `$ifNull`, `$and`, `$or`,
+`$not`, `$allElementsTrue`, `$anyElementTrue`, `$let`, `$map`, `$filter`
+and `$reduce`. For example, the following projection keeps the original
+spelling of every matching tag, including duplicates.
+
+```javascript
+db.schools.aggregate([
+  { $project: {
+      tags: { $filter: {
+        input: "$tags", cond: { $eq: ["$$this", "blue"] }
+      } }
+  } }
+], { collation: { locale: "en", strength: 1 } })
+```
+
 Other supported expression operators include
 `$literal`, `$const`, `$sortArray`, `$minN`, `$maxN`, `$firstN`, `$lastN`,
 `$top`, `$bottom`, `$topN` and `$bottomN`. Other expression operators,

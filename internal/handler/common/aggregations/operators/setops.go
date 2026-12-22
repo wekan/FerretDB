@@ -147,7 +147,7 @@ func (o *setEquals) processWithContext(ctx context.Context, doc *types.Document)
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if types.CompareForAggregation(must.NotFail(first.Get(j)), must.NotFail(other.Get(j))) != types.Equal {
+			if compareOperands(ctx, must.NotFail(first.Get(j)), must.NotFail(other.Get(j))) != types.Equal {
 				return false, nil
 			}
 		}
@@ -189,7 +189,7 @@ func sortedSetContext(ctx context.Context, array *types.Array) (*types.Array, er
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if i == 0 || types.CompareForAggregation(values[i-1], value) != types.Equal {
+		if i == 0 || compareOperands(ctx, values[i-1], value) != types.Equal {
 			result.Append(value)
 		}
 	}
@@ -263,9 +263,9 @@ func (o *setIsSubset) processWithContext(ctx context.Context, doc *types.Documen
 		}
 		value := must.NotFail(leftArray.Get(i))
 		pos := sort.Search(rightSet.Len(), func(j int) bool {
-			return types.CompareForAggregation(must.NotFail(rightSet.Get(j)), value) != types.Less
+			return compareOperands(ctx, must.NotFail(rightSet.Get(j)), value) != types.Less
 		})
-		if pos == rightSet.Len() || types.CompareForAggregation(must.NotFail(rightSet.Get(pos)), value) != types.Equal {
+		if pos == rightSet.Len() || compareOperands(ctx, must.NotFail(rightSet.Get(pos)), value) != types.Equal {
 			return false, nil
 		}
 	}
@@ -340,7 +340,7 @@ func mergeSets(ctx context.Context, op string, left, right *types.Array) (*types
 		case j == right.Len():
 			order = types.Less
 		default:
-			order = types.CompareForAggregation(must.NotFail(left.Get(i)), must.NotFail(right.Get(j)))
+			order = compareOperands(ctx, must.NotFail(left.Get(i)), must.NotFail(right.Get(j)))
 		}
 		switch order {
 		case types.Less:

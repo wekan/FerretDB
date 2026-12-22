@@ -3157,3 +3157,63 @@ func TestExpressionLocaleCollation(t *testing.T) {
 	require.EqualValues(t, -1, binary["index"])
 	require.EqualValues(t, 1, binary["cmp"])
 }
+
+func TestSetLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	items := bson.A{"Item10", "Item2", "ITEM2"}
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1, "items": items, "name": "École", "nested": bson.A{bson.M{"label": "Café"}}})
+	require.NoError(t, err)
+	locale := options.Aggregate().SetCollation(&options.Collation{Locale: "en", Strength: 1, NumericOrdering: true})
+	same := bson.M{"$eq": bson.A{"$name", "ecole"}}
+	constant := bson.M{"$eq": bson.A{"A", "a"}}
+	other := bson.A{"item2", "Item3"}
+	equal := bson.M{"$setEquals": bson.A{"$items", bson.A{"item2", "ITEM10", "Item2"}}}
+	subset := bson.M{"$setIsSubset": bson.A{"$items", bson.A{"item10", "item2"}}}
+	matches := bson.M{"$eq": bson.A{"$$this", "item2"}}
+	project := bson.M{
+		"mapped":       bson.M{"$map": bson.M{"input": "$items", "in": matches}},
+		"filtered":     bson.M{"$filter": bson.M{"input": "$items", "cond": matches}},
+		"reduced":      bson.M{"$reduce": bson.M{"input": "$items", "initialValue": false, "in": bson.M{"$or": bson.A{"$$value", matches}}}},
+		"bound":        bson.M{"$let": bson.M{"vars": bson.M{"school": "$name"}, "in": bson.M{"$eq": bson.A{"$$school", "ecole"}}}},
+		"items":        1,
+		"union":        bson.M{"$setUnion": bson.A{"$items", other}},
+		"intersection": bson.M{"$setIntersection": bson.A{"$items", other}},
+		"difference":   bson.M{"$setDifference": bson.A{"$items", other}},
+		"nested":       bson.M{"$setUnion": bson.A{"$nested", bson.A{bson.M{"label": "CAFE"}}}},
+		"equal":        equal, "subset": subset,
+		"branch":   bson.M{"$cond": bson.A{bson.M{"$and": bson.A{same, subset}}, "$name", "different"}},
+		"fallback": bson.M{"$ifNull": bson.A{"$missing", same}},
+		"choice":   bson.M{"$switch": bson.M{"branches": bson.A{bson.M{"case": bson.M{"$or": bson.A{false, equal}}, "then": "$name"}}, "default": "different"}},
+		"folded":   bson.M{"$cond": bson.A{constant, "same", "different"}},
+		"negated":  bson.M{"$not": bson.A{same}},
+		"all":      bson.M{"$allElementsTrue": bson.A{bson.A{same, constant}}},
+		"any":      bson.M{"$anyElementTrue": bson.A{bson.A{false, same}}},
+	}
+	run := func(opts ...*options.AggregateOptions) bson.M {
+		t.Helper()
+		cur, err := c.Aggregate(ctx, mongo.Pipeline{{{"$project", project}}}, opts...)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Len(t, rows, 1)
+		return rows[0]
+	}
+	row := run(locale)
+	want := bson.M{
+		"mapped": bson.A{false, true, true}, "filtered": bson.A{"Item2", "ITEM2"},
+		"reduced": true, "bound": true,
+		"items": items, "union": bson.A{"Item2", "Item3", "Item10"},
+		"intersection": bson.A{"Item2"}, "difference": bson.A{"Item10"},
+		"nested": bson.A{bson.M{"label": "Café"}}, "equal": true, "subset": true,
+		"branch": "École", "fallback": true, "choice": "École", "folded": "same",
+		"negated": false, "all": true, "any": true,
+	}
+	for k, v := range want {
+		require.Equal(t, v, row[k], k)
+	}
+	binary := run()
+	require.Equal(t, false, binary["equal"])
+	require.Equal(t, false, binary["subset"])
+	require.Equal(t, "different", binary["folded"])
+	require.Len(t, binary["union"], 5)
+}

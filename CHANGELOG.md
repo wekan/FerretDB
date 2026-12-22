@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use the aggregation locale for set equality, subset checks, union,
+  intersection and difference. Allow comparisons inside conditional,
+  logical and array expressions and `$let` bindings.
+
 - Compare aggregation expression operands using the requested locale for
   `$cmp`, `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$min`, `$max`,
   `$in` and `$indexOfArray`. Preserve original values and array positions.
