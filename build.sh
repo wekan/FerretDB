@@ -584,7 +584,7 @@ act_test() {
     (cd "$ROOT/integration" && go test -count=1 -timeout=5m -run '^Test(CollModIndexEvents|CollModUnique(Conversion|Keys|ConflictOrder|Writes|ReportLimit|Concurrent|Partial|PartialCompound|PartialConcurrent|MixedCollations|Collation|SparseCollation|PartialCollation|LocaleRange|CollationUnsupported)|QueryTextHiddenIndex|CollModIndexVisibility|Transaction(Replica)?WriteConcern|TransactionCommitRecovery|OperationPrivileges|SessionListingPrivileges|TransactionMissingHistory|RetryableWriteSupersedesTransaction|TransactionValidation|CollModIndexOptions|AggregateChangeStreamValidation|CollectionValidation|SchemaFailureDetails|SchemaFailureOrder|RegexSymbolPredicates|NestedArrayElementMatch|QueryValidationDetails|DecimalLogNaN|ExpressionValidationDetails|ValidationBatchDetails|CollModIndexValidation|JSONSchemaSetEquality|JSONSchemaNumeric|JSONSchemaPredicate|UserCustomData|InterruptSessionRead|InterruptSessionWrite|SessionKillPatterns|AggregateRoleDestinations)$' . -target-tls -target-backend=ferretdb-postgresql \
       -postgresql-url="$TEST_POSTGRESQL_URL") || return 1
     go test -count=1 -run '^TestLiveTransactionOutcome$' ./internal/backends/postgresql || return 1
-    go test -count=1 -run '^Test(DatabaseChangeJournalCommitOrder|UniqueCollationVersion)$' ./internal/backends/postgresql/metadata || return 1
+    go test -count=1 -run '^Test(DatabaseChangeJournalCommitOrder|UniqueCollationVersion|UpgradeCollationKeys)$' ./internal/backends/postgresql/metadata || return 1
   fi
   run_integration "" "${1:-par}"
 }

@@ -54,15 +54,54 @@ func createUniqueSparseKeys(ctx context.Context, tx pgx.Tx, schema, table string
 		$fn$`, function, side, IDColumn),
 		fmt.Sprintf("CREATE TRIGGER %s AFTER UPDATE OF %s OR DELETE ON %s FOR EACH ROW EXECUTE FUNCTION %s()",
 			pgx.Identifier{name}.Sanitize(), DefaultColumn, source, function),
-		"DECLARE sparse_backfill NO SCROLL CURSOR FOR SELECT " + DefaultColumn + " FROM " + source,
 	}
 	for _, statement := range statements {
 		if _, err := tx.Exec(ctx, statement); err != nil {
 			return err
 		}
 	}
-	// The collection remains locked against writes by CREATE INDEX. Fetch
-	// bounded batches so we can fill the side index on the same connection.
+	return backfillUniqueKeys(ctx, tx, schema, source, index)
+}
+
+// Only versioned key tables can be upgraded automatically. Legacy binary
+// constraints may have a different physical layout.
+func needsCollationUpgrade(index IndexInfo) bool {
+	return index.hasUniqueKeys() && index.Collation != nil && index.CollationKeyVersion != "" && index.CollationKeyVersion != indexcollation.CollationKeyVersion
+}
+
+func upgradeCollationKeys(ctx context.Context, tx pgx.Tx, schema string, c *Collection) error {
+	if !slices.ContainsFunc(c.Indexes, needsCollationUpgrade) {
+		return nil
+	}
+	source := pgx.Identifier{schema, c.TableName}.Sanitize()
+	if _, err := tx.Exec(ctx, "LOCK TABLE "+source+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+		return err
+	}
+	for i := range c.Indexes {
+		index := &c.Indexes[i]
+		if !needsCollationUpgrade(*index) {
+			continue
+		}
+		if err := index.initializeCollation(); err != nil {
+			return err
+		}
+		side := pgx.Identifier{schema, uniqueSparseName(*index)}.Sanitize()
+		if _, err := tx.Exec(ctx, "TRUNCATE TABLE "+side); err != nil {
+			return err
+		}
+		if err := backfillUniqueKeys(ctx, tx, schema, source, *index); err != nil {
+			return err
+		}
+	}
+	return writeCollectionIndexMetadata(ctx, tx, schema, c)
+}
+
+// The caller holds a lock against writes. Fetch bounded batches so we can
+// populate the side table on the same connection.
+func backfillUniqueKeys(ctx context.Context, tx pgx.Tx, schema, source string, index IndexInfo) error {
+	if _, err := tx.Exec(ctx, "DECLARE sparse_backfill NO SCROLL CURSOR FOR SELECT "+DefaultColumn+" FROM "+source); err != nil {
+		return err
+	}
 	for {
 		rows, err := tx.Query(ctx, "FETCH FORWARD 128 FROM sparse_backfill")
 		if err != nil {

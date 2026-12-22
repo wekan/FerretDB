@@ -2711,11 +2711,18 @@ data for new conflicts on a copy first. For example, two existing names
 that differ only in case can prevent a strength 2 index from building.
 
 FerretDB records the comparison format and Unicode data versions for new
-collated unique and prepared indexes. If these versions change, FerretDB
-rejects inserts, updates and conversion checks that rely on stale keys.
-Drop and recreate affected unique indexes. For a prepared index, cancel
-preparation with `prepareUnique: false`, then prepare again and inspect
-conflicts before finalizing. Resume writes only after checking all indexes.
+collated unique and prepared indexes. On first access after a version
+change, FerretDB rebuilds outdated keys from the original documents.
+Allow time for a scan per affected index and enough disk space for both
+sets of keys. Each collection stays locked against writes until its keys
+and versions commit together.
+
+A new duplicate in a finalized unique index causes error `E11000`.
+Initialization fails and PostgreSQL rolls back all rebuilds for that
+collection. Other collections may already have upgraded. Resolve conflicts
+on a pre-upgrade backup with the previous version before retrying the
+upgrade. Prepared indexes retain duplicate groups for inspection with
+`collMod` and `dryRun: true`.
 
 #### Upgrading shared SQL collation data
 

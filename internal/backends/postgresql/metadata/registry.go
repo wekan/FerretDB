@@ -315,6 +315,14 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, p *pgxpoo
 	// An index created by a version without multikey indexes gets its GIN index
 	// once, here; for one that has it, CREATE INDEX IF NOT EXISTS does nothing.
 	for _, c := range colls {
+		if r.nativePostgreSQL && slices.ContainsFunc(c.Indexes, needsCollationUpgrade) {
+			// Re-read under the DDL lock in case another instance upgraded first.
+			if err = r.runIndexDDL(ctx, p, dbName, c, func(exec indexExecutor) error {
+				return upgradeCollationKeys(ctx, exec.(pgx.Tx), dbName, c)
+			}); err != nil {
+				return fmt.Errorf("upgrading collated indexes on %s.%s: %w", dbName, c.Name, err)
+			}
+		}
 		if err = ensureMultikey(ctx, p, dbName, c.TableName, c.Indexes); err != nil {
 			return lazyerrors.Error(err)
 		}

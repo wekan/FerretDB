@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Automatically rebuild versioned collation keys on native PostgreSQL
+  when comparison rules change. A new unique constraint conflict rolls
+  back the collection's rebuilds. Prepared indexes retain conflicts for
+  inspection with `collMod`.
+
 - Support locale-aware uniqueness on native PostgreSQL for direct builds
   and staged conversion of ordinary, sparse and partial B-tree indexes.
   Recreate older binary-enforced indexes to apply their stored locale.
