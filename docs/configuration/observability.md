@@ -157,6 +157,24 @@ reports.runCommand({ profile: 0, filter: "unset" })
   Filters with these operators or `$let` share a 10 ms deadline per record
   with any regular expressions. A timeout skips the record.
 
+### System variables in profiler filters
+
+Use `$ts` or `$$ROOT.ts` for the timestamp of a recorded operation.
+FerretDB follows the behavior observed on MongoDB 8.0.29 standalone
+and single-node replica set deployments.
+
+| Reference | Result when the filter evaluates it |
+| --- | --- |
+| `$$ROOT`, `$$CURRENT` | The redacted profiler document |
+| `$$REMOVE`, `$$SEARCH_META` and their subfields | A missing value, so `$ifNull` can supply a fallback |
+| `$$NOW`, `$$CLUSTER_TIME`, `$$USER_ROLES`, `$$JS_SCOPE` | The profiler skips this record. The original operation keeps its result. |
+
+The profiler accepts all of these names when installing the filter.
+An unavailable variable in an unselected `$cond` branch has no effect.
+Evaluating `{ $ifNull: ["$$NOW", true] }` skips the record before the
+fallback can run. Unknown variable names still fail at installation,
+even in unused branches. These rules apply only to profiler filters.
+
 ### Regular expressions in profiler filters
 
 To capture reads of collections whose names begin with `orders`, use

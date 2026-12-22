@@ -240,3 +240,32 @@ func TestProfileExpressionScopes(t *testing.T) {
 		require.Error(t, err, "%v", expr)
 	}
 }
+
+func TestProfileSystemVariables(t *testing.T) {
+	t.Parallel()
+	doc := func(a ...any) *types.Document { return must.NotFail(types.NewDocument(a...)) }
+	arr := func(a ...any) *types.Array { return must.NotFail(types.NewArray(a...)) }
+	record := doc("op", "query")
+	for _, name := range []string{"$$NOW", "$$USER_ROLES", "$$CLUSTER_TIME", "$$JS_SCOPE"} {
+		expr := doc("$cond", arr(doc("$eq", arr("$op", "query")), true, doc("$ifNull", arr(name, true))))
+		filter, err := CompileProfileFilter(doc("$expr", expr))
+		require.NoError(t, err, name)
+		matched, err := filter.Match(t.Context(), record)
+		require.NoError(t, err, name)
+		require.True(t, matched, name)
+		matched, err = filter.Match(t.Context(), doc("op", "insert"))
+		require.Error(t, err, name)
+		require.False(t, matched, name)
+	}
+	for _, name := range []string{"$$REMOVE", "$$SEARCH_META", "$$SEARCH_META.count", "$$REMOVE.x"} {
+		filter, err := CompileProfileFilter(doc("$expr", doc("$eq", arr(doc("$type", name), "missing"))))
+		require.NoError(t, err, name)
+		matched, err := filter.Match(t.Context(), record)
+		require.NoError(t, err, name)
+		require.True(t, matched, name)
+	}
+	for _, name := range []string{"$$NOWx", "$$KEEP", "$$PRUNE", "$$DESCEND"} {
+		_, err := CompileProfileFilter(doc("$expr", doc("$cond", arr(true, true, name))))
+		require.Error(t, err, name)
+	}
+}

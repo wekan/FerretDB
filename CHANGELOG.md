@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.0 profiler system variable behavior. Treat `$$SEARCH_META`
+  and `$$REMOVE` as missing. Skip a record when its filter evaluates
+  `$$NOW`, `$$CLUSTER_TIME`, `$$USER_ROLES` or `$$JS_SCOPE`. Unselected
+  conditional branches leave the record eligible.
+
 - Support dates, type conversions, `$let`, `$map`, `$filter` and `$reduce` in
   profiler expressions. Check variable scope and redacted record paths
   before installing a filter. Scoped filters share the 10 ms per-record

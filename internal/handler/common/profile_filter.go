@@ -105,8 +105,12 @@ func (p *ProfileFilter) validateProfileClauses(filter *types.Document) error {
 			if err := validateGraphFilterExpression(value); err != nil {
 				return err
 			}
-			// Only the redacted record and locally declared variables are in scope.
-			scope := map[string]bool{"ROOT": true, "CURRENT": true, "SEARCH_META": false}
+			// MongoDB accepts these names at installation. Some have no
+			// runtime binding in a profiler, even on a replica set.
+			scope := map[string]bool{
+				"ROOT": true, "CURRENT": true, "SEARCH_META": true, "REMOVE": true,
+				"NOW": true, "CLUSTER_TIME": true, "USER_ROLES": true, "JS_SCOPE": true,
+			}
 			if err := operators.ValidateExpressionVariables(value, scope); err != nil {
 				return err
 			}

@@ -26,6 +26,14 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 )
 
+type profileExpressionKey struct{}
+
+// EvaluateProfileExpression evaluates a redacted record without inheriting
+// system variables from the operation being profiled.
+func EvaluateProfileExpression(ctx context.Context, value any, doc *types.Document) (any, error) {
+	return evaluateExpressionValue(context.WithValue(ctx, profileExpressionKey{}, true), value, doc, true)
+}
+
 // EvaluateExpression resolves an aggregation value against the input document.
 func EvaluateExpression(value any, doc *types.Document) (any, error) {
 	return evaluateExpression(value, doc)
@@ -163,6 +171,17 @@ func evaluateExpressionValue(ctx context.Context, arg any, doc *types.Document, 
 
 		return res, nil
 	case string:
+		if strings.HasPrefix(arg, "$$") && ctx.Value(profileExpressionKey{}) == true {
+			// Resolve only when the branch is taken. Missing values participate
+			// in $ifNull, whereas an unavailable binding aborts the match.
+			name, _, _ := strings.Cut(arg, ".")
+			switch name {
+			case "$$SEARCH_META", "$$REMOVE":
+				arg = "$$REMOVE"
+			case "$$NOW", "$$CLUSTER_TIME", "$$USER_ROLES", "$$JS_SCOPE":
+				return nil, handlererrors.NewCommandErrorMsg(51144, "Builtin variable '"+name+"' is not available")
+			}
+		}
 		if arg == "$$REMOVE" {
 			if preserveMissing {
 				return nil, nil

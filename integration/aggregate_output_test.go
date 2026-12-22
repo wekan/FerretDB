@@ -2257,6 +2257,31 @@ func TestProfilerFilters(t *testing.T) {
 	require.NoError(t, cur.All(ctx, &rows))
 	require.Len(t, rows, 1, "%v", rows)
 	require.EqualValues(t, 2, rows[0]["ninserted"])
+
+	// MongoDB accepts $$NOW in profiler filters but does not bind it.
+	// A failed expression skips the record without changing the write.
+	require.NoError(t, logs.Drop(ctx))
+	systemFilter := bson.M{"$expr": bson.M{"$cond": bson.A{
+		bson.M{"$eq": bson.A{"$$ROOT.ninserted", int32(2)}},
+		bson.M{"$eq": bson.A{bson.M{"$type": "$$SEARCH_META.count"}, "missing"}},
+		bson.M{"$ifNull": bson.A{"$$NOW", true}},
+	}}}
+	require.NoError(t, configure(systemFilter))
+	var active bson.M
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", -1}}).Decode(&active))
+	require.Equal(t, systemFilter, active["filter"])
+	_, err = c.InsertOne(ctx, bson.M{"v": 16})
+	require.NoError(t, err)
+	_, err = c.InsertMany(ctx, []any{bson.M{"v": 17}, bson.M{"v": 18}})
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}, {"filter", "unset"}}).Err())
+	cur, err = logs.Find(ctx, bson.M{})
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 1, "%v", rows)
+	require.EqualValues(t, 2, rows[0]["ninserted"])
+
 }
 
 func TestProfilerCompoundHash(t *testing.T) {
