@@ -196,10 +196,10 @@ func membershipMarker(index backends.IndexInfo) []byte {
 	return []byte(fmt.Sprintf("$sparse:%x", h.Sum(nil)))
 }
 
-// preferredMembershipIndex chooses the narrowest visible index that includes all
-// matches. Ordering by name breaks ties independently of catalog row order.
-func (c *collection) preferredMembershipIndex(ctx context.Context, filter *types.Document) (backends.IndexInfo, error) {
-	var best backends.IndexInfo
+// Prefer membership scans, then fully constrained hash lookups. Choose
+// the shortest eligible index and break ties by name within each class.
+func (c *collection) preferredReadIndex(ctx context.Context, filter, hashFilter *types.Document) (backends.IndexInfo, error) {
+	var best, hash backends.IndexInfo
 	if filter.Len() == 0 || len(exactDocumentIDs(filter)) != 0 {
 		return best, nil
 	}
@@ -219,7 +219,14 @@ func (c *collection) preferredMembershipIndex(ctx context.Context, filter *types
 		if err != nil {
 			return best, err
 		}
-		if index.Hidden || !storedMembership(index) || len(index.Key) == 0 || index.Collation != nil {
+		if index.Hidden || len(index.Key) == 0 || index.Collation != nil {
+			continue
+		}
+		if !storedMembership(index) {
+			if best.Name == "" && (hash.Name == "" || len(index.Key) < len(hash.Key) ||
+				len(index.Key) == len(hash.Key) && index.Name < hash.Name) && automaticHashLookup(index, hashFilter) {
+				hash = index
+			}
 			continue
 		}
 		if best.Name != "" && (len(index.Key) > len(best.Key) || len(index.Key) == len(best.Key) && index.Name >= best.Name) {
@@ -241,6 +248,9 @@ func (c *collection) preferredMembershipIndex(ctx context.Context, filter *types
 		if backends.SparseFilterImpliesMembership(filter, fields) {
 			best = index
 		}
+	}
+	if best.Name == "" {
+		best = hash
 	}
 	return best, rows.Err()
 }

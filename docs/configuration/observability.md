@@ -563,8 +563,8 @@ The count includes candidates
 that fail BSON equality after the lookup. For example, the values
 `7.1`, `7.2` and `7.3` share the integer hash for `7`. With one document
 per value, a hashed lookup for `7` can report `keysExamined: 3` and
-`nreturned: 0`. Shared SQL storage reports this count when the query
-uses a matching hashed index hint.
+`nreturned: 0`. Shared SQL storage reports this count for both
+explicit hints and eligible automatic hash lookups.
 
 The hashed field accepts direct equality, `$eq` and scalar `$in` lists
 when the backend confirms a hash lookup. Repeated values and values
@@ -615,10 +615,29 @@ checks each condition separately. For example, with an index on `v`,
 can examine a key even though no array satisfies both sizes. If SQL can
 discard candidates for either condition, FerretDB omits the count.
 
-Flat and nested conditions work with verified automatic hash lookups on SQLite,
-PostgreSQL, MySQL and MariaDB. On shared SQL backends, automatic
-measurement covers eligible sparse and partial membership scans.
-Use a hint for hash lookups there. For an ordinary shared SQL range scan,
+Flat and nested conditions work with verified automatic hash lookups on
+SQLite, PostgreSQL, MySQL, MariaDB and shared SQL storage. For example,
+with the compound hash index above, inspect the automatic plan without
+a hint.
+
+```javascript
+db.results.find({ tenant: "east", value: { $in: [7.1, 9] } }).explain()
+```
+
+Shared SQL prefers direct ID lookups and eligible sparse or partial
+membership scans. Otherwise it can select a visible hash index when
+equality or scalar `$in` conditions cover the hashed field and every
+preceding field. Among eligible hash indexes it prefers fewer fields,
+then sorts by index name. The profiler counts bucket hits after the
+BSON prefix check and before remaining field checks.
+
+A named lookup normally has room for 28 hash parameters, with four
+other parameters reserved for the namespace and index identity.
+Some numeric operands need two hashes. If the lookup exceeds that
+budget or lacks a prefix, the planner can still narrow candidates
+internally without reporting a named hash scan.
+
+For an ordinary shared SQL range scan,
 supply the index hint and explicit `min` or `max` bounds. Combining those
 bounds with additional key predicates leaves the count unavailable.
 Handler-only expressions inside `$and` can still be counted with bounds.

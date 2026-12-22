@@ -197,7 +197,7 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		_, err = coll.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{Name: "v_1", Key: []backends.IndexKeyPair{{Field: "v"}}}}})
 		require.NoError(t, err)
 		id := must.NotFail(c.collectionID(ctx, database, name))
-		index, bounds, err := coll.readIndex(ctx, "v_1", nil, bound(4), bound(6), true)
+		index, bounds, err := coll.readIndex(ctx, "v_1", nil, nil, bound(4), bound(6), true)
 		require.NoError(t, err)
 		q, args, ok := coll.hintedOrdinaryRange("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id = "+dialect.bind(1), []any{id}, index, bounds)
 		require.True(t, ok)
@@ -244,7 +244,7 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		// ordered keys must still reach the exact BSON comparison.
 		min := must.NotFail(types.NewDocument("tenant", types.Symbol("shared")))
 		max := must.NotFail(types.NewDocument("tenant", "t"))
-		index, bounds, err := coll.readIndex(ctx, "tenant_1", nil, min, max, true)
+		index, bounds, err := coll.readIndex(ctx, "tenant_1", nil, nil, min, max, true)
 		require.NoError(t, err)
 		q, args, ok := coll.hintedOrdinaryRange("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id = "+p(1), []any{id}, index, bounds)
 		require.True(t, ok)
@@ -253,7 +253,7 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		require.Equal(t, 2, candidates)
 		// A one-sided seek uses the cross-type keys. The legacy row has
 		// no coverage marker and must remain eligible alongside the modern one.
-		index, bounds, err = coll.readIndex(ctx, "tenant_1", nil, min, nil, true)
+		index, bounds, err = coll.readIndex(ctx, "tenant_1", nil, nil, min, nil, true)
 		require.NoError(t, err)
 		q, args, ok = coll.hintedOrdinaryRange("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id = "+p(1), []any{id}, index, bounds)
 		require.True(t, ok)
@@ -352,7 +352,7 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		// and allow the rounded bucket through for exact BSON filtering.
 		min := must.NotFail(types.NewDocument("priority", exact))
 		max := must.NotFail(types.NewDocument("priority", exact+1))
-		index, bounds, err := coll.readIndex(ctx, "priority_1", nil, min, max, true)
+		index, bounds, err := coll.readIndex(ctx, "priority_1", nil, nil, min, max, true)
 		require.NoError(t, err)
 		q, args, ok := coll.hintedOrdinaryRange("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id = "+p(1), []any{id}, index, bounds)
 		require.True(t, ok)
@@ -679,7 +679,7 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		create("$gte")
 		filter := doc("rank", int32(1), "score", doc("$gte", int32(6)))
 		for _, query := range []*types.Document{doc("rank", int32(1)), doc("score", int32(8)), doc("rank", int32(1), "score", doc("$gte", int32(0)))} {
-			idx, err := coll.preferredMembershipIndex(ctx, query)
+			idx, err := coll.preferredReadIndex(ctx, query, nil)
 			require.NoError(t, err)
 			require.Empty(t, idx.Name)
 		}
@@ -688,7 +688,7 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		_, err = db.ExecContext(ctx, "UPDATE ferret_indexes SET equality_field=NULL WHERE collection_id="+p(1), id)
 		require.NoError(t, err)
 		require.NoError(t, dialect.backfillIndexes(ctx, db))
-		idx, err := coll.preferredMembershipIndex(ctx, filter)
+		idx, err := coll.preferredReadIndex(ctx, filter, nil)
 		require.NoError(t, err)
 		require.Equal(t, "qualified", idx.Name)
 		response, err := coll.Query(ctx, &backends.QueryParams{Filter: filter})
@@ -996,11 +996,42 @@ func testHashedIndex(t *testing.T, ctx context.Context, c *collection) {
 	require.Len(t, listed.Indexes, 2)
 	require.Equal(t, index, listed.Indexes[1])
 
+	filter := must.NotFail(types.NewDocument("tenant", "org", "value", 7.1))
+	plan, err := c.Explain(ctx, &backends.ExplainParams{Filter: filter})
+	require.NoError(t, err)
+	require.Equal(t, index.Name, must.NotFail(plan.QueryPlanner.Get("indexName")))
+	noPrefix := must.NotFail(types.NewDocument("value", 7.1))
+	plan, err = c.Explain(ctx, &backends.ExplainParams{Filter: noPrefix, SparseFilter: filter})
+	require.NoError(t, err)
+	require.Equal(t, "COLLSCAN", must.NotFail(plan.QueryPlanner.Get("stage")))
+	terms := types.MakeArray(29)
+	for i := range 28 {
+		terms.Append(int32(i))
+	}
+	many := must.NotFail(types.NewDocument("tenant", "org", "value", must.NotFail(types.NewDocument("$in", terms))))
+	plan, err = c.Explain(ctx, &backends.ExplainParams{Filter: many})
+	require.NoError(t, err)
+	require.Equal(t, index.Name, must.NotFail(plan.QueryPlanner.Get("indexName")))
+	terms.Append(int32(28))
+	plan, err = c.Explain(ctx, &backends.ExplainParams{Filter: many})
+	require.NoError(t, err)
+	require.Equal(t, "COLLSCAN", must.NotFail(plan.QueryPlanner.Get("stage")))
+
 	const rangeIndex = "value_hash"
 	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{
 		Name: rangeIndex, Key: []backends.IndexKeyPair{{Field: "value", Hashed: true}},
 	}}})
 	require.NoError(t, err)
+	// Prefer the shorter visible hash index. Execution and explain must agree.
+	plan, err = c.Explain(ctx, &backends.ExplainParams{Filter: filter})
+	require.NoError(t, err)
+	require.Equal(t, rangeIndex, must.NotFail(plan.QueryPlanner.Get("indexName")))
+	stats := new(backends.QueryPlanStats)
+	result, err := c.Query(ctx, &backends.QueryParams{Filter: filter, PlanStats: stats})
+	require.NoError(t, err)
+	result.Iter.Close()
+	require.Equal(t, []string{rangeIndex}, stats.IndexesUsed)
+	require.True(t, stats.KeyPerCandidate)
 	id := must.NotFail((catalog{db: c.db, dialect: c.dialect}).collectionID(ctx, c.database, c.name))
 	key := sha256.Sum256([]byte(rangeIndex))
 	docKey := must.NotFail(documentKey("b"))
@@ -1292,7 +1323,7 @@ func testSparsePlanning(t *testing.T, ctx context.Context, c *collection) {
 	create("compound", false, "x", "y")
 	create("single", false, "x")
 	create("hidden", true, "z")
-	idx, err := c.preferredMembershipIndex(ctx, doc("z", true))
+	idx, err := c.preferredReadIndex(ctx, doc("z", true), nil)
 	require.NoError(t, err)
 	require.Empty(t, idx.Name)
 	id := must.NotFail((catalog{db: c.db, dialect: c.dialect}).collectionID(ctx, c.database, c.name))
@@ -1300,7 +1331,7 @@ func testSparsePlanning(t *testing.T, ctx context.Context, c *collection) {
 	_, err = c.db.ExecContext(ctx, "UPDATE ferret_indexes SET equality_field=NULL WHERE collection_id="+p(1), id)
 	require.NoError(t, err)
 	require.NoError(t, c.dialect.backfillIndexes(ctx, c.db))
-	idx, err = c.preferredMembershipIndex(ctx, doc("x", true))
+	idx, err = c.preferredReadIndex(ctx, doc("x", true), nil)
 	require.NoError(t, err)
 	require.Equal(t, "single", idx.Name)
 	q, args := c.autoMembershipCandidates("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id="+p(1), []any{id}, idx)

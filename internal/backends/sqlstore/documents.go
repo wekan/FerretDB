@@ -15,7 +15,6 @@
 package sqlstore
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -42,7 +41,7 @@ type collection struct {
 const documentsByDatabase = " FROM ferret_documents d JOIN ferret_collections c ON d.collection_id = c.collection_id WHERE c.database_name = "
 
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
-	index, bounds, err := c.readIndex(ctx, params.IndexHint, cmp.Or(params.SparseFilter, params.Filter), params.Min, params.Max, params.OrderByIndex)
+	index, bounds, err := c.readIndex(ctx, params.IndexHint, params.Filter, params.SparseFilter, params.Min, params.Max, params.OrderByIndex)
 	if err != nil {
 		return nil, queryError(ctx, err)
 	}
@@ -86,7 +85,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		query += " AND d.document_key IN (" + strings.Join(markers, ", ") + ")"
 	} else if hashed {
 		before := len(args)
-		query, args = c.hintedHashCandidates(query, args, index, params.Filter)
+		query, args = c.hashLookupCandidates(query, args, index, params.Filter)
 		hashLookup = len(args) > before
 	} else {
 		if storedMembership(index) {
@@ -125,7 +124,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	var prefix *types.Document
 	var countHashKeys bool
 	if hashLookup && !onlyIDs && (len(index.Key) > 1 || params.PlanStats != nil) {
-		// A hinted hash lookup bypasses ordinary SQL filter pushdown.
+		// A named hash lookup bypasses ordinary SQL filter pushdown.
 		lookup := params.ProfileLookup(index, func(*types.Document) bool { return true })
 		prefix, countHashKeys = lookup.HashedLookupPrefix(index)
 	}

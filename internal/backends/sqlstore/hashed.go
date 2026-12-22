@@ -15,6 +15,7 @@
 package sqlstore
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -119,14 +120,14 @@ func collectHashedFields(filter *types.Document, seen map[string]bool, fields *[
 	}
 }
 
-// readIndex resolves explicit hints or selects an eligible sparse or partial index.
-func (c *collection) readIndex(ctx context.Context, hint any, filter, min, max *types.Document, ordered bool) (backends.IndexInfo, *indexbounds.Bounds, error) {
+// readIndex resolves explicit hints or selects a membership or hash index.
+func (c *collection) readIndex(ctx context.Context, hint any, filter, sparseFilter, min, max *types.Document, ordered bool) (backends.IndexInfo, *indexbounds.Bounds, error) {
 	bounded := min.Len() != 0 || max.Len() != 0
 	if hint == nil {
 		if bounded {
 			return backends.IndexInfo{}, nil, backends.ErrIndexBoundsHintRequired
 		}
-		index, err := c.preferredMembershipIndex(ctx, filter)
+		index, err := c.preferredReadIndex(ctx, cmp.Or(sparseFilter, filter), filter)
 		return index, nil, err
 	}
 	result, err := c.ListIndexes(ctx, nil)
@@ -196,14 +197,40 @@ func indexHintMatches(hint any, index backends.IndexInfo) bool {
 	}
 }
 
-func (c *collection) hintedHashCandidates(query string, args []any, index backends.IndexInfo, filter *types.Document) (string, []any) {
+// automaticHashLookup requires a full equality prefix and enough SQL
+// bindings for the namespace, field marker, index name and all buckets.
+// Use only the filter eligible for pushdown, never the wider sparse filter.
+func automaticHashLookup(index backends.IndexInfo, filter *types.Document) bool {
+	hash, ok := hashedEqualityIndex(nil, index)
+	if !ok || filter.Len() == 0 {
+		return false
+	}
+	params := backends.QueryParams{Filter: filter}
+	lookup := params.ProfileLookup(index, func(*types.Document) bool { return true })
+	if _, ok := lookup.HashedLookupPrefix(index); !ok {
+		return false
+	}
+	return len(lookupHashes(filter, hash.field, 2)) > 0
+}
+
+// Reserve two bindings for the field marker and index name after the
+// existing namespace parameters. Numeric operands may need two hashes.
+func lookupHashes(filter *types.Document, field string, bound int) []any {
+	hashes := backends.ScalarEqualityHashes(backends.HashedEqualityValues(filter, field))
+	if bound+len(hashes)+2 > 32 {
+		return nil
+	}
+	return hashes
+}
+
+func (c *collection) hashLookupCandidates(query string, args []any, index backends.IndexInfo, filter *types.Document) (string, []any) {
 	key := sha256.Sum256([]byte(index.Name))
 	hashIndex, ok := hashedEqualityIndex(key[:], index)
 	if !ok {
 		return query, args
 	}
-	hashes := backends.ScalarEqualityHashes(backends.HashedEqualityValues(filter, hashIndex.field))
-	if len(hashes) == 0 || len(args)+len(hashes)+2 > 32 {
+	hashes := lookupHashes(filter, hashIndex.field, len(args))
+	if len(hashes) == 0 {
 		return query, args
 	}
 	keys := make([][]byte, len(hashes))

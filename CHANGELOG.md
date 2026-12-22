@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Select visible hash indexes automatically in shared SQL storage for
+  fully constrained equality lookups. Report the selected index in
+  `explain` and count logical hash hits in the profiler, including
+  collisions and candidates rejected by later field checks.
+
 - Count hash bucket hits before additional field checks inside nested
   `$and` clauses when the backend verifies those checks run after the
   lookup. Reject ambiguous repeated prefix or hash constraints.

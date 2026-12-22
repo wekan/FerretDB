@@ -15,7 +15,6 @@
 package sqlstore
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -200,7 +199,7 @@ func (d *database) Stats(ctx context.Context, _ *backends.DatabaseStatsParams) (
 }
 
 func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams) (*backends.ExplainResult, error) {
-	index, bounds, err := c.readIndex(ctx, params.IndexHint, cmp.Or(params.SparseFilter, params.Filter), params.Min, params.Max, false)
+	index, bounds, err := c.readIndex(ctx, params.IndexHint, params.Filter, params.SparseFilter, params.Min, params.Max, false)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +216,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		fields = []any{"stage", "IXSCAN", "indexName", index.Name}
 	}
 	if !indexed && index.Name != "" {
-		if _, args := c.hintedHashCandidates("", nil, index, params.Filter); len(args) != 0 {
+		if hash, ok := hashedEqualityIndex(nil, index); ok && len(lookupHashes(params.Filter, hash.field, 2)) > 0 {
 			indexed = true
 			fields = []any{"stage", "IXSCAN", "indexName", index.Name}
 		}
