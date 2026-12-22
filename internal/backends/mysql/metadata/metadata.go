@@ -54,6 +54,7 @@ const (
 // Collection value should be immutable to avoid data races.
 // Use [deepCopy] to replace whole value instead of modifying fields of existing value.
 type Collection struct {
+	Validation        backends.ValidationOptions
 	Name              string
 	UUID              string
 	TableName         string
@@ -70,6 +71,7 @@ func (c *Collection) deepCopy() *Collection {
 	}
 
 	return &Collection{
+		Validation:        c.Validation,
 		Name:              c.Name,
 		UUID:              c.UUID,
 		TableName:         c.TableName,
@@ -125,7 +127,7 @@ func (c *Collection) Scan(src any) error {
 
 // marshal returns the [*types.Document] for that collection.
 func (c *Collection) marshal() *types.Document {
-	return must.NotFail(types.NewDocument(
+	doc := must.NotFail(types.NewDocument(
 		"_id", c.Name,
 		"uuid", c.UUID,
 		"table", c.TableName,
@@ -133,10 +135,30 @@ func (c *Collection) marshal() *types.Document {
 		"cappedSize", c.CappedSize,
 		"cappedDocuments", c.CappedDocuments,
 	))
+	if c.Validation.Validator != "" {
+		doc.Set("validator", c.Validation.Validator)
+	}
+	if c.Validation.Level != "" {
+		doc.Set("validationLevel", c.Validation.Level)
+	}
+	if c.Validation.Action != "" {
+		doc.Set("validationAction", c.Validation.Action)
+	}
+	return doc
 }
 
 // unmarshal sets collection metadata from [*types.Document].
 func (c *Collection) unmarshal(doc *types.Document) error {
+	c.Validation = backends.ValidationOptions{}
+	for key, dst := range map[string]*string{"validator": &c.Validation.Validator, "validationLevel": &c.Validation.Level, "validationAction": &c.Validation.Action} {
+		if doc.Has(key) {
+			value, _ := doc.Get(key)
+			var ok bool
+			if *dst, ok = value.(string); !ok {
+				return lazyerrors.Errorf("invalid collection metadata field %s", key)
+			}
+		}
+	}
 	v, _ := doc.Get("_id")
 	c.Name, _ = v.(string)
 
@@ -171,7 +193,7 @@ func (c *Collection) unmarshal(doc *types.Document) error {
 	}
 
 	if v, _ := doc.Get("cappedDocuments"); v != nil {
-		c.CappedSize = v.(int64)
+		c.CappedDocuments = v.(int64)
 	}
 
 	return nil

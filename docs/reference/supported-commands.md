@@ -234,10 +234,9 @@ This example replaces the existing validator. Omit `validator` to keep
 the current predicate while changing its enforcement.
 
 SQLite and native PostgreSQL also accept an index TTL change in the same
-command. The shared SQL store supports combining TTL and validation. If
-the backend lacks a requested feature, the command fails before applying
-any part of the change. On the dedicated MySQL backend, use the index
-option alone.
+command. MySQL, MariaDB and the shared SQL store support combining
+TTL and validation. Omit `changeStreamPreAndPostImages` on these backends.
+Requesting unsupported image settings rejects the whole command.
 
 For example, given an existing single-field B-tree index on `expires`,
 the following command sets its TTL to one hour and enables strict checks.
@@ -264,10 +263,10 @@ documents untouched. Set `validator: {}` to clear the predicate.
 These checks apply to ordinary CRUD writes, upserts, `findAndModify`,
 `$merge` and `$out`. A failed `$out` leaves the destination intact.
 An authorized bypass applies to the current operation only. SQLite,
-native PostgreSQL and the shared SQL store persist validation settings.
+native PostgreSQL, MySQL, MariaDB and the shared SQL store persist validation settings.
 Time-series collections do not support these options. SQLite and native
 PostgreSQL also report validation changes on [expanded change streams](../aggregation-operations/aggregation-stages.md#change-streams).
-When two SQLite or native PostgreSQL instances share a database, a
+When two FerretDB instances share a SQLite, PostgreSQL, MySQL or MariaDB database, a
 committed `collMod` change to an existing validator or its settings is
 visible to the next write check and `listCollections` outside a transaction.
 This also applies when adding a validator to an existing collection.

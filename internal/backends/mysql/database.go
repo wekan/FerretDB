@@ -76,6 +76,7 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 
 	for i, c := range list {
 		res[i] = backends.CollectionInfo{
+			Validation:      c.Validation,
 			Name:            c.Name,
 			UUID:            c.UUID,
 			CappedSize:      c.CappedSize,
@@ -93,6 +94,7 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 // CreateCollection implements backends.Database interface.
 func (db *database) CreateCollection(ctx context.Context, params *backends.CreateCollectionParams) error {
 	created, err := db.r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
+		Validation:      params.Validation,
 		DBName:          db.name,
 		Name:            params.Name,
 		CappedSize:      params.CappedSize,
@@ -107,6 +109,11 @@ func (db *database) CreateCollection(ctx context.Context, params *backends.Creat
 	}
 
 	return nil
+}
+
+// SetValidation merges a collMod patch into the current catalog row.
+func (db *database) SetValidation(ctx context.Context, name string, options backends.ValidationOptions) error {
+	return db.r.SetValidation(ctx, db.name, name, options)
 }
 
 // DropCollection implements backends.Database interface.

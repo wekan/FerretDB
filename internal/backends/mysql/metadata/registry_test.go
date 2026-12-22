@@ -1148,3 +1148,19 @@ func TestManagedUniqueDigests(t *testing.T) {
 		checkRemoved(col)
 	}
 }
+
+func TestCollectionValidationMetadata(t *testing.T) {
+	var decoded Collection
+	for _, settings := range []backends.ValidationOptions{{Validator: `{"qty":{"$gt":0}}`, Level: "strict", Action: "warn"}, {}} {
+		source := Collection{Name: "orders", TableName: "orders_1", CappedSize: 4096, CappedDocuments: 12, Validation: settings}
+		encoded, err := source.Value()
+		require.NoError(t, err)
+		require.NoError(t, decoded.Scan(encoded))
+		require.Equal(t, settings, decoded.Validation)
+		require.Equal(t, source.CappedSize, decoded.CappedSize)
+		require.Equal(t, source.CappedDocuments, decoded.CappedDocuments)
+	}
+	invalid := decoded.marshal()
+	invalid.Set("validator", false)
+	require.Error(t, decoded.unmarshal(invalid))
+}

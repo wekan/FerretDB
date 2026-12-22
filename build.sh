@@ -562,6 +562,7 @@ act_test() {
   (cd "$ROOT/integration" && go test -count=1 -timeout=90s -target-tls -target-backend=ferretdb-sqlite \
     -sqlite-url="file:../tmp/?mode=memory" -run '^TestAggregateDeploymentChangeStream$' .) || return 1
   go test -count=1 -run '^Test(BatchRollback|CanceledInsertEncoding|UniqueConversionRestart|HANATextIndexDefinition|HANATextIndexVisibility)$' ./internal/backends/sqlite ./internal/backends/postgresql ./internal/backends/mysql ./internal/backends/hana || return 1
+  go test -count=1 -run '^TestCollectionValidationMetadata$' ./internal/backends/mysql/metadata || return 1
   go test -count=1 -run '^TestSharedValidationCatalog$' ./internal/backends || return 1
   go test -count=1 -run '^Test(CollationKeyUpgrade|CollectionValidationSettings|ChangeJournal|DatabaseChangeJournal|TransactionCollectionMutations|TransactionDurability|TransactionEmptyDatabase)' ./internal/backends/sqlite ./internal/backends/sqlite/metadata || return 1
   go test -count=1 -run '^Test(TrialKeyCount|ConflictSorter)$' ./internal/backends/indexbounds || return 1
@@ -616,7 +617,7 @@ act_unit() {
   info "Running unit tests (./internal/... ./cmd/..., -tags ferretdb_debug) ..."
   go test -count=1 -short -tags=ferretdb_debug ./internal/... ./cmd/... || return
   if [ -n "${TEST_MYSQL_URL:-}" ]; then
-    (cd "$ROOT/integration" && go test -count=1 -timeout=5m -run '^Test(LargeSecondaryKeys|LargeIDConcurrent|LargeIDPrefix|StringAsID|QueryIDDoc|InsertIDDifferentTypes|CollModUnique(ReportLimit|LargeOwners|OversizedFirstID|Conversion|Keys|Writes|ConflictOrder|Concurrent|Partial|PartialCompound|PartialConcurrent|Collation|SparseCollation|PartialCollation|MixedCollations|CollationUnsupported|LocaleRange))$' . -target-tls -target-backend=ferretdb-mysql -mysql-url="$TEST_MYSQL_URL") || return 1
+    (cd "$ROOT/integration" && go test -count=1 -timeout=5m -run '^Test(CollModIndexValidation|CollectionValidation|ValidationBatchDetails|QueryValidationDetails|ExpressionValidationDetails|ExpressionOperatorFailures|SchemaFailureDetails|SchemaFailureOrder|LargeSecondaryKeys|LargeIDConcurrent|LargeIDPrefix|StringAsID|QueryIDDoc|InsertIDDifferentTypes|CollModUnique(ReportLimit|LargeOwners|OversizedFirstID|Conversion|Keys|Writes|ConflictOrder|Concurrent|Partial|PartialCompound|PartialConcurrent|Collation|SparseCollation|PartialCollation|MixedCollations|CollationUnsupported|LocaleRange))$' . -target-tls -target-backend=ferretdb-mysql -mysql-url="$TEST_MYSQL_URL") || return 1
     go test -count=1 -tags=ferretdb_debug -run '^TestMySQL(RechecksTTLDocuments|UniqueRestart|SparseMembership|HashedIndexKeys|SearchIndexCatalogDrop)$' ./internal/backends/mysql || return
     go test -count=1 -tags=ferretdb_debug -run '^Test(ManagedUniqueDigests|LargeSecondaryUpgrade|LargeIDUpgrade|DetachedCollectionCleanupAfterRestart|GeoHistoryUpgrade|SparseIndexUpgrade|SparseDigestBatches|SparseMultiDigests)$' ./internal/backends/mysql/metadata || return
   fi

@@ -542,23 +542,42 @@ func (r *Registry) databaseDrop(ctx context.Context, p *fsql.DB, dbName string) 
 //
 // If the user is not authenticated, it returns error.
 func (r *Registry) CollectionList(ctx context.Context, dbName string) ([]*Collection, error) {
-	if _, err := r.getPool(ctx); err != nil {
+	p, err := r.getPool(ctx)
+	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
-
 	r.rw.RLock()
-	defer r.rw.RUnlock()
-
-	db := r.colls[dbName]
-	if db == nil {
+	columns := make(map[string]string, len(r.colls[dbName]))
+	for _, c := range r.colls[dbName] {
+		columns[c.TableName] = c.RecordOrderColumn
+	}
+	r.rw.RUnlock()
+	if len(columns) == 0 {
 		return nil, nil
 	}
 
-	res := make([]*Collection, 0, len(r.colls[dbName]))
-	for _, c := range r.colls[dbName] {
-		res = append(res, c.deepCopy())
+	// Read committed validation patches from other instances in one query.
+	// Record order is discovered from the physical table, not serialized.
+	q := fmt.Sprintf("SELECT %s FROM %s.%s", DefaultColumn, QuoteIdent(dbName), QuoteIdent(metadataTableName))
+	rows, err := p.QueryContext(ctx, q)
+	if err != nil {
+		return nil, lazyerrors.Error(err)
 	}
-
+	defer rows.Close()
+	res := make([]*Collection, 0, len(columns))
+	for rows.Next() {
+		var c Collection
+		if err := rows.Scan(&c); err != nil {
+			return nil, lazyerrors.Error(err)
+		}
+		if column, ok := columns[c.TableName]; ok {
+			c.RecordOrderColumn = column
+			res = append(res, &c)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, lazyerrors.Error(err)
+	}
 	sort.Slice(res, func(i, j int) bool { return res[i].Name < res[j].Name })
 
 	return res, nil
@@ -566,6 +585,7 @@ func (r *Registry) CollectionList(ctx context.Context, dbName string) ([]*Collec
 
 // CollectionCreateParams contains parameters for CollectionCreate.
 type CollectionCreateParams struct {
+	Validation      backends.ValidationOptions
 	DBName          string
 	Name            string
 	CappedSize      int64
@@ -665,6 +685,7 @@ func (r *Registry) collectionCreate(ctx context.Context, p *fsql.DB, params *Col
 		Name:            collectionName,
 		UUID:            uuid.NewString(),
 		TableName:       tableName,
+		Validation:      params.Validation,
 		CappedSize:      params.CappedSize,
 		CappedDocuments: params.CappedDocuments,
 	}
@@ -979,7 +1000,7 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *
 				return backends.NewError(backends.ErrorCodeCollectionAlreadyExists, nil)
 			}
 			if expected != nil {
-				info := backends.CollectionInfo{UUID: current.UUID, CappedSize: current.CappedSize, CappedDocuments: current.CappedDocuments}
+				info := backends.CollectionInfo{UUID: current.UUID, Validation: current.Validation, CappedSize: current.CappedSize, CappedDocuments: current.CappedDocuments}
 				if !expected.Matches(info, current.Indexes.BackendIndexes()) {
 					return backends.ErrRenameTargetChanged
 				}

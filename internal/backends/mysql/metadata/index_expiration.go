@@ -52,9 +52,19 @@ func (r *Registry) ReadIndexCatalog(ctx context.Context, dbName, name string) (*
 	return loaded, nil
 }
 
+// SetValidation uses the same catalog lock as index modifications.
+func (r *Registry) SetValidation(ctx context.Context, dbName, name string, options backends.ValidationOptions) error {
+	_, err := r.modifyCatalog(ctx, dbName, name, backends.IndexModification{Validation: options}, false)
+	return err
+}
+
 // ModifyIndex changes visibility and TTL settings while holding the same catalog row
 // lock that protects TTL cleanup from a concurrent policy change.
 func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expiration backends.IndexModification) (*backends.PreviousIndexOptions, error) {
+	return r.modifyCatalog(ctx, dbName, name, expiration, true)
+}
+
+func (r *Registry) modifyCatalog(ctx context.Context, dbName, name string, expiration backends.IndexModification, modifyIndex bool) (*backends.PreviousIndexOptions, error) {
 	p, err := r.getPool(ctx)
 	if err != nil {
 		return nil, err
@@ -82,6 +92,10 @@ func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expirat
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "index modification requires an ordinary collection")
 		}
 
+		if !modifyIndex {
+			updated.Validation.Apply(expiration.Validation)
+			return storeCollectionIndexes(ctx, tx, dbName, updated)
+		}
 		var target *IndexInfo
 		for i := range updated.Indexes {
 			index := &updated.Indexes[i]
@@ -120,6 +134,8 @@ func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expirat
 				return nil
 			}
 		}
+		previousValidation := updated.Validation
+		updated.Validation.Apply(expiration.Validation)
 		if expiration.Hidden != nil && *expiration.Hidden != target.Hidden {
 			if target.Name == backends.DefaultIndexName {
 				return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "cannot hide the _id index")
@@ -132,6 +148,9 @@ func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expirat
 			old.Expiration = target.ExpireAfterSeconds
 			target.ExpireAfterSeconds = &expiration.Seconds
 		} else if old.Hidden == nil && old.PrepareUnique == nil && !old.Unique {
+			if previousValidation != updated.Validation {
+				return storeCollectionIndexes(ctx, tx, dbName, updated)
+			}
 			return nil
 		}
 		counts, err := ReadIndexCounts(ctx, tx, dbName, c.TableName)

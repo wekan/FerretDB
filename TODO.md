@@ -71,7 +71,7 @@ newest push, and the platforms each test image publishes from its registry.
   and TestExpressionOperatorFailures, including malformed date strings,
   other conversion errors and nested invalid operands.
   Check remaining query predicates.
-  Check concurrent validator changes across server processes and
+  Check changes that race with a write already in progress across server processes and
   backend-specific write paths outside local insert/update transactions.
   Extend local database grants to remaining built-ins, custom roles,
   general role inheritance, role-based authentication restrictions,

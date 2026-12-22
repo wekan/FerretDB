@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/mysql"
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite"
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
@@ -33,11 +34,17 @@ import (
 )
 
 func TestSharedValidationCatalog(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgresql"} {
+	for _, backend := range []string{"sqlite", "postgresql", "mysql"} {
 		t.Run(backend, func(t *testing.T) {
 			ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
 			var uri string
-			if backend == "postgresql" {
+			if backend == "mysql" {
+				base := os.Getenv("TEST_MYSQL_URL")
+				if base == "" {
+					t.Skip("requires a MySQL test server")
+				}
+				uri = testutil.TestMySQLURI(t, ctx, base)
+			} else if backend == "postgresql" {
 				base := os.Getenv("TEST_POSTGRESQL_URL")
 				if base == "" {
 					t.Skip("requires a PostgreSQL test server")
@@ -52,7 +59,9 @@ func TestSharedValidationCatalog(t *testing.T) {
 				sp, err := state.NewProvider("")
 				require.NoError(t, err)
 				var b backends.Backend
-				if backend == "postgresql" {
+				if backend == "mysql" {
+					b, err = mysql.NewBackend(&mysql.NewBackendParams{URI: uri, L: testutil.Logger(t), P: sp})
+				} else if backend == "postgresql" {
 					b, err = postgresql.NewBackend(&postgresql.NewBackendParams{URI: uri, L: testutil.Logger(t), P: sp, BatchSize: 100})
 				} else {
 					b, err = sqlite.NewBackend(&sqlite.NewBackendParams{URI: uri, L: testutil.Logger(t), P: sp, BatchSize: 100})
@@ -102,6 +111,10 @@ func TestSharedValidationCatalog(t *testing.T) {
 			check(rule, false)
 			set(writer, backends.ValidationOptions{Level: "strict", Action: "error"})
 			rule.Level, rule.Action = "strict", "error"
+			check(rule, true)
+			reader = open()
+			orders, err = reader.Collection("orders")
+			require.NoError(t, err)
 			check(rule, true)
 		})
 	}

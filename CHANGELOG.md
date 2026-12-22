@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Persist collection validators on MySQL and MariaDB. Apply `create` and
+  `collMod` settings to write checks, expose them through `listCollections`
+  and commit TTL and validator changes together. Preserve both capped
+  collection limits when reading the catalog.
+
 - Match MongoDB's `$dateFromString` conversion errors for empty input
   and conflicting time zones. Distinguish numeric offsets from named
   zones in error 121, including dates parsed with `%z`.

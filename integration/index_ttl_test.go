@@ -1340,13 +1340,13 @@ func TestCollModIndexValidation(t *testing.T) {
 	}
 	var reply bson.M
 	err = c.Database().RunCommand(ctx, cmd).Decode(&reply)
-	if setup.IsMySQL(t) {
-		require.Error(t, err)
-		return
-	}
 	require.NoError(t, err)
 	require.NotContains(t, reply, "expireAfterSeconds_old")
 	require.EqualValues(t, 90, reply["expireAfterSeconds_new"])
+	// A failed index lookup must leave the existing validator active.
+	require.Error(t, c.Database().RunCommand(ctx, bson.D{
+		{"collMod", c.Name()}, {"index", bson.M{"name": "missing", "expireAfterSeconds": 45}}, {"validationLevel", "off"},
+	}).Err())
 	_, err = c.InsertOne(ctx, bson.M{"qty": 0})
 	var rejected mongo.ServerError
 	require.ErrorAs(t, err, &rejected)

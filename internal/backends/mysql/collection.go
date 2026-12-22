@@ -959,9 +959,6 @@ func (c *collection) ModifyIndex(ctx context.Context, expiration backends.IndexM
 	if expiration.Images != nil {
 		return nil, backends.ErrChangeJournalUnsupported
 	}
-	if expiration.Validation != (backends.ValidationOptions{}) {
-		return nil, backends.ErrValidationUnsupported
-	}
 	return c.r.ModifyIndex(ctx, c.dbName, c.name, expiration)
 }
 
@@ -992,7 +989,7 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 	}
 
 	if params != nil && params.GeoHistory {
-		return &backends.ListIndexesResult{TextIndexMetadata: true, Indexes: coll.Indexes.GeoPlannerIndexes()}, nil
+		return &backends.ListIndexesResult{Validation: coll.Validation, TextIndexMetadata: true, Indexes: coll.Indexes.GeoPlannerIndexes()}, nil
 	}
 	indexes := coll.Indexes.BackendIndexes()
 	if params != nil && params.CatalogOrder {
@@ -1004,7 +1001,7 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 			indexes[i].CatalogOrder = order[indexes[i].Name]
 		}
 	}
-	return &backends.ListIndexesResult{TextIndexMetadata: true, Indexes: indexes}, nil
+	return &backends.ListIndexesResult{Validation: coll.Validation, TextIndexMetadata: true, Indexes: indexes}, nil
 }
 
 // SupportsCollatedSparseIndexes enables locale-aware sparse uniqueness.
