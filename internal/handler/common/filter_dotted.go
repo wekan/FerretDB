@@ -181,7 +181,7 @@ func filterDottedBranches(ctx context.Context, doc *types.Document, path types.P
 				branches.Remove(operator)
 				continue
 			}
-			if !matchesPositionalPredicate(operator, operand, positional) {
+			if !matchesPositionalPredicate(ctx, operator, operand, positional) {
 				continue
 			}
 			if operator == "$ne" || operator == "$nin" {
@@ -232,11 +232,11 @@ func filterDottedType(doc *types.Document, path types.Path, operand any) (bool, 
 	return false, nil
 }
 
-func matchesPositionalPredicate(operator string, operand any, positional []any) bool {
+func matchesPositionalPredicate(ctx context.Context, operator string, operand any, positional []any) bool {
 	if operator == "$in" || operator == "$nin" {
 		candidates := operand.(*types.Array)
 		for i := 0; i < candidates.Len(); i++ {
-			if matchesPositionalPredicate("$eq", must.NotFail(candidates.Get(i)), positional) {
+			if matchesPositionalPredicate(ctx, "$eq", must.NotFail(candidates.Get(i)), positional) {
 				return true
 			}
 		}
@@ -247,7 +247,7 @@ func matchesPositionalPredicate(operator string, operand any, positional []any) 
 		return false
 	}
 	for _, array := range positional {
-		result := types.CompareForAggregation(array, operand)
+		result := types.CompareForAggregation(comparisonOperands(ctx, array, operand))
 		switch operator {
 		case "$eq", "$ne":
 			if result == types.Equal {

@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
@@ -2959,7 +2960,7 @@ func TestCountDistinctLocaleCollation(t *testing.T) {
 		invalid := append(bson.D{}, cmd...)
 		for i := range invalid {
 			if invalid[i].Key == "query" {
-				invalid[i].Value = bson.M{"name": bson.M{"$regex": "^E"}}
+				invalid[i].Value = bson.M{"name": bson.M{"$type": "string"}}
 			}
 		}
 		for _, bad := range []bson.D{invalid, {{"explain", invalid}}} {
@@ -3271,7 +3272,7 @@ func TestLookupLocaleCollation(t *testing.T) {
 	require.Len(t, counts, 1)
 	require.EqualValues(t, 3, counts[0]["n"])
 
-	join["pipeline"] = bson.A{bson.M{"$match": bson.M{"name": bson.M{"$regex": "x"}}}}
+	join["pipeline"] = bson.A{bson.M{"$match": bson.M{"name": bson.M{"$type": "string"}}}}
 	_, err = c.Aggregate(ctx, mongo.Pipeline{{{"$lookup", join}}}, locale)
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)
@@ -3311,7 +3312,9 @@ func TestGraphLocaleCollation(t *testing.T) {
 	require.Equal(t, map[string]int64{"École": 0, "Café": 1}, depths)
 	graph["maxDepth"] = 0
 	require.Len(t, run(locale), 1)
-	graph["restrictSearchWithMatch"] = bson.M{"status": bson.M{"$regex": "open"}}
+	graph["restrictSearchWithMatch"] = bson.M{"status": bson.M{"$regex": "^Open$"}}
+	require.Len(t, run(locale), 1)
+	graph["restrictSearchWithMatch"] = bson.M{"status": bson.M{"$type": "string"}}
 	_, err = c.Aggregate(ctx, pipeline, locale)
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)
@@ -3414,7 +3417,7 @@ func TestProjectionLocaleCollation(t *testing.T) {
 	require.Equal(t, false, result["_id"])
 	require.Equal(t, "missing", result["chosen"])
 	require.NotContains(t, result, "tags")
-	bad := bson.M{"tags": bson.M{"$elemMatch": bson.M{"name": bson.M{"$regex": "blue"}}}}
+	bad := bson.M{"tags": bson.M{"$elemMatch": bson.M{"name": bson.M{"$type": "string"}}}}
 	_, err = c.Find(ctx, bson.M{}, options.Find().SetProjection(bad).SetCollation(locale))
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)
@@ -3480,4 +3483,59 @@ func TestTailableLocaleCollation(t *testing.T) {
 			require.EqualValues(t, 2, failure.Code)
 		})
 	}
+}
+
+func TestRegexLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "name": "École", "tags": bson.A{"Blue", "BLUE", "Réd"}, "nested": bson.A{bson.A{"Blúe"}}},
+		bson.M{"_id": 2, "name": "ECOLE", "tags": bson.A{"blue"}},
+		bson.M{"_id": 3, "name": "Écho", "tags": bson.A{"gray"}},
+	})
+	require.NoError(t, err)
+	locale := &options.Collation{Locale: "en", Strength: 1}
+	prefix := primitive.Regex{Pattern: "^É"}
+	mixed := bson.M{"name": bson.M{"$eq": "ecole", "$regex": "^É"}}
+	check := func(filter bson.M, ids ...int32) {
+		t.Helper()
+		cur, err := c.Find(ctx, filter, options.Find().SetCollation(locale))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		var got []int32
+		for _, row := range rows {
+			got = append(got, row["_id"].(int32))
+		}
+		require.ElementsMatch(t, ids, got, "%v", filter)
+	}
+	check(mixed, 1)
+	check(bson.M{"name": prefix}, 1, 3)
+	check(bson.M{"name": bson.M{"$regex": "^e", "$options": "i"}}, 2)
+	check(bson.M{"name": bson.M{"$not": prefix}}, 2)
+	check(bson.M{"name": bson.M{"$in": bson.A{prefix, "ecole"}}}, 1, 2, 3)
+	check(bson.M{"name": bson.M{"$nin": bson.A{prefix, "ecole"}}})
+	check(bson.M{"tags": bson.M{"$all": bson.A{"red", primitive.Regex{Pattern: "^BLUE$"}}}}, 1)
+	check(bson.M{"nested.0": bson.A{"blue"}}, 1)
+	check(bson.M{"tags": bson.M{"$elemMatch": bson.M{"$eq": "blue", "$regex": "^B"}}}, 1)
+	n, err := c.CountDocuments(ctx, mixed, options.Count().SetCollation(locale))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	values, err := c.Distinct(ctx, "name", mixed, options.Distinct().SetCollation(locale))
+	require.NoError(t, err)
+	require.Equal(t, []any{"École"}, values)
+	var row bson.M
+	pattern := bson.M{"input": "$name", "regex": "^É"}
+	projection := bson.M{
+		"tags":    bson.M{"$elemMatch": bson.M{"$eq": "blue", "$regex": "^BLUE$"}},
+		"matched": bson.M{"$regexMatch": pattern},
+		"first":   bson.M{"$regexFind": pattern},
+		"all":     bson.M{"$regexFindAll": pattern},
+	}
+	require.NoError(t, c.FindOne(ctx, mixed, options.FindOne().SetProjection(projection).SetCollation(locale)).Decode(&row))
+	require.Equal(t, bson.A{"BLUE"}, row["tags"])
+	require.Equal(t, true, row["matched"])
+	require.Equal(t, "É", row["first"].(bson.M)["match"])
+	require.Equal(t, bson.A{row["first"]}, row["all"])
+	_, err = c.Find(ctx, bson.M{"name": bson.M{"$regex": "("}}, options.Find().SetCollation(locale))
+	require.Error(t, err)
 }

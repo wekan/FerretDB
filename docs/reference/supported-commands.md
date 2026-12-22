@@ -152,10 +152,29 @@ db.schools.find(
 ).collation({ locale: "en", strength: 1, numericOrdering: true })
 ```
 
-Use ordinary field sorts. Unsupported combinations include regex filters,
+Use ordinary field sorts. Unsupported combinations include
 `$meta` projections, index hints, explicit bounds, `returnKey` and custom
 `backwards` ordering. Locale tables can differ from MongoDB's ICU version.
 The option applies to the individual command.
+
+### Regex filters with collation
+
+Regular expressions match the original text. Collation governs ordinary
+comparisons, including those on the same field. For example, English
+strength 1 makes both `École` and `ECOLE` equal to `ecole`, but only
+`École` also matches the prefix in this query.
+
+```javascript
+db.schools.find({
+  name: { $eq: "ecole", $regex: "^É" }
+}).collation({ locale: "en", strength: 1 })
+```
+
+Use the regex option `i` for case-insensitive pattern matching. Regex
+operands inside `$in`, `$nin`, `$not`, `$all` and `$elemMatch` follow the
+same rule. The expressions `$regexMatch`, `$regexFind` and `$regexFindAll`
+also use the original input, so match text and positions refer to the
+stored string.
 
 ### Locale-aware tailable cursors
 
@@ -324,7 +343,7 @@ The traversal retains the original names and visits each matching vertex
 once per input document, including when a cycle leads back to it.
 Comparison keys count toward the graph memory limit. The on-disk index
 uses the same keys when disk use is enabled. Regex predicates in
-`restrictSearchWithMatch` remain unsupported with a nonbinary locale.
+`restrictSearchWithMatch` match the original text.
 
 ### Update Operators
 

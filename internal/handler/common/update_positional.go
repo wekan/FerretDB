@@ -295,6 +295,9 @@ func samePathOrEqualities(clauses *types.Array) (string, *types.Array, bool) {
 // The array that supplies the index can differ from the array being updated
 // or projected.
 func matchingPositionalIndex(doc, filter *types.Document) (int, error) {
+	return matchingPositionalIndexContext(context.Background(), doc, filter)
+}
+func matchingPositionalIndexContext(ctx context.Context, doc, filter *types.Document) (int, error) {
 	candidates := positionalPredicates(filter)
 	slices.SortStableFunc(candidates, func(a, b positionalPredicate) int {
 		if n := cmp.Compare(a.rank, b.rank); n != 0 {
@@ -322,7 +325,7 @@ func matchingPositionalIndex(doc, filter *types.Document) (int, error) {
 			if err := probe.SetByPath(path, must.NotFail(types.NewArray(must.NotFail(arr.Get(i))))); err != nil {
 				return -1, lazyerrors.Error(err)
 			}
-			matched, err := filterDocumentPair(context.Background(), probe, candidate.key, candidate.value)
+			matched, err := filterDocumentPair(ctx, probe, candidate.key, candidate.value)
 			if err != nil {
 				return -1, lazyerrors.Error(err)
 			}

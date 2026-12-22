@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support regex predicates alongside locale-aware comparisons in read
+  filters and array projections. Match original text with the supplied
+  regex options, including in `$regexMatch`, `$regexFind` and `$regexFindAll`.
+
 - Support locale-aware tailable cursors on capped collections in forward
   natural order. Keep the find locale for filters and computed projections
   on subsequent `getMore` calls, with or without `awaitData`.

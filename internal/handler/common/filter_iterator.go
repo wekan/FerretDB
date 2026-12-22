@@ -33,7 +33,7 @@ func FilterIterator(ctx context.Context, iter types.DocumentsIterator, closer *i
 	res := &filterIterator{
 		ctx:    ctx,
 		iter:   iterator.WithContext(ctx, iter),
-		filter: NewReadFilter(ctx, filter),
+		filter: filter,
 	}
 	closer.Add(res)
 
@@ -67,7 +67,7 @@ func WithTextScores(ctx context.Context, iter types.DocumentsIterator, closer *i
 type filterIterator struct {
 	ctx    context.Context
 	iter   types.DocumentsIterator
-	filter ReadFilter
+	filter *types.Document
 }
 
 // Next implements iterator.Interface. See FilterIterator for details.
@@ -80,7 +80,7 @@ func (iter *filterIterator) Next() (struct{}, *types.Document, error) {
 			return unused, nil, lazyerrors.Error(err)
 		}
 
-		matches, err := iter.filter.Matches(iter.ctx, doc)
+		matches, err := FilterDocumentContext(iter.ctx, doc, iter.filter)
 		if err != nil {
 			return unused, nil, lazyerrors.Error(err)
 		}
@@ -107,5 +107,5 @@ func FilterHashPrefix(ctx context.Context, iter types.DocumentsIterator, stats *
 	if stats == nil || !stats.KeyPerCandidate || stats.HashPrefix == nil {
 		return iter
 	}
-	return &filterIterator{ctx: ctx, iter: iter, filter: ReadFilter{filter: stats.HashPrefix}}
+	return &filterIterator{ctx: ctx, iter: iter, filter: stats.HashPrefix}
 }

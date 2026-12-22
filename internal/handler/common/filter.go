@@ -333,7 +333,7 @@ func filterDocumentPair(ctx context.Context, doc *types.Document, filterKey stri
 		}
 	default:
 		for _, val := range vals {
-			if matchesEquality(val, filterValue) {
+			if matchesEquality(ctx, val, filterValue) {
 				return true, nil
 			}
 		}
@@ -345,7 +345,8 @@ func filterDocumentPair(ctx context.Context, doc *types.Document, filterKey stri
 
 // matchesEquality matches an array operand against either the whole field
 // array or an exact array element, without recursively flattening elements.
-func matchesEquality(fieldValue, operand any) bool {
+func matchesEquality(ctx context.Context, fieldValue, operand any) bool {
+	fieldValue, operand = comparisonOperands(ctx, fieldValue, operand)
 	if query, ok := operand.(*types.Array); ok {
 		if field, ok := fieldValue.(*types.Array); ok {
 			return field.Contains(query)
@@ -514,9 +515,6 @@ func filterOperator(ctx context.Context, doc *types.Document, operator string, f
 		return rate == 1 || rate != 0 && rand.Float64() < rate, nil
 
 	case "$expr":
-		if original, ok := ctx.Value(expressionSourceKey{}).(*types.Document); ok {
-			doc = original
-		}
 		return filterExprOperator(ctx, doc, must.NotFail(types.NewDocument(operator, filterValue)))
 
 	case "$where":
@@ -1169,7 +1167,7 @@ func matchFieldExpression(ctx context.Context, doc *types.Document, filterKey, f
 		if err != nil {
 			return false, nil
 		}
-		return matchesEquality(fieldValue, expr), nil
+		return matchesEquality(ctx, fieldValue, expr), nil
 	}
 
 	for _, exprKey := range expr.Keys() {
@@ -1193,7 +1191,7 @@ func matchFieldExpression(ctx context.Context, doc *types.Document, filterKey, f
 		}
 
 		if !strings.HasPrefix(exprKey, "$") {
-			return matchesEquality(fieldValue, expr), nil
+			return matchesEquality(ctx, fieldValue, expr), nil
 		}
 
 		if _, array := fieldValue.(*types.Array); singleElement && array {
@@ -1202,7 +1200,7 @@ func matchFieldExpression(ctx context.Context, doc *types.Document, filterKey, f
 				if _, regex := exprValue.(types.Regex); regex && exprKey != "$eq" {
 					break // retain normal operand validation
 				}
-				found := matchesPositionalPredicate(exprKey, exprValue, []any{fieldValue})
+				found := matchesPositionalPredicate(ctx, exprKey, exprValue, []any{fieldValue})
 				if found == (exprKey == "$ne") {
 					return false, nil
 				}
@@ -1219,7 +1217,7 @@ func matchFieldExpression(ctx context.Context, doc *types.Document, filterKey, f
 
 		switch exprKey {
 		case "$eq":
-			if !matchesEquality(fieldValue, exprValue) {
+			if !matchesEquality(ctx, fieldValue, exprValue) {
 				return false, nil
 			}
 
@@ -1231,7 +1229,7 @@ func matchFieldExpression(ctx context.Context, doc *types.Document, filterKey, f
 					exprKey,
 				)
 			}
-			if matchesEquality(fieldValue, exprValue) {
+			if matchesEquality(ctx, fieldValue, exprValue) {
 				return false, nil
 			}
 
@@ -1255,7 +1253,7 @@ func matchFieldExpression(ctx context.Context, doc *types.Document, filterKey, f
 			// and results in Less. Other values "foo" and nil which are
 			// not number type are not considered for $gt comparison.
 
-			result := types.CompareOrderForOperator(fieldValue, exprValue, types.Descending)
+			result := compareFilterOrder(ctx, fieldValue, exprValue, types.Descending)
 			if result != types.Greater {
 				return false, nil
 			}
@@ -1279,7 +1277,7 @@ func matchFieldExpression(ctx context.Context, doc *types.Document, filterKey, f
 			// Above compares the maximum number of array 41.5 to the filter 42,
 			// and results in Less. Other values "foo" and nil which are
 			// not number type are not considered for $gte comparison.
-			result := types.CompareOrderForOperator(fieldValue, exprValue, types.Descending)
+			result := compareFilterOrder(ctx, fieldValue, exprValue, types.Descending)
 			if result != types.Equal && result != types.Greater {
 				return false, nil
 			}
@@ -1304,7 +1302,7 @@ func matchFieldExpression(ctx context.Context, doc *types.Document, filterKey, f
 			// and results in Less. Other values "foo" and nil which are
 			// not number type are not considered for $lt comparison.
 
-			result := types.CompareOrderForOperator(fieldValue, exprValue, types.Ascending)
+			result := compareFilterOrder(ctx, fieldValue, exprValue, types.Ascending)
 			if result != types.Less {
 				return false, nil
 			}
@@ -1329,7 +1327,7 @@ func matchFieldExpression(ctx context.Context, doc *types.Document, filterKey, f
 			// and results in Less. Other values "foo" and nil which are
 			// not number type are not considered for $lt comparison.
 
-			result := types.CompareOrderForOperator(fieldValue, exprValue, types.Ascending)
+			result := compareFilterOrder(ctx, fieldValue, exprValue, types.Ascending)
 			if result != types.Equal && result != types.Less {
 				return false, nil
 			}
@@ -1486,10 +1484,10 @@ func filterFieldMembership(ctx context.Context, fieldValue, operand any, operato
 				return matched, err
 			}
 		} else if wholeArray {
-			if types.CompareForAggregation(fieldValue, value) == types.Equal {
+			if types.CompareForAggregation(comparisonOperands(ctx, fieldValue, value)) == types.Equal {
 				return true, nil
 			}
-		} else if matchesEquality(fieldValue, value) {
+		} else if matchesEquality(ctx, fieldValue, value) {
 			return true, nil
 		}
 	}
@@ -1747,7 +1745,7 @@ func filterFieldExprAll(ctx context.Context, docs []*types.Document, filterKey, 
 				if regex, ok := operand.(types.Regex); ok {
 					matched, err = filterFieldRegex(ctx, value, regex)
 				} else {
-					matched = matchesEquality(value, operand)
+					matched = matchesEquality(ctx, value, operand)
 				}
 			}
 			if err != nil {

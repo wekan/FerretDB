@@ -69,7 +69,8 @@ func CollatableOperand(value any) bool {
 				switch k {
 				case "$literal", "$const":
 					continue
-				case "$map", "$filter", "$reduce", "$let",
+				case "$regexMatch", "$regexFind", "$regexFindAll",
+					"$map", "$filter", "$reduce", "$let",
 					"$setUnion", "$setIntersection", "$setDifference", "$setEquals", "$setIsSubset",
 					"$cond", "$ifNull", "$switch", "$and", "$or", "$not", "$allElementsTrue", "$anyElementTrue",
 					"$cmp", "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$indexOfArray", "$min", "$max",
@@ -133,7 +134,7 @@ func collatableField(v any) bool {
 		for _, name := range value.Keys() {
 			if strings.HasPrefix(name, "$") {
 				switch name {
-				case "$and", "$or", "$nor", "$not", "$eq", "$ne", "$in", "$nin", "$gt", "$gte", "$lt", "$lte", "$exists", "$size", "$all", "$elemMatch":
+				case "$and", "$or", "$nor", "$not", "$eq", "$ne", "$in", "$nin", "$gt", "$gte", "$lt", "$lte", "$exists", "$size", "$all", "$elemMatch", "$regex", "$options":
 				default:
 					return false
 				}
@@ -148,8 +149,7 @@ func collatableField(v any) bool {
 				return false
 			}
 		}
-	case types.Regex:
-		return false
+
 	}
 	return true
 }
@@ -175,52 +175,14 @@ func WithReadCollation(ctx context.Context, transform func(any) any, filters ...
 // HasReadCollation disables binary storage shortcuts for locale comparisons.
 func HasReadCollation(ctx context.Context) bool { return aggregations.ReadCollation(ctx) != nil }
 
-// ReadFilter keeps field comparison keys separate from expression operands.
-type ReadFilter struct {
-	filter  *types.Document
-	locale  aggregations.Collation
-	hasExpr bool
+// comparisonOperands leaves source strings intact for regex matching and
+// expression evaluation. Only BSON comparisons need locale keys.
+func comparisonOperands(ctx context.Context, left, right any) (any, any) {
+	locale := aggregations.ReadCollation(ctx)
+	return locale.Key(left), locale.Key(right)
 }
 
-type expressionSourceKey struct{}
-
-// NewReadFilter prepares a validated filter once for a scan.
-func NewReadFilter(ctx context.Context, filter *types.Document) ReadFilter {
-	f := ReadFilter{filter: filter}
-	if filter.Len() == 0 || (filter.Len() == 1 && filter.Has("$expr")) {
-		return f
-	}
-	if f.locale = aggregations.ReadCollation(ctx); f.locale != nil {
-		f.filter = filter.DeepCopy()
-		f.prepare(f.filter)
-	}
-	return f
-}
-
-func (f *ReadFilter) prepare(filter *types.Document) {
-	for _, k := range filter.Keys() {
-		v := must.NotFail(filter.Get(k))
-		switch k {
-		case "$expr":
-			f.hasExpr = true
-		case "$and", "$or", "$nor":
-			if branches, ok := v.(*types.Array); ok {
-				for i := range branches.Len() {
-					if branch, ok := must.NotFail(branches.Get(i)).(*types.Document); ok {
-						f.prepare(branch)
-					}
-				}
-			}
-		default:
-			filter.Set(k, f.locale(v))
-		}
-	}
-}
-
-// Matches evaluates ordinary fields on comparison keys and expressions on original BSON.
-func (f ReadFilter) Matches(ctx context.Context, doc *types.Document) (bool, error) {
-	if f.hasExpr {
-		ctx = context.WithValue(ctx, expressionSourceKey{}, doc)
-	}
-	return FilterDocumentContext(ctx, f.locale.Key(doc).(*types.Document), f.filter)
+func compareFilterOrder(ctx context.Context, left, right any, order types.SortType) types.CompareResult {
+	left, right = comparisonOperands(ctx, left, right)
+	return types.CompareOrderForOperator(left, right, order)
 }

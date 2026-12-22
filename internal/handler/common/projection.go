@@ -640,8 +640,7 @@ func projectDocumentFields(ctx context.Context, doc *types.Document, projection,
 				// inclusion projection copies the field on the path from source to projected.
 				position := -1
 				if path.Suffix() == "$" {
-					prepared := NewReadFilter(ctx, filter)
-					position, err = matchingPositionalIndex(prepared.locale.Key(doc).(*types.Document), prepared.filter)
+					position, err = matchingPositionalIndexContext(ctx, doc, filter)
 					if err != nil {
 						return nil, err
 					}
