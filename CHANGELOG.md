@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Recheck the oldest profiler record before reusing cached byte totals.
+  Recount after a second writer appends and evicts records without
+  changing the row count. Keep SQLite profile records in append order
+  across processes even when timestamp counters overlap.
+
 - Match MongoDB 8.0 profiler system variable behavior. Treat `$$SEARCH_META`
   and `$$REMOVE` as missing. Skip a record when its filter evaluates
   `$$NOW`, `$$CLUSTER_TIME`, `$$USER_ROLES` or `$$JS_SCOPE`. Unselected

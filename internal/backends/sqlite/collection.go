@@ -364,6 +364,19 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			}
 		}
 
+		if c.name == "system.profile" && meta.Capped() {
+			// Process-local timestamp counters can overlap in the same second.
+			// Read the tail in the insert transaction so a new profile cannot
+			// sort before existing records and be evicted immediately.
+			var tail int64
+			q := fmt.Sprintf("SELECT COALESCE(MAX(%s),0) FROM %q", metadata.RecordIDColumn, meta.TableName)
+			if err := tx.QueryRowContext(ctx, q).Scan(&tail); err != nil {
+				return err
+			}
+			if err := orderProfileRecords(params.Docs, tail); err != nil {
+				return err
+			}
+		}
 		var watermark int64
 		if meta.TimeSeries() {
 			if err := metadata.EnsureTimeSeriesBucketAssignment(ctx, tx, meta.TableName, meta.Settings.TimeSeries); err != nil {

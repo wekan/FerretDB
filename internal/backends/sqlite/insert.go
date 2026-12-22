@@ -17,6 +17,7 @@ package sqlite
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
@@ -70,4 +71,19 @@ func prepareInsertStatement(ctx context.Context, tableName string, hasRecordIDs,
 		columns,
 		strings.Join(rows, ", "),
 	), args, nil
+}
+
+// orderProfileRecords keeps record IDs increasing across process restarts
+// and batches without changing the BSON timestamps visible to clients.
+func orderProfileRecords(docs []*types.Document, tail int64) error {
+	for _, doc := range docs {
+		if tail == math.MaxInt64 {
+			return fmt.Errorf("profile record ID exhausted")
+		}
+		if doc.RecordID() <= tail {
+			doc.SetRecordID(tail + 1)
+		}
+		tail = doc.RecordID()
+	}
+	return nil
 }

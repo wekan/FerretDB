@@ -221,6 +221,17 @@ so existing records survive. Both write-time and periodic cleanup measure
 BSON documents, including field names and metadata. SQL page allocation
 and indexes can make the database file larger than this limit.
 
+When several servers write to one capped collection, another writer can
+replace a small record with a larger one while keeping the same count.
+FerretDB checks the collection UUID, row count and oldest record ID before
+reusing cached byte totals. A changed oldest record triggers a fresh BSON
+size measurement. SQLite also checks the latest stored record ID inside
+each profile insert transaction to preserve append order across servers.
+
+Inserts and cleanup are separate operations. Concurrent writes can
+temporarily exceed a cap. A later successful cleanup reconciles the
+collection. Cross-process append ordering has been verified on SQLite.
+
 For example, the following collection retains up to 10,000 records
 within 4 MiB. Larger records cause earlier eviction.
 

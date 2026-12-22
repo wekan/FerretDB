@@ -561,7 +561,7 @@ act_test() {
   go test -count=1 -run '^Test(PreparedAggregationLookup|Regex)' ./internal/types || return 1
   (cd "$ROOT/integration" && go test -count=1 -timeout=90s -target-tls -target-backend=ferretdb-sqlite \
     -sqlite-url="file:../tmp/?mode=memory" -run '^TestAggregateDeploymentChangeStream$' .) || return 1
-  go test -count=1 -run '^Test(BatchRollback|CanceledInsertEncoding|UniqueConversionRestart|HANATextIndexDefinition|HANATextIndexVisibility)$' ./internal/backends/sqlite ./internal/backends/postgresql ./internal/backends/mysql ./internal/backends/hana || return 1
+  go test -count=1 -run '^Test(BatchRollback|CanceledInsertEncoding|ProfileRecordOrder|UniqueConversionRestart|HANATextIndexDefinition|HANATextIndexVisibility)$' ./internal/backends/sqlite ./internal/backends/postgresql ./internal/backends/mysql ./internal/backends/hana || return 1
   go test -count=1 -run '^TestCollectionValidationMetadata$' ./internal/backends/mysql/metadata || return 1
   go test -count=1 -run '^TestDelegatedLog$' ./internal/util/logging || return 1
   go test -count=1 -run '^Test(SharedValidationCatalog|SingleIDEquality|HashedKeyAccounting)$' ./internal/backends || return 1
@@ -580,7 +580,7 @@ act_test() {
   go test -count=1 -run '^Test(VectorCandidateStream|TransactionCommitOutcome)$' ./internal/backends/postgresql || return 1
   go test -count=1 -run '^Test(StagePreparationCancellation|CancelArrayExpressionsInPipeline|CancelMatchExpression)$' ./internal/handler/common/aggregations/stages || return 1
   go test -count=1 -run '^Test((Search|SearchDictionary|SearchMatch|SearchSynonym|Fusion|Branch|VectorSearch)Spill|SearchCJK|SearchBrazilianPersian|SearchThai|SearchASCIIFolding|SearchHTMLStrip|WindowCancellationWithinFrame|WindowCancellationNestedInput|WindowOperandResults)$' ./internal/handler/common/aggregations/stages || return 1
-  go test -count=1 -run '^Test(CanceledWriteBatch|MutationCommandGateCancellationAndReadBypass|MutationGateReleasedAfterFailure|ValidationReplyBudget|MixedWriteReplySize|AuthenticationRestrictions|ReplicaCausalBarrier|SessionCausalCursorBudget|SessionCausalRead|TransactionCausalWait|TransactionProfileBudget|TransactionCommitOutcome|CommandClusterTime|CursorAuthenticationDatabase|CurrentOperationsIsolation|DiagnosticConnectionLifecycle|ExplainReportCancellation|SearchIndexCatalogPersists)$' ./internal/handler || return 1
+  go test -count=1 -run '^Test(CanceledWriteBatch|MutationCommandGateCancellationAndReadBypass|MutationGateReleasedAfterFailure|ValidationReplyBudget|MixedWriteReplySize|AuthenticationRestrictions|ReplicaCausalBarrier|SessionCausalCursorBudget|SessionCausalRead|TransactionCausalWait|ProfileRetentionWriters|TransactionProfileBudget|TransactionCommitOutcome|CommandClusterTime|CursorAuthenticationDatabase|CurrentOperationsIsolation|DiagnosticConnectionLifecycle|ExplainReportCancellation|SearchIndexCatalogPersists)$' ./internal/handler || return 1
   if [ -n "${TEST_POSTGRESQL_URL:-}" ]; then
     (cd "$ROOT/integration" && go test -count=1 -timeout=90s ./oplog -target-tls -target-backend=ferretdb-postgresql \
       -postgresql-url="$TEST_POSTGRESQL_URL") || return 1

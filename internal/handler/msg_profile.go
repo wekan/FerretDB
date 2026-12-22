@@ -580,13 +580,7 @@ func (h *Handler) writeProfiles(ctx context.Context, dbName string, docs []*type
 	if err != nil {
 		return
 	}
-	if usage.count != count.Count || usage.uuid != info.UUID {
-		usage, err = measureProfileUsage(ctx, coll, info.UUID)
-		if err != nil {
-			return
-		}
-	}
-	if err := usage.trim(ctx, coll, &info); err != nil {
+	if err := usage.reconcile(ctx, coll, &info, count.Count); err != nil {
 		return
 	}
 	if h.profiler.retention == nil {

@@ -86,8 +86,9 @@ newest push, and the platforms each test image publishes from its registry.
   lookups with unconstrained prefixes, ranges, residual filters and
   plans with incomplete storage statistics. Investigate MongoDB interval
   boundary counts beyond logical hits for multi-bucket hash scans.
-  Verify retention on remote shared SQL engines and concurrent profiler
-  changes across server processes, including writes that preserve row counts.
+  Verify retention on remote shared SQL engines. Extend multi-process
+  profiler append ordering beyond SQLite. Verify concurrent collection
+  recreation and cross-process cleanup under sustained contention.
 
 - Improve find key reporting for planner choices among competing indexes,
   including skew beyond the document trial window.
