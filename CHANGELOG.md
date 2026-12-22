@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Profile documents examined by ordinary find batches, count and distinct.
+  Report index names when the storage backend supplies them. A batch that
+  reads ahead at its byte limit counts the document once.
+
 - Verify oldest-first profiler eviction at a custom document limit on
   SQLite and PostgreSQL. Test rejection of uncapped profile collections.
 

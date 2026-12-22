@@ -177,6 +177,19 @@ func (h *Handler) MsgProfile(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg,
 	return documentOpMsg(reply)
 }
 
+type profileReadKey struct{}
+type profileRead struct{ stats *explainReadStats }
+
+// Only attach measurements to requests with an instrumented source.
+func measureProfileRead(ctx context.Context) *explainReadStats {
+	r, _ := ctx.Value(profileReadKey{}).(*profileRead)
+	if r == nil {
+		return nil
+	}
+	r.stats = new(explainReadStats)
+	return r.stats
+}
+
 type profileModifyKey struct{}
 
 // The reply's lastErrorObject.n includes unchanged matches. Capture the
@@ -219,7 +232,10 @@ func (h *Handler) profileCommand(name string, inner func(context.Context, *wire.
 		if collection == "" || strings.HasPrefix(collection, "system.") || header.Get("autocommit") != nil || p.level(db) == 0 {
 			return inner(ctx, msg)
 		}
-		if name == "findAndModify" || name == "findandmodify" {
+		switch name {
+		case "find", "getMore", "count", "distinct":
+			ctx = context.WithValue(ctx, profileReadKey{}, new(profileRead))
+		case "findAndModify", "findandmodify":
 			ctx = context.WithValue(ctx, profileModifyKey{}, new(profileModify))
 		}
 		start := time.Now()
@@ -263,6 +279,10 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 		m.appendTo(doc)
 	} else if result, err := reply.Section0(); err == nil {
 		profileResults(doc, name, id, result)
+	}
+	if r, ok := ctx.Value(profileReadKey{}).(*profileRead); ok && r.stats != nil {
+		r.stats.addTo(doc)
+		doc.Set("docsExamined", r.stats.candidates)
 	}
 	if level == 1 && filter != nil {
 		matched, err := common.FilterDocumentContext(ctx, doc, filter)

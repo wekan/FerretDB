@@ -98,6 +98,31 @@ the batch. The profiler omits document contents and generated upsert IDs.
 | `findAndModify` | `ndeleted` for removal, otherwise `nMatched`, `nModified` and `nUpserted` |
 | `find`, `aggregate`, `getMore` | `nreturned` counts documents in this batch, including zero for an empty batch |
 
+For ordinary `find`, `getMore` on those cursors, `count` and `distinct`,
+`docsExamined` counts candidate documents consumed by FerretDB before
+it applies its own filters and skips. This matches `nCandidatesRead` in
+FerretDB's execution statistics. A storage engine may filter rows internally
+before returning candidates. A fast count that needs no documents reports zero.
+
+Each cursor batch reports its own work. A sort can consume all documents
+in the first batch. A document read ahead at the BSON size limit counts
+toward the batch that fetched it, even if the next batch returns it.
+The profiler omits this measurement for tailable cursors and cursors
+opened while profiling was off.
+
+When available, `indexesUsed` lists the registered indexes reported by the
+backend for the initial query. Plan collection can add work, including a
+SQL planning request, even if sampling or a filter later excludes the record.
+
+To find single-result queries that examine at least 100 candidates, run
+
+```javascript
+reports.runCommand({
+  profile: 1,
+  filter: { op: "query", nreturned: 1, docsExamined: { $gte: 100 } }
+})
+```
+
 A `findAndModify` record uses `op: "command"`. An unchanged match has
 `nMatched: 1` and `nModified: 0`. Replaying a cached retryable reply omits
 these counters because the server did not execute another write.

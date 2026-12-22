@@ -79,7 +79,7 @@ func (h *Handler) MsgCount(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMs
 		return nil, lazyerrors.Error(err)
 	}
 
-	count, err := h.executeCount(connCtx, c, params, nil)
+	count, err := h.executeCount(connCtx, c, params, measureProfileRead(connCtx))
 	if err != nil {
 		return nil, err
 	}

@@ -1505,6 +1505,8 @@ func TestDatabaseProfiler(t *testing.T) {
 	require.EqualValues(t, 1, rows[2]["nUpserted"])
 	require.EqualValues(t, 2, rows[3]["ndeleted"])
 	require.EqualValues(t, 3, rows[4]["nreturned"])
+	require.EqualValues(t, 3, rows[4]["docsExamined"])
+	require.EqualValues(t, 1, rows[5]["docsExamined"])
 	require.Equal(t, id, rows[4]["cursorid"])
 	require.NotContains(t, rows[4], "cursorExhausted")
 	require.Equal(t, id, rows[5]["cursorid"])
@@ -1524,6 +1526,27 @@ func TestDatabaseProfiler(t *testing.T) {
 	require.Equal(t, "command", rows[12]["op"])
 	require.EqualValues(t, 1, rows[12]["nreturned"])
 	require.NotContains(t, rows[12], "cursorid")
+	require.NotContains(t, rows[12], "docsExamined")
+	require.NoError(t, logs.Drop(ctx))
+
+	profile(1, bson.E{Key: "filter", Value: bson.M{"docsExamined": 5}})
+	require.NoError(t, c.FindOne(ctx, bson.M{}, options.FindOne().SetSkip(4)).Err())
+	require.NoError(t, c.FindOne(ctx, bson.M{}).Err())
+	ids, err := c.Distinct(ctx, "_id", bson.M{})
+	require.NoError(t, err)
+	require.Len(t, ids, 5)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"count", c.Name()}, {"query", bson.M{"_id": bson.M{"$exists": true}}}}).Err())
+	profile(0, bson.E{Key: "filter", Value: "unset"})
+	cur, err = logs.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 3, "%v", rows)
+	require.EqualValues(t, 1, rows[0]["nreturned"])
+	for i, cmd := range []string{"find", "distinct", "count"} {
+		require.Contains(t, rows[i]["command"], cmd)
+		require.EqualValues(t, 5, rows[i]["docsExamined"])
+	}
 	require.NoError(t, logs.Drop(ctx))
 
 	// A pre-created collection must be capped. Use a small document limit to

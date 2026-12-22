@@ -169,13 +169,21 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	if lookup != nil {
 		ctx = common.WithIndexProjection(ctx, lookup)
 	}
+	var candidates, examined *int64
+	if !params.Tailable && !params.AwaitData {
+		if reads := measureProfileRead(connCtx); reads != nil {
+			candidates = new(int64)
+			examined = &reads.candidates
+			qp.PlanStats = &reads.plan
+		}
+	}
 	queryRes, err := common.QueryIndexProjection(ctx, coll, qp, lookup, closer)
 	if err != nil {
 		closer.Close()
 		return nil, handleMaxTimeMSError(indexHintError(err), params.MaxTimeMS, "find")
 	}
 
-	iter, err := h.makeFindIterWithStage(ctx, queryRes.Iter, closer, params, queryRes.Ordered, near)
+	iter, err := h.makeFindIterWithStage(ctx, iterator.WithCount(queryRes.Iter, candidates), closer, params, queryRes.Ordered, near)
 	if err != nil {
 		return nil, handleMaxTimeMSError(indexHintError(err), params.MaxTimeMS, "find")
 	}
@@ -198,10 +206,11 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		cancelCursor = retainOperation(ctx)
 	}
 	c := h.cursors.NewCursor(ctx, iter, &cursor.NewParams{
-		Owner:  owner,
-		Origin: "find",
-		Budget: cursorBudget,
-		Cancel: cancelCursor,
+		Owner:      owner,
+		Origin:     "find",
+		Candidates: candidates,
+		Budget:     cursorBudget,
+		Cancel:     cancelCursor,
 		Data: &findCursorData{
 			coll:         coll,
 			qp:           qp,
@@ -222,7 +231,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 
 	cursorID := c.ID
 
-	docs, exhausted, err := c.ReadBatch(params.BatchSize)
+	docs, exhausted, err := c.ReadBatchMeasured(params.BatchSize, examined)
 	if budget.Expired() {
 		err = context.DeadlineExceeded
 	}

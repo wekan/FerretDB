@@ -266,7 +266,7 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response
 		batchSize = math.MaxInt64
 	}
 	defer c.Budget.Start()()
-	nextBatch, exhausted, err := h.makeNextBatch(c, batchSize)
+	nextBatch, exhausted, err := h.makeNextBatch(connCtx, c, batchSize)
 	if c.Budget.Expired() {
 		c.Close()
 		return nil, maxTimeMSExpiredError("getMore")
@@ -313,7 +313,7 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response
 			// This iterator uses the request context. Resume from the last
 			// delivered record when another getMore starts a fresh query.
 			defer c.Close()
-			nextBatch, _, err = h.makeNextBatch(c, batchSize)
+			nextBatch, _, err = h.makeNextBatch(connCtx, c, batchSize)
 			if err != nil {
 				return nil, lazyerrors.Error(err)
 			}
@@ -349,8 +349,14 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response
 }
 
 // makeNextBatch returns the next batch of documents from the cursor.
-func (h *Handler) makeNextBatch(c *cursor.Cursor, batchSize int64) (*types.Array, bool, error) {
-	docs, exhausted, err := c.ReadBatch(batchSize)
+func (h *Handler) makeNextBatch(ctx context.Context, c *cursor.Cursor, batchSize int64) (*types.Array, bool, error) {
+	var examined *int64
+	if c.Candidates != nil {
+		if reads := measureProfileRead(ctx); reads != nil {
+			examined = &reads.candidates
+		}
+	}
+	docs, exhausted, err := c.ReadBatchMeasured(batchSize, examined)
 	if err != nil {
 		return nil, false, indexHintError(err)
 	}
@@ -441,7 +447,7 @@ func (h *Handler) awaitData(ctx context.Context, params *awaitDataParams) (resBa
 			return
 		}
 
-		resBatch, _, err = h.makeNextBatch(c, params.batchSize)
+		resBatch, _, err = h.makeNextBatch(ctx, c, params.batchSize)
 		if err != nil {
 			return
 		}

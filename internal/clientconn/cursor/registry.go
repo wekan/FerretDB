@@ -118,6 +118,10 @@ type NewParams struct {
 	// Budget carries the originating command time limit across ordinary cursor batches.
 	Budget *TimeBudget
 
+	// Candidates counts source documents consumed before filtering. When
+	// present, ReadBatch drains this counter under the iterator lock.
+	Candidates *int64
+
 	// Data stored, but not used by this package.
 	// Used to pass *handler.findCursorData between `find` and `getMore` command implementations.
 	// Stored as any to avoid dependency cycle.

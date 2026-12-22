@@ -85,7 +85,7 @@ func (h *Handler) MsgDistinct(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 		return nil, lazyerrors.Error(err)
 	}
 
-	distinct, _, err := h.executeDistinct(connCtx, c, params.Key, params.Filter, nil)
+	distinct, _, err := h.executeDistinct(connCtx, c, params.Key, params.Filter, measureProfileRead(connCtx))
 	if err != nil {
 		return nil, handleMaxTimeMSError(err, params.MaxTimeMS, "distinct")
 	}

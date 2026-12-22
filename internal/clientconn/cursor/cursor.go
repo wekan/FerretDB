@@ -253,11 +253,26 @@ func (c *Cursor) LastRecordID() int64 {
 // exhausted. The BSON array is bounded by the batch size limit, with a single
 // document allowed to exceed the target for an internally generated result.
 func (c *Cursor) ReadBatch(n int64) (docs []*types.Document, exhausted bool, err error) {
-	return c.readBatch(n, types.MaxDocumentLen)
+	return c.ReadBatchMeasured(n, nil)
 }
 
-func (c *Cursor) readBatch(n, maxBytes int64) (docs []*types.Document, exhausted bool, err error) {
+// ReadBatchMeasured snapshots source reads before another batch can advance
+// the iterator. A pending document is charged to the batch that fetched it.
+func (c *Cursor) ReadBatchMeasured(n int64, examined *int64) ([]*types.Document, bool, error) {
+	return c.readBatchMeasured(n, types.MaxDocumentLen, examined)
+}
+
+func (c *Cursor) readBatchMeasured(n, maxBytes int64, examined *int64) (docs []*types.Document, exhausted bool, err error) {
 	c.m.Lock()
+	unlock := func() {
+		if c.NewParams != nil && c.Candidates != nil {
+			if examined != nil {
+				*examined = *c.Candidates
+			}
+			*c.Candidates = 0
+		}
+		c.m.Unlock()
+	}
 	checkpoint := c.lastRecordID
 	size := int64(5) // array length and trailing NUL
 	for int64(len(docs)) < n {
@@ -269,7 +284,7 @@ func (c *Cursor) readBatch(n, maxBytes int64) (docs []*types.Document, exhausted
 				docs, err = nil, lazyerrors.Error(nextErr)
 			}
 			closed := c.closeIterator()
-			c.m.Unlock()
+			unlock()
 			if closed {
 				c.finishClose()
 			}
@@ -287,7 +302,7 @@ func (c *Cursor) readBatch(n, maxBytes int64) (docs []*types.Document, exhausted
 			break
 		}
 	}
-	c.m.Unlock()
+	unlock()
 	return docs, false, nil
 }
 
