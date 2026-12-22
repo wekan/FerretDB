@@ -177,10 +177,46 @@ func TestProfileFindKeysRanges(t *testing.T) {
 		mixed := and(groups, or(doc("obj.n", int32(2)), doc("obj.n", invalid)))
 		require.Nil(t, FindKeyCounter(&FindParams{Filter: mixed}, index, nil))
 	}
-	// Mixed ranges still require expansion and must respect the budget.
+	// Mixed ranges exceed the expansion budget. Test the independent
+	// groups against the same key, including overlaps and misses.
 	large.Append(doc("group", doc("$lt", int32(1))))
 	values.Append(doc("obj.n", doc("$gt", int32(4))))
-	require.Nil(t, FindKeyCounter(&FindParams{Filter: query}, index, nil))
+	ranges := FindKeyCounter(&FindParams{Filter: query}, index, nil)
+	require.NotNil(t, ranges)
+	for _, tc := range []struct {
+		group int32
+		value any
+		want  int
+	}{
+		{-1, arr, 4}, {33, arr, 0}, {1, int32(100), 1}, {1, int32(-1), 0},
+	} {
+		hits, err := ranges(t.Context(), doc("group", tc.group, "obj", doc("n", tc.value)))
+		require.NoError(t, err)
+		require.Equal(t, tc.want, hits)
+	}
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: query}, index, []string{"group"}))
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: and(query, doc("group", int32(1)))}, index, nil))
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: and(query, doc("missing", true))}, index, nil))
+	wider := &backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "tenant"}, {Field: "group"}, {Field: "obj.n"}}}
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: query}, wider, nil))
+	paired := types.MakeArray(33)
+	for i := range 33 {
+		paired.Append(doc("tenant", int32(i), "group", int32(i+1)))
+	}
+	combined := and(doc("$or", paired), doc("$or", values))
+	countPairs := FindKeyCounter(&FindParams{Filter: combined}, wider, nil)
+	require.NotNil(t, countPairs)
+	for group, want := range map[int32]int{2: 4, 3: 0} {
+		hits, err := countPairs(t.Context(), doc("tenant", int32(1), "group", group, "obj", doc("n", arr)))
+		require.NoError(t, err)
+		require.Equal(t, want, hits)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = countPairs(ctx, doc("tenant", int32(1), "group", int32(2), "obj", doc("n", arr)))
+	require.ErrorIs(t, err, context.Canceled)
+	paired.Append(doc("tenant", int32(1)))
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: combined}, wider, nil))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: or(groups, doc("$expr", true))}, index, nil))
 	outer.Append(doc("$or", shared))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: wrapped}, index, nil))

@@ -495,12 +495,23 @@ possible pairs can be measured without generating them individually.
 When a branch constrains both tenant and score, the profiler keeps that
 pair together to avoid counting keys from unrelated tenants.
 
-If any branch requires an unmeasured access path, the profiler omits the
-combined count. For groups that still need expansion, such as mixed ranges,
-it also omits the count when
-combining independent groups would generate more than 1,024 combinations
-in total, including intermediate products. This limit applies to profiler
-accounting only. It leaves the query and its results unchanged.
+For mixed ranges and compound alternatives, the profiler generates at
+most 1,024 combinations per expansion pass, including intermediate
+products. Above that limit, it can test independent groups directly on
+each compound key. Each group must use the same fields in all of its
+branches. Groups must use separate top-level paths and together cover
+a leading sequence of index fields.
+
+For example, consider an index on `{ tenant: 1, group: 1, score: 1 }`.
+One group lists 35 allowed tenant and group pairs. Another lists 35
+score intervals. The profiler checks the pair and score on the same
+key without generating 1,225 branches. A key that satisfies two score
+intervals still contributes one hit. A tenant from one pair and a group
+from another pair do not qualify unless that combination is also listed.
+
+If a branch needs an unmeasured access path or the groups cannot be
+checked independently above the limit, the profiler omits the combined
+count. The query and its results are unchanged.
 
 The profiler needs all indexed fields, including trailing fields of a
 compound index, to reconstruct array entries. It omits counts for

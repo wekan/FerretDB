@@ -904,6 +904,10 @@ func profilePoints(group []*types.Document) *types.Document {
 	return must.NotFail(types.NewDocument(field, must.NotFail(types.NewDocument("$in", values))))
 }
 
+// Bound the number of intermediate combinations per expansion pass.
+// A negative remaining budget signals that direct key tests are needed.
+const profileExpansionLimit = 1024
+
 // profileAlternatives distributes conjunctions only in the profiler copy.
 // Charge products of independent unions against a shared budget before
 // allocating them. A flat union needs no expansion.
@@ -971,6 +975,7 @@ func profileAlternatives(filter *types.Document, budget *int) []*types.Document 
 			continue
 		}
 		if len(group) > *budget/len(alternatives) {
+			*budget = -1
 			return nil
 		}
 		*budget -= len(group) * len(alternatives)
@@ -999,6 +1004,136 @@ func profileAlternatives(filter *types.Document, budget *int) []*types.Document 
 	return alternatives
 }
 
+// profileFactors separates conjunctive groups before distributing unions.
+// An alternative can constrain several fields that must stay paired.
+func profileFactors(filter, common *types.Document, groups *[][]*types.Document, budget *int) bool {
+	if _, dup := filter.DuplicateKey(); dup {
+		return false
+	}
+	filter = backends.ProfileKeyFilter(filter)
+	for _, field := range filter.Keys() {
+		value, _ := filter.Get(field)
+		if field == "$and" {
+			parts, ok := value.(*types.Array)
+			if !ok || parts.Len() == 0 {
+				return false
+			}
+			for i := range parts.Len() {
+				child, ok := must.NotFail(parts.Get(i)).(*types.Document)
+				if !ok || !profileFactors(child, common, groups, budget) {
+					return false
+				}
+			}
+			continue
+		}
+		clause := must.NotFail(types.NewDocument(field, value))
+		if field == "$or" {
+			group := profileAlternatives(clause, budget)
+			if len(group) == 0 {
+				return false
+			}
+			*groups = append(*groups, group)
+		} else if !collectProfileBounds(clause, common) {
+			return false
+		}
+	}
+	return true
+}
+
+// factoredKeyCounter evaluates independent groups on each distinct full
+// key. Each group owns a fixed subset of the index prefix. Overlapping
+// fields would require merging bounds across groups, especially on arrays.
+func factoredKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) func(context.Context, *types.Document) (int, error) {
+	if p.Min.Len() != 0 || p.Max.Len() != 0 {
+		return nil
+	}
+	var groups [][]*types.Document
+	common := types.MakeDocument(0)
+	budget := profileExpansionLimit
+	if !profileFactors(p.Filter, common, &groups, &budget) || len(groups) < 2 {
+		return nil
+	}
+	if common.Len() > 0 {
+		groups = append(groups, []*types.Document{common})
+	}
+	params := *p
+	params.Filter = types.MakeDocument(0)
+	base := compileProfileBranch(&params, index, decoded)
+	if base == nil {
+		return nil
+	}
+	type factor struct {
+		positions []int
+		branches  []*profileKeyBranch
+	}
+	factors := make([]factor, len(groups))
+	roots := make(map[string]bool)
+	used := make([]bool, len(index.Key))
+	for i, group := range groups {
+		f := &factors[i]
+		sub := backends.IndexInfo{}
+		for j, key := range index.Key {
+			if !group[0].Has(key.Field) {
+				continue
+			}
+			root, _, _ := strings.Cut(key.Field, ".")
+			if roots[root] {
+				return nil
+			}
+			roots[root] = true
+			used[j] = true
+			f.positions = append(f.positions, j)
+			sub.Key = append(sub.Key, key)
+		}
+		for _, filter := range group {
+			if filter.Len() == 0 || filter.Len() != len(sub.Key) || filter.Has("$and") {
+				return nil
+			}
+			params.Filter = filter
+			branch := compileProfileBranch(&params, &sub, decoded)
+			if branch == nil || branch.plan.matches == nil {
+				return nil
+			}
+			f.branches = append(f.branches, branch)
+		}
+	}
+	for _, present := range used[:len(roots)] {
+		if !present {
+			return nil
+		}
+	}
+	return func(ctx context.Context, doc *types.Document) (int, error) {
+		if predicate := index.PartialFilterExpression; predicate != nil {
+			member, err := FilterDocumentContext(ctx, doc, predicate)
+			if err != nil || !member {
+				return 0, err
+			}
+		}
+		active := make([][]*profileKeyBranch, len(factors))
+		for i, f := range factors {
+			branches, err := activeProfileBranches(ctx, doc, f.branches)
+			if err != nil || len(branches) == 0 {
+				return 0, err
+			}
+			active[i] = branches
+		}
+		tmp := make([]any, len(index.Key))
+		return base.plan.bounds.DistinctKeyCount(ctx, doc, func(values []any) bool {
+			for i, f := range factors {
+				for j, pos := range f.positions {
+					tmp[j] = values[pos]
+				}
+				if !slices.ContainsFunc(active[i], func(branch *profileKeyBranch) bool {
+					return branch.plan.matches(tmp[:len(f.positions)])
+				}) {
+					return false
+				}
+			}
+			return true
+		})
+	}
+}
+
 // FindKeyCounter measures ordinary index entries before the result filter,
 // projection and skip. Reject plans with predicates that could discard keys
 // inside storage before they reach the profiler.
@@ -1006,8 +1141,11 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 	if index == nil || index.Collation != nil || p.Collation != nil {
 		return nil
 	}
-	budget := 1024
+	budget := profileExpansionLimit
 	filters := profileAlternatives(p.Filter, &budget)
+	if budget < 0 {
+		return factoredKeyCounter(p, index, decoded)
+	}
 	if len(filters) == 0 {
 		return nil
 	}
@@ -1038,18 +1176,9 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 			}
 			return branches[0].plan.bounds.DistinctKeyCount(ctx, doc, branches[0].plan.matches)
 		}
-		active := make([]*profileKeyBranch, 0, len(branches))
-		for _, branch := range branches {
-			ok, err := branch.accepts(ctx, doc)
-			if err != nil {
-				return 0, err
-			}
-			if ok {
-				active = append(active, branch)
-			}
-		}
-		if len(active) == 0 {
-			return 0, nil
+		active, err := activeProfileBranches(ctx, doc, branches)
+		if err != nil || len(active) == 0 {
+			return 0, err
 		}
 		return branches[0].plan.bounds.DistinctKeyCount(ctx, doc, func(values []any) bool {
 			for _, branch := range active {
@@ -1065,6 +1194,23 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 type profileKeyBranch struct {
 	plan         *IndexProjection
 	scalarRanges []profileRange
+}
+
+func activeProfileBranches(ctx context.Context, doc *types.Document, branches []*profileKeyBranch) ([]*profileKeyBranch, error) {
+	active := make([]*profileKeyBranch, 0, len(branches))
+	for _, branch := range branches {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		ok, err := branch.accepts(ctx, doc)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			active = append(active, branch)
+		}
+	}
+	return active, nil
 }
 
 func (b *profileKeyBranch) accepts(ctx context.Context, doc *types.Document) (bool, error) {

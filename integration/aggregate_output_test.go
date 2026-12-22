@@ -2562,6 +2562,15 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 	for i, want := range []int{2, 1, 0} {
 		require.EqualValues(t, want, rows[i]["keysExamined"], "%v", rows)
 	}
+	// Mixed ranges cannot collapse into point lists. The range on v
+	// overlaps both equality choices and must not count those keys twice.
+	groups = append(groups, bson.M{"group": bson.M{"$lt": "b"}})
+	choices = append(choices, bson.M{"v": bson.M{"$gte": "d", "$lt": "f"}})
+	rows = profile(bson.M{"$and": bson.A{bson.M{"$or": groups}, bson.M{"$or": choices}}}, options.Find())
+	require.Len(t, rows, 3)
+	for i, want := range []int{2, 1, 0} {
+		require.EqualValues(t, want, rows[i]["keysExamined"], "%v", rows)
+	}
 }
 
 // TestProfilerSecondarySources exercises stores that select an ordinary

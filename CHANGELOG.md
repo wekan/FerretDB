@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Count mixed ranges and paired field alternatives above the profiler
+  expansion limit when independent groups cover a compound index prefix.
+  Check each group against the same key and count overlapping hits once.
+
 - Count independent groups of scalar equality, `$eq` and `$in` alternatives
   on a compound index without expanding every combination. Preserve
   per-batch key counts even when the product exceeds 1,024 combinations.
@@ -11,7 +15,7 @@
 - Count logical keys across independent `$or` groups and branch-specific
   nested unions on one ordinary index. Deduplicate overlapping array keys
   within each cursor batch. Limit expansion to 1,024 generated combinations
-  per counter and omit the measurement when expansion exceeds that limit.
+  per expansion pass.
 
 - Count overlapping intervals once when a single `$or` on an ordinary
   secondary index appears inside nested `$and` clauses. Apply shared

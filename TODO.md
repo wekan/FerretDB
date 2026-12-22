@@ -84,8 +84,8 @@ newest push, and the platforms each test image publishes from its registry.
 
 - Extend `profile` key counts for ordinary secondary indexes to
   collation, unions spanning multiple indexes and incomplete decoded keys.
-  Extend counting without branch expansion to mixed ranges and
-  correlated compound alternatives beyond the profiler expansion limit.
+  Extend large union counts to groups with overlapping paths, varying
+  branch fields and nested products that exceed the expansion limit.
   Extend hashed counts to unconstrained prefixes, ranges, additional field
   predicates inside `$and` and shared SQL automatic hash plans. Measure keys discarded by
   SQL filters when storage statistics permit. Investigate MongoDB interval
