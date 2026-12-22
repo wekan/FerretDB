@@ -561,10 +561,10 @@ act_test() {
   go test -count=1 -run '^Test(PreparedAggregationLookup|Regex)' ./internal/types || return 1
   (cd "$ROOT/integration" && go test -count=1 -timeout=90s -target-tls -target-backend=ferretdb-sqlite \
     -sqlite-url="file:../tmp/?mode=memory" -run '^TestAggregateDeploymentChangeStream$' .) || return 1
-  go test -count=1 -run '^Test(BatchRollback|CanceledInsertEncoding|ProfileRecordOrder|UniqueConversionRestart|HANATextIndexDefinition|HANATextIndexVisibility)$' ./internal/backends/sqlite ./internal/backends/postgresql ./internal/backends/mysql ./internal/backends/hana || return 1
+  go test -count=1 -run '^Test(BatchRollback|SQLiteProfileAppendOrder|CanceledInsertEncoding|UniqueConversionRestart|HANATextIndexDefinition|HANATextIndexVisibility)$' ./internal/backends/sqlite ./internal/backends/postgresql ./internal/backends/mysql ./internal/backends/hana || return 1
   go test -count=1 -run '^TestCollectionValidationMetadata$' ./internal/backends/mysql/metadata || return 1
   go test -count=1 -run '^TestDelegatedLog$' ./internal/util/logging || return 1
-  go test -count=1 -run '^Test(SharedValidationCatalog|SingleIDEquality|HashedKeyAccounting)$' ./internal/backends || return 1
+  go test -count=1 -run '^Test(SharedValidationCatalog|ProfileRecordOrder|SingleIDEquality|HashedKeyAccounting)$' ./internal/backends || return 1
   go test -count=1 -run '^Test(CollationKeyUpgrade|CollectionValidationSettings|ChangeJournal|DatabaseChangeJournal|TransactionCollectionMutations|TransactionDurability|TransactionEmptyDatabase)' ./internal/backends/sqlite ./internal/backends/sqlite/metadata || return 1
   go test -count=1 -run '^TestByteLimitedBatchPreservesCheckpoint$' ./internal/clientconn/cursor || return 1
   go test -count=1 -run '^Test(TrialKeyCount|ConflictSorter)$' ./internal/backends/indexbounds || return 1
@@ -586,7 +586,7 @@ act_test() {
       -postgresql-url="$TEST_POSTGRESQL_URL") || return 1
     (cd "$ROOT/integration" && go test -count=1 -timeout=5m -run '^Test(LargeIDConcurrent|CollModIndexEvents|CollModUnique(Conversion|Keys|ConflictOrder|Writes|ReportLimit|OversizedFirstID|LargeOwners|Concurrent|Partial|PartialCompound|PartialConcurrent|MixedCollations|Collation|SparseCollation|PartialCollation|LocaleRange|CollationUnsupported)|QueryTextHiddenIndex|CollModIndexVisibility|Transaction(Replica)?WriteConcern|TransactionCommitRecovery|OperationPrivileges|DatabaseProfiler|ProfilerTransactions|ProfilerFilters|ProfilerRetention|ProfilerCompoundHash|ProfilerPlans|ProfilerErrors|ProfilerCursorReads|AggregateVectorSearchHNSW|DatabaseAdminPrivileges|SessionListingPrivileges|TransactionMissingHistory|RetryableWriteSupersedesTransaction|TransactionValidation(Conflict)?|CollModIndexOptions|AggregateChangeStreamValidation|CollectionValidation|SchemaFailureDetails|SchemaFailureOrder|RegexSymbolPredicates|NestedArrayElementMatch|QueryValidationDetails|DecimalLogNaN|ExpressionValidationDetails|ExpressionOperatorFailures|ValidationBatchDetails|CollModIndexValidation|JSONSchemaSetEquality|JSONSchemaNumeric|JSONSchemaPredicate|UserCustomData|InterruptSessionRead|InterruptSessionWrite|SessionKillPatterns|SessionKillPrivileges|CursorKillPrivileges|AggregateRoleDestinations)$' . -target-tls -target-backend=ferretdb-postgresql \
       -postgresql-url="$TEST_POSTGRESQL_URL") || return 1
-    go test -count=1 -run '^TestLiveTransactionOutcome$' ./internal/backends/postgresql || return 1
+    go test -count=1 -run '^Test(LiveTransactionOutcome|PostgreSQLProfileAppendOrder)$' ./internal/backends/postgresql || return 1
     go test -count=1 -run '^Test(DatabaseChangeJournalCommitOrder|UniqueCollationVersion|UpgradeCollationKeys|ConflictRecordOrder|LargeIDRollback)$' ./internal/backends/postgresql/metadata || return 1
   fi
   run_integration "" "${1:-par}"
@@ -620,7 +620,7 @@ act_unit() {
   go test -count=1 -short -tags=ferretdb_debug ./internal/... ./cmd/... || return
   if [ -n "${TEST_MYSQL_URL:-}" ]; then
     (cd "$ROOT/integration" && go test -count=1 -timeout=5m -run '^Test(ProfilerFilters|ProfilerRetention|ProfilerCompoundHash|ProfilerPlans|CollModIndexValidation|CollectionValidation|ValidationBatchDetails|QueryValidationDetails|ExpressionValidationDetails|ExpressionOperatorFailures|SchemaFailureDetails|SchemaFailureOrder|LargeSecondaryKeys|LargeIDConcurrent|LargeIDPrefix|StringAsID|QueryIDDoc|InsertIDDifferentTypes|CollModUnique(ReportLimit|LargeOwners|OversizedFirstID|Conversion|Keys|Writes|ConflictOrder|Concurrent|Partial|PartialCompound|PartialConcurrent|Collation|SparseCollation|PartialCollation|MixedCollations|CollationUnsupported|LocaleRange))$' . -target-tls -target-backend=ferretdb-mysql -mysql-url="$TEST_MYSQL_URL") || return 1
-    go test -count=1 -tags=ferretdb_debug -run '^TestMySQL(RechecksTTLDocuments|UniqueRestart|SparseMembership|HashedIndexKeys|SearchIndexCatalogDrop)$' ./internal/backends/mysql || return
+    go test -count=1 -tags=ferretdb_debug -run '^TestMySQL(ProfileAppendOrder|RechecksTTLDocuments|UniqueRestart|SparseMembership|HashedIndexKeys|SearchIndexCatalogDrop)$' ./internal/backends/mysql || return
     go test -count=1 -tags=ferretdb_debug -run '^Test(ManagedUniqueDigests|LargeSecondaryUpgrade|LargeIDUpgrade|DetachedCollectionCleanupAfterRestart|GeoHistoryUpgrade|SparseIndexUpgrade|SparseDigestBatches|SparseMultiDigests)$' ./internal/backends/mysql/metadata || return
   fi
   if [ -n "${FERRETDB_HANA_URL:-}" ]; then
@@ -628,7 +628,7 @@ act_unit() {
   fi
   if [ -n "${TEST_POSTGRESQL_URL:-}" ]; then
     go test -count=1 -tags=ferretdb_debug -run '^Test(ChangeJournalTransactions|DatabaseChangeJournalCommitOrder|ChangeJournalImageTriggerUpgrade|GeoHistoryUpgrade|PostgreSQLHashedKey(Upgrade)?|SparseIndexPredicate)$' ./internal/backends/postgresql/metadata || return
-    go test -count=1 -tags=ferretdb_debug -run '^Test(NativeVectorIndex|PostgreSQLHashedSearchPlan|PostgreSQLIndexRangeSeek|SearchIndexCatalogDrop)$' ./internal/backends/postgresql
+    go test -count=1 -tags=ferretdb_debug -run '^Test(PostgreSQLProfileAppendOrder|NativeVectorIndex|PostgreSQLHashedSearchPlan|PostgreSQLIndexRangeSeek|SearchIndexCatalogDrop)$' ./internal/backends/postgresql
   fi
 }
 

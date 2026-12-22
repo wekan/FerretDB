@@ -16,7 +16,6 @@ package sqlite
 
 import (
 	"context"
-	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -31,19 +30,4 @@ func TestCanceledInsertEncoding(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.Empty(t, query)
 	require.Empty(t, args)
-}
-
-func TestProfileRecordOrder(t *testing.T) {
-	t.Parallel()
-	docs := make([]*types.Document, 4)
-	for i, id := range []int64{5, 12, 30, 30} {
-		docs[i] = types.MakeDocument(0)
-		docs[i].SetRecordID(id)
-		docs[i].Freeze()
-	}
-	require.NoError(t, orderProfileRecords(docs, 11))
-	for i, want := range []int64{12, 13, 30, 31} {
-		require.Equal(t, want, docs[i].RecordID())
-	}
-	require.Error(t, orderProfileRecords(docs, math.MaxInt64))
 }

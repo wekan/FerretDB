@@ -416,7 +416,20 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			return nil, err
 		}
 	}
-	err = metadata.InIndexWriteTransaction(ctx, p, c.dbName, meta.TableName, params.Docs, len(large) > 0, func(tx *fsql.Tx, current *metadata.Collection) error {
+	// Use the exclusive catalog row lock for profile appends, including
+	// the first insert where no record exists to lock yet.
+	profile := c.name == backends.ProfileCollectionName && meta.Capped()
+	err = metadata.InIndexWriteTransaction(ctx, p, c.dbName, meta.TableName, params.Docs, len(large) > 0 || profile, func(tx *fsql.Tx, current *metadata.Collection) error {
+		if profile {
+			var tail int64
+			q := fmt.Sprintf("SELECT COALESCE(MAX(%s),0) FROM %s.%s", metadata.RecordIDColumn, metadata.QuoteIdent(c.dbName), metadata.QuoteIdent(meta.TableName))
+			if err := tx.QueryRowContext(ctx, q).Scan(&tail); err != nil {
+				return err
+			}
+			if err := backends.OrderProfileRecords(params.Docs, tail); err != nil {
+				return err
+			}
+		}
 		if err := metadata.CheckLargeIDs(ctx, tx, c.dbName, meta.TableName, large); err != nil {
 			return err
 		}

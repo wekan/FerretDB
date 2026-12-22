@@ -364,7 +364,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			}
 		}
 
-		if c.name == "system.profile" && meta.Capped() {
+		if c.name == backends.ProfileCollectionName && meta.Capped() {
 			// Process-local timestamp counters can overlap in the same second.
 			// Read the tail in the insert transaction so a new profile cannot
 			// sort before existing records and be evicted immediately.
@@ -373,7 +373,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			if err := tx.QueryRowContext(ctx, q).Scan(&tail); err != nil {
 				return err
 			}
-			if err := orderProfileRecords(params.Docs, tail); err != nil {
+			if err := backends.OrderProfileRecords(params.Docs, tail); err != nil {
 				return err
 			}
 		}

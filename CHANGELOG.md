@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve profiler append order across servers using native PostgreSQL,
+  MySQL and MariaDB. Serialize record ID assignment in the profile insert
+  transaction so overlapping counters cannot evict the newest record.
+
 - Recheck the oldest profiler record before reusing cached byte totals.
   Recount after a second writer appends and evicts records without
   changing the row count. Keep SQLite profile records in append order

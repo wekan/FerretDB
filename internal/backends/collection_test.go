@@ -15,6 +15,7 @@
 package backends_test // to avoid import cycle
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -692,4 +693,19 @@ func TestHashedKeyAccounting(t *testing.T) {
 	index.PartialFilterExpression = nil
 	index.Key[0].Hashed = false
 	require.False(t, q.KeyPerCandidateLookup(index))
+}
+
+func TestProfileRecordOrder(t *testing.T) {
+	t.Parallel()
+	docs := make([]*types.Document, 4)
+	for i, id := range []int64{5, 12, 30, 30} {
+		docs[i] = types.MakeDocument(0)
+		docs[i].SetRecordID(id)
+		docs[i].Freeze()
+	}
+	require.NoError(t, backends.OrderProfileRecords(docs, 11))
+	for i, want := range []int64{12, 13, 30, 31} {
+		require.Equal(t, want, docs[i].RecordID())
+	}
+	require.Error(t, backends.OrderProfileRecords(docs, math.MaxInt64))
 }

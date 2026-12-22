@@ -17,6 +17,8 @@ package backends
 import (
 	"cmp"
 	"context"
+	"errors"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -340,6 +342,24 @@ func (cc *collectionContract) Explain(ctx context.Context, params *ExplainParams
 // ValidationRecheck checks a batch against the catalog in the write transaction.
 // Internal writes without a handler validation snapshot leave it nil.
 type ValidationRecheck func(context.Context, ValidationOptions, []*types.Document) error
+
+// ProfileCollectionName is the capped collection used by the database profiler.
+const ProfileCollectionName = "system.profile"
+
+// OrderProfileRecords keeps record IDs increasing across process restarts
+// and batches without changing the BSON timestamps visible to clients.
+func OrderProfileRecords(docs []*types.Document, tail int64) error {
+	for _, doc := range docs {
+		if tail == math.MaxInt64 {
+			return errors.New("profile record ID exhausted")
+		}
+		if doc.RecordID() <= tail {
+			doc.SetRecordID(tail + 1)
+		}
+		tail = doc.RecordID()
+	}
+	return nil
+}
 
 // InsertAllParams represents the parameters of Collection.InsertAll method.
 type InsertAllParams struct {

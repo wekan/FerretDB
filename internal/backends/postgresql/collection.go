@@ -286,6 +286,21 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		txOptions.IsoLevel = pgx.ReadCommitted
 	}
 	err = c.withTransaction(ctx, p, txOptions, func(tx pgx.Tx) error {
+		// Acquire the writer lock before ordinary index maintenance to avoid
+		// lock upgrades. READ COMMITTED sees the preceding writer's new tail.
+		if validateIndexes && c.name == backends.ProfileCollectionName && meta.Capped() {
+			table := pgx.Identifier{c.dbName, meta.TableName}.Sanitize()
+			if _, err := tx.Exec(ctx, "LOCK TABLE "+table+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+				return err
+			}
+			var tail int64
+			if err := tx.QueryRow(ctx, "SELECT COALESCE(MAX("+metadata.RecordIDColumn+"),0) FROM "+table).Scan(&tail); err != nil {
+				return err
+			}
+			if err := backends.OrderProfileRecords(params.Docs, tail); err != nil {
+				return err
+			}
+		}
 		var work *metadata.WriteIndexes
 		if validateIndexes {
 			var err error

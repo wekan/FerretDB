@@ -1,0 +1,54 @@
+// Copyright 2026 FerretDB contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+// Package testbackend contains shared backend regression tests.
+package testbackend
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+// ProfileAppendOrder takes a raw collection so each concurrent batch can
+// start at the same timestamp independently of the process clock.
+func ProfileAppendOrder(t *testing.T, ctx context.Context, c backends.Collection) {
+	t.Helper()
+	const writers = 4
+	start := make(chan struct{})
+	done := make(chan error, writers)
+	for range writers {
+		docs := []*types.Document{must.NotFail(types.NewDocument("_id", types.NewObjectID())), must.NotFail(types.NewDocument("_id", types.NewObjectID()))}
+		for i, doc := range docs {
+			doc.SetRecordID(int64(10 + i))
+			doc.Freeze()
+		}
+		go func() {
+			<-start
+			_, err := c.InsertAll(ctx, &backends.InsertAllParams{Docs: docs})
+			done <- err
+		}()
+	}
+	close(start)
+	for range writers {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+	res, err := c.Query(ctx, &backends.QueryParams{Sort: must.NotFail(types.NewDocument("$natural", int64(1)))})
+	require.NoError(t, err)
+	defer res.Iter.Close()
+	for i := range writers * 2 {
+		_, doc, err := res.Iter.Next()
+		require.NoError(t, err)
+		require.Equal(t, int64(10+i), doc.RecordID())
+	}
+}

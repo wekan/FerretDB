@@ -37,7 +37,7 @@ import (
 	"github.com/FerretDB/wire/wirebson"
 )
 
-const profileCollection = "system.profile"
+const profileCollection = backends.ProfileCollectionName
 
 // Levels belong to individual databases. Sampling settings are server-wide.
 type databaseProfiler struct {
