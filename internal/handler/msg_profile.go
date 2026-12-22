@@ -46,7 +46,7 @@ type databaseProfiler struct {
 	enabled   atomic.Bool
 	mu        sync.RWMutex
 	levels    map[string]int32
-	filters   map[string]*types.Document
+	filters   map[string]*common.ProfileFilter
 	slow      int32
 	rate      float64
 }
@@ -103,16 +103,15 @@ func (h *Handler) MsgProfile(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg,
 	p.mu.RUnlock()
 	reply := must.NotFail(types.NewDocument("was", previous, "slowms", slow, "sampleRate", rate, "ok", float64(1)))
 	if filter != nil {
-		reply.Set("filter", filter.DeepCopy())
+		reply.Set("filter", filter.Document())
 	}
 	if raw, e := doc.Get("filter"); e == nil {
 		switch v := raw.(type) {
 		case *types.Document:
-			if err := common.ValidateProfileFilter(v); err != nil {
+			filter, err = common.CompileProfileFilter(v)
+			if err != nil {
 				return nil, err
 			}
-			filter = v.DeepCopy()
-			filter.Freeze()
 		case string:
 			if v != "unset" {
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Expected an object, or the string 'unset'.")
@@ -165,7 +164,7 @@ func (h *Handler) MsgProfile(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg,
 		delete(p.filters, name)
 	} else {
 		if p.filters == nil {
-			p.filters = make(map[string]*types.Document)
+			p.filters = make(map[string]*common.ProfileFilter)
 		}
 		p.filters[name] = filter
 	}
@@ -459,7 +458,7 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 		}
 	}
 	if level == 1 && filter != nil {
-		matched, err := common.FilterDocumentContext(ctx, doc, filter)
+		matched, err := filter.Match(ctx, doc)
 		if err != nil || !matched {
 			return
 		}

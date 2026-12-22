@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support regular expressions on profiler fields, including dotted paths,
+  negation and array membership. Reuse compiled patterns across operations
+  and bound matching time and backtracking.
+
 - Compare profiler counters with `$expr`, sample matching operations with
   `$sampleRate` and support `$nor`, `$not`, `$ne`, `$nin`, `$exists: false`,
   `$mod` and `$size`. Reject unknown profile fields and malformed branches

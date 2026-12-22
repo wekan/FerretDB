@@ -2064,8 +2064,8 @@ func TestProfilerFilters(t *testing.T) {
 		{"$expr": bson.M{"$gt": bson.A{1}}}, {"$expr": bson.M{"$eq": bson.A{"$missingMetric", 1}}},
 		{"$expr": bson.M{"$gt": bson.A{1, bson.M{"$function": bson.M{}}}}},
 		{"$sampleRate": 2},
-		{"op": bson.M{"$not": bson.M{"$regex": "query"}}},
-		{"op": bson.M{"$nin": bson.A{primitive.Regex{Pattern: "query"}}}},
+		{"op": bson.M{"$not": bson.M{"$regex": "["}}},
+		{"op": bson.M{"$nin": bson.A{primitive.Regex{Pattern: "["}}}},
 	} {
 		require.Error(t, configure(bad), "%v", bad)
 	}
@@ -2092,4 +2092,40 @@ func TestProfilerFilters(t *testing.T) {
 	require.Len(t, rows, 2, "%v", rows)
 	require.EqualValues(t, 4, rows[0]["ninserted"])
 	require.EqualValues(t, 21, rows[1]["docsExamined"])
+
+	// Namespace lookahead and dotted command paths use the same matcher.
+	require.NoError(t, logs.Drop(ctx))
+	re := primitive.Regex{Pattern: "^(?=TestProfilerFilters)"}
+	require.NoError(t, configure(bson.D{
+		{"ns", re},
+		{"command.find", bson.D{{"$options", "i"}, {"$regex", "^" + strings.ToUpper(c.Name()) + "$"}}},
+		{"op", bson.M{"$nin": bson.A{primitive.Regex{Pattern: "^ins"}}}},
+		{"planSummary", bson.M{"$not": bson.M{"$regex": "^IXSCAN"}}},
+	}))
+	for _, tc := range []struct {
+		predicate bson.M
+		code      int32
+	}{
+		{bson.M{"$regex": "["}, 51091},
+		{bson.M{"$regex": "a", "$options": "z"}, 51108},
+		{bson.M{"$options": "i"}, 2},
+		{bson.M{"$regex": strings.Repeat("a", 4097)}, 2},
+	} {
+		var ce mongo.CommandError
+		require.ErrorAs(t, configure(bson.M{"op": tc.predicate}), &ce)
+		require.Equal(t, tc.code, ce.Code)
+	}
+	var status bson.M
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", -1}}).Decode(&status))
+	require.Equal(t, re, status["filter"].(bson.M)["ns"])
+	_, err = c.InsertOne(ctx, bson.M{"v": "ignored"})
+	require.NoError(t, err)
+	require.NoError(t, c.FindOne(ctx, bson.M{}).Err())
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}, {"filter", "unset"}}).Err())
+	cur, err = logs.Find(ctx, bson.M{})
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 1, "%v", rows)
+	require.Equal(t, "query", rows[0]["op"])
 }

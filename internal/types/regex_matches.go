@@ -65,6 +65,16 @@ func (r *CompiledRegex) MatchString(input string) (bool, error) {
 
 // MatchStringContext honors cancellation while matching.
 func (r *CompiledRegex) MatchStringContext(ctx context.Context, input string) (bool, error) {
+	return r.matchStringContext(ctx, input, false)
+}
+
+// MatchStringLimited bounds backtracking for persistent filters that run on
+// other connections. Each call owns its match context and match data.
+func (r *CompiledRegex) MatchStringLimited(ctx context.Context, input string) (bool, error) {
+	return r.matchStringContext(ctx, input, true)
+}
+
+func (r *CompiledRegex) matchStringContext(ctx context.Context, input string, limited bool) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -79,7 +89,13 @@ func (r *CompiledRegex) MatchStringContext(ctx context.Context, input string) (b
 		return matched, nil
 	}
 	md := pcre2.NewMatchDataSize(1)
-	rc := pcre2.Match(r.pcre, []byte(input), 0, 0, md, matchContext(ctx))
+	mc := matchContext(ctx)
+	if limited {
+		mc.SetMatchLimit(100000)
+		mc.SetDepthLimit(256)
+		mc.SetHeapLimit(1024)
+	}
+	rc := pcre2.Match(r.pcre, []byte(input), 0, 0, md, mc)
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}

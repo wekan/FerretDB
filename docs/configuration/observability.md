@@ -64,8 +64,37 @@ probability from 0 to 1 and applies only to this filter.
 Use `$expr` for comparisons, Boolean logic, arithmetic, `$ifNull`,
 `$isNumber`, `$type` and literals. Expressions see the redacted record.
 Unknown top-level record fields return error 4910200. A known counter
-can still be absent on individual operations. Persistent filters exclude
-JavaScript and regular expression matching.
+can still be absent on individual operations. Persistent filters exclude JavaScript.
+
+### Regular expressions in profiler filters
+
+To capture reads of collections whose names begin with `orders`, use
+a case-insensitive pattern on the collection name in `command.find`.
+
+```javascript
+reports.runCommand({
+  profile: 1,
+  filter: {
+    "command.find": { $regex: "^orders", $options: "i" },
+    ns: { $not: /_archive$/ }
+  }
+})
+// Run the workload, then disable profiling and remove the filter.
+reports.runCommand({ profile: 0, filter: "unset" })
+```
+
+Use a BSON regex directly, a `$regex` predicate with optional `$options`,
+or regex literals inside `$not`, `$in`, `$nin` and `$all`. FerretDB compiles
+the patterns when installing the filter. An invalid pattern leaves the
+previous filter in place.
+
+A profiler filter can contain up to 32 pattern occurrences with 4096
+bytes total across patterns and options. Repeated patterns count toward
+both limits but share compiled code. Filters containing patterns have
+a 10 ms deadline per record. Each PCRE2 match also has a match limit of
+100,000, a depth limit of 256 and a 1 MiB heap limit. If a limit interrupts
+a match, FerretDB skips the profile record. The original operation keeps
+its result. These limits apply only to profiler filters.
 
 ### Profile retention
 

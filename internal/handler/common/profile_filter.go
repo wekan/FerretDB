@@ -4,7 +4,9 @@
 package common
 
 import (
+	"context"
 	"strings"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -12,20 +14,67 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// ValidateProfileFilter checks every branch before installing a filter that
-// will run on other clients' operations. Never evaluate arbitrary expressions.
-func ValidateProfileFilter(filter *types.Document) error {
-	if err := validateProfileClauses(filter); err != nil {
+// ProfileFilter holds the immutable predicate and its precompiled patterns.
+type ProfileFilter struct {
+	doc          *types.Document
+	patterns     map[types.Regex]*types.CompiledRegex
+	count, bytes int
+}
+type profileFilterKey struct{}
+
+// CompileProfileFilter validates all branches before publishing a filter.
+func CompileProfileFilter(filter *types.Document) (*ProfileFilter, error) {
+	p := new(ProfileFilter)
+	if err := p.validateProfileClauses(filter); err != nil {
+		return nil, err
+	}
+	if err := ValidateMatchFilter(filter); err != nil {
+		return nil, err
+	}
+	p.doc = filter.DeepCopy()
+	p.doc.Freeze()
+	return p, nil
+}
+
+// Document returns the original BSON predicate for profile status replies.
+func (p *ProfileFilter) Document() *types.Document { return p.doc.DeepCopy() }
+
+// Match shares one deadline across all patterns and array elements.
+func (p *ProfileFilter) Match(ctx context.Context, doc *types.Document) (bool, error) {
+	if len(p.patterns) > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 10*time.Millisecond)
+		defer cancel()
+		ctx = context.WithValue(ctx, profileFilterKey{}, p)
+	}
+	return FilterDocumentContext(ctx, doc, p.doc)
+}
+
+func (p *ProfileFilter) addRegex(regex types.Regex) error {
+	p.count++
+	p.bytes += len(regex.Pattern) + len(regex.Options)
+	if p.count > 32 || p.bytes > 4096 {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Profiling filters allow up to 32 regular expressions and 4096 total pattern and option bytes")
+	}
+	if p.patterns[regex] != nil {
+		return nil
+	}
+	re, err := compileFieldRegex(regex)
+	if err != nil {
 		return err
 	}
-	return ValidateMatchFilter(filter)
+	if p.patterns == nil {
+		p.patterns = make(map[types.Regex]*types.CompiledRegex)
+	}
+	p.patterns[regex] = re
+	return nil
 }
 
 func unsupportedProfileFilter() error {
 	return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Unsupported profiling filter")
 }
 
-func validateProfileClauses(filter *types.Document) error {
+func (p *ProfileFilter) validateProfileClauses(filter *types.Document) error {
 	for _, field := range filter.Keys() {
 		value := must.NotFail(filter.Get(field))
 		switch field {
@@ -39,7 +88,7 @@ func validateProfileClauses(filter *types.Document) error {
 				if !ok {
 					return unsupportedProfileFilter()
 				}
-				if err := validateProfileClauses(branch); err != nil {
+				if err := p.validateProfileClauses(branch); err != nil {
 					return err
 				}
 			}
@@ -63,10 +112,12 @@ func validateProfileClauses(filter *types.Document) error {
 			}
 			switch v := value.(type) {
 			case types.Regex:
-				return unsupportedProfileFilter()
+				if err := p.addRegex(v); err != nil {
+					return err
+				}
 			case *types.Document:
 				if isFieldQueryExpression(v) {
-					if err := validateProfilePredicates(v); err != nil {
+					if err := p.validateProfilePredicates(v); err != nil {
 						return err
 					}
 				}
@@ -76,7 +127,7 @@ func validateProfileClauses(filter *types.Document) error {
 	return nil
 }
 
-func validateProfilePredicates(doc *types.Document) error {
+func (p *ProfileFilter) validateProfilePredicates(doc *types.Document) error {
 	for _, op := range doc.Keys() {
 		arg := must.NotFail(doc.Get(op))
 		switch op {
@@ -84,20 +135,52 @@ func validateProfilePredicates(doc *types.Document) error {
 			if _, ok := arg.(types.Regex); ok {
 				return unsupportedProfileFilter()
 			}
-		case "$nin":
-			if !validPartialFilterOperator("$in", arg) {
+		case "$in", "$nin", "$all":
+			values, ok := arg.(*types.Array)
+			if !ok {
 				return unsupportedProfileFilter()
+			}
+			for i := range values.Len() {
+				switch v := must.NotFail(values.Get(i)).(type) {
+				case types.Regex:
+					if err := p.addRegex(v); err != nil {
+						return err
+					}
+				case *types.Document:
+					if v.Has("$elemMatch") {
+						return unsupportedProfileFilter()
+					}
+				}
+			}
+		case "$options":
+			if !doc.Has("$regex") {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$options needs a $regex")
+			}
+		case "$regex":
+			options, _ := doc.Get("$options")
+			re, err := fieldRegex(arg, options)
+			if err != nil {
+				return err
+			}
+			if err := p.addRegex(re); err != nil {
+				return err
 			}
 		case "$exists":
 			if _, ok := arg.(bool); !ok {
 				return unsupportedProfileFilter()
 			}
 		case "$not":
+			if regex, ok := arg.(types.Regex); ok {
+				if err := p.addRegex(regex); err != nil {
+					return err
+				}
+				continue
+			}
 			inner, ok := arg.(*types.Document)
 			if !ok || inner.Len() == 0 {
 				return unsupportedProfileFilter()
 			}
-			if err := validateProfilePredicates(inner); err != nil {
+			if err := p.validateProfilePredicates(inner); err != nil {
 				return err
 			}
 		case "$size":

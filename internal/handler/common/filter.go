@@ -1488,12 +1488,10 @@ func filterFieldMembership(ctx context.Context, fieldValue, operand any, operato
 	return false, nil
 }
 
-// filterFieldRegex handles {field: /regex/} filter. Provides regular expression capabilities
-// for matching strings and BSON symbols, including array elements.
-func filterFieldRegex(ctx context.Context, fieldValue any, regex types.Regex) (bool, error) {
+func compileFieldRegex(regex types.Regex) (*types.CompiledRegex, error) {
 	for _, option := range regex.Options {
 		if !slices.Contains([]rune{'i', 'm', 's', 'u', 'x'}, option) {
-			return false, handlererrors.NewCommandErrorMsgWithArgument(
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrBadRegexOption,
 				fmt.Sprintf(" invalid flag in regex options: %c", option),
 				"$options",
@@ -1503,15 +1501,39 @@ func filterFieldRegex(ctx context.Context, fieldValue any, regex types.Regex) (b
 
 	re, err := regex.Compile()
 	if err != nil {
-		return false, handlererrors.NewCommandErrorMsgWithArgument(
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrRegexMissingParen,
 			err.Error(),
 			"$regex",
 		)
 	}
 
+	return re, nil
+}
+
+// filterFieldRegex handles {field: /regex/} filter. Provides regular expression capabilities
+// for matching strings and BSON symbols, including array elements.
+func filterFieldRegex(ctx context.Context, fieldValue any, regex types.Regex) (bool, error) {
+	profile, _ := ctx.Value(profileFilterKey{}).(*ProfileFilter)
+	var re *types.CompiledRegex
+	if profile != nil {
+		re = profile.patterns[regex]
+		if re == nil {
+			return false, unsupportedProfileFilter()
+		}
+	} else {
+		var err error
+		re, err = compileFieldRegex(regex)
+		if err != nil {
+			return false, err
+		}
+	}
+	matchString := re.MatchStringContext
+	if profile != nil {
+		matchString = re.MatchStringLimited
+	}
 	match := func(input string) (bool, error) {
-		matched, err := re.MatchStringContext(ctx, input)
+		matched, err := matchString(ctx, input)
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
@@ -1546,11 +1568,19 @@ func filterFieldRegex(ctx context.Context, fieldValue any, regex types.Regex) (b
 
 // filterFieldExprRegex handles {field: {$regex: regexValue, $options: optionsValue}} filter.
 func filterFieldExprRegex(ctx context.Context, fieldValue any, regexValue, optionsValue any) (bool, error) {
+	regex, err := fieldRegex(regexValue, optionsValue)
+	if err != nil {
+		return false, err
+	}
+	return filterFieldRegex(ctx, fieldValue, regex)
+}
+
+func fieldRegex(regexValue, optionsValue any) (types.Regex, error) {
 	var options string
 	if optionsValue != nil {
 		var ok bool
 		if options, ok = optionsValue.(string); !ok {
-			return false, handlererrors.NewCommandErrorMsgWithArgument(
+			return types.Regex{}, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrBadValue,
 				"$options has to be a string",
 				"$options",
@@ -1564,22 +1594,22 @@ func filterFieldExprRegex(ctx context.Context, fieldValue any, regexValue, optio
 			Pattern: regexValue,
 			Options: options,
 		}
-		return filterFieldRegex(ctx, fieldValue, regex)
+		return regex, nil
 
 	case types.Regex:
 		if options != "" {
 			if regexValue.Options != "" {
-				return false, handlererrors.NewCommandErrorMsg(
+				return types.Regex{}, handlererrors.NewCommandErrorMsg(
 					handlererrors.ErrRegexOptions,
 					"options set in both $regex and $options",
 				)
 			}
 			regexValue.Options = options
 		}
-		return filterFieldRegex(ctx, fieldValue, regexValue)
+		return regexValue, nil
 
 	default:
-		return false, handlererrors.NewCommandErrorMsgWithArgument(
+		return types.Regex{}, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrBadValue,
 			"$regex has to be a string",
 			"$regex",
