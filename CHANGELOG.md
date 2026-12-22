@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support collation alongside `$search`, `$searchMeta` and `$text` and
+  expose search and text scores to locale-aware expressions. Preserve
+  analyzer settings and exact search filters. Defer metadata access
+  during group key and query expression validation until a document exists.
+
 - Support locale-aware `$rankFusion` and `$scoreFusion` input pipelines.
   Use the branch sort collation for rank ties and apply the command
   collation to score comparisons and combination expressions.

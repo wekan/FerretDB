@@ -777,3 +777,61 @@ func TestAggregateLocalTextSearchSynonyms(t *testing.T) {
 	check("ＴＯＫＹＯ", 9)
 	check("東京都", 9)
 }
+
+func TestSearchLocaleCollation(t *testing.T) {
+	t.Parallel()
+	if setup.IsMongoDB(t) {
+		t.Skip("uses local search")
+	}
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "body": "APPLE", "tenant": "A", "label": "École", "key": "A10"},
+		bson.M{"_id": 2, "body": "apple", "tenant": "A", "label": "ECOLE", "key": "a2"},
+		bson.M{"_id": 3, "body": "apple", "tenant": "a", "label": "ecole", "key": "A1"},
+		bson.M{"_id": 4, "body": "apple", "tenant": "A", "label": "other", "key": "A3"},
+	})
+	require.NoError(t, err)
+	locale := &options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}
+	run := func(stages ...bson.M) []bson.M {
+		t.Helper()
+		cur, err := c.Aggregate(ctx, stages, options.Aggregate().SetCollation(locale).SetBatchSize(1))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		return rows
+	}
+	text := bson.M{"text": bson.M{"query": "apple", "path": "body"}}
+	tenant := bson.M{"equals": bson.M{"path": "tenant", "value": "A"}}
+	spec := bson.M{"compound": bson.M{"must": bson.A{text}, "filter": bson.A{tenant}}, "count": bson.M{"type": "total"}}
+	score := bson.M{"$meta": "searchScore"}
+	rows := run(bson.M{"$search": spec}, bson.M{"$match": bson.M{"label": "ecole"}}, bson.M{"$sort": bson.D{{"s", score}, {"key", 1}}}, bson.M{"$project": bson.M{"s": score, "label": 1}})
+	require.Len(t, rows, 2)
+	require.Equal(t, "ECOLE", rows[0]["label"])
+	require.Equal(t, "École", rows[1]["label"])
+	require.Greater(t, rows[0]["s"].(float64), 0.0)
+	require.Equal(t, rows[0]["s"], rows[1]["s"])
+	grouped := run(bson.M{"$search": spec}, bson.M{"$group": bson.M{"_id": score, "n": bson.M{"$sum": 1}}})
+	require.Len(t, grouped, 1)
+	require.Equal(t, rows[0]["s"], grouped[0]["_id"])
+	require.EqualValues(t, 3, grouped[0]["n"])
+	require.Equal(t, []bson.M{{"count": bson.M{"total": int64(3)}}}, run(bson.M{"$searchMeta": spec}))
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		return
+	}
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"body", "text"}}, Options: options.Index().SetDefaultLanguage("none")})
+	require.NoError(t, err)
+	filter := bson.M{"$text": bson.M{"$search": "apple"}, "label": "ecole"}
+	meta := bson.M{"$meta": "textScore"}
+	order := bson.D{{"s", meta}, {"key", 1}}
+	rows = run(bson.M{"$match": filter}, bson.M{"$sort": order}, bson.M{"$project": bson.M{"s": meta}})
+	require.Len(t, rows, 3)
+	for i, id := range []int32{3, 2, 1} {
+		require.Equal(t, id, rows[i]["_id"])
+		require.Greater(t, rows[i]["s"].(float64), 0.0)
+	}
+	cur, err := c.Find(ctx, filter, options.Find().SetSort(order).SetProjection(bson.M{"_id": 1, "s": meta}).SetCollation(locale))
+	require.NoError(t, err)
+	var found []bson.M
+	require.NoError(t, cur.All(ctx, &found))
+	require.Equal(t, rows, found)
+}

@@ -1465,6 +1465,8 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 				}
 				filters = append(filters, filter)
 			}
+		case "$search", "$searchMeta":
+			// Search uses its index analyzer and exact filters independently of collation.
 		case "$sort", "$skip", "$limit", "$count", "$densify", "$unset", "$unwind", "$sample":
 		case "$project", "$set", "$addFields", "$sortByCount", "$fill", "$replaceRoot", "$replaceWith", "$score", "$redact", "$documents":
 			if !common.CollatableOperand(arg) {

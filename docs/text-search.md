@@ -6,6 +6,33 @@ Omitting `index` selects `"default"`. If no default definition exists,
 FerretDB uses its built-in standard analyzer. Proxy connections
 depend on the upstream server's own search capabilities.
 
+## Collation and search scores
+
+A local `$search` or `$searchMeta` stage uses the search analyzer for
+tokenization and keeps exact `equals` filters independent of the aggregate
+collation. Later stages use the command's collation. For example, the
+tenant filter below selects only `A`. The label comparison matches both
+`École` and `ECOLE`, and ties on search score sort `Item2` before `Item10`.
+
+```javascript
+db.articles.aggregate([
+  { $search: { compound: {
+    must: [{ text: { path: "body", query: "apple" } }],
+    filter: [{ equals: { path: "tenant", value: "A" } }]
+  } } },
+  { $match: { label: "ecole" } },
+  { $sort: { score: { $meta: "searchScore" }, key: 1 } },
+  { $project: { label: 1, score: { $meta: "searchScore" } } }
+], { collation: { locale: "en", strength: 1, numericOrdering: true } })
+```
+
+For `$text` queries, the text matcher handles language and case options.
+Other predicates and ordinary sort fields use the operation locale.
+Use `{ $meta: "textScore" }` with `$text` in find or aggregate. A document
+without the requested score raises error 40218 in a metadata expression.
+
+## Search operators
+
 ```javascript
 const text = {
   path: ["title", "comments.body"],

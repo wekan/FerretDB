@@ -40,6 +40,11 @@ func newMeta(args ...any) (Operator, error) {
 }
 
 func (o *meta) Process(doc *types.Document) (any, error) {
+	// Group keys and $expr are validated before an input document exists.
+	// Only a real document can establish whether the metadata is available.
+	if doc == nil {
+		return types.Null, nil
+	}
 	switch o.keyword {
 	case "searchScore":
 		if score, meta := doc.SearchMetadata(); meta != nil {

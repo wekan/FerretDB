@@ -281,8 +281,8 @@ sorting and rank ties use the same comparison rules. For example, with
 `{ locale: "en", strength: 1, numericOrdering: true }`, a branch sorting
 `A2`, `a02` and `A10` in ascending order assigns ranks 1, 1 and 3.
 Fusion still identifies documents by their original `_id`. Every branch
-must support the requested collation. A branch using `$search` currently
-requires simple collation.
+must support the requested collation. A [search branch](text-search.md#collation-and-search-scores) retains
+its analyzer settings and exact filters.
 
 For tenant-scoped fusion, include the tenant predicate in each input
 pipeline. This example uses a cosine vector index called `embeddings`

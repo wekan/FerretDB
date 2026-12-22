@@ -31,7 +31,11 @@ func (p *FindParams) SetFindCollation(spec, filter *types.Document, transform fu
 		if strings.HasSuffix(field, ".$") {
 			return unsupported
 		}
-		switch must.NotFail(p.Sort.Get(field)).(type) {
+		switch value := must.NotFail(p.Sort.Get(field)).(type) {
+		case *types.Document:
+			if meta, err := parseSortMetadata(value); err != nil || meta != metaTextScore {
+				return unsupported
+			}
 		case bool, int32, int64, float64:
 		default:
 			return unsupported
@@ -73,7 +77,7 @@ func CollatableOperand(value any) bool {
 					continue
 				case "$meta":
 					switch must.NotFail(v.Get(k)) {
-					case "vectorSearchScore", "score", "scoreDetails":
+					case "searchScore", "textScore", "vectorSearchScore", "score", "scoreDetails":
 						continue
 					default:
 						return false
@@ -109,6 +113,9 @@ func collatableFilter(filter *types.Document) bool {
 	for _, k := range filter.Keys() {
 		v := must.NotFail(filter.Get(k))
 		switch k {
+		case "$text":
+			// Tokenization and language options are handled by the text matcher.
+			continue
 		case "$expr":
 			if !CollatableOperand(v) {
 				return false

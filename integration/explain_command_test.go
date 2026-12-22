@@ -3062,7 +3062,7 @@ func TestGroupLocaleCollation(t *testing.T) {
 	_, err = c.Aggregate(ctx, mongo.Pipeline{{{"$group", bson.M{"_id": bson.M{"$meta": "textScore"}}}}}, locale)
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)
-	require.EqualValues(t, 238, failure.Code)
+	require.EqualValues(t, 40218, failure.Code)
 }
 
 func TestWindowLocaleCollation(t *testing.T) {
@@ -3112,7 +3112,7 @@ func TestWindowLocaleCollation(t *testing.T) {
 	_, err = c.Aggregate(ctx, pipeline, locale)
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)
-	require.EqualValues(t, 238, failure.Code)
+	require.EqualValues(t, 40218, failure.Code)
 }
 
 func TestExpressionLocaleCollation(t *testing.T) {
@@ -3373,7 +3373,7 @@ func TestMixedLocaleCollation(t *testing.T) {
 	_, err = c.Find(ctx, bad, options.Find().SetCollation(locale))
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)
-	require.EqualValues(t, 238, failure.Code)
+	require.EqualValues(t, 40218, failure.Code)
 }
 
 func TestProjectionLocaleCollation(t *testing.T) {
@@ -3650,7 +3650,7 @@ func TestBucketLocaleCollation(t *testing.T) {
 	invalid(bson.M{"$bucket": fixed}, 40199, locale)
 	fixed["boundaries"] = bson.A{"Ecole", "ÉCOLE"}
 	invalid(bson.M{"$bucket": fixed}, 40194, locale)
-	invalid(bson.M{"$bucketAuto": bson.M{"groupBy": "$label", "buckets": 2, "output": bson.M{"n": bson.M{"$sum": bson.M{"$meta": "textScore"}}}}}, 238, locale)
+	invalid(bson.M{"$bucketAuto": bson.M{"groupBy": "$label", "buckets": 2, "output": bson.M{"n": bson.M{"$sum": bson.M{"$meta": "textScore"}}}}}, 40218, locale)
 }
 
 func TestSeriesLocaleCollation(t *testing.T) {
@@ -3704,7 +3704,7 @@ func TestSeriesLocaleCollation(t *testing.T) {
 	_, err = c.Aggregate(ctx, mongo.Pipeline{{{"$fill", fill}}}, locale)
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)
-	require.EqualValues(t, 238, failure.Code)
+	require.EqualValues(t, 40218, failure.Code)
 }
 
 func TestDeleteLocaleCollation(t *testing.T) {

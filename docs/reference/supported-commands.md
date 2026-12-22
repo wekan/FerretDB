@@ -400,6 +400,7 @@ Aggregation pipelines can use `$match`, `$sort`, `$skip`,
 `$bucketAuto`, `$sortByCount`, `$facet`, `$densify`, `$fill`, `$unwind`,
 `$unset`, `$replaceRoot`, `$replaceWith`, `$documents`, `$sample`, `$redact`,
 `$score`, [`$geoNear`](../aggregation-operations/aggregation-stages.md#geo-near)
+[`$search`, `$searchMeta`](../text-search.md#collation-and-search-scores),
 [`$rankFusion`](../vector-search.md#combine-rankings-with-rankfusion),
 [`$scoreFusion`](../vector-search.md#combine-scores-with-scorefusion)
 and [`$vectorSearch`](../vector-search.md#locale-aware-vector-filters)
