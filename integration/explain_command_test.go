@@ -3061,3 +3061,46 @@ func TestGroupLocaleCollation(t *testing.T) {
 	require.ErrorAs(t, err, &failure)
 	require.EqualValues(t, 238, failure.Code)
 }
+
+func TestWindowLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "team": "École", "label": "Item10"},
+		bson.M{"_id": 2, "team": "ECOLE", "label": "Item2"},
+		bson.M{"_id": 3, "team": "ecole", "label": "item2"},
+		bson.M{"_id": 4, "team": "Other", "label": "Item20"},
+	})
+	require.NoError(t, err)
+	locale := options.Aggregate().SetCollation(&options.Collation{Locale: "en", Strength: 1, NumericOrdering: true})
+	window := bson.M{"partitionBy": "$team", "sortBy": bson.D{{"label", 1}}, "output": bson.M{
+		"pos": bson.M{"$rank": bson.M{}}, "dense": bson.M{"$denseRank": bson.M{}},
+		"high": bson.M{"$max": "$label"}, "low": bson.M{"$min": "$label"},
+	}}
+	pipeline := mongo.Pipeline{{{"$setWindowFields", window}}, {{"$sort", bson.D{{"_id", 1}}}}}
+	run := func(opts ...*options.AggregateOptions) []bson.M {
+		t.Helper()
+		cur, err := c.Aggregate(ctx, pipeline, opts...)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Len(t, rows, 4)
+		return rows
+	}
+	rows := run(locale)
+	for i, rank := range []int{3, 1, 1, 1} {
+		require.EqualValues(t, rank, rows[i]["pos"])
+		require.EqualValues(t, []int{2, 1, 1, 1}[i], rows[i]["dense"])
+	}
+	require.Equal(t, "École", rows[0]["team"])
+	require.Contains(t, []string{"Item2", "item2"}, rows[0]["low"])
+	require.Equal(t, "Item10", rows[1]["high"])
+	require.Equal(t, "Item20", rows[3]["low"])
+	for _, row := range run() {
+		require.EqualValues(t, 1, row["pos"])
+	}
+	window["partitionBy"] = bson.M{"$eq": bson.A{"$team", "ecole"}}
+	_, err = c.Aggregate(ctx, pipeline, locale)
+	var failure mongo.CommandError
+	require.ErrorAs(t, err, &failure)
+	require.EqualValues(t, 238, failure.Code)
+}

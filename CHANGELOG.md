@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Apply aggregation collation to `$setWindowFields` partitions, sort order,
+  rank ties and window minima and maxima while preserving original values.
+
 - Group equivalent strings with the requested aggregation locale,
   including nested document and array keys. Preserve original values
   in set accumulators and ranked results. Support locale-aware array

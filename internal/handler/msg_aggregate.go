@@ -1352,6 +1352,11 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 			if !collatableOperand(arg) {
 				return ctx, unsupported
 			}
+		case "$setWindowFields":
+			fields, ok := arg.(*types.Document)
+			if !ok || !collatableWindow(fields) {
+				return ctx, unsupported
+			}
 		case "$group":
 			group, ok := arg.(*types.Document)
 			if !ok || !collatableGroup(group) {
@@ -1411,6 +1416,36 @@ func collatableOperand(value any) bool {
 		for i := range v.Len() {
 			if !collatableOperand(must.NotFail(v.Get(i))) {
 				return false
+			}
+		}
+	}
+	return true
+}
+
+// collatableWindow checks expressions inside the window function wrappers.
+// The stage parser validates function names and window bounds.
+func collatableWindow(fields *types.Document) bool {
+	for _, name := range fields.Keys() {
+		value := must.NotFail(fields.Get(name))
+		if name != "output" {
+			if !collatableOperand(value) {
+				return false
+			}
+			continue
+		}
+		output, ok := value.(*types.Document)
+		if !ok {
+			return false
+		}
+		for _, field := range output.Keys() {
+			spec, ok := must.NotFail(output.Get(field)).(*types.Document)
+			if !ok {
+				return false
+			}
+			for _, op := range spec.Keys() {
+				if !collatableOperand(must.NotFail(spec.Get(op))) {
+					return false
+				}
 			}
 		}
 	}

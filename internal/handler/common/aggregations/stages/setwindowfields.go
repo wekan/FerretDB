@@ -634,9 +634,13 @@ func (s *setWindowFields) partition(ctx context.Context, docs []*types.Document)
 		return [][]*types.Document{docs}, nil
 	}
 
+	locale := aggregations.ReadCollation(ctx)
 	return partitionDocuments(ctx, docs, func(doc *types.Document) (any, error) {
 		key, _, err := evaluateOperand(ctx, s.partitionBy, doc)
-		return key, err
+		if err != nil {
+			return nil, err
+		}
+		return locale.Key(key), nil
 	})
 }
 
@@ -788,6 +792,7 @@ func (s *setWindowFields) computeFill(ctx context.Context, part, outputs []*type
 
 // computeRank computes $rank, $denseRank and $documentNumber for a sorted partition.
 func (s *setWindowFields) computeRank(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
+	locale := aggregations.ReadCollation(ctx)
 	var rank, dense int32
 	var previous any
 
@@ -804,7 +809,7 @@ func (s *setWindowFields) computeRank(ctx context.Context, part, outputs []*type
 		if value == nil {
 			value = types.Null
 		}
-		key := types.SelectSortKey(value, s.rankOrder)
+		key := types.SelectSortKey(locale.Key(value), s.rankOrder)
 		tie := i > 0 && types.CompareSortKeys(previous, key, s.rankOrder) == types.Equal
 		previous = key
 		switch out.op {
@@ -1152,7 +1157,8 @@ func collectOperandValues(ctx context.Context, input any, windowDocs []*types.Do
 // minMaxValues returns the minimum or maximum value, or null if there are none.
 // Null and missing values are ignored, matching MongoDB $min/$max.
 func minMaxValues(ctx context.Context, values []any, min bool) (any, error) {
-	var result any
+	locale := aggregations.ReadCollation(ctx)
+	var result, best any
 
 	for _, v := range values {
 		if err := ctx.Err(); err != nil {
@@ -1162,19 +1168,14 @@ func minMaxValues(ctx context.Context, values []any, min bool) (any, error) {
 			continue
 		}
 
+		key := locale.Key(v)
 		if result == nil {
-			result = v
+			result, best = v, key
 			continue
 		}
-
-		cmp := types.CompareForAggregation(v, result)
-
-		if min && cmp == types.Less {
-			result = v
-		}
-
-		if !min && cmp == types.Greater {
-			result = v
+		cmp := types.CompareForAggregation(key, best)
+		if min && cmp == types.Less || !min && cmp == types.Greater {
+			result, best = v, key
 		}
 	}
 
