@@ -2526,7 +2526,7 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 
 	hint = "group_v"
 	_, err = c.InsertMany(ctx, []any{
-		bson.M{"group": "a", "v": bson.A{"d", "d", "e"}},
+		bson.M{"group": "a", "v": bson.A{"d", "d", "e"}, "rank": 1},
 		bson.M{"group": "b", "v": "e"},
 		bson.M{"group": "c", "v": "d"},
 	})
@@ -2569,6 +2569,20 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 	rows = profile(bson.M{"$and": bson.A{bson.M{"$or": groups}, bson.M{"$or": choices}}}, options.Find())
 	require.Len(t, rows, 3)
 	for i, want := range []int{2, 1, 0} {
+		require.EqualValues(t, want, rows[i]["keysExamined"], "%v", rows)
+	}
+	// Only the d branch requires rank. The array document qualifies on
+	// e, but its d key has rank 1 and must not contribute another hit.
+	hint = "group_v_rank"
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"group", 1}, {"v", 1}, {"rank", -1}}, Options: options.Index().SetName(hint),
+	})
+	require.NoError(t, err)
+	prefixes := bson.A{bson.M{"v": "e"}, bson.M{"v": "d", "rank": 2}}
+	prefixes = append(prefixes, choices[len(values):len(choices)-1]...)
+	rows = profile(bson.M{"$and": bson.A{bson.M{"$or": groups}, bson.M{"$or": prefixes}}}, options.Find())
+	require.Len(t, rows, 3)
+	for i, want := range []int{1, 1, 0} {
 		require.EqualValues(t, want, rows[i]["keysExamined"], "%v", rows)
 	}
 }

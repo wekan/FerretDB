@@ -215,8 +215,21 @@ func TestProfileFindKeysRanges(t *testing.T) {
 	cancel()
 	_, err = countPairs(ctx, doc("tenant", int32(1), "group", int32(2), "obj", doc("n", arr)))
 	require.ErrorIs(t, err, context.Canceled)
-	paired.Append(doc("tenant", int32(1)))
+	paired.Append(doc("tenant", int32(50)))
+	// An optional middle field would leave a hole before obj.n.
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: combined}, wider, nil))
+	trailing := &backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "tenant"}, {Field: "obj.n"}, {Field: "group"}}}
+	prefixes := FindKeyCounter(&FindParams{Filter: combined}, trailing, nil)
+	require.NotNil(t, prefixes)
+	for _, tc := range []struct{ tenant, group, want int32 }{
+		{50, 90, 4}, {1, 2, 4}, {1, 90, 0}, {99, 2, 0},
+	} {
+		hits, err := prefixes(t.Context(), doc("tenant", tc.tenant, "group", tc.group, "obj", doc("n", arr)))
+		require.NoError(t, err)
+		require.EqualValues(t, tc.want, hits)
+	}
+	paired.Append(doc("group", int32(2)))
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: combined}, trailing, nil))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: or(groups, doc("$expr", true))}, index, nil))
 	outer.Append(doc("$or", shared))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: wrapped}, index, nil))

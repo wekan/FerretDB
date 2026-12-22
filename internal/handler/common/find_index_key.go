@@ -1041,7 +1041,7 @@ func profileFactors(filter, common *types.Document, groups *[][]*types.Document,
 }
 
 // factoredKeyCounter evaluates independent groups on each distinct full
-// key. Each group owns a fixed subset of the index prefix. Overlapping
+// key. Each group owns disjoint fields of the index prefix. Overlapping
 // fields would require merging bounds across groups, especially on arrays.
 func factoredKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) func(context.Context, *types.Document) (int, error) {
 	if p.Min.Len() != 0 || p.Max.Len() != 0 {
@@ -1069,11 +1069,22 @@ func factoredKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []stri
 	factors := make([]factor, len(groups))
 	roots := make(map[string]bool)
 	used := make([]bool, len(index.Key))
+	// Every combination must form a prefix. Once a branch can stop
+	// early, all later positions must belong to that same group.
+	optionalStart, required := -1, 0
 	for i, group := range groups {
 		f := &factors[i]
 		sub := backends.IndexInfo{}
+		shortest, longest := group[0].Len(), group[0]
+		for _, filter := range group {
+			shortest = min(shortest, filter.Len())
+			if filter.Len() > longest.Len() {
+				longest = filter
+			}
+		}
+		required += shortest
 		for j, key := range index.Key {
-			if !group[0].Has(key.Field) {
+			if !longest.Has(key.Field) {
 				continue
 			}
 			root, _, _ := strings.Cut(key.Field, ".")
@@ -1082,11 +1093,17 @@ func factoredKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []stri
 			}
 			roots[root] = true
 			used[j] = true
+			if len(f.positions) == shortest {
+				if optionalStart != -1 {
+					return nil
+				}
+				optionalStart = j
+			}
 			f.positions = append(f.positions, j)
 			sub.Key = append(sub.Key, key)
 		}
 		for _, filter := range group {
-			if filter.Len() == 0 || filter.Len() != len(sub.Key) || filter.Has("$and") {
+			if filter.Len() == 0 || filter.Has("$and") {
 				return nil
 			}
 			params.Filter = filter
@@ -1096,6 +1113,10 @@ func factoredKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []stri
 			}
 			f.branches = append(f.branches, branch)
 		}
+	}
+	// The shortest combination must end exactly where the suffix begins.
+	if optionalStart >= 0 && optionalStart != required {
+		return nil
 	}
 	for _, present := range used[:len(roots)] {
 		if !present {

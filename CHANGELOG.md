@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Count large compound index unions when some branches omit trailing
+  fields. Apply each branch's own prefix to array keys and omit counts
+  if combining branches would leave a gap in the index prefix.
+
 - Count mixed ranges and paired field alternatives above the profiler
   expansion limit when independent groups cover a compound index prefix.
   Check each group against the same key and count overlapping hits once.

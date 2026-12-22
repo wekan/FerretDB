@@ -498,9 +498,9 @@ pair together to avoid counting keys from unrelated tenants.
 For mixed ranges and compound alternatives, the profiler generates at
 most 1,024 combinations per expansion pass, including intermediate
 products. Above that limit, it can test independent groups directly on
-each compound key. Each group must use the same fields in all of its
-branches. Groups must use separate top-level paths and together cover
-a leading sequence of index fields.
+each compound key. Groups must use separate top-level paths. Every
+combination of branches must cover a leading sequence of index fields.
+Branches in one group can omit trailing fields if that leaves no gaps.
 
 For example, consider an index on `{ tenant: 1, group: 1, score: 1 }`.
 One group lists 35 allowed tenant and group pairs. Another lists 35
@@ -508,6 +508,12 @@ score intervals. The profiler checks the pair and score on the same
 key without generating 1,225 branches. A key that satisfies two score
 intervals still contributes one hit. A tenant from one pair and a group
 from another pair do not qualify unless that combination is also listed.
+
+For the same index, one group can select tenants while another accepts
+either `{ group: "a" }` or `{ group: "b", score: 2 }`. The first branch
+accepts every score for group a. The second counts only score 2 for
+group b. If the index instead orders the fields as tenant, score, group,
+the first branch skips score and the profiler cannot use this shortcut.
 
 If a branch needs an unmeasured access path or the groups cannot be
 checked independently above the limit, the profiler omits the combined
