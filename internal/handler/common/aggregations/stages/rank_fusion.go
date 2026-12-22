@@ -201,7 +201,7 @@ func parseFusionBranch(ctx context.Context, fusion, name string, pipeline *types
 		switch stage := stage.(type) {
 		case *sort:
 			if !scoreMode {
-				branch.order, err = common.NewDocumentSort(stage.fields)
+				branch.order, err = common.NewContextDocumentSort(ctx, stage.fields)
 				if err != nil {
 					return branch, err
 				}

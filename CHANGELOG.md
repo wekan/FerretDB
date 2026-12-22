@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support locale-aware `$rankFusion` and `$scoreFusion` input pipelines.
+  Use the branch sort collation for rank ties and apply the command
+  collation to score comparisons and combination expressions.
+
 - Apply command collation to `$geoNear` queries and constant expressions
   and to filters accompanying `$near` and `$nearSphere`. Check collation
   and partial index eligibility in both execution and explain.

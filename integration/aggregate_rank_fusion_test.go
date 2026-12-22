@@ -188,3 +188,59 @@ func TestAggregateRankFusion(t *testing.T) {
 		require.Equal(t, float64(0.5), entries[1].(bson.M)["value"])
 	})
 }
+
+func TestFusionLocaleCollation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, c, 8, 3) {
+		t.Skip("requires MongoDB 8.3")
+	}
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "label": "École", "key": "A2"},
+		bson.M{"_id": 2, "label": "ECOLE", "key": "a02"},
+		bson.M{"_id": 3, "label": "ecole", "key": "A10"},
+		bson.M{"_id": 4, "label": "other", "key": "A1"},
+	})
+	require.NoError(t, err)
+	match := bson.M{"$match": bson.M{"label": "ecole"}}
+	eq := bson.M{"$eq": bson.A{"É", "e"}}
+	for _, stage := range []string{"$rankFusion", "$scoreFusion"} {
+		branch := bson.A{match, bson.M{"$sort": bson.M{"key": 1}}}
+		input := bson.M{"pipelines": bson.M{"alpha": branch}}
+		spec := bson.M{"input": input}
+		want := []float64{1.0 / 61, 1.0 / 61, 1.0 / 63}
+		if stage == "$scoreFusion" {
+			branch[1] = bson.M{"$score": bson.M{"score": bson.M{"$cond": bson.A{eq, 3, 0}}}}
+			input["normalization"] = "none"
+			spec["combination"] = bson.M{"method": "expression", "expression": bson.M{"$cond": bson.A{eq, "$$alpha", 0}}}
+			want = []float64{3, 3, 3}
+		}
+		cmd := bson.D{{"aggregate", c.Name()}, {"pipeline", bson.A{bson.M{stage: spec}, bson.M{"$project": bson.M{"value": bson.M{"$meta": "score"}}}, bson.M{"$sort": bson.M{"_id": 1}}}}, {"cursor", bson.M{}}, {"collation", bson.M{"locale": "en", "strength": 1, "numericOrdering": true}}}
+		var result struct {
+			Cursor struct{ FirstBatch []struct{ Value float64 } }
+		}
+		require.NoError(t, c.Database().RunCommand(ctx, cmd).Decode(&result), stage)
+		require.Len(t, result.Cursor.FirstBatch, len(want))
+		for i, row := range result.Cursor.FirstBatch {
+			require.InDelta(t, want[i], row.Value, 1e-12, stage)
+		}
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Err())
+		if !setup.IsMongoDB(t) {
+			assertUnsupported := func() {
+				t.Helper()
+				for _, request := range []bson.D{cmd, {{"explain", cmd}, {"verbosity", "queryPlanner"}}} {
+					var ce mongo.CommandError
+					require.ErrorAs(t, c.Database().RunCommand(ctx, request).Err(), &ce)
+					require.Equal(t, int32(238), ce.Code)
+				}
+			}
+			branch[0] = bson.M{"$match": bson.M{"label": bson.M{"$type": "string"}}}
+			assertUnsupported()
+			if stage == "$scoreFusion" {
+				branch[0] = match
+				spec["combination"] = bson.M{"method": "expression", "expression": bson.M{"$function": bson.M{"body": "function(){return 1}", "args": bson.A{}, "lang": "js"}}}
+				assertUnsupported()
+			}
+		}
+	}
+}

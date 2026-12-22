@@ -276,6 +276,14 @@ preserve the document fields. The stage merges results by `_id` and adds
 `weight / (60 + rank)` for each branch that returned that document.
 The default weight is 1. Equal scores sort by `_id`.
 
+An aggregate collation applies to each supported input pipeline. Branch
+sorting and rank ties use the same comparison rules. For example, with
+`{ locale: "en", strength: 1, numericOrdering: true }`, a branch sorting
+`A2`, `a02` and `A10` in ascending order assigns ranks 1, 1 and 3.
+Fusion still identifies documents by their original `_id`. Every branch
+must support the requested collation. A branch using `$search` currently
+requires simple collation.
+
 For tenant-scoped fusion, include the tenant predicate in each input
 pipeline. This example uses a cosine vector index called `embeddings`
 with `tenantId` configured as a filter field.
@@ -321,6 +329,13 @@ Put `$scoreFusion` first in the collection pipeline. Each branch preserves
 document fields and provides score metadata through `$score`, [`$search`](text-search.md) or
 `$vectorSearch`. The stage groups the results by `_id`, combines the
 scores, and returns higher final scores first. Equal scores sort by `_id`.
+
+The same collation rules apply to `$scoreFusion` branches, including
+comparisons inside `$score` and `combination.expression`. For example,
+`{ $cond: [{ $eq: ["$label", "ecole"] }, 3, 0] }` in a branch's
+`$score.score` gives both `École` and `ECOLE` a score of 3 with English
+strength 1. The combination expression uses branch score variables
+such as `$$alpha` and has no access to the original document fields.
 
 Select an input normalization of `none`, `sigmoid`, or `minMaxScaler`.
 The default combination averages the weighted scores, counting an absent

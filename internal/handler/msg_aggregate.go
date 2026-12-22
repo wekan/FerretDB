@@ -1385,7 +1385,28 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 					pending = append(pending, must.NotFail(stages.Get(j)))
 				}
 			}
-		case "$facet":
+		case "$facet", "$rankFusion", "$scoreFusion":
+			if name != "$facet" {
+				spec, ok := arg.(*types.Document)
+				if !ok {
+					return ctx, unsupported
+				}
+				if combination, err := spec.Get("combination"); err == nil && name == "$scoreFusion" {
+					if options, ok := combination.(*types.Document); ok {
+						if expression, err := options.Get("expression"); err == nil && !common.CollatableOperand(expression) {
+							return ctx, unsupported
+						}
+					}
+				}
+				input, err := common.GetRequiredParam[*types.Document](spec, "input")
+				if err != nil {
+					return ctx, err
+				}
+				arg, err = input.Get("pipelines")
+				if err != nil {
+					return ctx, unsupported
+				}
+			}
 			branches, ok := arg.(*types.Document)
 			if !ok {
 				return ctx, unsupported

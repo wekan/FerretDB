@@ -133,7 +133,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if localeAggregate {
 			// Write-stage explains validate their own collation options.
 			n := len(params.StagesDocs)
-			if n > 0 && params.StagesDocs[0].(*types.Document).Has("$geoNear") {
+			if n > 0 && isLocaleSensitivePlan(params.StagesDocs[0].(*types.Document)) {
 				connCtx, err = aggregateReadCollation(connCtx, cmd, params.StagesDocs, spec)
 				if err != nil {
 					return nil, err
@@ -1083,4 +1083,8 @@ func explainExecutionSummary(returned int64, start time.Time) *types.Document {
 		"nReturned", returned,
 		"executionTimeMillis", time.Since(start).Milliseconds(),
 	))
+}
+
+func isLocaleSensitivePlan(first *types.Document) bool {
+	return first.Has("$geoNear") || first.Has("$rankFusion") || first.Has("$scoreFusion")
 }
