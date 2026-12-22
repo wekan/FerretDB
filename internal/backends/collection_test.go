@@ -662,18 +662,23 @@ func TestHashedKeyAccounting(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, doc("tenant", "east"), prefix)
 	require.True(t, lookup.KeyPerCandidateLookup(compound))
-	for _, tenant := range []any{int32(42), int64(42), 42.0} {
+	for _, tenant := range []any{int32(42), int64(42), 42.0, types.Null, types.Binary{}} {
 		stats := new(backends.QueryPlanStats)
 		q := backends.QueryParams{Filter: doc("tenant", doc("$eq", tenant), "group", "key"), PlanStats: stats}
 		require.True(t, q.KeyPerCandidateLookup(compound))
 		require.Equal(t, doc("tenant", tenant), stats.HashPrefix)
 	}
+	tenants := doc("$in", arr("east", types.Null, types.Binary{}))
+	multi := backends.QueryParams{Filter: doc("tenant", tenants, "group", "key")}
+	prefix, ok = multi.HashedLookupPrefix(compound)
+	require.True(t, ok)
+	require.Equal(t, doc("tenant", tenants), prefix)
 	for _, f := range []*types.Document{
 		doc("group", "key"),
 		doc("tenant", arr(int32(1)), "group", "key"),
 		doc("tenant", "east", "group", "key", "rank", true),
 		doc("$and", arr(filter, doc("tenant", "east"))),
-		doc("tenant", doc("$in", arr("east", "west")), "group", "key"),
+		doc("tenant", doc("$in", arr("east", types.Regex{Pattern: "west"})), "group", "key"),
 	} {
 		query := backends.QueryParams{Filter: f}
 		require.False(t, query.KeyPerCandidateLookup(compound))

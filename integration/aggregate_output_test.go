@@ -2211,7 +2211,15 @@ func TestProfilerCompoundHash(t *testing.T) {
 	require.NoError(t, err)
 	other, err := primitive.ParseDecimal128("43")
 	require.NoError(t, err)
+	bin := primitive.Binary{Subtype: 128, Data: []byte{1, 2}}
+	empty := primitive.Binary{Data: []byte{}}
 	docs := []any{
+		bson.M{"tenant": nil, "value": 7.1, "rank": 10},
+		bson.M{"value": 7.1, "rank": 11},
+		bson.M{"value": 7.9, "rank": 12},
+		bson.M{"tenant": bin, "value": 7.1, "rank": 13},
+		bson.M{"tenant": primitive.Binary{Data: bin.Data}, "value": 7.1, "rank": 14},
+		bson.M{"tenant": empty, "value": 7.1, "rank": 15},
 		bson.M{"tenant": equal, "value": 7.1, "rank": 1},
 		bson.M{"tenant": other, "value": 7.1, "rank": 1},
 		bson.M{"tenant": int64(42), "value": 7.9, "rank": 2},
@@ -2235,6 +2243,10 @@ func TestProfilerCompoundHash(t *testing.T) {
 		hits    int
 		values  []any
 	}{
+		{nil, 7.1, 3, []any{7.1, 7.1}},
+		{bin, 7.1, 1, []any{7.1}},
+		{empty, 7.1, 1, []any{7.1}},
+		{bson.M{"$in": bson.A{nil, bin, "east", "east"}}, 7.1, 6, []any{7.1, 7.1, 7.1, 7.1}},
 		{int32(42), 7.1, 3, []any{7.1, 7.1}},
 		{equal, 7.1, 3, []any{7.1, 7.1}},
 		{int64(42), 7.1, 3, []any{7.1, 7.1}},
@@ -2253,10 +2265,13 @@ func TestProfilerCompoundHash(t *testing.T) {
 		require.NoError(t, cur.All(ctx, &rows))
 		var values []any
 		for _, row := range rows {
-			if tc.tenant == "east" {
-				require.Equal(t, "east", row["tenant"])
-			} else {
+			switch tc.tenant.(type) {
+			case bson.M:
+				require.Contains(t, []any{nil, bin, "east"}, row["tenant"])
+			case int32, int64, float64, primitive.Decimal128:
 				require.Contains(t, []any{equal, 42.0}, row["tenant"])
+			default:
+				require.Equal(t, tc.tenant, row["tenant"])
 			}
 			values = append(values, row["value"])
 		}

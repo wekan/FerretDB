@@ -71,11 +71,22 @@ func queryPlanIndexes(data []byte, indexes []metadata.IndexInfo, table string, p
 	// keys before the document iterator sees them.
 	var residual bool
 	var scans int
+	var bitmapOr bool
+	var bitmapIndex string
+	sameBitmap := true
 	var visit func(queryPlanNode)
 	visit = func(node queryPlanNode) {
+		bitmapOr = bitmapOr || node.Kind == "BitmapOr"
+		if node.Kind == "BitmapAnd" {
+			sameBitmap = false
+		}
 		residual = residual || node.Filter != ""
 		if node.Index != "" {
 			scans++
+			if bitmapIndex == "" {
+				bitmapIndex = node.Index
+			}
+			sameBitmap = sameBitmap && node.Index == bitmapIndex && node.Kind == "Bitmap Index Scan" && node.Condition != ""
 		}
 		if node.Kind == "Seq Scan" && node.Table == table && stats.Summary == "" {
 			stats.Summary = "COLLSCAN"
@@ -95,7 +106,10 @@ func queryPlanIndexes(data []byte, indexes []metadata.IndexInfo, table string, p
 	// A compound hash prefix may be a separate SQL filter (for example
 	// numeric equality with a decimal fallback). The caller verifies the
 	// whole filter was consumed and rechecks the prefix before counting.
-	stats.KeyPerCandidate = stats.KeyPerCandidate && scans == 1 && (!residual || stats.HashPrefix != nil)
+	// Null and absent prefix fields can use separate branches of the
+	// same index. BitmapOr returns each candidate row only once.
+	oneLookup := scans == 1 || stats.HashPrefix != nil && bitmapOr && sameBitmap
+	stats.KeyPerCandidate = stats.KeyPerCandidate && oneLookup && (!residual || stats.HashPrefix != nil)
 	return used
 }
 

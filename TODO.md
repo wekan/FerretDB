@@ -83,7 +83,7 @@ newest push, and the platforms each test image publishes from its registry.
   are added, recheck each foreign collection on cursor continuation.
 
 - Extend `profile` key counts to ordinary secondary indexes, hashed
-  lookups with missing, null or binary prefixes, ranges, residual filters and
+  lookups with unconstrained prefixes, ranges, residual filters and
   plans with incomplete storage statistics. Investigate MongoDB interval
   boundary counts beyond logical hits for multi-bucket hash scans.
   Support more aggregation expressions in filters.

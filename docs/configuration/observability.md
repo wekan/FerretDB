@@ -305,8 +305,15 @@ buckets of a hashed index. For a compound index such as
 `{ tenant: 1, value: "hashed", rank: -1 }`, a query for
 `{ tenant: "east", value: 7 }` counts only entries in that tenant’s
 bucket. Leave trailing fields such as `rank` unconstrained. Each field
-before the hash must have one equality on a string, Boolean, ObjectId,
-date, timestamp, integer, finite double or Decimal128.
+before the hash must have a direct equality, `$eq` or scalar `$in`
+predicate. Supported values include strings, Booleans, ObjectIds, dates,
+timestamps, integers, finite doubles, Decimal128, binary data and null.
+
+For example, `{ tenant: { $in: ["east", "west", "east"] }, value: 7 }`
+counts each matching index entry once. A null prefix matches both
+explicit nulls and documents where that field is absent. Omitting the
+prefix predicate leaves it unconstrained. Binary equality checks the
+subtype and bytes, including for empty payloads.
 
 FerretDB checks the prefix using BSON equality before counting logical
 index entries. A tenant ID of `42` matches `NumberDecimal("42.00")`

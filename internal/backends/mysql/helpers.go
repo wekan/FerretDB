@@ -150,7 +150,7 @@ func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...
 				info := index.BackendInfo()
 				stats.AddIndex(info)
 				access, _ := row.Get("type")
-				equality := access == "const" || access == "ref" || access == "eq_ref" || access == "range" && query.hashEquality
+				equality := access == "const" || access == "ref" || access == "eq_ref" || query.hashEquality && (access == "range" || access == "ref_or_null")
 				matchingIndex := info.Name == backends.DefaultIndexName || query.hashEquality && query.hashedIndex.Index == physical
 				stats.KeyPerCandidate = rows.Len() == 1 && equality && matchingIndex && params.KeyPerCandidateLookup(info)
 				used = append(used, index.Name)

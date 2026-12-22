@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Count logical profiler hits for null, binary and multi-value `$in`
+  prefixes of compound hashed indexes. Include missing fields for null
+  matches and distinguish binary subtypes with identical bytes.
+
 - Count logical profiler hits for compound hashed indexes with numeric
   prefixes. Recheck BSON numeric equality across integer, double and
   Decimal128 representations before counting hash collisions.

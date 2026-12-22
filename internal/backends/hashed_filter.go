@@ -275,21 +275,24 @@ func (p *QueryParams) HashedLookupPrefix(index IndexInfo) (*types.Document, bool
 			return nil, false
 		}
 		values := hashedEqualityOperands(operand)
-		if len(values) != 1 {
+		if len(values) == 0 {
 			return nil, false
 		}
-		value := values[0]
-		equalities.Set(key.Field, value)
-		// SQL numeric predicates include a broad Decimal128 fallback.
-		// Recheck the BSON prefix before exposing logical index entries.
-		switch v := value.(type) {
-		case string, types.ObjectID, bool, time.Time, types.Timestamp, int32, int64, types.Decimal128:
-		case float64:
-			if math.IsNaN(v) || math.IsInf(v, 0) {
+		// Preserve multi-value membership for the BSON recheck. SQL can admit
+		// extra Decimal128 values, binary subtypes and empty binary payloads.
+		for _, value := range values {
+			switch v := value.(type) {
+			case string, types.ObjectID, bool, time.Time, types.Timestamp, int32, int64, types.Decimal128, types.NullType, types.Binary:
+			case float64:
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					return nil, false
+				}
+			default:
 				return nil, false
 			}
-		default:
-			return nil, false
+		}
+		if len(values) == 1 {
+			equalities.Set(key.Field, values[0])
 		}
 	}
 	field := index.Key[hash].Field
