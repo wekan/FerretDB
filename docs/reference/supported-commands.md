@@ -38,7 +38,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `writeConcern`             | 🟡     | See [CRUD write concern](#crud-write-concern) |
 |                 | `q`                        | ✅     |                                                           |
 |                 | `limit`                    | ✅     |                                                           |
-|                 | `collation`                | 🟡     | Supports binary collation with `locale: "simple"`.         |
+|                 | `collation`                | 🟡     | Supports binary collation and [locale-aware deletes](#locale-aware-deletes).         |
 |                 | `hint`                     | ⚠️     | Ignored                                                   |
 | `find`          |                            | ✅     | Eligible literal `_id` lookups validate the sort specification and skip sort-key generation for a single match. |
 |                 | `filter`                   | ✅     | Dotted null equality matches missing document branches, including queries through explicit array positions. A terminal position that selects an array compares it as a whole value. Empty intermediate arrays contribute no match. The same traversal applies to explicit equality, null-inclusive bounds, membership, and field-level `$not` containing any of those null comparisons. Dotted scalar, array, and embedded-document equality, membership, ranges, regex, and `$exists` use canonical array positions and literal numeric field names. [Proximity queries](../aggregation-operations/aggregation-stages.md#proximity-queries-with-find) support `$near`, `$nearSphere`, and the legacy `$geoNear` alias. FerretDB checks geospatial index eligibility and computes distances in the query handler. MySQL and MariaDB evaluate code-with-scope equality, inequality, and membership using the BSON matcher. |
@@ -199,6 +199,29 @@ The cursor keeps the original collation for filtering and projection.
 An empty batch with a nonzero cursor ID means the cursor can be polled
 again. Omit `awaitData` for immediate polls and omit `maxTimeMS` on those
 `getMore` calls. Close the cursor when finished.
+
+### Locale-aware deletes
+
+Each delete in a batch can specify its own collation. A statement without
+one uses binary comparisons. For example, preview how many documents match
+both `école` and its case or accent variants before deleting them.
+
+```javascript
+const op = { q: { name: "école" }, limit: 0, collation: { locale: "fr", strength: 1 } };
+db.runCommand({
+  explain: { delete: "schools", deletes: [op] },
+  verbosity: "executionStats"
+}).executionStats.executionStages.nWouldDelete
+```
+
+To perform the deletion, run `db.schools.deleteMany(op.q, { collation: op.collation })`.
+Use `limit: 1` in the preview for `deleteOne`. The preview does not reserve
+the matches, so concurrent writes can change the result.
+
+Non-simple collations use the [find comparison rules](#locale-aware-find-comparisons)
+and scan documents without an index hint. FerretDB applies the locale to
+the selector, including `$expr`, and deletes the exact IDs selected.
+Combining a non-simple collation with a hint returns error 238.
 
 ### Locale-aware counts and distinct values
 

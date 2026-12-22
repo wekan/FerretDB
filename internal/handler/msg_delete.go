@@ -90,15 +90,15 @@ func (h *Handler) MsgDelete(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 			continue
 		}
 		var d int32
-		err := requireBinaryCollationValue("delete", p.Collation)
+		statementCtx, err := deleteCollation(connCtx, &p)
 		if !p.Limited && oplog.IsRetryableWrite(connCtx) {
 			err = handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Cannot use retryable writes with limit=0")
 		}
 		if err == nil && vars.Len() != 0 {
-			p.Filter, err = stages.BindQueryExpressionsContext(connCtx, p.Filter, vars)
+			p.Filter, err = stages.BindQueryExpressionsContext(statementCtx, p.Filter, vars)
 		}
 		if err == nil {
-			d, err = h.execDelete(oplog.WithStatements(connCtx, i), c, &p)
+			d, err = h.execDelete(oplog.WithStatements(statementCtx, i), c, &p)
 		}
 
 		deleted += d
@@ -174,6 +174,23 @@ func (h *Handler) execDelete(ctx context.Context, c backends.Collection, p *comm
 	return d.Deleted, nil
 }
 
+// deleteCollation scopes the selector to one statement in a possibly mixed batch.
+// The delete itself uses the exact IDs returned by the scan.
+func deleteCollation(ctx context.Context, p *common.Delete) (context.Context, error) {
+	spec, err := parseCollationValue("delete", p.Collation)
+	if err != nil || spec == nil {
+		return ctx, err
+	}
+	if p.Hint != nil {
+		return ctx, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Locale-aware deletes require an unhinted scan", "hint")
+	}
+	transform, err := readComparisonKey(spec)
+	if err != nil {
+		return ctx, err
+	}
+	return common.WithReadCollation(ctx, transform, p.Filter)
+}
+
 // visitDeleteMatches selects the documents targeted by a single delete operation.
 func (h *Handler) visitDeleteMatches(ctx context.Context, c backends.Collection, p *common.Delete, visit func(*types.Document, bool)) error {
 	if err := common.ValidateMatchFilter(p.Filter); err != nil {
@@ -186,7 +203,7 @@ func (h *Handler) visitDeleteMatches(ctx context.Context, c backends.Collection,
 	}
 
 	var qp backends.QueryParams
-	if !h.DisablePushdown {
+	if !h.DisablePushdown && !common.HasReadCollation(ctx) {
 		qp.Filter = p.Filter
 	}
 	q, err := queryWriteTargets(ctx, c, &qp)

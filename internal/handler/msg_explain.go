@@ -205,10 +205,12 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 	var deleteOp *common.Delete
 	if params.Delete != nil {
 		deleteOp = &params.Delete.Deletes[0]
-		if err := requireBinaryCollationValue("delete", deleteOp.Collation); err != nil {
+
+		vars, err := h.writeCommandBindings(connCtx, cmd, params.Delete.Let)
+		if err != nil {
 			return nil, err
 		}
-		vars, err := h.writeCommandBindings(connCtx, cmd, params.Delete.Let)
+		connCtx, err = deleteCollation(connCtx, deleteOp)
 		if err != nil {
 			return nil, err
 		}

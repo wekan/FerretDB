@@ -60,7 +60,7 @@ type Delete struct {
 
 	Collation *types.Document `ferretdb:"collation,opt"`
 
-	Hint string `ferretdb:"hint,ignored"`
+	Hint any `ferretdb:"hint,opt"`
 }
 
 // GetDeleteParams returns parameters for delete operation.

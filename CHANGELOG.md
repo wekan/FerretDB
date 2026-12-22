@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support per-statement collation for unhinted deletes. Single-delete
+  explain reports how many documents the same selector and limit would
+  delete without changing the collection.
+
 - Compare partition keys with the aggregation locale in `$densify` and
   `$fill`. Apply the locale to fill expressions and allow `$unwind`,
   `$unset`, `$replaceRoot` and `$replaceWith` in locale-aware pipelines.

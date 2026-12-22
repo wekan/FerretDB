@@ -3708,3 +3708,58 @@ func TestSeriesLocaleCollation(t *testing.T) {
 	require.ErrorAs(t, err, &failure)
 	require.EqualValues(t, 238, failure.Code)
 }
+
+func TestDeleteLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": "A", "name": "École", "label": "Item2"},
+		bson.M{"_id": "a", "name": "ECOLE", "label": "Item20"},
+		bson.M{"_id": "B", "name": "ecole", "label": "Item3"},
+		bson.M{"_id": "C", "name": "other", "label": "Item1"},
+	})
+	require.NoError(t, err)
+	locale := bson.M{"locale": "en", "strength": 1, "numericOrdering": true}
+	query := bson.M{"name": "ecole", "$expr": bson.M{"$lt": bson.A{"$label", "$$bound"}}}
+	op := bson.M{"q": query, "limit": 0, "collation": locale}
+	cmd := bson.D{{"delete", c.Name()}, {"deletes", bson.A{op}}, {"let", bson.M{"bound": "item10"}}}
+	explain := func(want int) {
+		t.Helper()
+		var reply bson.M
+		err := c.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&reply)
+		require.NoError(t, err)
+		require.EqualValues(t, want, reply["executionStats"].(bson.M)["executionStages"].(bson.M)["nWouldDelete"])
+	}
+	explain(2)
+	op["limit"] = 1
+	explain(1)
+	n, err := c.CountDocuments(ctx, bson.M{})
+	require.NoError(t, err)
+	require.EqualValues(t, 4, n)
+	op["limit"] = 0
+	var result bson.M
+	require.NoError(t, c.Database().RunCommand(ctx, cmd).Decode(&result))
+	require.EqualValues(t, 2, result["n"])
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": "a"}).Err())
+	require.ErrorIs(t, c.FindOne(ctx, bson.M{"_id": "A"}).Err(), mongo.ErrNoDocuments)
+	batch := bson.A{
+		bson.M{"q": bson.M{"name": "OTHER"}, "limit": 1, "collation": locale},
+		bson.M{"q": bson.M{"name": "ecole"}, "limit": 0},
+		bson.M{"q": bson.M{}, "limit": 0, "collation": locale, "hint": "_id_"},
+		bson.M{"q": bson.M{}, "limit": 0, "collation": bson.M{"locale": "en", "strength": 7}},
+	}
+	err = c.Database().RunCommand(ctx, bson.D{{"delete", c.Name()}, {"deletes", batch}, {"ordered", false}}).Err()
+	var failure mongo.WriteException
+	require.ErrorAs(t, err, &failure)
+	require.Len(t, failure.WriteErrors, 2)
+	for i, code := range []int{238, 2} {
+		require.EqualValues(t, i+2, failure.WriteErrors[i].Index)
+		require.EqualValues(t, code, failure.WriteErrors[i].Code)
+	}
+	n, err = c.CountDocuments(ctx, bson.M{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": "a"}).Err())
+	deleted, err := c.DeleteOne(ctx, bson.M{"_id": "A"}, options.Delete().SetCollation(&options.Collation{Locale: "en", Strength: 1}))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted.DeletedCount)
+}
