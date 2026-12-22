@@ -24,6 +24,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -39,8 +40,13 @@ func (c *collection) modifyUniqueness(ctx context.Context, tx *sql.Tx, id int64,
 	if target.Unique {
 		return nil
 	}
-	if target.Collation != nil || target.PartialFilterExpression != nil || slices.ContainsFunc(target.Key, func(k backends.IndexKeyPair) bool { return k.Text || k.Hashed || k.Plane2D || k.Sphere2D }) {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "unique conversion requires a simple B-tree index without a partial filter")
+	if target.Collation != nil || slices.ContainsFunc(target.Key, func(k backends.IndexKeyPair) bool { return k.Text || k.Hashed || k.Plane2D || k.Sphere2D }) {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "unique conversion requires a simple B-tree index without collation")
+	}
+	if target.PartialFilterExpression != nil && change.PrepareUnique != nil && *change.PrepareUnique {
+		if err := common.ValidatePartialFilter(nil, target.PartialFilterExpression); err != nil {
+			return err
+		}
 	}
 	key := sha256.Sum256([]byte(target.Name))
 	if change.Unique {
@@ -114,7 +120,7 @@ func (c *collection) uniqueViolations(ctx context.Context, tx *sql.Tx, id int64,
 		if err != nil {
 			return err
 		}
-		keys, err := indexbounds.UniqueFingerprints(doc, index.paths, index.sparse)
+		keys, err := index.fingerprints(doc)
 		if err != nil {
 			return err
 		}

@@ -27,6 +27,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 )
@@ -185,6 +186,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 					return decodeErr
 				}
 				stored.GeoPrefixMultikey = false
+				stored.ConvertedUnique = false
 				stored.CatalogOrder = 0
 				existing, decodeErr = marshalIndex(stored)
 				if decodeErr != nil {
@@ -200,6 +202,19 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			case !errors.Is(err, sql.ErrNoRows):
 				return err
 			}
+			if index.PartialFilterExpression != nil && !slices.ContainsFunc(index.Key, func(k backends.IndexKeyPair) bool { return k.Text || k.Plane2D || k.Sphere2D || k.Hashed }) {
+				if err := common.ValidatePartialFilter(nil, index.PartialFilterExpression); err != nil {
+					return err
+				}
+				if index.Unique {
+					if index.Collation != nil {
+						return handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Partial unique indexes require simple collation")
+					}
+					// Persist the tuple storage format so older collection-wide constraints
+					// remain readable until the administrator rebuilds them.
+					index.ConvertedUnique = true
+				}
+			}
 			last++
 			index.CatalogOrder = last
 			raw, err = marshalIndex(index)
@@ -210,7 +225,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			if err := indexes.addGeoHistory(index); err != nil {
 				return err
 			}
-			if ordinarySparse(index) {
+			if ordinarySparse(index) || index.ConvertedUnique {
 				indexes.sparse = []sparseIndex{makeSparseIndex(key[:], index)}
 			} else if hashed, ok := hashedEqualityIndex(key[:], index); ok {
 				indexes.equality = []equalityIndex{hashed}
@@ -220,7 +235,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			if _, err := tx.ExecContext(ctx, query, id, key[:], plannerField(index), c.dialect.binaryValue(raw)); err != nil {
 				return err
 			}
-			if index.Unique && !ordinarySparse(index) {
+			if index.Unique && !ordinarySparse(index) && !index.ConvertedUnique {
 				unique, err := makeUniqueIndex(index)
 				if err != nil {
 					return err

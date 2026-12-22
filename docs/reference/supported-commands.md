@@ -2455,7 +2455,7 @@ returning results. Older keys remain eligible until the row is rewritten.
 An unbounded hint can still show a collection scan.
 The local suite exercises these plans on Turso and DuckDB.
 
-#### Partial uniqueness on SQLite
+#### Partial uniqueness on SQLite and shared SQL
 
 To reserve an email address only among active accounts in the same tenant,
 create a partial unique B-tree index on an ordinary collection.
@@ -2470,9 +2470,17 @@ db.accounts.createIndex(
 Existing conflicts among active accounts fail the build. Inactive accounts
 can share an address. Activating an account checks its key immediately.
 Deactivating it frees that key. The same filter limits conflict reports and
-write checks during staged conversion. Omit `sparse`. For locale-aware
-comparisons, see [collated uniqueness](#collated-uniqueness-on-sqlite). Recreate partial unique indexes built by older versions to replace
-their collection-wide uniqueness constraint.
+write checks during staged conversion. Omit `sparse`.
+
+Shared SQL supports simple binary comparison for partial uniqueness. For
+example, setting `active` to true checks the tenant and email even if
+neither field changed. The shared SQL backend does not support partial
+index hints. SQLite also supports [collated uniqueness](#collated-uniqueness-on-sqlite).
+
+Older releases could enforce a partial unique index across the whole
+collection. Upgrade all writers, pause writes, and drop and recreate
+those indexes to apply the filter. Reissuing the same `createIndex`
+command alone leaves the old constraint in place.
 
 #### Partial index reads on SQLite
 
@@ -2664,15 +2672,14 @@ For [collated uniqueness](#collated-uniqueness-on-sqlite), use a regular
 B-tree with supported locale options. Use either the name or the complete
 key pattern to select one index.
 
-Shared SQL storage supports this workflow for ordinary and sparse B-tree
-indexes, including compound and multikey indexes, with no partial filter
-or collation. The local suite exercises Turso and DuckDB. Other shared
+Shared SQL storage supports this workflow for ordinary, sparse and partial
+B-tree indexes with simple collation, including compound and multikey keys. The local suite exercises Turso and DuckDB. Other shared
 SQL dialects still need live verification.
 
 On shared SQL, preparing a non-sparse index replaces its scalar lookup
 entries with complete BSON tuples under the collection write lock.
 Queries may scan more documents while the index is prepared and after
-conversion. Canceling preparation restores scalar lookups. Allow time
+conversion. Canceling preparation restores any previous scalar lookups. Allow time
 for a collection scan during preparation and cancellation. Upgrade all
 writers before preparing an index so they enforce the new key format.
 
@@ -2793,7 +2800,7 @@ table of BSON keys for the lifetime of the constraint.
 |                                   |                                | `key`                     | ✅     |                                                           |
 |                                   |                                | `name`                    | ✅️    |                                                           |
 |                                   |                                | `unique`                  | ✅     |                                                           |
-|                                   |                                | `partialFilterExpression` | ⚠️     | [SQLite partial uniqueness](#partial-uniqueness-on-sqlite) |
+|                                   |                                | `partialFilterExpression` | ⚠️     | [Partial uniqueness on SQLite and shared SQL](#partial-uniqueness-on-sqlite-and-shared-sql) |
 |                                   |                                | `sparse`                  | ⚠️     | Ordinary keys without expiration on SQLite, including [collated uniqueness](#collated-uniqueness-on-sqlite). Native PostgreSQL, MySQL, MariaDB and shared SQL storage require ordinary keys without collation or expiration. |
 |                                   |                                | `expireAfterSeconds`      | ⚠️     | Ordinary single-field TTL cleanup checks BSON date index keys, including multikey, dotted, and positional paths, and honors partial filters. SQLite, native PostgreSQL, MySQL, and the shared SQL backend recheck the current index policy and document inside the deletion transaction. The shared SQL path was verified through the MongoDB endpoint on Turso and DuckDB. Native PostgreSQL and the MySQL backend persist TTL settings for newly created indexes. Cleanup was verified on MySQL 8.4.13 and MariaDB 12.3.4. Earlier versions discarded the TTL setting on those backends. Time-series TTL supports metadata-only partial filters on SQLite. |
 |                                   |                                | `hidden`                  | ⚠️     | SQLite, native PostgreSQL, MySQL and shared SQL keep hidden indexes updated and enforce uniqueness. Queries cannot hint hidden indexes. MySQL excludes them with `IGNORE INDEX` while allowing other indexes. While any index is hidden, native PostgreSQL scans the collection for queries and explain, even when another index is visible. When a hidden index exists and FerretDB selects no visible index, SQLite falls back to a table scan. |

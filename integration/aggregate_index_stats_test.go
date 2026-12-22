@@ -666,7 +666,7 @@ func TestCollModUniqueConflictOrder(t *testing.T) {
 }
 
 func TestCollModUniquePartial(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires partial uniqueness")
 	}
 	for _, direct := range []bool{false, true} {
@@ -1097,4 +1097,46 @@ func TestCollModUniqueWrites(t *testing.T) {
 	_, err = c.UpdateByID(ctx, 1, bson.M{"$push": bson.M{"v": 1}})
 	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
 	require.NoError(t, mod("unique"))
+}
+
+func TestCollModUniquePartialCompound(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires partial uniqueness")
+	}
+	ctx, c := setup.Setup(t)
+	create := func(filter bson.M) error {
+		_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"email", 1}}, Options: options.Index().SetName("active").SetPartialFilterExpression(filter)})
+		return err
+	}
+	var ce mongo.CommandError
+	require.ErrorAs(t, create(bson.M{"flags.active": bson.M{"$ne": false}}), &ce)
+	require.EqualValues(t, 67, ce.Code)
+	require.NoError(t, create(bson.M{"$and": bson.A{bson.M{"flags.active": true}, bson.M{"level": bson.M{"$gte": 2}}}}))
+	add := func(id, tenant, level int) error {
+		_, err := c.InsertOne(ctx, bson.M{"_id": id, "tenant": tenant, "email": "a@example.org", "flags": bson.M{"active": true}, "level": level})
+		return err
+	}
+	require.NoError(t, add(1, 1, 2))
+	require.NoError(t, add(2, 1, 1))
+	require.NoError(t, add(3, 2, 2))
+	mod := func(option string, value bool) error {
+		return c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "active", option: value}}}).Err()
+	}
+	require.NoError(t, mod("prepareUnique", true))
+	require.True(t, mongo.IsDuplicateKeyError(add(4, 1, 3)))
+	require.NoError(t, mod("prepareUnique", false))
+	require.NoError(t, add(4, 1, 3))
+	require.NoError(t, mod("prepareUnique", true))
+	require.ErrorAs(t, mod("unique", true), &ce)
+	require.EqualValues(t, 359, ce.Code)
+	var report struct{ Violations []struct{ IDs []int } }
+	require.NoError(t, bson.Unmarshal(ce.Raw, &report))
+	require.Len(t, report.Violations, 1)
+	require.ElementsMatch(t, []int{1, 4}, report.Violations[0].IDs)
+	_, err := c.UpdateByID(ctx, 4, bson.M{"$unset": bson.M{"flags.active": ""}})
+	require.NoError(t, err)
+	require.NoError(t, mod("unique", true))
+	_, err = c.UpdateByID(ctx, 2, bson.M{"$inc": bson.M{"level": 1}})
+	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+	require.NoError(t, add(5, 1, 0))
 }

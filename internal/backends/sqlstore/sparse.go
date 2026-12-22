@@ -25,6 +25,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
@@ -39,16 +40,28 @@ func ordinarySparse(index backends.IndexInfo) bool {
 type sparseIndex struct {
 	key                      []byte
 	unique, prepared, sparse bool
-	previous                 *types.Document
+	previous, filter         *types.Document
 	paths                    [][]string
 }
 
 func makeSparseIndex(key []byte, index backends.IndexInfo) sparseIndex {
-	result := sparseIndex{key: key, unique: index.Unique, prepared: index.PrepareUnique, sparse: index.Sparse}
+	result := sparseIndex{key: key, unique: index.Unique, prepared: index.PrepareUnique, sparse: index.Sparse, filter: index.PartialFilterExpression}
 	for _, k := range index.Key {
 		result.paths = append(result.paths, strings.Split(k.Field, "."))
 	}
 	return result
+}
+
+// Evaluate membership on each version independently. An unchanged tuple
+// entering the filter is a new claim even during preparation.
+func (index sparseIndex) fingerprints(doc *types.Document) ([]indexbounds.SparseFingerprint, error) {
+	if index.filter != nil {
+		matches, err := common.FilterDocument(doc, index.filter)
+		if err != nil || !matches {
+			return nil, err
+		}
+	}
+	return indexbounds.UniqueFingerprints(doc, index.paths, index.sparse)
 }
 
 var errSparseDuplicate = errors.New("duplicate sparse index key")
@@ -56,13 +69,13 @@ var errSparseDuplicate = errors.New("duplicate sparse index key")
 // Sparse indexes use a reserved marker in the equality catalog. The
 // buckets represent complete BSON tuples, not scalar leading-field values.
 func (c *collection) putSparseKeys(ctx context.Context, tx *sql.Tx, id int64, document []byte, doc *types.Document, index sparseIndex) error {
-	keys, err := indexbounds.UniqueFingerprints(doc, index.paths, index.sparse)
+	keys, err := index.fingerprints(doc)
 	if err != nil {
 		return err
 	}
 	prior := map[[32]byte][]string{}
 	if index.prepared && index.previous != nil {
-		old, err := indexbounds.UniqueFingerprints(index.previous, index.paths, index.sparse)
+		old, err := index.fingerprints(index.previous)
 		if err != nil {
 			return err
 		}
@@ -114,7 +127,7 @@ func (c *collection) checkSparseBucket(ctx context.Context, tx *sql.Tx, id int64
 		if err != nil {
 			return err
 		}
-		keys, err := indexbounds.UniqueFingerprints(doc, index.paths, index.sparse)
+		keys, err := index.fingerprints(doc)
 		if err != nil {
 			return err
 		}

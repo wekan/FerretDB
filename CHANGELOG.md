@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Enforce partial unique B-tree indexes on shared SQL with simple collation.
+  Direct builds, staged conversion and updates check only matching records.
+  Rebuild older partial unique indexes to replace collection-wide constraints.
+
 - Bound the sort buffer for shared SQL unique index checks. Large sets of
   potential duplicates now use temporary storage and preserve index order
   and record order within each group.
