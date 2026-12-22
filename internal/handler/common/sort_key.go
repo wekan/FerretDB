@@ -26,6 +26,7 @@ import (
 
 // DocumentSort generates correlated BSON sort keys and compares them.
 type DocumentSort struct {
+	transform func(any) any
 	fields    []sortField
 	textScore func(*types.Document) (float64, error)
 }
@@ -45,6 +46,10 @@ type sortBranch struct {
 // Key chooses the first compound key in the requested ordering. Fields that
 // encounter the same array expand together, with one candidate per element.
 func (s *DocumentSort) Key(doc *types.Document) ([]any, error) {
+	// Apply collation before choosing the first multikey candidate.
+	if s.transform != nil {
+		doc = s.transform(doc.DeepCopy()).(*types.Document)
+	}
 	branches := make([]sortBranch, len(s.fields))
 	for i, field := range s.fields {
 		if field.metadata != "" {

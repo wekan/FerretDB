@@ -35,6 +35,12 @@ func FilterIterator(ctx context.Context, iter types.DocumentsIterator, closer *i
 		iter:   iterator.WithContext(ctx, iter),
 		filter: filter,
 	}
+	if filter.Len() > 0 {
+		if transform, ok := ctx.Value(findCollationKey{}).(func(any) any); ok {
+			res.transform = transform
+			res.filter = transform(filter.DeepCopy()).(*types.Document)
+		}
+	}
 	closer.Add(res)
 
 	return res
@@ -65,9 +71,10 @@ func WithTextScores(ctx context.Context, iter types.DocumentsIterator, closer *i
 
 // filterIterator is returned by FilterIterator.
 type filterIterator struct {
-	ctx    context.Context
-	iter   types.DocumentsIterator
-	filter *types.Document
+	transform func(any) any
+	ctx       context.Context
+	iter      types.DocumentsIterator
+	filter    *types.Document
 }
 
 // Next implements iterator.Interface. See FilterIterator for details.
@@ -80,7 +87,11 @@ func (iter *filterIterator) Next() (struct{}, *types.Document, error) {
 			return unused, nil, lazyerrors.Error(err)
 		}
 
-		matches, err := FilterDocumentContext(iter.ctx, doc, iter.filter)
+		candidate := doc
+		if iter.transform != nil {
+			candidate = iter.transform(doc.DeepCopy()).(*types.Document)
+		}
+		matches, err := FilterDocumentContext(iter.ctx, candidate, iter.filter)
 		if err != nil {
 			return unused, nil, lazyerrors.Error(err)
 		}

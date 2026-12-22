@@ -28,6 +28,7 @@ import (
 	"github.com/FerretDB/wire"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -49,10 +50,6 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	document, err := opMsgDocument(msg)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
-	}
-
-	if err := requireBinaryCollation(document); err != nil {
-		return nil, err
 	}
 
 	params, err := h.parseFindParams(connCtx, document)
@@ -352,6 +349,10 @@ type findCursorData struct {
 
 // parseFindParams parses and binds the expressions shared by find and explain.
 func (h *Handler) parseFindParams(ctx context.Context, document *types.Document) (*common.FindParams, error) {
+	spec, err := parseCommandCollation(document)
+	if err != nil {
+		return nil, err
+	}
 	params, err := common.GetFindParams(document, h.L)
 	if err != nil {
 		return nil, err
@@ -388,6 +389,23 @@ func (h *Handler) parseFindParams(ctx context.Context, document *types.Document)
 		}
 	}
 
+	// Use the canonical binary representation even for explicit "simple".
+	params.Collation = nil
+	if spec != nil {
+		// Canonicalize strength (including Decimal128) and explicit
+		// defaults in the same way as index collation metadata.
+		spec = normalizeMergeCollation(spec)
+		if spec.Has("backwards") {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Custom backwards ordering is unsupported for find", "collation")
+		}
+		c, err := indexcollation.New(spec)
+		if err != nil {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, "Unsupported find collation", "collation")
+		}
+		if err := params.SetFindCollation(spec, c.Transform()); err != nil {
+			return nil, err
+		}
+	}
 	return params, nil
 }
 
@@ -565,7 +583,7 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 	// An explicit index interval defines the scan. A second SQL predicate
 	// could discard entries before key accounting and BSON filtering.
 	// Keep the complete filter on params for the handler and explain.
-	if !bounded && !h.DisablePushdown {
+	if params.Collation == nil && !bounded && !h.DisablePushdown {
 		qp.Filter = params.Filter
 	}
 
@@ -611,7 +629,7 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 	}
 
 	// The backend may apply the client's sort itself (backends.QueryResult.Ordered).
-	if !textScoreSort && !h.DisablePushdown && !params.PointLookupSort && params.Sort.Len() > 0 && qp.Sort.Len() == 0 && params.Sort.Keys()[0] != "$natural" {
+	if params.Collation == nil && !textScoreSort && !h.DisablePushdown && !params.PointLookupSort && params.Sort.Len() > 0 && qp.Sort.Len() == 0 && params.Sort.Keys()[0] != "$natural" {
 		qp.OrderBy = params.Sort
 	}
 
@@ -672,6 +690,7 @@ func (h *Handler) makeFindIter(ctx context.Context, iter types.DocumentsIterator
 
 func (h *Handler) makeFindIterWithStage(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, params *common.FindParams, ordered bool, stage aggregations.Stage) (types.DocumentsIterator, error) {
 	closer.Add(iter)
+	ctx = params.WithFindCollation(ctx)
 	if stage == nil {
 		iter = common.FilterIterator(ctx, iter, closer, params.Filter)
 	} else {

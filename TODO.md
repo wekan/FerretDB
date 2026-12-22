@@ -63,7 +63,9 @@ newest push, and the platforms each test image publishes from its registry.
   tests to remote SQL engines beyond SQLite, PostgreSQL, MySQL, MariaDB,
   Turso, and DuckDB.
   Add locale-specific aggregation collation and verify collation-aware ranking for array selection and accumulators.
-  Extend locale-specific comparisons to read and write commands and verify index eligibility.
+  Extend locale-specific find execution to expression and regex filters,
+  computed projections, tailable cursors and collated index selection.
+  Extend locale-specific comparisons to other read and write commands.
   Implement locale-specific collection defaults and index comparison semantics.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
@@ -83,7 +85,7 @@ newest push, and the platforms each test image publishes from its registry.
   are added, recheck each foreign collection on cursor continuation.
 
 - Extend `profile` key counts for ordinary secondary indexes to
-  collation and unions spanning multiple indexes.
+  non-binary index collations and unions spanning multiple indexes.
   Resolve multikey bounds for union groups that share array paths.
   Verify automatic hash plans on remote shared SQL services.
   Measure keys discarded by SQL filters when storage statistics permit.

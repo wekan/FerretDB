@@ -2525,6 +2525,15 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 	require.Len(t, nested, 1)
 	require.EqualValues(t, 1, nested[0]["keysExamined"], "%v", nested)
 	require.EqualValues(t, 0, nested[0]["nreturned"])
+	// Explicit binary comparison is the same scan as an omitted locale.
+	simple := profile(bson.M{}, options.Find().SetCollation(&options.Collation{Locale: "simple"}).SetMin(bson.D{{"v", "b"}}).SetMax(bson.D{{"v", "d"}}))
+	require.Len(t, simple, 3)
+	for i, want := range []int{1, 1, 0} {
+		if setup.IsPostgreSQL(t) {
+			want = 0
+		}
+		require.EqualValues(t, want, simple[i]["keysExamined"], "%v", simple)
+	}
 	// Explicit bounds visit b and c. The original filter returns only c.
 	bounded := profile(bson.M{"v": "c"}, options.Find().SetMin(bson.D{{"v", "b"}}).SetMax(bson.D{{"v", "d"}}))
 	require.Len(t, bounded, 2)

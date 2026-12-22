@@ -590,7 +590,9 @@ in addition to the requested fields. For partial indexes it decodes
 the full document to check membership, which can increase read costs
 for large documents. Other backends that return full documents need
 no additional decoding. The profiler still omits counts for unavailable
-key data, unsupported predicates and custom collations.
+key data and unsupported predicates. An explicit `{ locale: "simple" }`
+uses the same binary index counts as an omitted collation. Locale-aware
+finds use a scan and do not claim a locale-specific index lookup.
 
 For a sparse index on `v`, a document with `v: null` contributes one
 key. A document without `v` contributes none. A compound sparse key

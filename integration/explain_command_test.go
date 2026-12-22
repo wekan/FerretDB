@@ -2826,3 +2826,63 @@ func TestExplainGeoNearPlanarBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestFindLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "letter": "Ä", "name": "École", "label": "item10", "tags": bson.A{"x", "B"}},
+		bson.M{"_id": 2, "letter": "Å", "name": "ECOLE", "label": "item2", "tags": bson.A{"a", "Z"}},
+		bson.M{"_id": 3, "letter": "Z", "name": "Other", "label": "item1", "tags": bson.A{"y"}},
+	})
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"name", 1}}})
+	require.NoError(t, err)
+	locale := &options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}
+	filter := bson.M{"name": "ecole"}
+	for _, limit := range []int64{0, 1} {
+		cur, err := c.Find(ctx, filter, options.Find().SetCollation(locale).SetSort(bson.D{{"label", 1}}).SetBatchSize(1).SetLimit(limit).SetProjection(bson.M{"name": 1}))
+		require.NoError(t, err)
+		var got []bson.M
+		require.NoError(t, cur.All(ctx, &got))
+		want := []bson.M{{"_id": int32(2), "name": "ECOLE"}, {"_id": int32(1), "name": "École"}}
+		if limit == 1 {
+			want = want[:1]
+		}
+		require.Equal(t, want, got)
+	}
+	cur, err := c.Find(ctx, bson.M{"$and": bson.A{bson.M{"label": bson.M{"$gte": "ITEM2"}}, bson.M{"tags": bson.M{"$in": bson.A{"b", "A"}}}}}, options.Find().SetCollation(locale).SetSort(bson.D{{"tags", 1}}))
+	require.NoError(t, err)
+	var got []bson.M
+	require.NoError(t, cur.All(ctx, &got))
+	require.Len(t, got, 2)
+	require.EqualValues(t, 2, got[0]["_id"])
+	require.EqualValues(t, 1, got[1]["_id"])
+	require.Equal(t, bson.A{"x", "B"}, got[1]["tags"])
+	var reply bson.M
+	cmd := bson.D{{"find", c.Name()}, {"filter", filter}, {"collation", bson.D{{"locale", "en"}, {"strength", 1}, {"numericOrdering", true}}}}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&reply))
+	require.EqualValues(t, 2, reply["executionStats"].(bson.M)["nReturned"])
+	require.ErrorIs(t, c.FindOne(ctx, filter, options.FindOne().SetCollation(&options.Collation{Locale: "simple"})).Err(), mongo.ErrNoDocuments)
+	// A cursor without a sort continues filtering on getMore.
+	cur, err = c.Find(ctx, filter, options.Find().SetCollation(locale).SetBatchSize(1))
+	require.NoError(t, err)
+	got = nil
+	require.NoError(t, cur.All(ctx, &got))
+	require.Len(t, got, 2)
+	require.ElementsMatch(t, []any{"École", "ECOLE"}, []any{got[0]["name"], got[1]["name"]})
+	// Swedish sorts Å before Ä, both after Z. A binary sort would
+	// place Ä before Å. This query has no filter to transform.
+	cur, err = c.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"letter", 1}}).SetCollation(&options.Collation{Locale: "sv"}))
+	require.NoError(t, err)
+	got = nil
+	require.NoError(t, cur.All(ctx, &got))
+	require.Len(t, got, 3)
+	require.Equal(t, []any{"Z", "Å", "Ä"}, []any{got[0]["letter"], got[1]["letter"], got[2]["letter"]})
+	if !setup.IsMongoDB(t) {
+		for _, extra := range []bson.E{{Key: "hint", Value: "name_1"}, {Key: "returnKey", Value: true}} {
+			var failure mongo.CommandError
+			require.ErrorAs(t, c.Database().RunCommand(ctx, append(cmd, extra)).Err(), &failure)
+			require.EqualValues(t, 238, failure.Code)
+		}
+	}
+}

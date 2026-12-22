@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support locale-aware comparisons and sorting for ordinary unhinted
+  `find` scans, including numeric ordering, array sort keys, cursor
+  continuation and execution statistics. Preserve profiler key counts
+  for explicit binary collation.
+
 - Preserve profiler key counts for projected finds and counting
   pipelines that omit index fields. SQLite retains compound key
   fields and checks partial index membership on complete documents.

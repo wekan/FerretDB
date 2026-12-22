@@ -115,7 +115,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 
 	cmd := params.Command
 	switch cmd.Command() {
-	case "find", "count", "distinct":
+	case "count", "distinct":
 		if err := requireBinaryCollation(cmd); err != nil {
 			return nil, err
 		}

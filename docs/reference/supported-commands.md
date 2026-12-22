@@ -61,7 +61,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `noCursorTimeout`          | ✅     | Opts out of the ten-minute idle timeout for sessionless cursors. Active batches do not count as idle time. Session expiry or termination closes session-bound cursors. |
 |                 | `awaitData`                | ✅     |                                                           |
 |                 | `allowPartialResults`      | ❌     | Unimplemented                                             |
-|                 | `collation`                | 🟡     | Supports binary collation with `locale: "simple"`.         |
+|                 | `collation`                | 🟡     | Supports binary collation and [locale-aware find comparisons](#locale-aware-find-comparisons).         |
 |                 | `allowDiskUse`             | ⚠️     | Ignored                                                   |
 |                 | `let`                      | ✅     | Command constants are available in `$expr` filters and computed projections. |
 | `findAndModify` |                            | ✅     | Basic command is fully supported                          |
@@ -104,6 +104,34 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `collation`                | 🟡     | Supports binary collation with `locale: "simple"`.         |
 |                 | `arrayFilters`             | ⚠️     | Unimplemented                                             |
 |                 | `hint`                     | ⚠️     | Ignored                                                   |
+
+### Locale-aware find comparisons
+
+Use `collation` on an unhinted `find` to compare and sort strings with
+the locale tables used by FerretDB's collated indexes. For example,
+the following query matches both `École` and `ECOLE`. Numeric ordering
+places `item2` before `item10`.
+
+```javascript
+db.schools.find({ name: "ecole" }, { name: 1, label: 1 })
+  .collation({ locale: "en", strength: 1, numericOrdering: true })
+  .sort({ label: 1 })
+```
+
+FerretDB compares private copies and returns the original spelling.
+It applies the locale before choosing an array's sort key. The same
+rules apply to subsequent cursor batches and `explain` execution stats.
+Locale-aware finds scan candidates and sort in the handler, which can
+use more memory and CPU than binary comparisons. Explicit
+`{ locale: "simple" }` retains normal binary index planning.
+
+Supported predicates include equality, ranges, membership, logical
+groups, `$exists`, `$size`, `$all` and `$elemMatch`. Use ordinary field
+sorts and inclusion or exclusion projections. Unsupported combinations
+include regex and expression filters, computed or positional projections,
+index hints, explicit bounds, `returnKey`, tailable cursors and custom
+`backwards` ordering. Locale tables can differ from MongoDB's ICU version.
+This option applies to the individual find command.
 
 ### Update Operators
 
