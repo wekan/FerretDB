@@ -53,7 +53,8 @@ type queryPlanNode struct {
 
 // queryPlanIndexes collects registered index names in plan order, including
 // index scans below bitmap heap scans and other parent nodes.
-func queryPlanIndexes(data []byte, indexes []metadata.IndexInfo, table string, stats *backends.QueryPlanStats) []string {
+func queryPlanIndexes(data []byte, indexes []metadata.IndexInfo, table string, params *backends.QueryParams) []string {
+	stats := params.PlanStats
 	var statements []struct{ Plan *queryPlanNode }
 	if err := json.Unmarshal(data, &statements); err != nil || len(statements) != 1 || statements[0].Plan == nil {
 		return nil
@@ -66,14 +67,23 @@ func queryPlanIndexes(data []byte, indexes []metadata.IndexInfo, table string, s
 		}
 	}
 	used := make([]string, 0)
+	// A bitmap heap filter or multiple index branches can discard
+	// keys before the document iterator sees them.
+	var residual bool
+	var scans int
 	var visit func(queryPlanNode)
 	visit = func(node queryPlanNode) {
+		residual = residual || node.Filter != ""
+		if node.Index != "" {
+			scans++
+		}
 		if node.Kind == "Seq Scan" && node.Table == table && stats.Summary == "" {
 			stats.Summary = "COLLSCAN"
 		}
 		if index, ok := names[node.Index]; ok {
-			stats.AddIndex(index.BackendInfo())
-			stats.IDSeek = index.Name == backends.DefaultIndexName && node.Condition != "" && node.Filter == "" && node.Kind == "Index Scan" && len(used) == 0
+			info := index.BackendInfo()
+			stats.AddIndex(info)
+			stats.KeyPerCandidate = node.Condition != "" && (node.Kind == "Index Scan" || node.Kind == "Bitmap Index Scan") && params.SingleKeyLookup(info)
 			used = append(used, index.Name)
 			delete(names, node.Index)
 		}
@@ -82,6 +92,7 @@ func queryPlanIndexes(data []byte, indexes []metadata.IndexInfo, table string, s
 		}
 	}
 	visit(*statements[0].Plan)
+	stats.KeyPerCandidate = stats.KeyPerCandidate && scans == 1 && !residual
 	return used
 }
 

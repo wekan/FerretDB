@@ -196,7 +196,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			suffix := indexClause + whereClause + orderBy
 			var indexes []string
 			if tracker != nil || params.PlanStats != nil {
-				indexes = sqlitePlanIndexes(ctx, db, meta, orderedRowIDQuery(meta.TableName, suffix), args, params.PlanStats)
+				indexes = sqlitePlanIndexes(ctx, db, meta, orderedRowIDQuery(meta.TableName, suffix), args, params)
 			}
 			iter, err := queryOrdered(ctx, db, meta.TableName, suffix, args, params.DecodeFields)
 			if err != nil {
@@ -208,7 +208,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			}
 			if params.PlanStats != nil {
 				params.PlanStats.IndexesUsed = indexes
-				params.PlanStats.IDSeek = params.PlanStats.IDSeek && params.SingleIDEquality()
+				params.PlanStats.KeyPerCandidate = params.PlanStats.KeyPerCandidate && len(indexes) == 1
 			}
 
 			return &backends.QueryResult{Iter: iter, Ordered: true}, nil
@@ -231,7 +231,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	var indexes []string
 	if tracker != nil || params.PlanStats != nil {
-		indexes = sqlitePlanIndexes(ctx, db, meta, q, args, params.PlanStats)
+		indexes = sqlitePlanIndexes(ctx, db, meta, q, args, params)
 	}
 
 	queryStarted := time.Now()
@@ -267,7 +267,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 
 	if stats := params.PlanStats; stats != nil {
-		stats.IDSeek = stats.IDSeek && len(indexes) == 1 && params.SingleIDEquality() && bounds == nil && !distinctPushdown
+		stats.KeyPerCandidate = stats.KeyPerCandidate && len(indexes) == 1 && (bounds == nil || hashCond != "") && !distinctPushdown
 	}
 	var result types.DocumentsIterator = iter
 	if indexes != nil && (params.PlanStats != nil || len(indexes) != 0 && tracker != nil) {

@@ -196,9 +196,9 @@ type profileRead struct {
 // Storage can defer plan selection until the first read, even for empty results.
 type profiledSource struct {
 	types.DocumentsIterator
-	execution *cursor.AggregateStats
-	plan      *backends.QueryPlanStats
-	idSeek    bool
+	execution       *cursor.AggregateStats
+	plan            *backends.QueryPlanStats
+	keyPerCandidate bool
 }
 
 func (s *profiledSource) Next() (struct{}, *types.Document, error) {
@@ -206,8 +206,8 @@ func (s *profiledSource) Next() (struct{}, *types.Document, error) {
 	if p := s.plan; p != nil {
 		s.plan = nil
 		switch {
-		case p.IDSeek:
-			s.idSeek = true
+		case p.KeyPerCandidate:
+			s.keyPerCandidate = true
 			s.execution.Seeks++
 		case p.Summary == "COLLSCAN":
 			s.execution.Scans++
@@ -222,7 +222,7 @@ func (s *profiledSource) Next() (struct{}, *types.Document, error) {
 	}
 	if err == nil {
 		s.execution.Tracked++
-		if s.idSeek {
+		if s.keyPerCandidate {
 			s.execution.Keys++
 		}
 	}
@@ -293,7 +293,7 @@ func (r *profileRead) finishWritePlan() {
 	}
 	r.pending = nil
 	switch {
-	case plan.IDSeek:
+	case plan.KeyPerCandidate:
 		r.writeKeys += r.stats.candidates - r.pendingStart
 	case plan.Summary != "COLLSCAN":
 		r.unknownKeys = true
@@ -465,7 +465,7 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 				switch {
 				case len(r.writePlans) > 0 && !r.unknownKeys:
 					doc.Set("keysExamined", r.writeKeys)
-				case r.stats.plan.IDSeek && name != "aggregate":
+				case r.stats.plan.KeyPerCandidate && name != "aggregate":
 					doc.Set("keysExamined", r.stats.candidates)
 				case summary == "RECORD_STORE_FAST_COUNT" || summary == "COLLSCAN" && name != "aggregate" && (name != "getMore" || r.findBatch):
 					doc.Set("keysExamined", int64(0))

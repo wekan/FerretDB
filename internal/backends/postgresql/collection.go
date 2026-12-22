@@ -166,8 +166,8 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		args = append([]any{pgx.QueryExecModeDescribeExec}, args...)
 		var plan []byte
 		if err := conn.QueryRow(ctx, "EXPLAIN (FORMAT JSON) "+q, args...).Scan(&plan); err == nil {
-			params.PlanStats.IndexesUsed = queryPlanIndexes(plan, meta.Indexes, meta.TableName, params.PlanStats)
-			params.PlanStats.IDSeek = params.PlanStats.IDSeek && params.SingleIDEquality() && bounds == nil
+			params.PlanStats.IndexesUsed = queryPlanIndexes(plan, meta.Indexes, meta.TableName, params)
+			params.PlanStats.KeyPerCandidate = params.PlanStats.KeyPerCandidate && (bounds == nil || filter.Len() == 0)
 		}
 		rows, err := conn.Query(ctx, q, args...)
 		if err != nil {

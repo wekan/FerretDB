@@ -39,13 +39,15 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 	return c.r.IndexUsage(c.dbName, c.name, meta.Settings.UUID)
 }
 
-func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collection, query string, args []any, stats *backends.QueryPlanStats) []string {
+func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collection, query string, args []any, params *backends.QueryParams) []string {
+	stats := params.PlanStats
 	rows, err := db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
 	if err != nil {
 		return nil
 	}
 	defer rows.Close()
 	seen := make(map[string]bool)
+	searches := 0
 	indexes := make([]string, 0)
 	for rows.Next() {
 		var id, parent, unused int
@@ -59,6 +61,9 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 				stats.Summary = "COLLSCAN"
 			}
 			continue
+		}
+		if target == "SEARCH "+meta.TableName {
+			searches++
 		}
 		usage, _ = strings.CutPrefix(usage, "COVERING ")
 		name, indexed := strings.CutPrefix(usage, "INDEX ")
@@ -78,7 +83,7 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 				if stats != nil {
 					if info, err := index.BackendInfo(); err == nil {
 						stats.AddIndex(info)
-						stats.IDSeek = index.Name == backends.DefaultIndexName && target == "SEARCH "+meta.TableName && len(indexes) == 0
+						stats.KeyPerCandidate = target == "SEARCH "+meta.TableName && len(indexes) == 0 && params.SingleKeyLookup(info)
 					}
 				}
 				seen[index.Name] = true
@@ -94,6 +99,9 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 			stats.Summary = ""
 		}
 		return nil
+	}
+	if stats != nil && searches != 1 {
+		stats.KeyPerCandidate = false
 	}
 	return indexes
 }

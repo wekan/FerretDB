@@ -108,9 +108,10 @@ func explainRows(ctx context.Context, read func(context.Context, string, ...any)
 }
 
 // readPlanIndexes reads selected keys from the statement's traditional EXPLAIN.
-func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...any) (*fsql.Rows, error), query selectStatement, meta *metadata.Collection, stats *backends.QueryPlanStats) []string {
+func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...any) (*fsql.Rows, error), query selectStatement, meta *metadata.Collection, params *backends.QueryParams) []string {
+	stats := params.PlanStats
 	stats.Summary = ""
-	stats.IDSeek = false
+	stats.KeyPerCandidate = false
 	plan, err := explainRows(ctx, read, "EXPLAIN FORMAT=TRADITIONAL "+query.sql, query.args)
 	if err != nil {
 		return nil
@@ -146,9 +147,10 @@ func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...
 		}
 		for _, physical := range keys {
 			if index, ok := names[physical]; ok {
-				stats.AddIndex(index.BackendInfo())
+				info := index.BackendInfo()
+				stats.AddIndex(info)
 				access, _ := row.Get("type")
-				stats.IDSeek = rows.Len() == 1 && index.Name == backends.DefaultIndexName && (access == "const" || access == "ref" || access == "eq_ref")
+				stats.KeyPerCandidate = rows.Len() == 1 && (access == "const" || access == "ref" || access == "eq_ref") && params.SingleKeyLookup(info)
 				used = append(used, index.Name)
 				delete(names, physical)
 			}

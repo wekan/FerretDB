@@ -125,10 +125,11 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		// internal equality tables are not user-visible MongoDB indexes.
 		switch {
 		case byID:
-			params.PlanStats.IDSeek = params.SingleIDEquality() && bounds == nil && index.PartialFilterExpression == nil
+			params.PlanStats.KeyPerCandidate = params.SingleIDEquality() && bounds == nil && index.PartialFilterExpression == nil
 			params.PlanStats.IndexesUsed = []string{backends.DefaultIndexName}
 			params.PlanStats.AddIndex(backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "_id"}}})
 		case storedMembership(index) || ordinaryRange || hashLookup || hashRange:
+			params.PlanStats.KeyPerCandidate = hashLookup && params.SingleKeyLookup(index)
 			params.PlanStats.IndexesUsed = []string{index.Name}
 			params.PlanStats.AddIndex(index)
 		case params.Filter.Len() == 0 && bounds == nil:

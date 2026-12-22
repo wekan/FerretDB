@@ -123,9 +123,9 @@ type QueryParams struct {
 
 // QueryPlanStats describes the storage plan used for a query.
 type QueryPlanStats struct {
-	// IDSeek is true only for a confirmed single-key _id lookup with no
-	// additional storage filters. Each candidate consumes one logical key.
-	IDSeek bool
+	// KeyPerCandidate marks a confirmed lookup where every logical key hit
+	// yields one candidate before the handler rechecks BSON equality.
+	KeyPerCandidate bool
 	// IndexesUsed contains registered index names. Nil means the backend
 	// did not report index information for an executed statement.
 	IndexesUsed []string
@@ -156,6 +156,21 @@ func (p *QueryParams) SingleIDEquality() bool {
 		return true
 	}
 	return false
+}
+
+// SingleKeyLookup checks a confirmed access path. Hashed indexes reject
+// array paths, so even a hash collision produces exactly one key per row.
+// Multiple hash buckets can require extra seeks between returned rows.
+func (p *QueryParams) SingleKeyLookup(index IndexInfo) bool {
+	if index.Name == DefaultIndexName {
+		return p.SingleIDEquality()
+	}
+	if len(index.Key) != 1 || !index.Key[0].Hashed || index.Sparse || index.PartialFilterExpression != nil ||
+		p.Min.Len() != 0 || p.Max.Len() != 0 || p.StartRecordID != 0 || p.Filter.Len() != 1 || !p.Filter.Has(index.Key[0].Field) {
+		return false
+	}
+	values := HashedEqualityValues(p.Filter, index.Key[0].Field)
+	return len(values) == 1 && len(ScalarEqualityHashes(values)) == 1
 }
 
 // AddIndex formats a registered index key pattern in storage plan order.

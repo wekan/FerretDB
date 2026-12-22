@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Count `keysExamined` for confirmed single-bucket hashed index lookups.
+  Include collisions rejected by BSON comparisons and attribute keys to
+  the cursor batch that read them.
+
 - Report `keysExamined` for confirmed single-key `_id` lookups and
   mixed write batches. Include foreign reads in measured aggregation
   batches and report cumulative `execStats.totalKeysExamined` at exhaustion.

@@ -634,3 +634,33 @@ func TestSingleIDEquality(t *testing.T) {
 		require.False(t, q.SingleIDEquality(), "%v", q.Filter)
 	}
 }
+
+func TestSingleHashedLookup(t *testing.T) {
+	t.Parallel()
+	doc := func(args ...any) *types.Document { return must.NotFail(types.NewDocument(args...)) }
+	arr := func(args ...any) *types.Array { return must.NotFail(types.NewArray(args...)) }
+	index := backends.IndexInfo{Name: "by_group", Key: []backends.IndexKeyPair{{Field: "group", Hashed: true}}}
+	for _, value := range []any{"key", int32(7), doc("$eq", "key"), doc("$in", arr("key"))} {
+		q := backends.QueryParams{Filter: doc("group", value)}
+		require.True(t, q.SingleKeyLookup(index))
+	}
+	for _, q := range []backends.QueryParams{
+		{Filter: doc("other", "key")},
+		{Filter: doc("group", "key", "other", true)},
+		{Filter: doc("group", doc("$in", arr("a", "b")))},
+		{Filter: doc("group", doc("$lt", "b"))},
+		{Filter: doc("group", "a"), Max: doc("group", "b")},
+		{Filter: doc("group", "a"), StartRecordID: 2},
+	} {
+		require.False(t, q.SingleKeyLookup(index))
+	}
+	q := backends.QueryParams{Filter: doc("group", "key")}
+	index.Sparse = true
+	require.False(t, q.SingleKeyLookup(index))
+	index.Sparse = false
+	index.PartialFilterExpression = doc("active", true)
+	require.False(t, q.SingleKeyLookup(index))
+	index.PartialFilterExpression = nil
+	index.Key[0].Hashed = false
+	require.False(t, q.SingleKeyLookup(index))
+}

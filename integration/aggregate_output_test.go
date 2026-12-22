@@ -1887,7 +1887,47 @@ func TestProfilerPlans(t *testing.T) {
 	require.Equal(t, bson.A{"_id_"}, rows[2]["indexesUsed"])
 	require.EqualValues(t, 1, rows[1]["keysExamined"], "%v", rows[1])
 	require.EqualValues(t, 2, rows[2]["keysExamined"], "%v", rows[2])
-	require.NotContains(t, rows[0], "keysExamined")
+	require.EqualValues(t, 1, rows[0]["keysExamined"], "%v", rows[0])
+	require.NoError(t, logs.Drop(ctx))
+
+	// A single hashed bucket can span batches. Fractional values with
+	// the same truncated integer share a key but fail the BSON recheck.
+	_, err = c.InsertMany(ctx, []any{bson.M{"group": 7.1}, bson.M{"group": 7.2}, bson.M{"group": 7.3}})
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	hashedOpts := options.Find().SetBatchSize(1)
+	if setup.IsSQLStore(t) {
+		hashedOpts.SetHint("by_group")
+	}
+	cur, err = c.Find(ctx, bson.M{"group": int32(7)}, hashedOpts)
+	require.NoError(t, err)
+	docs = nil
+	require.NoError(t, cur.All(ctx, &docs))
+	require.Empty(t, docs)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	var collision bson.M
+	require.NoError(t, logs.FindOne(ctx, bson.M{"op": "query"}).Decode(&collision))
+	require.EqualValues(t, 3, collision["keysExamined"], "%v", collision)
+	require.EqualValues(t, 0, collision["nreturned"])
+	require.NoError(t, logs.Drop(ctx))
+
+	_, err = c.InsertMany(ctx, []any{bson.M{"group": "duplicate"}, bson.M{"group": "duplicate"}, bson.M{"group": "duplicate"}})
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	cur, err = c.Find(ctx, bson.M{"group": bson.M{"$eq": "duplicate"}}, hashedOpts.SetBatchSize(2))
+	require.NoError(t, err)
+	hashedID := cur.ID()
+	require.NotZero(t, hashedID)
+	require.NoError(t, cur.All(ctx, &docs))
+	require.Len(t, docs, 3)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	cur, err = logs.Find(ctx, bson.M{"cursorid": hashedID}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 2)
+	require.EqualValues(t, 2, rows[0]["keysExamined"], "%v", rows)
+	require.EqualValues(t, 1, rows[1]["keysExamined"], "%v", rows)
 	require.NoError(t, logs.Drop(ctx))
 
 	// A branch opened only on getMore still belongs to the originating plan.

@@ -390,7 +390,7 @@ func (h *Handler) makeNextBatch(ctx context.Context, c *cursor.Cursor, batchSize
 		r.stats.plan.IndexesUsed = c.PlanIndexes
 		r.findBatch = c.Origin == "find" && c.Type == cursor.Normal
 		if data, ok := c.Data.(*findCursorData); ok && r.findBatch {
-			r.stats.plan.IDSeek = data.idSeek
+			r.stats.plan.KeyPerCandidate = data.keyPerCandidate
 		}
 	}
 	if err != nil {

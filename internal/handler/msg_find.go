@@ -224,13 +224,13 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		Budget:      cursorBudget,
 		Cancel:      cancelCursor,
 		Data: &findCursorData{
-			idSeek:       reads != nil && reads.plan.IDSeek,
-			coll:         coll,
-			qp:           qp,
-			findParams:   params,
-			textIndex:    textIndex,
-			notifier:     notifier,
-			notification: notification,
+			keyPerCandidate: reads != nil && reads.plan.KeyPerCandidate,
+			coll:            coll,
+			qp:              qp,
+			findParams:      params,
+			textIndex:       textIndex,
+			notifier:        notifier,
+			notification:    notification,
 		},
 		DB:         params.DB,
 		Collection: params.Collection,
@@ -309,14 +309,14 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 }
 
 type findCursorData struct {
-	idSeek       bool
-	tailMu       sync.Mutex
-	coll         backends.Collection
-	qp           *backends.QueryParams
-	findParams   *common.FindParams
-	textIndex    *common.TextIndex
-	notifier     oplogNotifier
-	notification <-chan struct{}
+	keyPerCandidate bool
+	tailMu          sync.Mutex
+	coll            backends.Collection
+	qp              *backends.QueryParams
+	findParams      *common.FindParams
+	textIndex       *common.TextIndex
+	notifier        oplogNotifier
+	notification    <-chan struct{}
 }
 
 // parseFindParams parses and binds the expressions shared by find and explain.

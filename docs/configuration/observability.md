@@ -300,10 +300,20 @@ for a hit and zero for a miss. A hit still counts when a later stage
 discards the document. For example, `distinct` can examine one key and
 return no values if the requested field is absent.
 
+FerretDB also counts entries for a confirmed equality lookup in one
+bucket of a single-field hashed index. The count includes candidates
+that fail BSON equality after the lookup. For example, the values
+`7.1`, `7.2` and `7.3` share the integer hash for `7`. With one document
+per value, a hashed lookup for `7` can report `keysExamined: 3` and
+`nreturned: 0`. Shared SQL storage reports this count when the query
+uses a matching hashed index hint.
+
 These measurements cover direct equality, `$eq` and single-element
-`$in` when the backend identifies an eligible lookup. A write batch
-sums the measured keys of its executed statements. Cursor batches
-charge each key to the batch that fetched it, including when a result
+`$in` when the backend identifies an eligible lookup. Extra predicates,
+multiple hash buckets, sparse and partial hashed indexes can prevent
+measurement. A write batch sums the measured keys of its executed
+statements. Cursor batches charge each key to the batch that fetched
+it, including when a result
 is held for the next batch to stay within the BSON size limit.
 The last aggregation record also reports `execStats.totalKeysExamined`
 across batches and foreign reads when all sources can be measured.
