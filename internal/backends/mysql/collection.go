@@ -172,10 +172,11 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 			q += " FORCE INDEX (" + metadata.QuoteIdent(hint.Index) + ")"
 		}
 		hintedHash = slices.ContainsFunc(hint.Key, func(key metadata.IndexKeyPair) bool { return key.Hashed })
-		bounds, err = indexcollation.Bounds(hint.BackendInfo(), params.Min, params.Max, params.OrderByIndex || hint.Sparse)
+		bounds, err = indexcollation.Bounds(hint.BackendInfo(), params.Min, params.Max, params.OrderByIndex || params.IndexKeyFilter != nil || hint.Sparse)
 		if err != nil {
 			return query, fallback, err
 		}
+		bounds.SetKeyFilter(params.IndexKeyFilter)
 		if hint.Sparse {
 			bounds.SetSparse()
 		}

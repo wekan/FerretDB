@@ -41,10 +41,11 @@ type collection struct {
 const documentsByDatabase = " FROM ferret_documents d JOIN ferret_collections c ON d.collection_id = c.collection_id WHERE c.database_name = "
 
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
-	index, bounds, err := c.readIndex(ctx, params.IndexHint, params.Filter, params.SparseFilter, params.Min, params.Max, params.OrderByIndex)
+	index, bounds, err := c.readIndex(ctx, params.IndexHint, params.Filter, params.SparseFilter, params.Min, params.Max, params.OrderByIndex || params.IndexKeyFilter != nil)
 	if err != nil {
 		return nil, queryError(ctx, err)
 	}
+	bounds.SetKeyFilter(params.IndexKeyFilter)
 	p := c.dialect.bind
 	query := "SELECT d.record_id"
 	onlyIDs := params.OnlyRecordIDs && bounds == nil

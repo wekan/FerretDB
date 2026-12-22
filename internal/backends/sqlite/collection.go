@@ -84,10 +84,11 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	distinctPushdown := params.DistinctField != "" && len(params.DecodeFields) != 0 &&
 		!params.OnlyRecordIDs && !meta.HasRecordIDs()
-	index, membership, bounds, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max, params.OrderByIndex)
+	index, membership, bounds, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max, params.OrderByIndex || params.IndexKeyFilter != nil)
 	if err != nil {
 		return nil, err
 	}
+	bounds.SetKeyFilter(params.IndexKeyFilter)
 	if index == "" {
 		if numericIndex, field := preferredNumericRangeIndex(meta.TableName, meta.Settings.Indexes, params.Filter); field != "" {
 			q := fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %q ON %q (%s)`, numericIndex, meta.TableName,

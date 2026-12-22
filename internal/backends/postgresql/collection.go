@@ -101,11 +101,12 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	var placeholder metadata.Placeholder
 
 	where, args, filter, bounds, err := c.prepareIndexedRead(&placeholder, meta, params.Filter, params.IndexHint,
-		params.Min, params.Max, params.OrderByIndex, params.Limit == 0 && !params.OnlyRecordIDs)
+		params.Min, params.Max, params.OrderByIndex || params.IndexKeyFilter != nil, params.Limit == 0 && !params.OnlyRecordIDs)
 	if err != nil {
 		return nil, err
 	}
 
+	bounds.SetKeyFilter(params.IndexKeyFilter)
 	// Membership tests through the arrays' GIN indexes (query_multikey.go).
 	if mk, mkArgs := multikeyWhere(&placeholder, meta, filter); mk != "" {
 		if where == "" {

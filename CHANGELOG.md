@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Automatically select matching collated B-tree indexes for unhinted
+  finds with top-level string predicates or compatible sorts. Filter
+  compound and multikey entries before candidate accounting and report
+  the selected index in `explain` as `queryPlanner.collatedIndex`.
+
 - Support explicit collated B-tree index hints and locale-aware `find`
   bounds on SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL
   stores. Compare compound and multikey entries in index order, preserve

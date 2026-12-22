@@ -39,6 +39,7 @@ func NewComputed(keys []backends.IndexKeyPair, extract func(*types.Document) ([]
 
 // Bounds is an inclusive lower and exclusive upper interval in BSON index-key order.
 type Bounds struct {
+	keyFilter func([]any) bool
 	transform func(any) any
 	extract   func(*types.Document) ([]any, error)
 	keys      []backends.IndexKeyPair
@@ -273,6 +274,9 @@ func (b *Bounds) walkKeys(paths []indexPathValue, firstInOrder, validateOnly boo
 		key := make([]any, len(paths))
 		for i, p := range paths {
 			key[i] = b.comparisonKey(p.value)
+		}
+		if b.keyFilter != nil && !b.keyFilter(key) {
+			return nil, nil
 		}
 		if visit != nil {
 			return nil, visit(key)
@@ -692,4 +696,12 @@ func (b *Bounds) comparisonKey(v any) any {
 		v = types.CopyValue(v)
 	}
 	return b.transform(v)
+}
+
+// SetKeyFilter restricts a locale scan to matching index tuples. Comparison
+// keys have already been transformed using the selected index's collation.
+func (b *Bounds) SetKeyFilter(matches func([]any) bool) {
+	if b != nil && b.transform != nil {
+		b.keyFilter = matches
+	}
 }

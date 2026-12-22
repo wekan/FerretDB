@@ -3960,3 +3960,56 @@ func TestBoundsLocaleCollation(t *testing.T) {
 	require.EqualValues(t, 6, docs[1]["_id"])
 	require.Equal(t, bson.A{"x0", "X3", "x11"}, docs[1]["labels"])
 }
+
+func TestAutoLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "name": "École", "label": "Item10"},
+		bson.M{"_id": 2, "name": "ECOLE", "label": "Item2"},
+		bson.M{"_id": 3, "name": "Ecole", "label": "Item1"},
+		bson.M{"_id": 4, "name": "other", "label": "Item2"},
+	})
+	require.NoError(t, err)
+	loc := &options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}
+	locale := bson.M{"locale": "en", "strength": 1, "numericOrdering": true, "caseLevel": false}
+	create := func(name string, key bson.D, opts *options.IndexOptions) {
+		t.Helper()
+		_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key, Options: opts.SetName(name)})
+		require.NoError(t, err)
+	}
+	create("wrong", bson.D{{"name", 1}, {"label", -1}}, options.Index().SetCollation(&options.Collation{Locale: "en", Strength: 2}))
+	create("incomplete", bson.D{{"name", 1}, {"missing", 1}}, options.Index().SetCollation(loc).SetSparse(true))
+	q := bson.M{"name": "ecole"}
+	explain := func(filter bson.M, selected string, candidates, returned int, extra ...bson.E) {
+		t.Helper()
+		cmd := append(bson.D{{"find", c.Name()}, {"filter", filter}, {"collation", locale}}, extra...)
+		var reply bson.M
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&reply))
+		planner := reply["queryPlanner"].(bson.M)
+		if selected == "" {
+			require.NotContains(t, planner, "collatedIndex")
+		} else {
+			require.Equal(t, selected, planner["collatedIndex"])
+		}
+		stats := reply["executionStats"].(bson.M)
+		require.EqualValues(t, candidates, stats["nCandidatesRead"])
+		require.EqualValues(t, returned, stats["nReturned"])
+	}
+	explain(q, "", 4, 3)
+	create("names", bson.D{{"name", 1}}, options.Index().SetCollation(loc))
+	create("by_label", bson.D{{"name", 1}, {"label", 1}}, options.Index().SetCollation(loc))
+	explain(q, "names", 3, 3)
+	explain(q, "by_label", 3, 3, bson.E{Key: "sort", Value: bson.D{{"label", -1}}})
+	explain(bson.M{"name": bson.M{"$eq": "ecole"}, "label": bson.M{"$gte": "item2"}}, "by_label", 2, 2)
+	explain(bson.M{"name": bson.M{"$in": bson.A{"ecole", "ÉCOLE"}}}, "names", 3, 3)
+	explain(q, "", 4, 3, bson.E{Key: "hint", Value: "_id_"})
+	explain(bson.M{}, "names", 4, 4, bson.E{Key: "sort", Value: bson.D{{"name", 1}}})
+	cur, err := c.Find(ctx, q, options.Find().SetSort(bson.D{{"label", 1}}).SetCollation(loc).SetBatchSize(1).SetProjection(bson.M{"_id": 1}))
+	require.NoError(t, err)
+	var docs []bson.M
+	require.NoError(t, cur.All(ctx, &docs))
+	require.Equal(t, []bson.M{{"_id": int32(3)}, {"_id": int32(2)}, {"_id": int32(1)}}, docs)
+	_, err = c.InsertOne(ctx, bson.M{"_id": 5, "name": "école", "label": bson.A{"Item1", "Item11"}})
+	require.NoError(t, err)
+	explain(bson.M{"name": "ecole", "label": bson.M{"$gt": "Item10", "$lt": "Item2"}}, "by_label", 2, 1)
+}

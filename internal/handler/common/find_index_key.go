@@ -238,6 +238,10 @@ func (r projectionRank) betterThan(best projectionRank, idx, selected *backends.
 	if selected == nil || r.priority != 2 || idx.Key[0].Field != selected.Key[0].Field {
 		return false
 	}
+	return r.betterPrefix(best, idx, selected)
+}
+
+func (r projectionRank) betterPrefix(best projectionRank, idx, selected *backends.IndexInfo) bool {
 	if r.equal != best.equal {
 		return r.equal > best.equal
 	}

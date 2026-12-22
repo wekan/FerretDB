@@ -348,7 +348,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if findQuery, err = h.makeFindQueryParams(connCtx, find, &cInfo); err != nil {
 			return nil, err
 		}
-		if err := validateBoundCollation(connCtx, coll, findQuery, find.Collation); err != nil {
+		if err := h.planFindIndex(connCtx, coll, findQuery, find, &cInfo); err != nil {
 			return nil, err
 		}
 		var filter *types.Document
@@ -415,6 +415,9 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		return nil, lazyerrors.Error(indexHintError(err))
 	}
 
+	if find != nil && find.Hint == nil && find.Collation != nil && findQuery.IndexHint != nil {
+		res.QueryPlanner.Set("collatedIndex", findQuery.IndexHint)
+	}
 	reply := must.NotFail(types.NewDocument(
 		"queryPlanner", res.QueryPlanner,
 		"explainVersion", "1",

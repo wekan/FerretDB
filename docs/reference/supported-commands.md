@@ -157,6 +157,42 @@ Use ordinary field sorts. Unsupported combinations include
 `backwards` ordering. Locale tables can differ from MongoDB's ICU version.
 The option applies to the individual command.
 
+### Automatic selection of collated indexes
+
+An unhinted `find` on an ordinary collection can use a visible B-tree
+index with the same effective collation as the query. For example, the
+following query can use both fields of the compound index.
+
+```javascript
+const rules = { locale: "en", strength: 1, numericOrdering: true };
+db.schools.createIndex(
+  { name: 1, label: 1 },
+  { name: "by_label", collation: rules }
+);
+db.schools.find({ name: "ecole", label: { $gte: "item2" } })
+  .collation(rules)
+  .sort({ label: 1 })
+  .explain("executionStats")
+```
+
+Look for `queryPlanner.collatedIndex` to see which index FerretDB selected.
+The planner favors longer equality prefixes, compatible sorts, more
+constrained fields, then shorter indexes and catalog order. It considers
+top-level string equality, `$eq`, string-only `$in`, range comparisons
+and matching sorts. A sort can start after equality fields.
+
+FerretDB checks expanded index keys before counting candidates and
+rechecks the full filter on the original documents. Different elements
+of an array can satisfy opposite ends of a range, so only one end narrows
+the index scan. `executionStats.nCandidatesRead` counts documents passed
+to the handler. The SQL engine can still scan additional rows, and the
+handler applies explicit sorts.
+
+Explicit hints take precedence. Automatic selection skips hidden, sparse,
+partial and specialized indexes, natural-order scans, capped collections
+and time series. A query with no eligible index retains its locale-aware
+comparisons.
+
 ### Index hints with collation
 
 Use an index name or key pattern with `find`, `count`, `distinct`, supported
@@ -209,8 +245,7 @@ descending directions. For arrays, the first qualifying index key
 determines the document's position when no explicit sort is given.
 FerretDB compares locale keys after reading index candidates, so a
 collated range can scan more entries than a binary range. Results retain
-the original BSON values. Use an explicit hint to select a collated
-index. Automatic selection remains limited.
+the original BSON values. Explicit bounds still require a hint.
 
 ### Regex filters with collation
 

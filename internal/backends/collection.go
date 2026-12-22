@@ -83,7 +83,10 @@ type QueryParams struct {
 	SparseFilter *types.Document
 	// IndexHint is an optional index name or key pattern for capable backends.
 	IndexHint any
-	Min, Max  *types.Document
+	// IndexKeyFilter narrows expanded tuples before candidate accounting.
+	// The handler still rechecks the full predicate on the source document.
+	IndexKeyFilter func([]any) bool `json:"-"`
+	Min, Max       *types.Document
 	// OrderByIndex requests BSON index-key order for a hinted find without an explicit sort.
 	OrderByIndex bool
 

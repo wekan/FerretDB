@@ -132,7 +132,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, err
 	}
 
-	if err := validateBoundCollation(connCtx, coll, qp, params.Collation); err != nil {
+	if err := h.planFindIndex(connCtx, coll, qp, params, &cInfo); err != nil {
 		return nil, err
 	}
 	if lookup != nil {
@@ -894,4 +894,27 @@ func hasCollatableBound(bound *types.Document) bool {
 		}
 	}
 	return false
+}
+
+// planFindIndex is shared by find and both explain modes. An explicit
+// interval must still have an explicit hint, even if an index is eligible.
+func (h *Handler) planFindIndex(ctx context.Context, coll backends.Collection, qp *backends.QueryParams, p *common.FindParams, info *backends.CollectionInfo) error {
+	if err := validateBoundCollation(ctx, coll, qp, p.Collation); err != nil {
+		return err
+	}
+	spec, _ := p.Collation.(*types.Document)
+	if spec == nil || p.Hint != nil || p.NaturalDirection != 0 || p.Tailable || h.DisablePushdown ||
+		!info.IndexBounds || info.Name == "" || info.Capped() || info.TimeSeries != nil || info.TimeSeriesBucket ||
+		p.Filter.Len() == 0 && p.Sort.Len() == 0 {
+		return nil
+	}
+	list, err := coll.ListIndexes(ctx, &backends.ListIndexesParams{CatalogOrder: true})
+	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	p.SelectCollatedIndex(qp, list.Indexes, func(index *types.Document) bool { return indexCollationsEqual(index, spec) })
+	return nil
 }

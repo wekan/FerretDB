@@ -7,6 +7,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -186,4 +187,124 @@ func comparisonOperands(ctx context.Context, left, right any) (any, any) {
 func compareFilterOrder(ctx context.Context, left, right any, order types.SortType) types.CompareResult {
 	left, right = comparisonOperands(ctx, left, right)
 	return types.CompareOrderForOperator(left, right, order)
+}
+
+// SelectCollatedIndex ranks complete B-tree indexes by the usable equality
+// prefix, sort coverage, range and width. Incomplete indexes need a proof
+// of membership before they can safely replace a collection scan.
+func (p *FindParams) SelectCollatedIndex(qp *backends.QueryParams, indexes []backends.IndexInfo, compatible func(*types.Document) bool) {
+	var best *backends.IndexInfo
+	var bestRank projectionRank
+	for i := range indexes {
+		idx := &indexes[i]
+		if idx.Hidden || idx.Sparse || idx.PartialFilterExpression != nil || idx.Collation == nil || len(idx.Key) == 0 || !compatible(idx.Collation) {
+			continue
+		}
+		var rank projectionRank
+		eligible := true
+		var predicates []func(string) bool
+		for j, key := range idx.Key {
+			if key.Hashed || key.Text || key.Sphere2D || key.Plane2D {
+				eligible = false
+				break
+			}
+			if j != rank.equal || strings.Contains(key.Field, ".") {
+				continue
+			}
+			check, equal := p.localeIndexCondition(indexCondition(p.Filter, key.Field))
+			if check == nil {
+				continue
+			}
+			predicates = append(predicates, check)
+			rank.bound++
+			if equal {
+				rank.equal++
+			}
+		}
+		if !eligible {
+			continue
+		}
+		for n := 0; n <= rank.equal; n++ {
+			if _, ok := indexSortDirection(idx.Key[n:], p.Sort); ok {
+				rank.ordered = true
+				break
+			}
+		}
+		if rank.bound == 0 && !rank.ordered {
+			continue
+		}
+		if best != nil && !rank.betterPrefix(bestRank, idx, best) {
+			continue
+		}
+		best, bestRank = idx, rank
+		qp.IndexHint = idx.Name
+		qp.DecodeFields = nil
+		qp.OrderByIndex = p.Sort.Len() == 0
+		qp.IndexKeyFilter = nil
+		if len(predicates) != 0 {
+			qp.IndexKeyFilter = func(values []any) bool {
+				for j, test := range predicates {
+					if j >= len(values) {
+						return true
+					}
+					// Leave other BSON types, including nested arrays, for the matcher.
+					if key, ok := values[j].(string); ok && !test(key) {
+						return false
+					}
+				}
+				return true
+			}
+		}
+	}
+}
+
+// A multikey range may match its lower and upper conditions on separate
+// elements. Use just one necessary comparison and recheck the full filter.
+func (p *FindParams) localeIndexCondition(v any) (func(string) bool, bool) {
+	if text, ok := v.(string); ok {
+		key := p.comparisonKey(text).(string)
+		return func(actual string) bool { return actual == key }, true
+	}
+	expr, ok := v.(*types.Document)
+	if !ok || expr.Len() == 0 || !strings.HasPrefix(expr.Command(), "$") {
+		return nil, false
+	}
+	for _, op := range []string{"$eq", "$in", "$lt", "$lte", "$gt", "$gte"} {
+		operand := indexCondition(expr, op)
+		if op == "$in" {
+			list, ok := operand.(*types.Array)
+			if !ok || list.Len() == 0 {
+				continue
+			}
+			keys := map[string]bool{}
+			for i := range list.Len() {
+				text, ok := must.NotFail(list.Get(i)).(string)
+				if !ok {
+					return nil, false
+				}
+				keys[p.comparisonKey(text).(string)] = true
+			}
+			return func(actual string) bool { return keys[actual] }, len(keys) == 1
+		}
+		text, ok := operand.(string)
+		if !ok {
+			continue
+		}
+		key := p.comparisonKey(text).(string)
+		return func(actual string) bool {
+			switch op {
+			case "$eq":
+				return actual == key
+			case "$lt":
+				return actual < key
+			case "$lte":
+				return actual <= key
+			case "$gt":
+				return actual > key
+			default:
+				return actual >= key
+			}
+		}, op == "$eq"
+	}
+	return nil, false
 }
