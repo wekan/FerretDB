@@ -66,8 +66,7 @@ newest push, and the platforms each test image publishes from its registry.
   and stages beyond match,
   sort, skip, limit, count, group, project, set, addFields, setWindowFields,
   lookup, graphLookup and unionWith.
-  Extend locale-specific find execution to regex filters,
-  tailable cursors and collated index selection.
+  Extend locale-specific find execution to regex filters and collated index selection.
   Extend locale comparisons to writes and remaining read commands
   beyond unhinted find, count, distinct and counting pipelines.
   Implement locale-specific collection defaults and index comparison semantics.

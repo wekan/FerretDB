@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support locale-aware tailable cursors on capped collections in forward
+  natural order. Keep the find locale for filters and computed projections
+  on subsequent `getMore` calls, with or without `awaitData`.
+
 - Apply the find locale to computed projections, including constant
   expressions, nested fields and `_id`. Support `$slice`, `$elemMatch` and
   positional array projections while preserving original element values.

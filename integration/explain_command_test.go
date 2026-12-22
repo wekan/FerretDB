@@ -3420,3 +3420,64 @@ func TestProjectionLocaleCollation(t *testing.T) {
 	require.ErrorAs(t, err, &failure)
 	require.EqualValues(t, 238, failure.Code)
 }
+
+func TestTailableLocaleCollation(t *testing.T) {
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	for _, await := range []bool{false, true} {
+		t.Run(fmt.Sprintf("awaitData=%t", await), func(t *testing.T) {
+			name := fmt.Sprintf("tail_%t", await)
+			require.NoError(t, db.CreateCollection(ctx, name, options.CreateCollection().SetCapped(true).SetSizeInBytes(1<<20)))
+			c := db.Collection(name)
+			t.Cleanup(func() { _ = c.Drop(ctx) })
+			insert := func(id int, school, label string) {
+				t.Helper()
+				_, err := c.InsertOne(ctx, bson.M{"_id": id, "school": school, "label": label})
+				require.NoError(t, err)
+			}
+			insert(1, "other", "Item1")
+			cmd := bson.D{
+				{"find", name}, {"tailable", true}, {"awaitData", await}, {"batchSize", 1},
+				{"sort", bson.D{{"$natural", 1}}},
+				{"filter", bson.M{"school": "ecole", "label": bson.M{"$lt": "Item10"}}},
+				{"projection", bson.M{"school": 1, "second": bson.M{"$eq": bson.A{"$label", "item2"}}}},
+				{"collation", bson.M{"locale": "en", "strength": 1, "numericOrdering": true}},
+			}
+			var cursorID int64
+			read := func(command bson.D, batch string) bson.A {
+				t.Helper()
+				var res struct{ Cursor bson.M }
+				require.NoError(t, db.RunCommand(ctx, command).Decode(&res))
+				id := res.Cursor["id"].(int64)
+				require.NotZero(t, id)
+				if cursorID != 0 {
+					require.Equal(t, cursorID, id)
+				}
+				cursorID = id
+				return res.Cursor[batch].(bson.A)
+			}
+			require.Empty(t, read(cmd, "firstBatch"))
+			t.Cleanup(func() { _ = db.RunCommand(ctx, bson.D{{"killCursors", name}, {"cursors", bson.A{cursorID}}}).Err() })
+			more := func() bson.A {
+				t.Helper()
+				get := bson.D{{"getMore", cursorID}, {"collection", name}, {"batchSize", 1}}
+				if await {
+					get = append(get, bson.E{Key: "maxTimeMS", Value: 250})
+				}
+				return read(get, "nextBatch")
+			}
+			insert(2, "École", "Item2")
+			insert(3, "ecole", "Item20")
+			insert(4, "ECOLE", "Item3")
+			require.Equal(t, bson.A{bson.M{"_id": int32(2), "school": "École", "second": true}}, more())
+			require.Equal(t, bson.A{bson.M{"_id": int32(4), "school": "ECOLE", "second": false}}, more())
+			require.Empty(t, more())
+			insert(5, "Ecole", "ITEM2")
+			require.Equal(t, bson.A{bson.M{"_id": int32(5), "school": "Ecole", "second": true}}, more())
+			cmd[4].Value = bson.D{{"school", 1}}
+			var failure mongo.CommandError
+			require.ErrorAs(t, db.RunCommand(ctx, cmd).Err(), &failure)
+			require.EqualValues(t, 2, failure.Code)
+		})
+	}
+}

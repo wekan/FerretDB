@@ -17,8 +17,13 @@ import (
 func (p *FindParams) SetFindCollation(spec *types.Document, transform func(any) any) error {
 	unsupported := handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
 		"Locale collation requires supported find comparisons and projections and an unhinted scan", "collation")
-	if p.Hint != nil || p.Min.Len() != 0 || p.Max.Len() != 0 || p.ReturnKey || p.Tailable || !collatableFilter(p.Filter) || (p.Let != nil && !CollatableOperand(p.Let)) {
+	if p.Hint != nil || p.Min.Len() != 0 || p.Max.Len() != 0 || p.ReturnKey || !collatableFilter(p.Filter) || (p.Let != nil && !CollatableOperand(p.Let)) {
 		return unsupported
+	}
+	// A tail resumes by record ID. A field sort could move new records
+	// before the checkpoint. Forward $natural has already been normalized.
+	if p.Tailable && p.Sort.Len() != 0 {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "tailable cursors require forward natural order")
 	}
 	for _, field := range p.Sort.Keys() {
 		if strings.HasSuffix(field, ".$") {

@@ -153,9 +153,33 @@ db.schools.find(
 ```
 
 Use ordinary field sorts. Unsupported combinations include regex filters,
-`$meta` projections, index hints, explicit bounds, `returnKey`, tailable cursors and custom
+`$meta` projections, index hints, explicit bounds, `returnKey` and custom
 `backwards` ordering. Locale tables can differ from MongoDB's ICU version.
 The option applies to the individual command.
+
+### Locale-aware tailable cursors
+
+On a capped collection, use `tailable: true` and omit the sort or specify
+`{ $natural: 1 }`. Field sorts and reverse traversal are unsupported because
+the cursor resumes in insertion order. For example, on a capped `events`
+collection, this command matches both `École` and `ECOLE`.
+
+```javascript
+const tail = db.runCommand({
+  find: "events", tailable: true, awaitData: true,
+  filter: { school: "ecole" },
+  projection: { school: 1, second: { $eq: ["$label", "item2"] } },
+  collation: { locale: "en", strength: 1 }
+})
+db.runCommand({
+  getMore: tail.cursor.id, collection: "events", maxTimeMS: 1000
+})
+```
+
+The cursor keeps the original collation for filtering and projection.
+An empty batch with a nonzero cursor ID means the cursor can be polled
+again. Omit `awaitData` for immediate polls and omit `maxTimeMS` on those
+`getMore` calls. Close the cursor when finished.
 
 ### Locale-aware counts and distinct values
 
