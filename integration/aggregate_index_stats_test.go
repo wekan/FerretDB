@@ -407,7 +407,7 @@ func TestCollModIndexVisibility(t *testing.T) {
 }
 
 func TestCollModUniqueConversion(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsMySQL(t) && !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	ctx, c := setup.Setup(t)
@@ -436,7 +436,7 @@ func TestCollModUniqueConversion(t *testing.T) {
 	}
 	stats := func(prepared, unique bool, want int64) {
 		t.Helper()
-		if setup.IsSQLStore(t) || setup.IsPostgreSQL(t) {
+		if setup.IsSQLStore(t) || setup.IsPostgreSQL(t) || setup.IsMySQL(t) {
 			cur, err := c.Indexes().List(ctx)
 			require.NoError(t, err)
 			var data []struct {
@@ -525,7 +525,7 @@ func TestCollModUniqueConversion(t *testing.T) {
 }
 
 func TestCollModUniqueKeys(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsMySQL(t) && !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	for _, sparse := range []bool{false, true} {
@@ -710,7 +710,7 @@ func TestCollModUniqueOversizedFirstID(t *testing.T) {
 }
 
 func TestCollModUniqueConflictOrder(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsMySQL(t) && !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	ctx, c := setup.Setup(t)
@@ -747,7 +747,7 @@ func TestCollModUniqueConflictOrder(t *testing.T) {
 }
 
 func TestCollModUniquePartial(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsMySQL(t) && !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires partial uniqueness")
 	}
 	for _, direct := range []bool{false, true} {
@@ -801,7 +801,7 @@ func TestCollModUniquePartial(t *testing.T) {
 }
 
 func TestCollModUniqueCollation(t *testing.T) {
-	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires collated unique indexes")
 	}
 	for _, tc := range []struct {
@@ -936,7 +936,7 @@ func TestCollModUniqueCollation(t *testing.T) {
 }
 
 func TestCollModUniqueMixedCollations(t *testing.T) {
-	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires collated unique indexes")
 	}
 	ctx, c := setup.Setup(t)
@@ -963,7 +963,7 @@ func TestCollModUniqueMixedCollations(t *testing.T) {
 }
 
 func TestCollModUniqueCollationUnsupported(t *testing.T) {
-	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) {
+	if !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) {
 		t.Skip("requires locale option validation")
 	}
 	ctx, c := setup.Setup(t)
@@ -985,7 +985,7 @@ func TestCollModUniqueCollationUnsupported(t *testing.T) {
 }
 
 func TestCollModUniqueSparseCollation(t *testing.T) {
-	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires collated sparse indexes")
 	}
 	for _, direct := range []bool{false, true} {
@@ -1047,7 +1047,7 @@ func TestCollModUniqueSparseCollation(t *testing.T) {
 }
 
 func TestCollModUniquePartialCollation(t *testing.T) {
-	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires collated partial indexes")
 	}
 	for _, direct := range []bool{false, true} {
@@ -1110,7 +1110,7 @@ func TestCollModUniquePartialCollation(t *testing.T) {
 }
 
 func TestCollModUniqueLocaleRange(t *testing.T) {
-	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires locale-aware partial membership")
 	}
 	for _, tc := range []struct{ name, locale, min, max, inside, outside string }{
@@ -1179,7 +1179,7 @@ func TestCollModUniqueLocaleRange(t *testing.T) {
 }
 
 func TestCollModUniqueWrites(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsMySQL(t) && !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	ctx, c := setup.Setup(t)
@@ -1208,7 +1208,7 @@ func TestCollModUniqueWrites(t *testing.T) {
 }
 
 func TestCollModUniquePartialCompound(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+	if !setup.IsMySQL(t) && !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires partial uniqueness")
 	}
 	ctx, c := setup.Setup(t)
@@ -1250,8 +1250,8 @@ func TestCollModUniquePartialCompound(t *testing.T) {
 }
 
 func TestCollModUniqueConcurrent(t *testing.T) {
-	if !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("native PostgreSQL uniqueness serialization")
+	if !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires concurrent uniqueness checks")
 	}
 	ctx, c := setup.Setup(t)
 	_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"value", 1}}})
@@ -1282,7 +1282,7 @@ func TestCollModUniqueConcurrent(t *testing.T) {
 }
 
 func TestCollModUniquePartialConcurrent(t *testing.T) {
-	if !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+	if !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires concurrent partial index updates")
 	}
 	ctx, c := setup.Setup(t)

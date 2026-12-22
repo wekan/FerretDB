@@ -253,7 +253,7 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 		}
 		for i := range meta.Indexes {
 			idx := &meta.Indexes[i]
-			if !idx.Sparse || idx.SparseColumn == "" || idx.Hidden || idx.PartialFilterExpression != nil || hint != nil && len(hint.Key) <= len(idx.Key) {
+			if !idx.Sparse || idx.SparseColumn == "" || idx.Hidden || idx.Collation != nil || idx.PartialFilterExpression != nil || hint != nil && len(hint.Key) <= len(idx.Key) {
 				continue
 			}
 			fields := make([]string, len(idx.Key))
@@ -427,7 +427,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		if err := metadata.ValidateWriteIndexKeys(current.Indexes, params.Docs); err != nil {
 			return err
 		}
-		if err := metadata.ValidateUniqueSparseKeys(ctx, tx, c.dbName, meta.TableName, current.Indexes, params.Docs, nil); err != nil {
+		if err := metadata.ValidateManagedUniqueKeys(ctx, tx, c.dbName, meta.TableName, current.Indexes, params.Docs, nil); err != nil {
 			return err
 		}
 		hashed := current.WriteHashIndexes()
@@ -493,12 +493,12 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		if err := metadata.ValidateWriteIndexKeys(current.Indexes, params.Docs); err != nil {
 			return err
 		}
-		if metadata.HasUniqueSparseIndex(current.Indexes) {
+		if metadata.HasManagedUniqueIndex(current.Indexes) {
 			ids := make([]any, len(params.Docs))
 			for i := range ids {
 				ids[i] = params.LookupID(i)
 			}
-			if err := metadata.ValidateUniqueSparseKeys(ctx, tx, c.dbName, meta.TableName, current.Indexes, params.Docs, ids); err != nil {
+			if err := metadata.ValidateManagedUniqueKeys(ctx, tx, c.dbName, meta.TableName, current.Indexes, params.Docs, ids); err != nil {
 				if backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID) {
 					return handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateKeyInsert, err.Error())
 				}
@@ -933,6 +933,11 @@ func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends
 	return old.Expiration, nil
 }
 
+// ModifyUniqueIndex uses the same catalog transaction as other index edits.
+func (c *collection) ModifyUniqueIndex(ctx context.Context, change backends.IndexModification) (*backends.PreviousIndexOptions, error) {
+	return c.ModifyIndex(ctx, change)
+}
+
 // ModifyIndex checks companion options before changing the catalog.
 func (c *collection) ModifyIndex(ctx context.Context, expiration backends.IndexModification) (*backends.PreviousIndexOptions, error) {
 	if expiration.Images != nil {
@@ -985,6 +990,9 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 	}
 	return &backends.ListIndexesResult{TextIndexMetadata: true, Indexes: indexes}, nil
 }
+
+// SupportsCollatedSparseIndexes enables locale-aware sparse uniqueness.
+func (c *collection) SupportsCollatedSparseIndexes() bool { return true }
 
 // SupportsSparseIndexes reports support for ordinary sparse indexes.
 func (c *collection) SupportsSparseIndexes() bool { return true }

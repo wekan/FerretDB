@@ -340,3 +340,46 @@ func TestMySQLSparseMembership(t *testing.T) {
 		})
 	}
 }
+
+func TestMySQLUniqueRestart(t *testing.T) {
+	base := os.Getenv("TEST_MYSQL_URL")
+	if base == "" {
+		t.Skip("requires a MySQL test server")
+	}
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	uri := testutil.TestMySQLURI(t, ctx, base)
+	open := func() backends.Collection {
+		r, err := metadata.NewRegistry(uri, testutil.Logger(t), must.NotFail(state.NewProvider("")))
+		require.NoError(t, err)
+		t.Cleanup(r.Close)
+		return newCollection(r, testutil.DirectoryName(t), "accounts")
+	}
+	doc := func(id int32, active bool) *types.Document {
+		return must.NotFail(types.NewDocument("_id", id, "active", active, "alias", "shared"))
+	}
+	c := open()
+	_, err := c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc(1, true), doc(2, true), doc(3, false)}})
+	require.NoError(t, err)
+	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{Name: "alias", Key: []backends.IndexKeyPair{{Field: "alias"}}, PartialFilterExpression: must.NotFail(types.NewDocument("active", true))}}})
+	require.NoError(t, err)
+	prepare := true
+	edit := backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: "alias"}, PrepareUnique: &prepare}
+	_, err = backends.ModifyIndex(ctx, c, edit)
+	require.NoError(t, err)
+	second := open()
+	_, err = second.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc(1, true), doc(2, true)}})
+	require.NoError(t, err)
+	_, err = second.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc(1, true), doc(3, true)}})
+	require.Error(t, err)
+	_, err = second.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc(2, false)}})
+	require.NoError(t, err)
+	edit.PrepareUnique = nil
+	edit.Unique = true
+	result, err := backends.ModifyIndex(ctx, second, edit)
+	require.NoError(t, err)
+	require.True(t, result.Unique)
+	for _, client := range []backends.Collection{c, open()} {
+		_, err = client.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc(4, true)}})
+		require.True(t, backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID), "%v", err)
+	}
+}

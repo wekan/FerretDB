@@ -70,7 +70,7 @@ func createSparseIndex(ctx context.Context, db *fsql.DB, schema, table string, i
 	}
 	digest := sha256.Sum256([]byte(index.Index))
 	prefix := "_ferretdb_sparse_"
-	if index.Unique {
+	if index.Unique && !index.ConvertedUnique {
 		prefix = sparseMultiPrefix
 	}
 	index.SparseColumn = fmt.Sprintf("%s%x", prefix, digest[:16])

@@ -52,6 +52,8 @@ type IndexInfo struct {
 	Index                   string
 	Key                     []IndexKeyPair
 	Unique                  bool
+	PrepareUnique           bool
+	ConvertedUnique         bool
 	Sparse                  bool
 	SparseColumn            string
 	Hidden                  bool
@@ -76,6 +78,7 @@ func (index IndexInfo) BackendInfo() backends.IndexInfo {
 		Plane2DOptions:          index.Plane2DOptions,
 		TextOptions:             cloneTextOptions(index.TextOptions),
 		Unique:                  index.Unique,
+		PrepareUnique:           index.PrepareUnique,
 		Sparse:                  index.Sparse,
 		Key:                     make([]backends.IndexKeyPair, len(index.Key)),
 	}
@@ -115,6 +118,8 @@ func (indexes Indexes) deepCopy() Indexes {
 			StatsSince:           index.StatsSince,
 			Key:                  slices.Clone(index.Key),
 			Unique:               index.Unique,
+			PrepareUnique:        index.PrepareUnique,
+			ConvertedUnique:      index.ConvertedUnique,
 			Sparse:               index.Sparse,
 			SparseColumn:         index.SparseColumn,
 			Hidden:               index.Hidden,
@@ -188,6 +193,12 @@ func (indexes Indexes) marshal() *types.Array {
 			"key", key,
 			"unique", index.Unique,
 		))
+		if index.PrepareUnique {
+			entry.Set("prepareUnique", true)
+		}
+		if index.ConvertedUnique {
+			entry.Set("convertedUnique", true)
+		}
 		if index.geoPrefixMultikey != nil {
 			entry.Set("geoPrefixMultikey", *index.geoPrefixMultikey)
 		}
@@ -207,11 +218,11 @@ func (indexes Indexes) marshal() *types.Array {
 		if geo.Len() != 0 {
 			entry.Set("geo", geo)
 		}
+		if index.PartialFilterExpression != nil {
+			entry.Set("partialFilterExpression", index.PartialFilterExpression)
+		}
 		if index.ExpireAfterSeconds != nil {
 			entry.Set("expireAfterSeconds", *index.ExpireAfterSeconds)
-			if index.PartialFilterExpression != nil {
-				entry.Set("partialFilterExpression", index.PartialFilterExpression)
-			}
 		}
 		if options := index.TextOptions; options != nil {
 			weights := types.MakeDocument(len(options.Weights))
@@ -227,9 +238,6 @@ func (indexes Indexes) marshal() *types.Array {
 			entry.Set("hidden", true)
 		}
 		if geo.Len() != 0 || slices.ContainsFunc(index.Key, func(key IndexKeyPair) bool { return key.Hashed || key.Text }) {
-			if index.PartialFilterExpression != nil {
-				entry.Set("partialFilterExpression", index.PartialFilterExpression)
-			}
 			if index.Sphere2DIndexVersion != 0 {
 				entry.Set("2dsphereIndexVersion", index.Sphere2DIndexVersion)
 			}
@@ -320,6 +328,8 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 			Index:                   must.NotFail(index.Get("index")).(string),
 			Key:                     key,
 			Unique:                  unique,
+			PrepareUnique:           index.Has("prepareUnique"),
+			ConvertedUnique:         index.Has("convertedUnique"),
 			Sparse:                  sparse,
 			SparseColumn:            sparseColumn,
 			Hidden:                  hidden,

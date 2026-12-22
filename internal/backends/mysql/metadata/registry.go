@@ -36,6 +36,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/mysql/metadata/pool"
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
@@ -1139,6 +1140,17 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 		}
 
 		index.Index = mysqlIndexName
+		if index.ordinaryBTree() && index.PartialFilterExpression != nil {
+			if err := common.ValidatePartialFilter(nil, index.PartialFilterExpression); err != nil {
+				return err
+			}
+		}
+		if index.Unique && index.ordinaryBTree() && (index.PartialFilterExpression != nil || index.Collation != nil) {
+			if _, err := makeUniqueKeys(index); err != nil {
+				return err
+			}
+			index.ConvertedUnique = true
+		}
 		if index.Sparse {
 			if err := createSparseIndex(ctx, p, dbName, c.TableName, &index); err != nil {
 				return err
@@ -1262,7 +1274,7 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 		// prefix, and the query's own condition keeps only the exact ones. A unique
 		// index keeps whole values: on prefixes, two different values would be
 		// duplicates.
-		if !index.Unique {
+		if !index.Unique || index.ConvertedUnique {
 			var textColumns []string
 			for i, key := range index.Key {
 				if !key.Hashed {
@@ -1279,7 +1291,7 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 
 		q = "CREATE "
 
-		if index.Unique {
+		if index.Unique && !index.ConvertedUnique {
 			q += "UNIQUE "
 		}
 
@@ -1348,7 +1360,7 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 		if err := validateExistingIndexKeys(ctx, tx, dbName, c.TableName, pending); err != nil {
 			return err
 		}
-		if err := ValidateUniqueSparseKeys(ctx, tx, dbName, c.TableName, pending, nil, nil); err != nil {
+		if err := ValidateManagedUniqueKeys(ctx, tx, dbName, c.TableName, pending, nil, nil); err != nil {
 			if backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID) {
 				return handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateKeyInsert, err.Error())
 			}

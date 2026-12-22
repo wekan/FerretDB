@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support staged unique index conversion on MySQL and MariaDB, including
+  `prepareUnique`, cancellation, dry runs and duplicate reports. Preserve
+  partial filters on ordinary B-trees and enforce partial and locale-aware
+  uniqueness on direct builds and converted indexes.
+
 - Filter multikey candidates for sparse uniqueness on MySQL and MariaDB
   using a fingerprint for every distinct key. New indexes keep scalar
   lookups indexed and check packed array fingerprints in SQL before

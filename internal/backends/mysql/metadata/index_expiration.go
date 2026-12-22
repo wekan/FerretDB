@@ -101,6 +101,14 @@ func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expirat
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "TTL requires a single-field non-_id B-tree index")
 		}
 
+		if expiration.Unique || expiration.PrepareUnique != nil {
+			if err := modifyUnique(ctx, tx, dbName, c, target, expiration, old); err != nil {
+				return err
+			}
+			if expiration.DryRun || old.Violations.Len() > 0 {
+				return nil
+			}
+		}
 		if expiration.Hidden != nil && *expiration.Hidden != target.Hidden {
 			if target.Name == backends.DefaultIndexName {
 				return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "cannot hide the _id index")
@@ -112,7 +120,7 @@ func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expirat
 		if expiration.SetExpiration {
 			old.Expiration = target.ExpireAfterSeconds
 			target.ExpireAfterSeconds = &expiration.Seconds
-		} else if old.Hidden == nil {
+		} else if old.Hidden == nil && old.PrepareUnique == nil && !old.Unique {
 			return nil
 		}
 		counts, err := ReadIndexCounts(ctx, tx, dbName, c.TableName)

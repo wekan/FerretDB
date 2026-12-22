@@ -274,7 +274,9 @@ newest push, and the platforms each test image publishes from its registry.
   SQLite excludes explain and TTL cleanup reads from its counters.
   Unhinted whole-collection fast counts leave counters unchanged, and hinted
   document counts increment them.
-- **Staged uniqueness:** extend conversion to MySQL and HANA DocStore.
+- **Staged uniqueness:** extend conversion to HANA DocStore.
+  Optimize MySQL and MariaDB converted index writes with persisted BSON
+  key lookups. Extend support beyond the generated column size limits.
   Verify staged conversion and locale-aware index rebuilds on hosted
   shared SQL dialects.
 - **Index visibility:**

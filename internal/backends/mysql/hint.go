@@ -43,7 +43,7 @@ func resolveIndexHint(indexes metadata.Indexes, hint any) (*metadata.IndexInfo, 
 	if found == nil {
 		return nil, backends.ErrIndexHintNotFound
 	}
-	if found.Index == "" || len(found.Key) == 0 || found.PartialFilterExpression != nil {
+	if found.Index == "" || len(found.Key) == 0 || found.Collation != nil || found.PartialFilterExpression != nil {
 		return nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, found.Name)
 	}
 	for _, key := range found.Key {

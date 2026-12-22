@@ -2515,7 +2515,7 @@ A conflict leaves the previous constraint in force. The index was already
 unique, so the reply omits `unique_new`. No `prepareUnique` step is needed.
 Repeating the command on an upgraded index leaves it unchanged.
 
-#### Partial uniqueness on SQLite, native PostgreSQL and shared SQL
+#### Partial uniqueness on SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL
 
 To reserve an email address only among active accounts in the same tenant,
 create a partial unique B-tree index on an ordinary collection.
@@ -2536,8 +2536,8 @@ For example, setting `active` to true checks the tenant and email even if
 neither field changed. On native PostgreSQL, the SQL
 expression index still covers the collection. FerretDB maintains a separate
 table of matching keys and serializes conflicting updates. Route all writes
-through FerretDB to keep this table current. All three backends
-support [collated uniqueness](#collated-uniqueness-on-sqlite-native-postgresql-and-shared-sql).
+through FerretDB to keep this table current. These backends
+support [collated uniqueness](#collated-uniqueness-on-sqlite-native-postgresql-mysql-mariadb-and-shared-sql).
 
 Older releases could enforce a partial unique index across the whole
 collection. On shared SQL, use the [scalar index upgrade](#upgrading-shared-sql-scalar-unique-indexes)
@@ -2582,7 +2582,7 @@ The membership check also applies to older physical indexes that include all
 rows. Use an explicit `active: true` filter when the result must exclude
 inactive accounts regardless of the index selected.
 
-#### Collated uniqueness on SQLite, native PostgreSQL and shared SQL
+#### Collated uniqueness on SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL
 
 To make usernames case-insensitive within each tenant while distinguishing
 accents, use an English index with strength 2.
@@ -2644,14 +2644,14 @@ The same locale applies to the filter and the indexed values. Both `ACTIVE`
 and `active` qualify, so `Sam` and `sam` conflict within a tenant. Missing
 and null aliases fail the type check. Changing the state to `inactive`
 releases the alias. This works for direct builds and staged conversion.
-All three backends exclude collated partial indexes from automatic binary query
+These backends exclude collated partial indexes from automatic binary query
 planning and explicit `find` hints.
 
-All three backends use Go's `x/text/collate` data. Locale tailoring and Unicode versions
+These backends use Go's `x/text/collate` data. Locale tailoring and Unicode versions
 can differ from MongoDB's ICU implementation. Test application-specific
 values before migration. This feature covers uniqueness on ordinary B-tree
 indexes, including staged conversion. Query sorting and matching have
-separate collation support. All three support shifted punctuation handling
+separate collation support. They support shifted punctuation handling
 (the Thai default) and the `@collation=search` variant. Additional tested
 locale rules include the following.
 
@@ -2786,7 +2786,7 @@ conflicting writes are rejected.
 
 For an ordinary collection, start with a non-unique B-tree index. SQLite
 supports compound, multikey, sparse and partial indexes for this operation.
-For [collated uniqueness](#collated-uniqueness-on-sqlite-native-postgresql-and-shared-sql), use a regular
+For [collated uniqueness](#collated-uniqueness-on-sqlite-native-postgresql-mysql-mariadb-and-shared-sql), use a regular
 B-tree with supported locale options. Use either the name or the complete
 key pattern to select one index.
 
@@ -2826,6 +2826,25 @@ space for a one-time table rewrite under an exclusive lock. Existing rows
 start in their physical order at migration. Original insertion order
 cannot be recovered from earlier updates or rewrites.
 
+MySQL and MariaDB support staged conversion of ordinary, compound,
+multikey, sparse and partial B-trees with supported collations. Preparation
+and finalization persist in the index catalog. A prepared index allows
+an existing owner to keep a duplicate key. Leaving a partial filter
+releases the key. Reentering the filter counts as a new claim.
+
+For converted indexes and new partial or locale-aware unique indexes,
+FerretDB serializes writes using the collection catalog row. It scans
+stored documents under a shared lock to compare BSON keys. Each such
+index can add a collection scan per write batch. The physical SQL index
+remains non-unique. Upgrade all writers together and route writes through
+FerretDB. MySQL and MariaDB still have generated column size limits for
+indexed values, including document IDs.
+
+Before converting an older partial index, check `listIndexes` for the
+expected `partialFilterExpression`. Earlier versions could omit this
+option on ordinary B-trees. Recreate affected indexes with the intended
+filter. Recreate older binary-enforced indexes to apply locale rules.
+
 Shared SQL storage supports this workflow for ordinary, sparse and partial
 B-tree indexes with supported collations, including compound and multikey
 keys. The local suite exercises Turso and DuckDB. Other shared
@@ -2861,16 +2880,16 @@ Preparation rejects new conflicting keys with error 11000. You can still
 update unrelated fields on existing duplicates. If the check returns
 `CannotConvertIndexToUnique` (359), inspect each `violations[].ids` group,
 correct the conflicting records and repeat the check. Reports group
-conflicts in index key order. SQLite, native PostgreSQL and shared SQL
+conflicts in index key order. SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL
 list IDs within each group in record order.
 
-Native PostgreSQL and shared SQL sort candidate keys and IDs in memory up to an estimated
+Native PostgreSQL, MySQL, MariaDB and shared SQL sort candidate keys and IDs in memory up to an estimated
 8 MiB. Larger checks use a temporary SQLite file on the FerretDB host,
 including during dry runs. Allow space in the system temporary directory
 for the candidate keys, IDs and sorting overhead. FerretDB removes the
 file when the check finishes or is canceled.
 
-All three backends count BSON `_id` elements
+These backends count BSON `_id` elements
 toward an 8 MiB report limit. If the error says “Too many conflicting
 documents”, the last group may be incomplete. The report includes the
 first ID even if it alone exceeds the limit. A single ID in a group still
@@ -2905,9 +2924,9 @@ table of BSON keys for the lifetime of the constraint.
 |                                   |                                | `name`                    | ⚠️     |                                                           |
 |                                   |                                | `expireAfterSeconds`      | ⚠️     |                                                           |
 |                                   |                                | `hidden`                  | ⚠️     | SAP HANA DocStore supports text catalog edits only (live verification pending). Ordinary collections on SQLite, native PostgreSQL, MySQL (tested on MySQL 8.4.13 and MariaDB 13.1.2) and shared SQL (tested on Turso and DuckDB). For example, `db.runCommand({collMod: "items", index: {name: "sku_1", hidden: true}})`. Use `hidden: false` to restore visibility. A change returns `hidden_old` and `hidden_new` and resets that index’s `$indexStats` on SQLite, native PostgreSQL and instrumented MySQL. PostgreSQL uses the last published scan count as its baseline. MySQL uses Performance Schema fetch counts, which can increase more than once per query. Shared SQL does not expose usage counters. Repeating the same visibility alone preserves existing counters and omits both fields. The `_id` index cannot be hidden. |
-|                                   |                                | `prepareUnique`           | ⚠️     | [Stage or cancel uniqueness on SQLite, native PostgreSQL and shared SQL](#convert-an-existing-index-to-unique). |
-|                                   |                                | `unique`                  | ⚠️     | Finalize a prepared SQLite, native PostgreSQL or shared SQL index with `true`. |
-|                                   | `dryRun`                       |                           | ⚠️     | Check a prepared SQLite, native PostgreSQL or shared SQL index for duplicates with `index.unique: true`. Also checks [legacy shared SQL unique indexes](#upgrading-shared-sql-scalar-unique-indexes). |
+|                                   |                                | `prepareUnique`           | ⚠️     | [Stage or cancel uniqueness on SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL](#convert-an-existing-index-to-unique). |
+|                                   |                                | `unique`                  | ⚠️     | Finalize a prepared SQLite, native PostgreSQL, MySQL, MariaDB or shared SQL index with `true`. |
+|                                   | `dryRun`                       |                           | ⚠️     | Check a prepared SQLite, native PostgreSQL, MySQL, MariaDB or shared SQL index for duplicates with `index.unique: true`. Also checks [legacy shared SQL unique indexes](#upgrading-shared-sql-scalar-unique-indexes). |
 |                                   | `validator`                    |                           | ⚠️     | Supported query predicates on ordinary collections        |
 |                                   | `validationLevel`              |                           | ⚠️     | strict, moderate or off                                   |
 |                                   | `validationAction`             |                           | ⚠️     | error or warn                                             |
@@ -2958,8 +2977,8 @@ table of BSON keys for the lifetime of the constraint.
 |                                   |                                | `key`                     | ✅     |                                                           |
 |                                   |                                | `name`                    | ✅️    |                                                           |
 |                                   |                                | `unique`                  | ✅     | [Shared SQL key comparisons and upgrades](#unique-b-tree-indexes-on-shared-sql) |
-|                                   |                                | `partialFilterExpression` | ⚠️     | [Partial uniqueness on SQLite, native PostgreSQL and shared SQL](#partial-uniqueness-on-sqlite-native-postgresql-and-shared-sql) |
-|                                   |                                | `sparse`                  | ⚠️     | Ordinary keys without expiration on SQLite, native PostgreSQL and shared SQL, including [collated uniqueness](#collated-uniqueness-on-sqlite-native-postgresql-and-shared-sql). MySQL and MariaDB require ordinary keys without collation or expiration. |
+|                                   |                                | `partialFilterExpression` | ⚠️     | [Partial uniqueness on SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL](#partial-uniqueness-on-sqlite-native-postgresql-mysql-mariadb-and-shared-sql) |
+|                                   |                                | `sparse`                  | ⚠️     | Ordinary keys without expiration on SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL, including [collated uniqueness](#collated-uniqueness-on-sqlite-native-postgresql-mysql-mariadb-and-shared-sql). |
 |                                   |                                | `expireAfterSeconds`      | ⚠️     | Ordinary single-field TTL cleanup checks BSON date index keys, including multikey, dotted, and positional paths, and honors partial filters. SQLite, native PostgreSQL, MySQL, and the shared SQL backend recheck the current index policy and document inside the deletion transaction. The shared SQL path was verified through the MongoDB endpoint on Turso and DuckDB. Native PostgreSQL and the MySQL backend persist TTL settings for newly created indexes. Cleanup was verified on MySQL 8.4.13 and MariaDB 12.3.4. Earlier versions discarded the TTL setting on those backends. Time-series TTL supports metadata-only partial filters on SQLite. |
 |                                   |                                | `hidden`                  | ⚠️     | SQLite, native PostgreSQL, MySQL and shared SQL keep hidden indexes updated and enforce uniqueness. Queries cannot hint hidden indexes. MySQL excludes them with `IGNORE INDEX` while allowing other indexes. While any index is hidden, native PostgreSQL scans the collection for queries and explain, even when another index is visible. When a hidden index exists and FerretDB selects no visible index, SQLite falls back to a table scan. |
 |                                   |                                | `storageEngine`           | ❌     | Unimplemented                                             |
@@ -2972,7 +2991,7 @@ table of BSON keys for the lifetime of the constraint.
 |                                   |                                | `min`                     | ❌     | Unimplemented                                             |
 |                                   |                                | `max`                     | ❌     | Unimplemented                                             |
 |                                   |                                | `bucketSize`              | ❌     | Unimplemented                                             |
-|                                   |                                | `collation`               | 🟡     | Validates collation and applies binary comparison for the simple locale. Locale-specific options participate in index conflict checks. SQLite, native PostgreSQL and shared SQL support [collated uniqueness](#collated-uniqueness-on-sqlite-native-postgresql-and-shared-sql). Text, 2d, and default _id indexes require binary collation.                                             |
+|                                   |                                | `collation`               | 🟡     | Validates collation and applies binary comparison for the simple locale. Locale-specific options participate in index conflict checks. SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL support [collated uniqueness](#collated-uniqueness-on-sqlite-native-postgresql-mysql-mariadb-and-shared-sql). Text, 2d, and default _id indexes require binary collation.                                             |
 |                                   |                                | `wildcardProjection`      | ❌     | Unimplemented                                             |
 |                                   | `writeConcern`                 |                           | 🟡     | See [catalog write concern](#catalog-write-concern) |
 |                                   | `commitQuorum`                 |                           | ⚠️     |                                                           |

@@ -89,10 +89,12 @@ func validateExistingIndexKeys(ctx context.Context, tx *fsql.Tx, db, table strin
 	return rows.Err()
 }
 
-// HasUniqueSparseIndex reports whether writes need the exclusive catalog lock
+// HasManagedUniqueIndex reports whether writes need the exclusive catalog lock
 // used to serialize BSON uniqueness checks.
-func HasUniqueSparseIndex(indexes Indexes) bool {
-	return slices.ContainsFunc(indexes, func(index IndexInfo) bool { return index.Unique && index.Sparse })
+func HasManagedUniqueIndex(indexes Indexes) bool {
+	return slices.ContainsFunc(indexes, func(index IndexInfo) bool {
+		return index.PrepareUnique || index.ConvertedUnique || index.Unique && index.Sparse
+	})
 }
 
 // InIndexWriteTransaction keeps the catalog stable while a document is written.
@@ -106,7 +108,7 @@ func InIndexWriteTransaction(ctx context.Context, db *fsql.DB, schema, table str
 			if err != nil {
 				return err
 			}
-			if !exclusive && (HasUniqueSparseIndex(current.Indexes) || maySetGeoHistory(current.Indexes, docs)) {
+			if !exclusive && (HasManagedUniqueIndex(current.Indexes) || maySetGeoHistory(current.Indexes, docs)) {
 				return retry
 			}
 			return write(tx, current)
@@ -119,11 +121,11 @@ func InIndexWriteTransaction(ctx context.Context, db *fsql.DB, schema, table str
 	return err
 }
 
-// ValidateUniqueSparseKeys checks BSON keys against the current collection
+// ValidateManagedUniqueKeys checks BSON keys against the current collection
 // before publication or a write. The caller holds its exclusive catalog lock.
 // Writes retain only the incoming keys; index builds retain all distinct keys.
-func ValidateUniqueSparseKeys(ctx context.Context, tx *fsql.Tx, schema, table string, indexes Indexes, incoming []*types.Document, replacedIDs []any) error {
-	if !HasUniqueSparseIndex(indexes) {
+func ValidateManagedUniqueKeys(ctx context.Context, tx *fsql.Tx, schema, table string, indexes Indexes, incoming []*types.Document, replacedIDs []any) error {
+	if !HasManagedUniqueIndex(indexes) {
 		return nil
 	}
 	replaced := make(map[string]bool, len(replacedIDs))
@@ -135,7 +137,11 @@ func ValidateUniqueSparseKeys(ctx context.Context, tx *fsql.Tx, schema, table st
 		replaced[string(raw)] = true
 	}
 	for _, index := range indexes {
-		if index.Unique && index.Sparse {
+		if index.PrepareUnique || index.ConvertedUnique {
+			if err := validateManagedUnique(ctx, tx, schema, table, index, incoming, replacedIDs, replaced); err != nil {
+				return err
+			}
+		} else if index.Unique && index.Sparse {
 			if err := checkUniqueSparseIndex(ctx, tx, schema, table, index, incoming, replaced); err != nil {
 				return err
 			}
