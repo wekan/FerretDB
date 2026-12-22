@@ -189,7 +189,11 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	var measuredKeys *cursor.KeyCount
 	if reads != nil && !params.Tailable && lookup == nil && near == nil && reads.plan.Summary != "" {
 		measured := *params
-		if reads.plan.LookupFilter != nil {
+		if qp.Min.Len() != 0 || qp.Max.Len() != 0 {
+			// Count every key in the explicit interval, before makeFindIter
+			// evaluates the original predicate.
+			measured.Filter = qp.Filter
+		} else if reads.plan.LookupFilter != nil {
 			measured.Filter = reads.plan.LookupFilter
 		}
 		if count := common.FindKeyCounter(&measured, reads.plan.SingleIndex, qp.DecodeFields); count != nil {
@@ -558,7 +562,10 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 		}
 	}
 
-	if !h.DisablePushdown {
+	// An explicit index interval defines the scan. A second SQL predicate
+	// could discard entries before key accounting and BSON filtering.
+	// Keep the complete filter on params for the handler and explain.
+	if !bounded && !h.DisablePushdown {
 		qp.Filter = params.Filter
 	}
 

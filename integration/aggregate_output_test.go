@@ -2452,13 +2452,30 @@ func TestProfilerCompoundHash(t *testing.T) {
 	var hits []bson.M
 	require.NoError(t, cur.All(ctx, &hits))
 	require.Len(t, hits, 2)
+	// The range visits both colliding keys even when a suffix or hash
+	// equality rejects one or both documents after the scan.
+	for _, tc := range []struct {
+		filter bson.M
+		want   int
+	}{
+		{bson.M{"rank": 2}, 1},
+		{bson.M{"value": 7.1}, 1},
+		{bson.M{"value": 9}, 0},
+		{bson.M{"tenant": "west"}, 0},
+	} {
+		cur, err = c.Find(ctx, tc.filter, options.Find().SetHint("tenant_hash").SetMin(bound(2)).SetMax(bound(0)))
+		require.NoError(t, err)
+		hits = nil
+		require.NoError(t, cur.All(ctx, &hits))
+		require.Len(t, hits, tc.want)
+	}
 	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
 	cur, err = logs.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
 	require.NoError(t, err)
 	records = nil
 	require.NoError(t, cur.All(ctx, &records))
-	require.Len(t, records, 3)
-	for i, want := range []int{1, 1, 0} {
+	require.Len(t, records, 7)
+	for i, want := range []int{1, 1, 0, 2, 2, 2, 2} {
 		require.EqualValues(t, want, records[i]["keysExamined"], "%v", records)
 	}
 }
@@ -2503,12 +2520,22 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 		// Shared SQL needs explicit bounds for an ordinary logical index scan.
 		require.Len(t, nested, 1)
 		require.NotContains(t, nested[0], "keysExamined")
-		// Supply the key interval once, leaving only the expression in the filter.
-		nested = profile(bson.M{"$and": nestedFilter["$and"]}, options.Find().SetMin(bson.D{{"v", "b"}}).SetMax(bson.D{{"v", "c"}}))
+		nested = profile(nestedFilter, options.Find().SetMin(bson.D{{"v", "b"}}).SetMax(bson.D{{"v", "c"}}))
 	}
 	require.Len(t, nested, 1)
 	require.EqualValues(t, 1, nested[0]["keysExamined"], "%v", nested)
 	require.EqualValues(t, 0, nested[0]["nreturned"])
+	// Explicit bounds visit b and c. The original filter returns only c.
+	bounded := profile(bson.M{"v": "c"}, options.Find().SetMin(bson.D{{"v", "b"}}).SetMax(bson.D{{"v", "d"}}))
+	require.Len(t, bounded, 2)
+	require.EqualValues(t, 1, bounded[0]["nreturned"])
+	if bounded[0]["planSummary"] == "COLLSCAN" {
+		require.True(t, setup.IsPostgreSQL(t))
+		require.EqualValues(t, 0, bounded[0]["keysExamined"])
+	} else {
+		require.EqualValues(t, 2, bounded[0]["keysExamined"], "%v", bounded)
+	}
+	require.EqualValues(t, 0, bounded[1]["keysExamined"])
 	if setup.IsSQLite(t) || setup.IsMySQL(t) {
 		ranged := profile(bson.M{"v": bson.D{{"$gte", "c"}, {"$lt", "z0001"}}}, options.Find())
 		require.Len(t, ranged, 3, "%v", ranged)

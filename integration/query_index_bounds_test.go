@@ -399,7 +399,8 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 				if setup.IsSQLite(t) {
 					require.Contains(t, explain.Planner.String(), "SEARCH")
 				} else {
-					require.Regexp(t, `"access_type"\s*:\s*"range"`, explain.Planner.String())
+					// MySQL JSON v2 reports the range on an index input node.
+					require.Regexp(t, `"access_type"\s*:\s*"range"|"index_access_type"\s*:\s*"index_range_scan"`, explain.Planner.String())
 				}
 				require.Equal(t, []string{name}, explain.Stats.Indexes)
 			} else if setup.IsSQLStore(t) {

@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Count logical keys examined in explicit `min` and `max` ranges on
+  ordinary and hashed indexes even when a filter rejects indexed values.
+  Evaluate the filter after scanning the interval so hash collisions
+  and rejected keys count in the batch that examined them.
+  Recognize MySQL JSON v2 range scans in the integration tests.
+
 - Support hinted compound hash lookups across omitted prefix fields on
   SQLite, PostgreSQL, MySQL and MariaDB. Count confirmed logical index
   hits before collision checks and keep automatic selection limited to

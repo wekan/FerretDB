@@ -450,7 +450,7 @@ skip and limit. A blocking sort can consume all candidates in the first
 batch even if it returns just one document.
 
 Supported scans include an unfiltered index traversal, explicit `min`
-and `max` bounds without a filter, and a leading sequence of scalar
+and `max` bounds with or without a filter, and a leading sequence of scalar
 equalities, `$in` lists or ranges on distinct top-level paths. A range
 can include a lower bound (`$gt` or `$gte`), an upper bound (`$lt` or
 `$lte`) or both. The endpoints can appear in separate `$and` clauses.
@@ -553,8 +553,10 @@ db.results.find({})
 With values 7.1 and 7.9 at ranks 1 and 2 in the east tenant, both
 entries fall in this bucket. Descending rank order includes rank 2
 and excludes rank 0. Each result batch examines one key. An empty
-final batch examines zero. Additional indexed predicates, sparse
-indexes and partial indexes can leave the range count unavailable.
+final batch examines zero. Change `find({})` to `find({ rank: 2 })` and
+the first batch returns rank 2. The next batch examines rank 1 and
+returns no documents. Both batches count one key each. Sparse and
+partial indexes can leave the range count unavailable.
 
 FerretDB also counts entries for a confirmed lookup in one or more
 buckets of a hashed index. For a compound index such as
@@ -680,9 +682,10 @@ visited during the physical scan. A collection scan reports zero index
 keys even when the client supplied a hint.
 
 For an ordinary shared SQL range scan,
-supply the index hint and explicit `min` or `max` bounds. Combining those
-bounds with additional key predicates leaves the count unavailable.
-Handler-only expressions inside `$and` can still be counted with bounds.
+supply the index hint and explicit `min` or `max` bounds. FerretDB counts
+keys in the interval before applying the query filter, including
+predicates on indexed fields. A wide interval with a selective filter
+can therefore read many rows even when profiling is disabled.
 
 If SQL can discard candidates before FerretDB sees
 them, the count can be unavailable. Sparse and partial hashed indexes
