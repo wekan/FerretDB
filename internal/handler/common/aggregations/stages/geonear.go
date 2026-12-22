@@ -257,7 +257,7 @@ func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string,
 			}
 			SetGeoNearHint(parsed, hint)
 			near := parsed.(*geoNear)
-			if err := near.selectIndex(indexes.Indexes, vars); err != nil {
+			if err := near.selectIndex(ctx, indexes.Indexes, vars); err != nil {
 				return err
 			}
 			if err := near.validateExpressionPlan(ctx, collection, open); err != nil {
@@ -302,7 +302,7 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 			if err != nil {
 				return err
 			}
-			if err = s.selectIndex(indexes.Indexes, vars); err != nil {
+			if err = s.selectIndex(ctx, indexes.Indexes, vars); err != nil {
 				return err
 			}
 		case *scoreFusion:
@@ -374,11 +374,11 @@ func (g *geoNear) parseOrigin() error {
 	return nil
 }
 
-func (g *geoNear) selectIndex(indexes []backends.IndexInfo, vars *types.Document) error {
+func (g *geoNear) selectIndex(ctx context.Context, indexes []backends.IndexInfo, vars *types.Document) error {
 	if g.key == "" {
 		// MongoDB resolves the geospatial field before considering the query
 		// filter or applying the hint.
-		if err := g.selectGeoIndex(indexes); err != nil {
+		if err := g.selectGeoIndex(ctx, indexes); err != nil {
 			return err
 		}
 		g.key = g.location.String()
@@ -387,11 +387,11 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo, vars *types.Document
 		return err
 	}
 	if g.filter.Len() != 0 {
-		filter, err := BindQueryExpressions(g.filter, vars)
+		filter, err := BindQueryExpressionsContext(ctx, g.filter, vars)
 		if err != nil {
 			return err
 		}
-		g.filter, err = bindQueryExpressions(filter, operators.FoldPipelineExpression)
+		g.filter, err = bindQueryExpressions(filter, func(v any) (any, error) { return operators.FoldPipelineExpressionContext(ctx, v) })
 		if err != nil {
 			return pipelineOptimizationError(err)
 		}
@@ -403,7 +403,7 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo, vars *types.Document
 		return err
 	}
 	if g.hint == nil {
-		if err := g.selectGeoIndex(indexes); err != nil {
+		if err := g.selectGeoIndex(ctx, indexes); err != nil {
 			return err
 		}
 		return g.validateGeoIndex()
@@ -428,36 +428,32 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo, vars *types.Document
 	if len(hinted) == 0 {
 		return geoNearError("hint provided does not correspond to an existing index")
 	}
-	if err := g.selectGeoIndex(hinted); err != nil {
+	if err := g.selectGeoIndex(ctx, hinted); err != nil {
 		return err
 	}
 	return g.validateGeoIndex()
 }
 
-func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
+func (g *geoNear) selectGeoIndex(ctx context.Context, indexes []backends.IndexInfo) error {
 	g.expressionIndexes = nil
 	g.planar = false
 	g.hintedScanKeys = nil
 	g.hintedScanVersion1 = false
 	var planar, sphere []string
 	for _, index := range indexes {
-		var collated bool
-		if index.Collation != nil {
-			locale, _ := index.Collation.Get("locale")
-			collated = locale != "simple"
-		}
+		mismatch := !geoIndexCompatible(ctx, index.Collation)
 		if g.key != "" && index.Hidden {
 			continue
 		}
 		if g.key != "" && index.PartialFilterExpression != nil {
-			implies, err := common.FilterImplies(g.filter, index.PartialFilterExpression)
+			implies, err := common.FilterImpliesContext(ctx, g.filter, index.PartialFilterExpression)
 			if err != nil {
 				return err
 			}
 			if !implies {
 				continue
 			}
-			if collated && common.FilterUsesStringComparison(index.PartialFilterExpression) {
+			if mismatch && common.FilterUsesStringComparison(index.PartialFilterExpression) {
 				continue
 			}
 		}
@@ -470,7 +466,7 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 				g.planeOptions = index.Plane2DOptions.WithDefaults()
 			}
 			if key.Sphere2D && (g.key == "" || len(sphere) == 0 || (g.hint == nil && len(g.expressionIndexes) != 0)) {
-				if position > 0 && g.key != "" && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated, index.Key[0].Sphere2D, index.GeoPrefixMultikey) {
+				if position > 0 && g.key != "" && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, mismatch, index.Key[0].Sphere2D, index.GeoPrefixMultikey) {
 					if g.hint == nil {
 						continue
 					}
@@ -483,7 +479,7 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 				}
 				// Keep every alternative until at least one plan works without
 				// expression bounds. Some backends infer multikey paths from current documents.
-				if g.key != "" && len(g.hintedScanKeys) == 0 && position > 0 && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated, index.Key[0].Sphere2D, true) {
+				if g.key != "" && len(g.hintedScanKeys) == 0 && position > 0 && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, mismatch, index.Key[0].Sphere2D, true) {
 					candidate, err := common.NewGeoExpressionIndex(index)
 					if err != nil {
 						return err
@@ -569,16 +565,16 @@ func (g *geoNear) validateExpressionPlan(ctx context.Context, collection string,
 		if err != nil {
 			return err
 		}
-		candidates, err = checkGeoExpressionIndexes(candidates, doc, false)
+		candidates, err = checkGeoExpressionIndexes(ctx, candidates, doc, false)
 		if err != nil {
 			return err
 		}
 	}
 }
 
-func checkGeoExpressionIndexes(candidates []common.GeoExpressionIndex, doc *types.Document, hinted bool) ([]common.GeoExpressionIndex, error) {
+func checkGeoExpressionIndexes(ctx context.Context, candidates []common.GeoExpressionIndex, doc *types.Document, hinted bool) ([]common.GeoExpressionIndex, error) {
 	for i := len(candidates) - 1; i >= 0; i-- {
-		multikey, err := candidates[i].Multikey(doc)
+		multikey, err := candidates[i].MultikeyContext(ctx, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -627,13 +623,13 @@ func (g *geoNear) ProcessWithStats(ctx context.Context, iter types.DocumentsIter
 		// Check membership before applying the query. A nonmatching row can
 		// still make the leading index path multikey.
 		if !g.planar && len(candidates) != 0 {
-			candidates, err = checkGeoExpressionIndexes(candidates, doc, hintedExpression)
+			candidates, err = checkGeoExpressionIndexes(ctx, candidates, doc, hintedExpression)
 			if err != nil {
 				return nil, err
 			}
 		}
 		if g.filter != nil {
-			matches, err := common.FilterDocument(doc, g.filter)
+			matches, err := common.FilterDocumentContext(ctx, doc, g.filter)
 			if err != nil {
 				return nil, err
 			}
@@ -642,7 +638,7 @@ func (g *geoNear) ProcessWithStats(ctx context.Context, iter types.DocumentsIter
 			}
 		}
 		if hintedExpression && !matchedMember {
-			matchedMember, err = g.expressionIndexes[0].Contains(doc)
+			matchedMember, err = g.expressionIndexes[0].Contains(ctx, doc)
 			if err != nil {
 				return nil, err
 			}
@@ -1004,4 +1000,20 @@ func (p *foreignPipeline) bindForeignChildren(ctx context.Context, open foreignC
 		}
 	}
 	return nil
+}
+
+type geoCollationKey struct{}
+
+// WithGeoIndexCollation carries the command's normalized collation comparison
+// into deferred foreign pipelines as well as top-level geospatial plans.
+func WithGeoIndexCollation(ctx context.Context, compatible func(*types.Document) bool) context.Context {
+	return context.WithValue(ctx, geoCollationKey{}, compatible)
+}
+
+func geoIndexCompatible(ctx context.Context, spec *types.Document) bool {
+	if match, ok := ctx.Value(geoCollationKey{}).(func(*types.Document) bool); ok {
+		return match(spec)
+	}
+	locale, _ := spec.Get("locale")
+	return spec.Len() == 0 || locale == "simple"
 }

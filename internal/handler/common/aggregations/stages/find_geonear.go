@@ -51,7 +51,7 @@ func PlanFindGeoNear(ctx context.Context, coll backends.Collection, params *comm
 		return nil, nil, err
 	}
 	near.hint = params.Hint
-	if err := near.selectIndex(indexes.Indexes, nil); err != nil {
+	if err := near.selectIndex(ctx, indexes.Indexes, nil); err != nil {
 		return nil, nil, err
 	}
 	return near, near.filter, nil
@@ -209,4 +209,13 @@ func parseFindGeoNear(field, op string, spec *types.Document) (*geoNear, error) 
 		*bound.dest = number
 	}
 	return g, nil
+}
+
+// FindComparisonFilter separates geometry syntax from locale-aware field predicates.
+func FindComparisonFilter(filter *types.Document) (*types.Document, error) {
+	near, err := extractFindGeoNear(filter)
+	if err != nil || near == nil {
+		return filter, err
+	}
+	return near.filter, nil
 }

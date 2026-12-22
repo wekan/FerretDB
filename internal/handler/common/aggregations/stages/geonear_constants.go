@@ -15,6 +15,8 @@
 package stages
 
 import (
+	"context"
+
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -22,12 +24,12 @@ import (
 
 // ResolveGeoNearConstants evaluates command variables in the supported
 // $geoNear options before the aggregation stages parse their arguments.
-func ResolveGeoNearConstants(pipeline []any, vars *types.Document) error {
-	_, err := resolveGeoNearPipeline(pipeline, vars)
+func ResolveGeoNearConstants(ctx context.Context, pipeline []any, vars *types.Document) error {
+	_, err := resolveGeoNearPipeline(ctx, pipeline, vars)
 	return err
 }
 
-func resolveGeoNearPipeline(pipeline []any, vars *types.Document) (bool, error) {
+func resolveGeoNearPipeline(ctx context.Context, pipeline []any, vars *types.Document) (bool, error) {
 	changed := false
 	for i, value := range pipeline {
 		stage, ok := value.(*types.Document)
@@ -46,7 +48,7 @@ func resolveGeoNearPipeline(pipeline []any, vars *types.Document) (bool, error) 
 				if err != nil {
 					continue
 				}
-				resolved, err := operators.EvaluateConstant(expr, vars)
+				resolved, err := operators.EvaluateConstantContext(ctx, expr, vars)
 				if err != nil {
 					return false, err
 				}
@@ -75,7 +77,7 @@ func resolveGeoNearPipeline(pipeline []any, vars *types.Document) (bool, error) 
 				for j := range nestedPipeline {
 					nestedPipeline[j] = must.NotFail(nested.Get(j))
 				}
-				modified, err := resolveGeoNearPipeline(nestedPipeline, vars)
+				modified, err := resolveGeoNearPipeline(ctx, nestedPipeline, vars)
 				if err != nil {
 					return false, err
 				}

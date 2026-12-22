@@ -298,6 +298,28 @@ does not change these membership rules. `2dsphereIndexVersion` accepts
 versions 1, 2, and 3. MongoDB 8.0 checks whether the numeric value represents a whole version
 at double precision.
 
+The command's collation applies to string comparisons in `$geoNear.query`
+and to constant expressions for the origin and distance limits. For
+`find` with `$near` or `$nearSphere`, it applies to the other predicates.
+Distances and the original spelling of returned values stay unchanged.
+A partial geospatial index whose filter compares strings requires a
+matching collation and a query that implies the partial filter.
+
+```javascript
+const locale = { locale: "en", strength: 1, numericOrdering: true };
+db.places.createIndex({ loc: "2dsphere" }, {
+  collation: locale, partialFilterExpression: { status: { $gte: "open10" } }
+});
+db.places.aggregate([{ $geoNear: {
+  near: { type: "Point", coordinates: [0, 0] },
+  key: "loc", distanceField: "distance", spherical: true,
+  query: { label: "ecole", status: { $gte: "OPEN10" } }
+} }], { collation: locale });
+```
+
+This includes `École` with status `Open11` and excludes `ECOLE` with
+status `open2` because the numeric suffix sorts before 10.
+
 FerretDB validates `$geoNear.query` during planning, even for an empty
 collection. If `key` is omitted, it first resolves the geospatial field
 from the collection's indexes. Point shape and spherical coordinates are

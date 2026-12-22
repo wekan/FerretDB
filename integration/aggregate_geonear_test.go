@@ -2891,3 +2891,53 @@ func TestAggregateGeoNearOriginValidationOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestGeoLocaleCollation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	point := func(x float64) bson.M { return bson.M{"type": "Point", "coordinates": bson.A{x, 0}} }
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "loc": point(0), "label": "ecole", "status": "open2"},
+		bson.M{"_id": 2, "loc": point(1), "label": "École", "status": "OPEN10"},
+		bson.M{"_id": 3, "loc": point(2), "label": "ECOLE", "status": "Open11"},
+		bson.M{"_id": 4, "loc": point(3), "label": "other", "status": "Open11"},
+	})
+	require.NoError(t, err)
+	locale := &options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"loc", "2dsphere"}}, Options: options.Index().SetName("active").SetCollation(locale).SetPartialFilterExpression(bson.M{"status": bson.M{"$gte": "open10"}})})
+	require.NoError(t, err)
+	bound := bson.M{"$gte": "OPEN10"}
+	query := bson.M{"label": "ecole", "status": bound, "$expr": bson.M{"$eq": bson.A{"É", "e"}}}
+	spec := bson.M{"near": point(0), "key": "loc", "distanceField": "distance", "spherical": true, "query": query}
+	collation := bson.M{"locale": "en", "strength": 1, "numericOrdering": true}
+	cmd := bson.D{{"aggregate", c.Name()}, {"pipeline", bson.A{bson.M{"$geoNear": spec}}}, {"cursor", bson.M{}}, {"collation", collation}, {"hint", "active"}}
+	type row struct{ Label string }
+	var result struct{ Cursor struct{ FirstBatch []row } }
+	require.NoError(t, c.Database().RunCommand(ctx, cmd).Decode(&result))
+	want := []row{{"École"}, {"ECOLE"}}
+	require.Equal(t, want, result.Cursor.FirstBatch)
+	for _, op := range []string{"$near", "$nearSphere"} {
+		cur, err := c.Find(ctx, bson.M{"loc": bson.M{op: bson.M{"$geometry": point(0)}}, "label": "ecole", "status": bound}, options.Find().SetCollation(locale))
+		require.NoError(t, err)
+		var got []row
+		require.NoError(t, cur.All(ctx, &got))
+		require.Equal(t, want, got)
+	}
+	for _, mode := range []string{"aggregate", "queryPlanner", "executionStats"} {
+		request := cmd
+		if mode != "aggregate" {
+			request = bson.D{{"explain", cmd}, {"verbosity", mode}}
+		}
+		require.NoError(t, c.Database().RunCommand(ctx, request).Err(), mode)
+		for _, tc := range []struct {
+			strength int
+			lower    string
+		}{{2, "open10"}, {1, "OPEN2"}} {
+			collation["strength"], bound["$gte"] = tc.strength, tc.lower
+			var ce mongo.CommandError
+			require.ErrorAs(t, c.Database().RunCommand(ctx, request).Err(), &ce, mode)
+			require.Equal(t, int32(291), ce.Code, mode)
+		}
+		collation["strength"], bound["$gte"] = 1, "OPEN10"
+	}
+}

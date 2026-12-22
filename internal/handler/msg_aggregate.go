@@ -296,7 +296,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	if err != nil {
 		return nil, err
 	}
-	if err := stages.ResolveGeoNearConstants(aggregationStages, vars); err != nil {
+	if err := stages.ResolveGeoNearConstants(connCtx, aggregationStages, vars); err != nil {
 		return nil, err
 	}
 
@@ -1415,6 +1415,23 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 					return ctx, unsupported
 				}
 			}
+		case "$geoNear":
+			geo, ok := arg.(*types.Document)
+			if !ok {
+				return ctx, unsupported
+			}
+			for _, field := range []string{"near", "minDistance", "maxDistance"} {
+				if value, err := geo.Get(field); err == nil && !common.CollatableOperand(value) {
+					return ctx, unsupported
+				}
+			}
+			if value, err := geo.Get("query"); err == nil {
+				filter, ok := value.(*types.Document)
+				if !ok {
+					return ctx, unsupported
+				}
+				filters = append(filters, filter)
+			}
 		case "$vectorSearch":
 			spec, ok := arg.(*types.Document)
 			if !ok {
@@ -1446,7 +1463,7 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 			return ctx, unsupported
 		}
 	}
-	return common.WithReadCollation(ctx, transform, filters...)
+	return common.WithReadCollation(withGeoCollation(ctx, spec), transform, filters...)
 }
 
 // collatableGroup only admits accumulators that can preserve locale semantics.
@@ -1503,4 +1520,11 @@ func collatableWindow(fields *types.Document) bool {
 		}
 	}
 	return true
+}
+
+func withGeoCollation(ctx context.Context, spec *types.Document) context.Context {
+	if spec == nil {
+		return ctx
+	}
+	return stages.WithGeoIndexCollation(ctx, func(index *types.Document) bool { return indexCollationsEqual(index, spec) })
 }

@@ -15,12 +15,14 @@
 package common
 
 import (
+	"context"
 	"maps"
 	"math"
 	"reflect"
 	"strings"
 	"time"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -31,7 +33,12 @@ import (
 // matching document. Unsupported relationships are treated as unproven unless
 // comparing them is a query-planning error.
 func FilterImplies(query, partial *types.Document) (bool, error) {
-	var check filterImplication
+	return FilterImpliesContext(context.Background(), query, partial)
+}
+
+// FilterImpliesContext compares string bounds in the operation locale.
+func FilterImpliesContext(ctx context.Context, query, partial *types.Document) (bool, error) {
+	check := filterImplication{transform: aggregations.ReadCollation(ctx)}
 	implies := check.implies(query, partial)
 	return implies && check.err == nil, check.err
 }

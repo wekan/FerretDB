@@ -15,6 +15,7 @@
 package common
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -258,16 +259,21 @@ func GeoIndexLocations(index backends.IndexInfo) ([]types.Path, error) {
 
 // Multikey checks for an indexed array on the leading path.
 func (index GeoExpressionIndex) Multikey(doc *types.Document) (bool, error) {
+	return index.MultikeyContext(context.Background(), doc)
+}
+
+// MultikeyContext checks array membership using the operation's comparison rules.
+func (index GeoExpressionIndex) MultikeyContext(ctx context.Context, doc *types.Document) (bool, error) {
 	if !commonpath.TraversesArray(doc, index.prefix.Slice()) {
 		return false, nil
 	}
-	return index.Contains(doc)
+	return index.Contains(ctx, doc)
 }
 
 // Contains checks partial and sparse index membership.
-func (index GeoExpressionIndex) Contains(doc *types.Document) (bool, error) {
+func (index GeoExpressionIndex) Contains(ctx context.Context, doc *types.Document) (bool, error) {
 	if index.partial != nil {
-		if matches, err := FilterDocument(doc, index.partial); err != nil || !matches {
+		if matches, err := FilterDocumentContext(ctx, doc, index.partial); err != nil || !matches {
 			return false, err
 		}
 	}

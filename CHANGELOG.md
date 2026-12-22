@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Apply command collation to `$geoNear` queries and constant expressions
+  and to filters accompanying `$near` and `$nearSphere`. Check collation
+  and partial index eligibility in both execution and explain.
+
 - Apply aggregation collation to vector prefilters, including nested
   pipelines and PostgreSQL HNSW candidate selection. Support score and
   vector score metadata, `$score`, `$redact`, `$sample` and `$documents`

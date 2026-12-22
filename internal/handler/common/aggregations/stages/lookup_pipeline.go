@@ -467,7 +467,7 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 	pipeline := p.pipeline
 	if p.documents == nil && len(pipeline) > 0 && pipeline[0].(*types.Document).Has("$geoNear") {
 		pipeline = append([]any(nil), pipeline...)
-		if err := ResolveGeoNearConstants(pipeline[:1], vars); err != nil {
+		if err := ResolveGeoNearConstants(ctx, pipeline[:1], vars); err != nil {
 			return nil, err
 		}
 	}
@@ -553,7 +553,7 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 				}
 				indexes = result.Indexes
 			}
-			if err := s.selectIndex(indexes, vars); err != nil {
+			if err := s.selectIndex(ctx, indexes, vars); err != nil {
 				return nil, err
 			}
 		case *textSearch:

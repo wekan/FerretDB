@@ -116,7 +116,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	}
 
 	params.PointLookupSort = cInfo.TimeSeries == nil && !cInfo.TimeSeriesBucket && permitsPointLookupSort(document, params)
-	near, filter, err := stages.PlanFindGeoNear(connCtx, coll, params)
+	near, filter, err := stages.PlanFindGeoNear(geoFindContext(connCtx, params), coll, params)
 	if err != nil {
 		return nil, err
 	}
@@ -382,7 +382,11 @@ func (h *Handler) parseFindParams(ctx context.Context, document *types.Document)
 		if err != nil {
 			return nil, err
 		}
-		if err := params.SetFindCollation(spec, transform); err != nil {
+		filter, err := stages.FindComparisonFilter(params.Filter)
+		if err != nil {
+			return nil, err
+		}
+		if err := params.SetFindCollation(spec, filter, transform); err != nil {
 			return nil, err
 		}
 	}
@@ -917,4 +921,9 @@ func (h *Handler) planFindIndex(ctx context.Context, coll backends.Collection, q
 	}
 	p.SelectCollatedIndex(qp, list.Indexes, func(index *types.Document) bool { return indexCollationsEqual(index, spec) })
 	return nil
+}
+
+func geoFindContext(ctx context.Context, p *common.FindParams) context.Context {
+	spec, _ := p.Collation.(*types.Document)
+	return withGeoCollation(p.WithFindCollation(ctx), spec)
 }

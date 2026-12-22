@@ -123,7 +123,25 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 	}
 
 	var aggregateVars *types.Document
+	var localeAggregate bool
 	if params.Aggregate {
+		spec, err := parseCommandCollation(cmd)
+		if err != nil {
+			return nil, err
+		}
+		localeAggregate = spec != nil
+		if localeAggregate {
+			// Write-stage explains validate their own collation options.
+			n := len(params.StagesDocs)
+			if n > 0 && params.StagesDocs[0].(*types.Document).Has("$geoNear") {
+				connCtx, err = aggregateReadCollation(connCtx, cmd, params.StagesDocs, spec)
+				if err != nil {
+					return nil, err
+				}
+			} else if transform, err := readComparisonKey(spec); err == nil {
+				connCtx = aggregations.WithCollation(withGeoCollation(connCtx, spec), transform)
+			}
+		}
 		bindings, err := aggregateCommandBindings(connCtx, cmd)
 		if err != nil {
 			return nil, err
@@ -273,14 +291,6 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 
 	// Aggregate execution validates its stages separately. A locale
 	// filter must not appear as a binary lookup in its storage plan.
-	var localeAggregate bool
-	if params.Aggregate {
-		spec, err := parseCommandCollation(cmd)
-		if err != nil {
-			return nil, err
-		}
-		localeAggregate = spec != nil
-	}
 	if !h.DisablePushdown && !common.HasReadCollation(connCtx) && !localeAggregate {
 		qp.Filter = params.Filter
 	}
@@ -352,7 +362,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 			return nil, err
 		}
 		var filter *types.Document
-		if findNear, filter, err = stages.PlanFindGeoNear(connCtx, coll, find); err != nil {
+		if findNear, filter, err = stages.PlanFindGeoNear(geoFindContext(connCtx, find), coll, find); err != nil {
 			return nil, err
 		}
 		if findNear != nil {
@@ -800,7 +810,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 		if err := optimizeAggregateConstants(ctx, pipeline, vars); err != nil {
 			return err
 		}
-		if err := stages.ResolveGeoNearConstants(pipeline, vars); err != nil {
+		if err := stages.ResolveGeoNearConstants(ctx, pipeline, vars); err != nil {
 			return err
 		}
 		var geoHint any
