@@ -347,8 +347,8 @@ func plannerField(index backends.IndexInfo) []byte {
 	if index.Hidden {
 		return nil
 	}
-	if ordinarySparse(index) {
-		return sparseMarker(index)
+	if storedMembership(index) {
+		return membershipMarker(index)
 	}
 	if hashed, ok := hashedEqualityIndex(nil, index); ok {
 		return []byte(hashedFieldMarker(hashed.field))

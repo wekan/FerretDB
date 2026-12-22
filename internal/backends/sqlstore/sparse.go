@@ -28,6 +28,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // SupportsSparseIndexes reports support for sparse ordinary keys.
@@ -157,19 +158,24 @@ func (c *collection) membershipCandidates(query string, args []any, index backen
 	return query, append(args, key[:])
 }
 
-// sparseMarker identifies the ordered paths of a sparse index independently
+// membershipMarker identifies the ordered paths and membership predicate independently
 // of its name. Ordinary equality fields cannot start with a dollar sign.
-func sparseMarker(index backends.IndexInfo) []byte {
+func membershipMarker(index backends.IndexInfo) []byte {
 	h := sha256.New()
 	for _, key := range index.Key {
 		fmt.Fprintf(h, "%d:%s:%t", len(key.Field), key.Field, key.Descending)
 	}
+	if index.PartialFilterExpression != nil {
+		// A replacement may reuse the same name and paths but select other rows.
+		h.Write(must.NotFail(sjson.Marshal(index.PartialFilterExpression)))
+		return []byte(fmt.Sprintf("$partial:%x", h.Sum(nil)))
+	}
 	return []byte(fmt.Sprintf("$sparse:%x", h.Sum(nil)))
 }
 
-// preferredSparseIndex chooses the narrowest visible index that includes all
+// preferredMembershipIndex chooses the narrowest visible index that includes all
 // matches. Ordering by name breaks ties independently of catalog row order.
-func (c *collection) preferredSparseIndex(ctx context.Context, filter *types.Document) (backends.IndexInfo, error) {
+func (c *collection) preferredMembershipIndex(ctx context.Context, filter *types.Document) (backends.IndexInfo, error) {
 	var best backends.IndexInfo
 	if filter.Len() == 0 || len(exactDocumentIDs(filter)) != 0 {
 		return best, nil
@@ -190,10 +196,19 @@ func (c *collection) preferredSparseIndex(ctx context.Context, filter *types.Doc
 		if err != nil {
 			return best, err
 		}
-		if index.Hidden || !ordinarySparse(index) {
+		if index.Hidden || !storedMembership(index) || len(index.Key) == 0 || index.Collation != nil {
 			continue
 		}
 		if best.Name != "" && (len(index.Key) > len(best.Key) || len(index.Key) == len(best.Key) && index.Name >= best.Name) {
+			continue
+		}
+		if index.PartialFilterExpression != nil {
+			if !filter.Has(index.Key[0].Field) {
+				continue
+			}
+			if ok, err := common.FilterImplies(filter, index.PartialFilterExpression); err == nil && ok {
+				best = index
+			}
 			continue
 		}
 		fields := make([]string, len(index.Key))
@@ -208,12 +223,12 @@ func (c *collection) preferredSparseIndex(ctx context.Context, filter *types.Doc
 }
 
 // An index can disappear or be recreated between planning and execution.
-// Exclude a row only if the expected sparse definition still exists and
+// Exclude a row only if the expected membership definition still exists and
 // that document has no keys in it. The handler checks the original filter.
-func (c *collection) autoSparseCandidates(query string, args []any, index backends.IndexInfo) (string, []any) {
+func (c *collection) autoMembershipCandidates(query string, args []any, index backends.IndexInfo) (string, []any) {
 	key := sha256.Sum256([]byte(index.Name))
 	p := c.dialect.bind
 	query += " AND NOT EXISTS (SELECT 1 FROM ferret_indexes i WHERE i.collection_id=d.collection_id AND i.index_key=" + p(len(args)+1) +
 		" AND i.equality_field=" + p(len(args)+2) + " AND NOT EXISTS (SELECT 1 FROM ferret_equality_keys k WHERE k.collection_id=i.collection_id AND k.index_key=i.index_key AND k.document_key=d.document_key))"
-	return query, append(args, key[:], sparseMarker(index))
+	return query, append(args, key[:], membershipMarker(index))
 }

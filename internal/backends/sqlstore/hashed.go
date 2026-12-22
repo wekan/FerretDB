@@ -119,14 +119,14 @@ func collectHashedFields(filter *types.Document, seen map[string]bool, fields *[
 	}
 }
 
-// readIndex resolves explicit hints or selects an eligible sparse index.
+// readIndex resolves explicit hints or selects an eligible sparse or partial index.
 func (c *collection) readIndex(ctx context.Context, hint any, filter, min, max *types.Document, ordered bool) (backends.IndexInfo, *indexbounds.Bounds, error) {
 	bounded := min.Len() != 0 || max.Len() != 0
 	if hint == nil {
 		if bounded {
 			return backends.IndexInfo{}, nil, backends.ErrIndexBoundsHintRequired
 		}
-		index, err := c.preferredSparseIndex(ctx, filter)
+		index, err := c.preferredMembershipIndex(ctx, filter)
 		return index, nil, err
 	}
 	result, err := c.ListIndexes(ctx, nil)
@@ -282,7 +282,7 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 		}
 		index := def.IndexInfo
 		geo := !def.GeoHistory && tracksGeoHistory(index)
-		repairMarker := ordinarySparse(index) && !index.Hidden && len(field) == 0 || index.Hidden && len(field) != 0
+		repairMarker := storedMembership(index) && !index.Hidden && len(field) == 0 || index.Hidden && len(field) != 0
 		if geo || repairMarker || slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
 			key := sha256.Sum256([]byte(index.Name))
 			pending = append(pending, pendingIndex{

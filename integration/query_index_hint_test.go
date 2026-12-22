@@ -245,7 +245,7 @@ func TestFindPartialIndexHint(t *testing.T) {
 	check(bson.M{"rank": bson.M{"$gte": 1}, "score": bson.M{"$gte": 6}}, ordered, 2)
 	check(bson.M{"rank": bson.M{"$gte": 1}, "score": bson.M{"$gte": 0}}, ordered, 1, 3, 2)
 
-	if setup.IsSQLite(t) {
+	if setup.IsSQLite(t) || setup.IsSQLStore(t) {
 		for _, minimum := range []int{0, 6} {
 			filter := bson.M{"rank": 2, "score": bson.M{"$gte": minimum}}
 			var plan bson.Raw
@@ -280,4 +280,53 @@ func TestFindPartialIndexHint(t *testing.T) {
 	check(bson.M{}, hinted, 1, 2)
 	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"bad", 1}}, Options: options.Index().SetPartialFilterExpression(bson.M{"score": bson.M{"$exists": false}})})
 	require.Error(t, err)
+}
+
+func TestFindPartialIndexPlanning(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("shared SQL partial index planning")
+	}
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "profile": bson.M{"tenant": 7, "active": false}},
+		bson.M{"_id": 2, "profile": bson.M{"tenant": 7, "active": true}},
+		bson.M{"_id": 3, "profile": bson.M{"tenant": 8, "active": true}},
+	})
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"profile.tenant", 1}}, Options: options.Index().SetName("active_tenant").SetPartialFilterExpression(bson.M{"profile.active": true})})
+	require.NoError(t, err)
+	check := func(filter bson.M, indexed bool, want ...int32) {
+		t.Helper()
+		cur, err := c.Find(ctx, filter, options.Find().SetSort(bson.D{{"_id", 1}}))
+		require.NoError(t, err)
+		var docs []struct {
+			ID int32 `bson:"_id"`
+		}
+		require.NoError(t, cur.All(ctx, &docs))
+		var ids []int32
+		for _, doc := range docs {
+			ids = append(ids, doc.ID)
+		}
+		require.Equal(t, want, ids)
+		if setup.IsSQLStore(t) {
+			var plan bson.Raw
+			require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", bson.D{{"find", c.Name()}, {"filter", filter}}}}).Decode(&plan))
+			planner := plan.Lookup("queryPlanner").String()
+			if indexed {
+				require.Contains(t, planner, "active_tenant")
+			} else {
+				require.NotContains(t, planner, "active_tenant")
+			}
+		}
+	}
+	eligible := bson.M{"profile.tenant": 7, "profile.active": true}
+	check(eligible, true, 2)
+	check(bson.M{"profile.tenant": 7}, false, 1, 2)
+	check(bson.M{"profile.tenant": 7, "profile.active": false}, false, 1)
+	check(bson.M{"profile.active": true}, false, 2, 3)
+	for _, hidden := range []bool{true, false} {
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "active_tenant", "hidden": hidden}}}).Err())
+		check(eligible, !hidden, 2)
+	}
 }

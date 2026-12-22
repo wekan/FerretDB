@@ -2484,16 +2484,25 @@ command alone leaves the old constraint in place.
 #### Partial index reads on SQLite and shared SQL
 
 New B-tree indexes with a partial filter and simple comparison store only
-matching rows in the physical index. SQLite can select a visible partial
-index automatically when the query constrains its leading key and FerretDB
-can prove that every match satisfies the partial filter.
+matching rows in the physical index. SQLite and shared SQL can select a
+visible partial index automatically when the query directly constrains
+its leading key and FerretDB can prove that every match satisfies the
+partial filter. For example, the following query can use `active_email`
+without a hint. Omitting `active` would also match inactive accounts and
+rules out automatic selection of this index.
+
+```javascript
+db.accounts.find({ tenant: 7, active: true }).explain("queryPlanner")
+```
 
 On shared SQL, upgrade all writers before creating partial indexes.
 New indexes store matching keys and maintain membership on updates,
 including during unique conversion. Older indexes without stored keys
 evaluate the predicate while scanning documents. Rebuild them to use
-stored membership. Shared SQL requires an explicit hint to select a
-partial B-tree index. The local suite covers Turso and DuckDB.
+stored membership. Shared SQL checks the key pattern and partial filter
+again during execution. If another writer drops the index or replaces it
+with a different filter, the original query still checks all candidates.
+The local suite covers Turso and DuckDB.
 
 An explicit `find` hint by name or unambiguous key pattern restricts the scan
 to index members, even when the query would otherwise return more documents.

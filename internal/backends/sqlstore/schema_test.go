@@ -521,6 +521,52 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	t.Run("IndexVisibility", func(t *testing.T) {
 		testIndexVisibility(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "visibility"})
 	})
+	t.Run("PartialPlanning", func(t *testing.T) {
+		coll := &collection{db: db, dialect: dialect, database: database, name: "partial_planning"}
+		doc := func(v ...any) *types.Document { return must.NotFail(types.NewDocument(v...)) }
+		_, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc("_id", "a", "rank", int32(1), "score", int32(6)), doc("_id", "b", "rank", int32(2), "score", int32(1))}})
+		require.NoError(t, err)
+		create := func(op string) {
+			t.Helper()
+			idx := backends.IndexInfo{Name: "qualified", Key: []backends.IndexKeyPair{{Field: "rank"}}, PartialFilterExpression: doc("score", doc(op, int32(5)))}
+			_, err := coll.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{idx}})
+			require.NoError(t, err)
+		}
+		create("$gte")
+		filter := doc("rank", int32(1), "score", doc("$gte", int32(6)))
+		for _, query := range []*types.Document{doc("rank", int32(1)), doc("score", int32(8)), doc("rank", int32(1), "score", doc("$gte", int32(0)))} {
+			idx, err := coll.preferredMembershipIndex(ctx, query)
+			require.NoError(t, err)
+			require.Empty(t, idx.Name)
+		}
+		id := must.NotFail(c.collectionID(ctx, database, coll.name))
+		p := dialect.bind
+		_, err = db.ExecContext(ctx, "UPDATE ferret_indexes SET equality_field=NULL WHERE collection_id="+p(1), id)
+		require.NoError(t, err)
+		require.NoError(t, dialect.backfillIndexes(ctx, db))
+		idx, err := coll.preferredMembershipIndex(ctx, filter)
+		require.NoError(t, err)
+		require.Equal(t, "qualified", idx.Name)
+		response, err := coll.Query(ctx, &backends.QueryParams{Filter: filter})
+		require.NoError(t, err)
+		docs, err := iterator.ConsumeValues(response.Iter)
+		require.NoError(t, err)
+		require.Len(t, docs, 1)
+		require.Equal(t, "a", must.NotFail(docs[0].Get("_id")))
+		q, args := coll.autoMembershipCandidates("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id="+p(1), []any{id}, idx)
+		check := func(want int) {
+			t.Helper()
+			var n int
+			require.NoError(t, db.QueryRowContext(ctx, q, args...).Scan(&n))
+			require.Equal(t, want, n)
+		}
+		check(1)
+		_, err = coll.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{idx.Name}})
+		require.NoError(t, err)
+		check(2)
+		create("$lt")
+		check(2)
+	})
 	t.Run("SparsePlanning", func(t *testing.T) {
 		testSparsePlanning(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "sparse_planning"})
 	})
@@ -1071,7 +1117,7 @@ func testSparsePlanning(t *testing.T, ctx context.Context, c *collection) {
 	create("compound", false, "x", "y")
 	create("single", false, "x")
 	create("hidden", true, "z")
-	idx, err := c.preferredSparseIndex(ctx, doc("z", true))
+	idx, err := c.preferredMembershipIndex(ctx, doc("z", true))
 	require.NoError(t, err)
 	require.Empty(t, idx.Name)
 	id := must.NotFail((catalog{db: c.db, dialect: c.dialect}).collectionID(ctx, c.database, c.name))
@@ -1079,10 +1125,10 @@ func testSparsePlanning(t *testing.T, ctx context.Context, c *collection) {
 	_, err = c.db.ExecContext(ctx, "UPDATE ferret_indexes SET equality_field=NULL WHERE collection_id="+p(1), id)
 	require.NoError(t, err)
 	require.NoError(t, c.dialect.backfillIndexes(ctx, c.db))
-	idx, err = c.preferredSparseIndex(ctx, doc("x", true))
+	idx, err = c.preferredMembershipIndex(ctx, doc("x", true))
 	require.NoError(t, err)
 	require.Equal(t, "single", idx.Name)
-	q, args := c.autoSparseCandidates("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id="+p(1), []any{id}, idx)
+	q, args := c.autoMembershipCandidates("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id="+p(1), []any{id}, idx)
 	check := func(want int) {
 		t.Helper()
 		var n int

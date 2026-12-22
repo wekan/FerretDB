@@ -15,6 +15,7 @@
 package sqlstore
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -41,7 +42,7 @@ type collection struct {
 const documentsByDatabase = " FROM ferret_documents d JOIN ferret_collections c ON d.collection_id = c.collection_id WHERE c.database_name = "
 
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
-	index, bounds, err := c.readIndex(ctx, params.IndexHint, params.Filter, params.Min, params.Max, params.OrderByIndex)
+	index, bounds, err := c.readIndex(ctx, params.IndexHint, cmp.Or(params.SparseFilter, params.Filter), params.Min, params.Max, params.OrderByIndex)
 	if err != nil {
 		return nil, queryError(ctx, err)
 	}
@@ -85,8 +86,8 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	} else if hashed {
 		query, args = c.hintedHashCandidates(query, args, index, params.Filter)
 	} else {
-		if ordinarySparse(index) {
-			query, args = c.autoSparseCandidates(query, args, index)
+		if storedMembership(index) {
+			query, args = c.autoMembershipCandidates(query, args, index)
 		}
 		query, args, ordinaryRange = c.hintedOrdinaryRange(query, args, index, bounds)
 		query, args, err = c.filterCandidates(query, args, params.Filter)

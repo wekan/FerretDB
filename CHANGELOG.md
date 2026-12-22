@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Automatically select visible partial B-tree indexes on shared SQL when
+  the query constrains the leading key and implies the filter. Recheck
+  the index definition at execution to avoid losing matches after a
+  concurrent index replacement.
+
 - Support explicit partial B-tree hints on shared SQL with simple collation.
   Apply membership before bounds, skip and limit. Older indexes without
   stored keys evaluate the filter during the scan.
