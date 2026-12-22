@@ -15,6 +15,7 @@
 package indexbounds
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -93,4 +94,36 @@ func TestBoundedIndexAmbiguousNumericField(t *testing.T) {
 	doc := must.NotFail(types.NewDocument("items", must.NotFail(types.NewArray(int32(3), existingField))))
 	_, err = bounds.matchingKey([]indexPathValue{{value: doc, remaining: bounds.paths[0]}}, true, false)
 	require.ErrorIs(t, err, backends.ErrIndexBoundsAmbiguousPath)
+}
+
+func TestTransformedBoundsSpill(t *testing.T) {
+	t.Parallel()
+	nested := func(name string) *types.Document { return must.NotFail(types.NewDocument("v", name)) }
+	doc := func(name string) *types.Document { return must.NotFail(types.NewDocument("key", nested(name))) }
+	transform := func(v any) any {
+		d := v.(*types.Document)
+		d.Set("v", strings.ToLower(must.NotFail(d.Get("v")).(string)))
+		return d
+	}
+	min, max := doc("A"), doc("C")
+	bounds, err := NewWithTransform([]backends.IndexKeyPair{{Field: "key"}}, min, max, true, transform)
+	require.NoError(t, err)
+	_, _, _, ok := bounds.LeadingInterval()
+	require.False(t, ok)
+	docs := []*types.Document{doc("B"), doc("c"), doc("a")}
+	source := iterator.Values(iterator.ForSlice(docs))
+	ordered := bounds.Wrap(t.Context(), source, true).(*orderedBoundsIterator)
+	ordered.memoryLimit = 1
+	defer ordered.Close()
+	for _, want := range []string{"a", "B"} {
+		_, got, err := ordered.Next()
+		require.NoError(t, err)
+		require.NotNil(t, ordered.spill)
+		require.True(t, types.Identical(doc(want), got))
+	}
+	_, _, err = ordered.Next()
+	require.ErrorIs(t, err, iterator.ErrIteratorDone)
+	require.True(t, types.Identical(min, doc("A")))
+	require.True(t, types.Identical(max, doc("C")))
+	require.True(t, types.Identical(docs[0], doc("B")))
 }

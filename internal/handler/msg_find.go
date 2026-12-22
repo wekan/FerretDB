@@ -132,6 +132,9 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, err
 	}
 
+	if err := validateBoundCollation(connCtx, coll, qp, params.Collation); err != nil {
+		return nil, err
+	}
 	if lookup != nil {
 		qp.DecodeFields = nil
 	}
@@ -842,4 +845,53 @@ func maxTimeMSExpiredError(cmd string) error {
 		"Executor error during "+cmd+" command :: caused by :: operation exceeded time limit",
 		cmd,
 	)
+}
+
+// validateBoundCollation checks string-bearing endpoints before either
+// explain or find can interpret them in a different index ordering.
+func validateBoundCollation(ctx context.Context, coll backends.Collection, qp *backends.QueryParams, collation any) error {
+	spec, _ := collation.(*types.Document)
+	if qp.IndexHint == nil || !hasCollatableBound(qp.Min) && !hasCollatableBound(qp.Max) {
+		return nil
+	}
+	indexes, err := coll.ListIndexes(ctx, nil)
+	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var keys []backends.IndexKeyPair
+	name, byName := qp.IndexHint.(string)
+	if !byName {
+		keys, err = processIndexKey("find", qp.IndexHint.(*types.Document))
+		if err != nil {
+			return err
+		}
+	}
+	var selected *backends.IndexInfo
+	for i := range indexes.Indexes {
+		index := &indexes.Indexes[i]
+		if index.Hidden || byName && index.Name != name || !byName && !slices.Equal(index.Key, keys) {
+			continue
+		}
+		if selected != nil {
+			return indexHintError(backends.ErrIndexHintAmbiguous)
+		}
+		selected = index
+	}
+	if selected != nil && !indexCollationsEqual(selected.Collation, spec) {
+		return handlererrors.NewCommandErrorMsg(51174, "The hinted index collation does not match the string bounds")
+	}
+	return nil
+}
+
+func hasCollatableBound(bound *types.Document) bool {
+	for _, value := range bound.Values() {
+		switch value.(type) {
+		case string, *types.Array, *types.Document:
+			return true
+		}
+	}
+	return false
 }

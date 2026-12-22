@@ -3893,3 +3893,70 @@ func TestHintLocaleCollation(t *testing.T) {
 		require.EqualValues(t, 2, failure.Code)
 	}
 }
+
+func TestBoundsLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "name": "École10"},
+		bson.M{"_id": 2, "name": "ECOLE2"},
+		bson.M{"_id": 3, "name": "ecole12"},
+		bson.M{"_id": 4, "name": "École1"},
+		bson.M{"_id": 5, "name": "Ecole3"},
+	})
+	require.NoError(t, err)
+	locale := &options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}
+	key := bson.D{{"name", 1}}
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key, Options: options.Index().SetName("localized").SetCollation(locale)})
+	require.NoError(t, err)
+	opts := options.Find().SetHint("localized").SetCollation(locale).SetMin(bson.M{"name": "ecole2"}).SetMax(bson.M{"name": "ecole12"}).SetBatchSize(1)
+	read := func(want ...string) {
+		t.Helper()
+		cur, err := c.Find(ctx, bson.M{}, opts)
+		require.NoError(t, err)
+		var docs []bson.M
+		require.NoError(t, cur.All(ctx, &docs))
+		var got []string
+		for _, d := range docs {
+			got = append(got, d["name"].(string))
+		}
+		require.Equal(t, want, got)
+	}
+	read("ECOLE2", "Ecole3", "École10")
+	opts.SetHint(key).SetSort(bson.D{{"name", -1}})
+	read("École10", "Ecole3", "ECOLE2")
+	cmd := bson.D{{"find", c.Name()}, {"hint", key}, {"collation", bson.M{"locale": "en", "strength": 1, "numericOrdering": true}}, {"min", opts.Min}, {"max", opts.Max}}
+	var reply bson.M
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&reply))
+	require.EqualValues(t, 3, reply["executionStats"].(bson.M)["nReturned"])
+	for _, tc := range []struct {
+		locale *options.Collation
+		max    string
+		code   int
+	}{{locale, "ÉCOLE2", 51175}, {&options.Collation{Locale: "en", Strength: 2}, "ecole12", 51174}} {
+		opts.SetCollation(tc.locale).SetMax(bson.M{"name": tc.max})
+		_, err := c.Find(ctx, bson.M{}, opts)
+		var failure mongo.CommandError
+		require.ErrorAs(t, err, &failure)
+		require.EqualValues(t, tc.code, failure.Code)
+	}
+
+	// An out-of-range element must not determine a multikey document's position.
+	_, err = c.InsertMany(ctx, []any{
+		bson.M{"_id": 6, "district": "Süd", "labels": bson.A{"x0", "X3", "x11"}},
+		bson.M{"_id": 7, "district": "SUD", "labels": bson.A{"x10", "x2"}},
+		bson.M{"_id": 8, "district": "sud", "labels": bson.A{"x1", "x12"}},
+	})
+	require.NoError(t, err)
+	compound := bson.D{{"district", 1}, {"labels", -1}}
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: compound, Options: options.Index().SetName("compound").SetCollation(locale)})
+	require.NoError(t, err)
+	opts = options.Find().SetHint("compound").SetCollation(locale).SetMin(bson.D{{"district", "sud"}, {"labels", "X10"}}).SetMax(bson.D{{"district", "sud"}, {"labels", "X1"}})
+	cur, err := c.Find(ctx, bson.M{}, opts)
+	require.NoError(t, err)
+	var docs []bson.M
+	require.NoError(t, cur.All(ctx, &docs))
+	require.Len(t, docs, 2)
+	require.EqualValues(t, 7, docs[0]["_id"])
+	require.EqualValues(t, 6, docs[1]["_id"])
+	require.Equal(t, bson.A{"x0", "X3", "x11"}, docs[1]["labels"])
+}

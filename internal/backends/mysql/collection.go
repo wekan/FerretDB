@@ -26,6 +26,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
 	"github.com/FerretDB/FerretDB/internal/backends/mysql/metadata"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -171,7 +172,7 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 			q += " FORCE INDEX (" + metadata.QuoteIdent(hint.Index) + ")"
 		}
 		hintedHash = slices.ContainsFunc(hint.Key, func(key metadata.IndexKeyPair) bool { return key.Hashed })
-		bounds, err = indexbounds.New(hint.BackendInfo().Key, params.Min, params.Max, params.OrderByIndex || hint.Sparse)
+		bounds, err = indexcollation.Bounds(hint.BackendInfo(), params.Min, params.Max, params.OrderByIndex || hint.Sparse)
 		if err != nil {
 			return query, fallback, err
 		}

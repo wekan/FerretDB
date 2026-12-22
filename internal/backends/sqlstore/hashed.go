@@ -27,6 +27,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -150,8 +151,8 @@ func (c *collection) readIndex(ctx context.Context, hint any, filter, sparseFilt
 	if match.Name == "" {
 		return backends.IndexInfo{}, nil, backends.ErrIndexHintNotFound
 	}
-	if ordinarySparse(match) && match.Collation == nil {
-		bounds, err := indexbounds.New(match.Key, min, max, true)
+	if ordinarySparse(match) {
+		bounds, err := indexcollation.Bounds(match, min, max, true)
 		if err != nil {
 			return backends.IndexInfo{}, nil, err
 		}
@@ -159,12 +160,12 @@ func (c *collection) readIndex(ctx context.Context, hint any, filter, sparseFilt
 		return match, bounds, nil
 	}
 	if !slices.ContainsFunc(match.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
-		if match.TextOptions != nil || match.Collation.Len() != 0 ||
+		if match.TextOptions != nil ||
 			slices.ContainsFunc(match.Key, func(key backends.IndexKeyPair) bool { return key.Text || key.Plane2D || key.Sphere2D }) {
 			return backends.IndexInfo{}, nil, backends.ErrIndexHintUnsupported
 		}
 	}
-	bounds, err := indexbounds.New(match.Key, min, max, ordered || match.PartialFilterExpression != nil)
+	bounds, err := indexcollation.Bounds(match, min, max, ordered || match.PartialFilterExpression != nil)
 	return match, bounds, err
 }
 

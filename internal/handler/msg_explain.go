@@ -348,6 +348,9 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if findQuery, err = h.makeFindQueryParams(connCtx, find, &cInfo); err != nil {
 			return nil, err
 		}
+		if err := validateBoundCollation(connCtx, coll, findQuery, find.Collation); err != nil {
+			return nil, err
+		}
 		var filter *types.Document
 		if findNear, filter, err = stages.PlanFindGeoNear(connCtx, coll, find); err != nil {
 			return nil, err

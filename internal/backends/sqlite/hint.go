@@ -20,6 +20,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -49,18 +50,18 @@ func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types
 	}
 
 	partial := metadata.PartialBTreePredicate(*match)
-	if match.TimeSeriesTTL || match.TextOptions != nil || len(match.Collation) != 0 ||
+	if match.TimeSeriesTTL || match.TextOptions != nil ||
 		(len(match.PartialFilterExpression) != 0 && partial == "") ||
 		slices.ContainsFunc(match.Key, func(key metadata.IndexKeyPair) bool {
 			return key.Text || key.Sphere2D || key.Plane2D
 		}) {
 		return "", "", nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, match.Name)
 	}
-	var keys []backends.IndexKeyPair
-	for _, key := range match.Key {
-		keys = append(keys, backends.IndexKeyPair{Field: key.Field, Descending: key.Descending, Hashed: key.Hashed})
+	info, err := match.BackendInfo()
+	if err != nil {
+		return "", "", nil, err
 	}
-	bounds, err := indexbounds.New(keys, min, max, ordered)
+	bounds, err := indexcollation.Bounds(info, min, max, ordered)
 	if err != nil {
 		return "", "", nil, err
 	}

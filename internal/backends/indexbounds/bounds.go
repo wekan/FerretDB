@@ -39,21 +39,28 @@ func NewComputed(keys []backends.IndexKeyPair, extract func(*types.Document) ([]
 
 // Bounds is an inclusive lower and exclusive upper interval in BSON index-key order.
 type Bounds struct {
-	extract  func(*types.Document) ([]any, error)
-	keys     []backends.IndexKeyPair
-	paths    [][]string
-	min, max []any
-	sparse   bool
-	hashed   bool
+	transform func(any) any
+	extract   func(*types.Document) ([]any, error)
+	keys      []backends.IndexKeyPair
+	paths     [][]string
+	min, max  []any
+	sparse    bool
+	hashed    bool
 }
 
 // New validates the interval for the selected index. An empty interval
 // specification returns nil unless index-key ordering is requested.
 func New(keys []backends.IndexKeyPair, min, max *types.Document, ordered bool) (*Bounds, error) {
+	return NewWithTransform(keys, min, max, ordered, nil)
+}
+
+// NewWithTransform uses the same comparison keys for endpoints and expanded
+// index tuples. The source documents and user-supplied bounds stay intact.
+func NewWithTransform(keys []backends.IndexKeyPair, min, max *types.Document, ordered bool, transform func(any) any) (*Bounds, error) {
 	if !ordered && min.Len() == 0 && max.Len() == 0 {
 		return nil, nil
 	}
-	b := &Bounds{keys: keys}
+	b := &Bounds{keys: keys, transform: transform}
 	fields := make([]string, len(keys))
 	for i, k := range keys {
 		fields[i] = k.Field
@@ -69,7 +76,7 @@ func New(keys []backends.IndexKeyPair, min, max *types.Document, ordered bool) (
 		}
 		values := make([]any, len(fields))
 		for j, field := range fields {
-			values[j] = must.NotFail(bound.Get(field))
+			values[j] = b.comparisonKey(must.NotFail(bound.Get(field)))
 		}
 		if i == 0 {
 			b.min = values
@@ -108,7 +115,7 @@ func (b *Bounds) LeadingRange() (field string, lower, upper any, ok bool) {
 // LeadingInterval returns the ascending candidate interval. A nil endpoint
 // is unbounded, distinct from an explicit BSON null.
 func (b *Bounds) LeadingInterval() (field string, lower, upper any, ok bool) {
-	if b == nil || (b.min == nil && b.max == nil) || b.keys[0].Hashed {
+	if b == nil || b.transform != nil || (b.min == nil && b.max == nil) || b.keys[0].Hashed {
 		return "", nil, nil, false
 	}
 	if b.min != nil {
@@ -265,7 +272,7 @@ func (b *Bounds) walkKeys(paths []indexPathValue, firstInOrder, validateOnly boo
 		}
 		key := make([]any, len(paths))
 		for i, p := range paths {
-			key[i] = p.value
+			key[i] = b.comparisonKey(p.value)
 		}
 		if visit != nil {
 			return nil, visit(key)
@@ -674,4 +681,15 @@ func (b *Bounds) ProjectionKey(doc *types.Document, reverse bool, matches func([
 		out.Set(b.keys[i].Field, v)
 	}
 	return out, nil
+}
+
+func (b *Bounds) comparisonKey(v any) any {
+	if b.transform == nil {
+		return v
+	}
+	switch v.(type) {
+	case *types.Document, *types.Array:
+		v = types.CopyValue(v)
+	}
+	return b.transform(v)
 }

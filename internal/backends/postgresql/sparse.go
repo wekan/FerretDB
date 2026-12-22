@@ -20,6 +20,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -52,13 +53,13 @@ func (c *collection) readIndex(indexes metadata.Indexes, hint any, min, max *typ
 	if match == nil {
 		return "", nil, nil, backends.ErrIndexHintNotFound
 	}
-	if match.HasText() || match.Collation != nil || match.PartialFilterExpression != nil ||
+	if match.HasText() || match.PartialFilterExpression != nil ||
 		slices.ContainsFunc(match.Key, func(key metadata.IndexKeyPair) bool {
 			return key.Plane2D || key.Sphere2D
 		}) {
 		return "", nil, nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, match.Name)
 	}
-	bounds, err := indexbounds.New(match.BackendInfo().Key, min, max, ordered)
+	bounds, err := indexcollation.Bounds(match.BackendInfo(), min, max, ordered)
 	if err != nil {
 		return "", nil, nil, err
 	}

@@ -66,8 +66,8 @@ newest push, and the platforms each test image publishes from its registry.
   stages beyond match, sort, skip, limit, count, group, project, set, addFields,
   setWindowFields, lookup, graphLookup, unionWith, bucket, bucketAuto,
   sortByCount, facet, densify, fill, unwind, unset, replaceRoot and replaceWith.
-  Extend locale-specific find execution to collated index selection.
-  Extend locale comparisons to remaining read commands and explicit index bounds.
+  Extend automatic index selection to collated indexes beyond explicit hints.
+  Extend locale comparisons to remaining read commands.
   Implement locale-specific collection defaults and index comparison semantics.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.

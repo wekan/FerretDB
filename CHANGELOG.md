@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support explicit collated B-tree index hints and locale-aware `find`
+  bounds on SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL
+  stores. Compare compound and multikey entries in index order, preserve
+  source values and validate endpoint collations in find and explain.
+
 - Honor named and key-pattern hints on updates, deletes, `findAndModify`
   and `distinct`. Allow ordinary index hints with locale-aware finds,
   counts and supported aggregation pipelines. Preserve sparse index

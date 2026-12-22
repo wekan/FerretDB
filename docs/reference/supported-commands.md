@@ -52,8 +52,8 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `comment`                  | ⚠️     |                                                           |
 |                 | `maxTimeMS`                | ✅     |                                                           |
 |                 | `readConcern`              | ⚠️     | [Local reads](#read-concern) |
-|                 | `max`                      | 🟡     | Exclusive upper bound for a hinted SQLite, native PostgreSQL, MySQL, MariaDB, or shared SQL B-tree index with default collation. Supply all index fields in key-pattern order. These backends check exact BSON bounds on candidate documents. A BSON Symbol can replace either or both string endpoints. Symbols and strings with identical text compare equally, including at the inclusive minimum and exclusive maximum. SQLite, MySQL, and MariaDB can seek when both leading endpoints are strings, ObjectIDs, Booleans, dates, or timestamps of the same type. Shared unescaped string prefixes narrow the seek. Native PostgreSQL can seek on JSONB B-tree keys for finite numeric, Boolean, date, timestamp, string, and ObjectID endpoints. It also narrows compound scans whose two bounds share a leading MinKey or MaxKey. String and ObjectID bounds use the full JSONB string band when the database collation is locale-sensitive. String bounds containing a NUL also use that band. Exact BSON checks retain correct multikey and numeric comparison semantics. Empty arrays generate the BSON undefined index key. Ordinary cursors without an explicit `sort` order matches by each document’s first BSON key inside the range. Large sorts use temporary storage. |
-|                 | `min`                      | 🟡     | Inclusive lower bound for a hinted SQLite, native PostgreSQL, MySQL, MariaDB, or shared SQL B-tree index with default collation. The hint is required even with an `_id` equality filter. Supply all index fields in key-pattern order. A numeric path component selects an existing array position, with literal child-field lookup when that position is absent. Use an explicit `sort` when result order matters. |
+|                 | `max`                      | 🟡     | Exclusive upper bound for a hinted SQLite, native PostgreSQL, MySQL, MariaDB, or shared SQL B-tree index with binary or [locale-aware bounds](#locale-aware-index-bounds). Supply all index fields in key-pattern order. These backends check exact BSON bounds on candidate documents. With binary collation, a BSON Symbol can replace either or both string endpoints. Symbols and strings with identical text compare equally, including at the inclusive minimum and exclusive maximum. For binary indexes, SQLite, MySQL, and MariaDB can seek when both leading endpoints are strings, ObjectIDs, Booleans, dates, or timestamps of the same type. Shared unescaped string prefixes narrow the seek. Native PostgreSQL can seek on JSONB B-tree keys for finite numeric, Boolean, date, timestamp, string, and ObjectID endpoints. It also narrows compound scans whose two bounds share a leading MinKey or MaxKey. String and ObjectID bounds use the full JSONB string band when the database collation is locale-sensitive. String bounds containing a NUL also use that band. Exact BSON checks retain correct multikey and numeric comparison semantics. Empty arrays generate the BSON undefined index key. Ordinary cursors without an explicit `sort` order matches by each document’s first BSON key inside the range. Large sorts use temporary storage. |
+|                 | `min`                      | 🟡     | Inclusive lower bound for a hinted SQLite, native PostgreSQL, MySQL, MariaDB, or shared SQL B-tree index with binary or [locale-aware bounds](#locale-aware-index-bounds). The hint is required even with an `_id` equality filter. Supply all index fields in key-pattern order. A numeric path component selects an existing array position, with literal child-field lookup when that position is absent. Use an explicit `sort` when result order matters. |
 |                 | `returnKey`                | ⚠️     | Collection scans, ordinary and spatial keys                                             |
 |                 | `showRecordId`             | ✅     |                                                           |
 |                 | `tailable`                 | ✅     |                                                           |
@@ -153,7 +153,7 @@ db.schools.find(
 ```
 
 Use ordinary field sorts. Unsupported combinations include
-`$meta` projections, explicit bounds, `returnKey` and custom
+`$meta` projections, `returnKey` and custom
 `backwards` ordering. Locale tables can differ from MongoDB's ICU version.
 The option applies to the individual command.
 
@@ -180,8 +180,37 @@ For update and delete batches, put `hint` inside each statement alongside
 `q`. A missing index on an existing collection returns error 2. An
 unordered batch can continue with the next statement. Index support
 depends on the backend. A locale-aware query can scan an ordinary index
-without requiring an index built with that locale. Explicit locale
-bounds and general selection of collated indexes remain unsupported.
+without requiring an index built with that locale. For a range with string endpoints,
+use a matching collated index.
+
+### Locale-aware index bounds
+
+Specify an index by name or key pattern. Use the same collation when
+creating the index and when requesting a range on it.
+
+```javascript
+const locale = { locale: "en", strength: 1, numericOrdering: true };
+db.schools.createIndex({ name: 1 }, { name: "localized", collation: locale });
+db.schools.find({})
+  .hint("localized")
+  .collation(locale)
+  .min({ name: "ecole2" })
+  .max({ name: "ecole12" })
+```
+
+This includes `ECOLE2` and `École10` and excludes `École12`. The lower
+endpoint is inclusive and the upper endpoint is exclusive in index order.
+String, document and array bounds require matching index and query
+collations. A mismatch returns error 51174. Equal or reversed endpoints
+after comparison return 51175.
+
+For compound indexes, supply every field in index order, respecting
+descending directions. For arrays, the first qualifying index key
+determines the document's position when no explicit sort is given.
+FerretDB compares locale keys after reading index candidates, so a
+collated range can scan more entries than a binary range. Results retain
+the original BSON values. Use an explicit hint to select a collated
+index. Automatic selection remains limited.
 
 ### Regex filters with collation
 
@@ -3154,7 +3183,7 @@ and `active` qualify, so `Sam` and `sam` conflict within a tenant. Missing
 and null aliases fail the type check. Changing the state to `inactive`
 releases the alias. This works for direct builds and staged conversion.
 These backends exclude collated partial indexes from automatic binary query
-planning and explicit `find` hints.
+planning. Explicit partial index hints depend on backend membership support.
 
 These backends use Go's `x/text/collate` data. Locale tailoring and Unicode versions
 can differ from MongoDB's ICU implementation. Test application-specific
