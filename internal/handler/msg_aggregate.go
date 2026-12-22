@@ -610,7 +610,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	reads := measureProfileRead(connCtx)
 	if reads != nil {
 		execution = new(cursor.AggregateStats)
-		keys = &connCtx.Value(profileReadKey{}).(*profileRead).aggregateKeys
+		keys = &connCtx.Value(profileReadKey{}).(*profileRead).batchKeys
 		candidates = new(int64)
 		examined = &reads.candidates
 	}

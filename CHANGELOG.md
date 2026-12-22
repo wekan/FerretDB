@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Report `keysExamined` for `find` and `getMore` on a confirmed ordinary
+  secondary index. Count distinct BSON keys per document for full scans,
+  explicit bounds, scalar equality and membership prefixes, and a final
+  one-sided range. Preserve zero for misses and omit uncertain counts.
+
 - Resume profiling after another server recreates `system.profile` on
   SQLite and native PostgreSQL. Writers discover the replacement UUID
   and enforce its new limits without a server restart. Verified repeated

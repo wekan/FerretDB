@@ -539,6 +539,16 @@ func predicateValues(key []any) []any {
 // TrialKeyCount counts distinct keys for one matching document. Compact
 // repeated array entries in memory and spill large sets of distinct keys.
 func (b *Bounds) TrialKeyCount(ctx context.Context, doc *types.Document, matches func([]any) bool) (int, error) {
+	n, err := b.DistinctKeyCount(ctx, doc, matches)
+	if err != nil {
+		return 0, err
+	}
+	return max(1, n), nil
+}
+
+// DistinctKeyCount counts logical entries in the requested interval, including
+// zero for a storage candidate outside the BSON predicate.
+func (b *Bounds) DistinctKeyCount(ctx context.Context, doc *types.Document, matches func([]any) bool) (int, error) {
 	if b.hashed || b.extract != nil {
 		return 1, nil
 	}
@@ -582,6 +592,9 @@ func (b *Bounds) TrialKeyCount(ctx context.Context, doc *types.Document, matches
 			return ctx.Err()
 		}
 		visited++
+		if b.min != nil && b.compare(key, b.min) < 0 || b.max != nil && b.compare(key, b.max) >= 0 {
+			return nil
+		}
 		if matches != nil && !matches(predicateValues(key)) {
 			return nil
 		}
@@ -598,7 +611,7 @@ func (b *Bounds) TrialKeyCount(ctx context.Context, doc *types.Document, matches
 	}
 	if spill == nil {
 		if len(keys) < 2 {
-			return 1, nil
+			return len(keys), nil
 		}
 		compact()
 		return len(keys), nil

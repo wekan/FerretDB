@@ -82,9 +82,11 @@ newest push, and the platforms each test image publishes from its registry.
   role changes across server processes. When collection-specific grants
   are added, recheck each foreign collection on cursor continuation.
 
-- Extend `profile` key counts to ordinary secondary indexes, hashed
-  lookups with unconstrained prefixes, ranges, residual filters and
-  plans with incomplete storage statistics. Investigate MongoDB interval
+- Extend `profile` key counts for ordinary secondary indexes to writes,
+  aggregation sources, sparse and partial indexes, collation, multiple
+  ranges, residual predicates and plans with incomplete decoded keys.
+  Extend hashed counts to unconstrained prefixes, ranges, residual
+  filters and plans with incomplete storage statistics. Investigate MongoDB interval
   boundary counts beyond logical hits for multi-bucket hash scans.
   Verify retention and multi-process append ordering on remote shared SQL
   engines and PostgreSQL-compatible services. Stress-test repeated profile

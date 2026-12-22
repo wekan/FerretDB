@@ -181,7 +181,7 @@ func (h *Handler) MsgProfile(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg,
 
 type profileReadKey struct{}
 type profileRead struct {
-	aggregateKeys           cursor.KeyCount
+	batchKeys               cursor.KeyCount
 	execution               *cursor.AggregateStats
 	stats                   *explainReadStats
 	journal                 *int64
@@ -471,8 +471,8 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 					doc.Set("keysExamined", int64(0))
 				}
 			}
-			if r.aggregateKeys.Known {
-				doc.Set("keysExamined", r.aggregateKeys.Value)
+			if r.batchKeys.Known {
+				doc.Set("keysExamined", r.batchKeys.Value)
 			}
 			r.stats.addTo(doc)
 			doc.Set("docsExamined", r.stats.candidates)

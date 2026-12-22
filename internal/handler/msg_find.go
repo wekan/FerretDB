@@ -185,6 +185,28 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, handleMaxTimeMSError(indexHintError(err), params.MaxTimeMS, "find")
 	}
 
+	var findKeys *cursor.KeyCount
+	var measuredKeys *cursor.KeyCount
+	if reads != nil && !params.Tailable && lookup == nil && near == nil && reads.plan.Summary != "" {
+		if count := common.FindKeyCounter(params, reads.plan.SingleIndex, qp.DecodeFields); count != nil {
+			findKeys = &cursor.KeyCount{Known: true}
+			measuredKeys = &connCtx.Value(profileReadKey{}).(*profileRead).batchKeys
+			source := queryRes.Iter
+			queryRes.Iter = iterator.ForFunc(func() (struct{}, *types.Document, error) {
+				key, doc, err := source.Next()
+				if err == nil && findKeys.Known {
+					n, countErr := count(ctx, doc)
+					if countErr != nil {
+						findKeys.Known = false
+					} else {
+						findKeys.Value += int64(n)
+					}
+				}
+				return key, doc, err
+			})
+			closer.Add(source)
+		}
+	}
 	iter, err := h.makeFindIterWithStage(ctx, iterator.WithCount(queryRes.Iter, candidates), closer, params, queryRes.Ordered, near)
 	if err != nil {
 		return nil, handleMaxTimeMSError(indexHintError(err), params.MaxTimeMS, "find")
@@ -219,6 +241,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		Owner:       owner,
 		Origin:      "find",
 		Candidates:  candidates,
+		FindKeys:    findKeys,
 		PlanSummary: summary,
 		PlanIndexes: indexes,
 		Budget:      cursorBudget,
@@ -244,7 +267,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 
 	cursorID := c.ID
 
-	docs, exhausted, err := c.ReadBatchMeasured(params.BatchSize, examined, nil)
+	docs, exhausted, err := c.ReadBatchMeasured(params.BatchSize, examined, measuredKeys)
 	if budget.Expired() {
 		err = context.DeadlineExceeded
 	}

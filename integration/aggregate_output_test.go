@@ -1848,7 +1848,7 @@ func TestProfilerPlans(t *testing.T) {
 		require.NoError(t, logs.FindOne(ctx, bson.M{}, options.FindOne().SetSort(bson.D{{"$natural", -1}})).Decode(&row))
 		require.Equal(t, "IXSCAN { v: -1, other: 1 }", row["planSummary"], "%v", row)
 		require.Equal(t, bson.A{"by_value"}, row["indexesUsed"])
-		require.NotContains(t, row, "keysExamined")
+		require.EqualValues(t, 1, row["keysExamined"], "%v", row)
 	}
 	require.NoError(t, logs.Drop(ctx))
 	data := make([]any, 1024)
@@ -2381,4 +2381,75 @@ func TestProfilerCompoundHash(t *testing.T) {
 		require.EqualValues(t, examined, record["keysExamined"], "%v", record)
 		require.EqualValues(t, examined, record["docsExamined"])
 	}
+}
+
+// TestProfilerSecondaryKeys checks logical entries across cursor batches.
+func TestProfilerSecondaryKeys(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) {
+		t.Skip("requires capped profiler storage")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	docs := []any{bson.M{"v": "b"}, bson.M{"v": "c"}}
+	for i := 0; i < 512; i++ {
+		docs = append(docs, bson.M{"v": fmt.Sprintf("z%04d", i)})
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}}, Options: options.Index().SetName("by_v")})
+	require.NoError(t, err)
+	profile := func(filter bson.M, opts *options.FindOptions) []bson.M {
+		t.Helper()
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+		cur, err := c.Find(ctx, filter, opts.SetHint("by_v").SetBatchSize(1))
+		require.NoError(t, err)
+		var got []bson.M
+		require.NoError(t, cur.All(ctx, &got))
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+		logs := db.Collection("system.profile")
+		cur, err = logs.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.NoError(t, logs.Drop(ctx))
+		return rows
+	}
+	rows := profile(bson.M{}, options.Find().SetMin(bson.D{{"v", "b"}}).SetMax(bson.D{{"v", "d"}}))
+	require.Len(t, rows, 3, "%v", rows)
+	if setup.IsPostgreSQL(t) {
+		// PostgreSQL evaluates explicit BSON intervals after a sequential scan.
+		for _, row := range rows {
+			require.Equal(t, "COLLSCAN", row["planSummary"])
+			require.EqualValues(t, 0, row["keysExamined"])
+		}
+		rows = profile(bson.M{"v": "b"}, options.Find())
+		require.Len(t, rows, 2)
+		require.Equal(t, "IXSCAN { v: 1 }", rows[0]["planSummary"], "%v", rows)
+		require.EqualValues(t, 1, rows[0]["keysExamined"])
+		require.EqualValues(t, 0, rows[1]["keysExamined"])
+		return
+	}
+	for i, want := range []int{1, 1, 0} {
+		require.Equal(t, "IXSCAN { v: 1 }", rows[i]["planSummary"], "%v", rows[i])
+		require.EqualValues(t, want, rows[i]["keysExamined"], "%v", rows[i])
+	}
+	if !setup.IsSQLite(t) {
+		return
+	}
+	_, err = c.InsertOne(ctx, bson.M{"v": bson.A{"a", "d", "d", "e", "f"}})
+	require.NoError(t, err)
+	rows = profile(bson.M{}, options.Find().SetMin(bson.D{{"v", "d"}}).SetMax(bson.D{{"v", "f"}}))
+	require.Len(t, rows, 2)
+	require.EqualValues(t, 2, rows[0]["keysExamined"], "%v", rows)
+	require.EqualValues(t, 0, rows[1]["keysExamined"])
+	rows = profile(bson.M{"v": bson.M{"$in": bson.A{"d", "e", "d"}}}, options.Find())
+	require.EqualValues(t, 2, rows[0]["keysExamined"], "%v", rows)
+	rows = profile(bson.M{"v": bson.M{"$gte": "d"}}, options.Find().SetSort(bson.D{{"v", 1}}).SetProjection(bson.M{"_id": 1}).SetLimit(1))
+	// The blocking sort reads all 512 z keys and three distinct array
+	// keys (d, e, f) before the projection and limit return one document.
+	require.EqualValues(t, 512+3, rows[0]["keysExamined"], "%v", rows[0])
+	rows = profile(bson.M{"v": "x"}, options.Find())
+	require.EqualValues(t, 0, rows[0]["keysExamined"], "%v", rows)
+	rows = profile(bson.M{"v": "b", "extra": false}, options.Find())
+	require.NotContains(t, rows[0], "keysExamined")
 }

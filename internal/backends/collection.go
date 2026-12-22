@@ -125,6 +125,8 @@ type QueryParams struct {
 
 // QueryPlanStats describes the storage plan used for a query.
 type QueryPlanStats struct {
+	// SingleIndex retains the key pattern only for a single reported access path.
+	SingleIndex *IndexInfo
 	// KeyPerCandidate marks a confirmed lookup where every logical key hit
 	// yields one candidate before the handler rechecks BSON equality.
 	KeyPerCandidate bool
@@ -183,6 +185,10 @@ func (p *QueryParams) KeyPerCandidateLookup(index IndexInfo) bool {
 func (s *QueryPlanStats) AddIndex(index IndexInfo) {
 	if len(index.Key) == 0 {
 		return
+	}
+	s.SingleIndex = nil
+	if s.Summary == "" && index.Name != "" && index.Name != DefaultIndexName {
+		s.SingleIndex = &index
 	}
 	var b strings.Builder
 	b.WriteString("IXSCAN { ")

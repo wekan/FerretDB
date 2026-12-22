@@ -292,6 +292,12 @@ func (c *Cursor) readBatchMeasured(n, maxBytes int64, examined *int64, keys *Key
 			if examined != nil {
 				*examined = *c.Candidates
 			}
+			if active && c.FindKeys != nil {
+				if keys != nil {
+					*keys = *c.FindKeys
+				}
+				c.FindKeys.Value = 0
+			}
 			if a := c.Aggregate; active && a != nil {
 				a.Examined += *c.Candidates
 				a.Returned += int64(len(docs))

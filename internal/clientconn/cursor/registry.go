@@ -121,6 +121,8 @@ type NewParams struct {
 	// Candidates counts source documents consumed before filtering. When
 	// present, ReadBatch drains this counter under the iterator lock.
 	Candidates *int64
+	// FindKeys tracks distinct logical index entries consumed by the current batch.
+	FindKeys *KeyCount
 
 	// Aggregate records cumulative measurements for profiled pipelines.
 	Aggregate *AggregateStats

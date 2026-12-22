@@ -439,6 +439,25 @@ for a hit and zero for a miss. A hit still counts when a later stage
 discards the document. For example, `distinct` can examine one key and
 return no values if the requested field is absent.
 
+For `find` and `getMore` using one ordinary secondary index, FerretDB
+counts distinct matching BSON keys per document. Two documents with
+the same key contribute two entries. A single document with
+`tags: ["blue", "blue", "green"]` contributes two entries for
+`{ tags: { $in: ["blue", "green"] } }` and one for `{ tags: "blue" }`.
+These logical counts describe the candidates consumed before projection,
+skip and limit. A blocking sort can consume all candidates in the first
+batch even if it returns just one document.
+
+Supported scans include an unfiltered index traversal, explicit `min`
+and `max` bounds without a filter, and a leading sequence of scalar
+equalities or `$in` lists. The last constrained field can instead have
+a single `$gt`, `$gte`, `$lt` or `$lte` comparison. The profiler needs
+all indexed fields, including trailing fields of a compound index, to
+reconstruct array entries. It omits counts for incomplete projections,
+additional predicates, sparse or partial indexes and custom collations.
+A hint alone does not establish an index scan. For example, PostgreSQL
+can apply BSON bounds after a collection scan and report zero keys.
+
 FerretDB also counts entries for a confirmed lookup in one or more
 buckets of a hashed index. For a compound index such as
 `{ tenant: 1, value: "hashed", rank: -1 }`, a query for

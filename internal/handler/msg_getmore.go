@@ -384,7 +384,7 @@ func (h *Handler) makeNextBatch(ctx context.Context, c *cursor.Cursor, batchSize
 		if r.stats == nil {
 			r.stats = new(explainReadStats)
 		}
-		r.aggregateKeys = keys
+		r.batchKeys = keys
 		r.stats.candidates += examined
 		r.stats.plan.Summary = c.PlanSummary
 		r.stats.plan.IndexesUsed = c.PlanIndexes

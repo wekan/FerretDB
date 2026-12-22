@@ -857,3 +857,80 @@ func ReturnKeyIterator(ctx context.Context, source types.DocumentsIterator, proj
 		return struct{}{}, key, nil
 	}), nil
 }
+
+// FindKeyCounter measures ordinary index entries before the result filter,
+// projection and skip. Reject plans with predicates that could discard keys
+// inside storage before they reach the profiler.
+func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) func(context.Context, *types.Document) (int, error) {
+	if index == nil || index.Collation != nil || p.Collation != nil || index.PartialFilterExpression != nil || index.Sparse || p.Filter.Len() > len(index.Key) {
+		return nil
+	}
+	roots := map[string]bool{}
+	for i, k := range index.Key {
+		if k.Hashed || k.Text || k.Plane2D || k.Sphere2D {
+			return nil
+		}
+		root, _, _ := strings.Cut(k.Field, ".")
+		// An unprojected trailing field can still expand a compound key.
+		if len(decoded) > 0 && !slices.Contains(decoded, root) {
+			return nil
+		}
+		if i >= p.Filter.Len() {
+			continue
+		}
+		if roots[root] {
+			return nil
+		}
+		roots[root] = true
+		v, err := p.Filter.Get(k.Field)
+		if err != nil || p.Min.Len() != 0 || p.Max.Len() != 0 {
+			return nil
+		}
+		if expr, ok := v.(*types.Document); ok {
+			if expr.Len() != 1 {
+				return nil
+			}
+			op := expr.Command()
+			v, _ = expr.Get(op)
+			switch op {
+			case "$eq":
+			case "$lt", "$lte", "$gt", "$gte":
+				if i != p.Filter.Len()-1 {
+					return nil
+				}
+			case "$in":
+				a, ok := v.(*types.Array)
+				if !ok {
+					return nil
+				}
+				for j := range a.Len() {
+					item, _ := a.Get(j)
+					if !scalarIndexOperand(item) {
+						return nil
+					}
+				}
+				continue
+			default:
+				return nil
+			}
+		}
+		if !scalarIndexOperand(v) {
+			return nil
+		}
+	}
+	plan, err := projectionScan(index, p, false)
+	if err != nil {
+		return nil
+	}
+	return func(ctx context.Context, doc *types.Document) (int, error) {
+		return plan.bounds.DistinctKeyCount(ctx, doc, plan.matches)
+	}
+}
+
+func scalarIndexOperand(v any) bool {
+	switch v.(type) {
+	case *types.Array, *types.Document, types.Regex:
+		return false
+	}
+	return true
+}
