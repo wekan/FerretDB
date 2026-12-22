@@ -397,6 +397,18 @@ reports a nonnumeric index as 28690 and an index outside the signed
 32-bit integer domain as 28691. For `$range`, codes 34443 through 34448
 identify the invalid start, end or step. A zero step returns 34449.
 
+For date expressions, inspect `errInfo.details.details` for the
+underlying code and message. For example, an integer passed to `$year`
+produces 16006. In `$dateDiff`, code 5166307 identifies the invalid
+`startDate` or `endDate` by name. A zero `$dateTrunc` bin size produces
+5439018.
+
+With `$dateFromString`, a timestamp such as `2024-01-02T03:04:05+02:00`
+already supplies an offset. Omit `timezone` or remove the offset before
+supplying `Europe/Helsinki`. Combining both produces `ConversionFailure`
+(241). The message distinguishes a numeric offset from a zone such as
+`Z` or `UTC`. Set `onError` to return a fallback value instead.
+
 For `$sampleRate`, the result
 is the original sampling decision. Diagnostics reuse these results and
 omit expressions skipped by logical short-circuiting.

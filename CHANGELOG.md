@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB's `$dateFromString` conversion errors for empty input
+  and conflicting time zones. Distinguish numeric offsets from named
+  zones in error 121, including dates parsed with `%z`.
+
 - Evaluate `$expr` validators against the actual document so valid field
   references pass and errors report the correct operand type. Match
   MongoDB's nested error 121 details for array, set, string and numeric

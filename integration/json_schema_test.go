@@ -937,6 +937,27 @@ func TestExpressionOperatorFailures(t *testing.T) {
 		code    int32
 		message string
 	}{
+		{"$year", "$qty", 16006, "can't convert from BSON type int to Date"},
+		{"$dateToString", bson.M{"date": "$qty"}, 16006, "can't convert from BSON type int to Date"},
+		{"$dateToParts", bson.M{"date": "$qty"}, 16006, "can't convert from BSON type int to Date"},
+		{"$dateFromString", bson.M{"dateString": "$qty"}, 241, "$dateFromString requires that 'dateString' be a string, found: int with value 0"},
+		{"$dateAdd", bson.M{"startDate": "$qty", "unit": "day", "amount": 1}, 5166403, "$dateAdd requires startDate to be convertible to a date"},
+		{"$dateSubtract", bson.M{"startDate": "$qty", "unit": "day", "amount": 1}, 5166403, "$dateSubtract requires startDate to be convertible to a date"},
+		{"$dateDiff", bson.M{"startDate": "$qty", "endDate": "$_id", "unit": "day"}, 5166307, "$dateDiff requires 'startDate' to be a date, but got int"},
+		{"$dateDiff", bson.M{"endDate": "$qty", "startDate": "$_id", "unit": "day"}, 5166307, "$dateDiff requires 'endDate' to be a date, but got int"},
+		{"$dateTrunc", bson.M{"date": "$qty", "unit": "day"}, 5439012, "$dateTrunc requires 'date' to be a date, but got int"},
+		{"$dateFromParts", bson.M{"year": "bad"}, 40515, "'year' must evaluate to an integer, found string with value \"bad\""},
+		{"$dateAdd", bson.M{"startDate": "$_id", "unit": "bogus", "amount": "$limit"}, 9, "$dateAdd parameter 'unit' value parsing failed :: caused by :: unknown time unit value: bogus"},
+		{"$dateTrunc", bson.M{"date": "$_id", "unit": "day", "binSize": "$qty"}, 5439018, "$dateTrunc requires 'binSize' to be greater than 0, but got value 0"},
+		{"$dateDiff", bson.M{"startDate": "$_id", "endDate": "$_id", "unit": "$qty"}, 5439013, "$dateDiff requires 'unit' to be a string, but got int"},
+		{"$dateToString", bson.M{"date": "$_id", "timezone": "$qty"}, 40517, "timezone must evaluate to a string, found int"},
+		{"$year", bson.M{"date": "$_id", "timezone": "bad"}, 40485, "unrecognized time zone identifier: \"bad\""},
+		{"$dateFromString", bson.M{"dateString": "2024-01-02T03:04:05Z", "timezone": "Europe/Helsinki"}, 241, "you cannot pass in a date/time string with time zone information ('Z') together with a timezone argument"},
+		{"$dateFromString", bson.M{"dateString": "2024-01-02T03:04:05Z", "format": "%Y-%m-%dT%H:%M:%S%z", "timezone": "Europe/Helsinki"}, 241, "you cannot pass in a date/time string with time zone information ('Z') together with a timezone argument"},
+		{"$dateFromString", bson.M{"dateString": "2024-01-02T03:04:05+0200", "format": "%Y-%m-%dT%H:%M:%S%z", "timezone": "Europe/Helsinki"}, 241, "you cannot pass in a date/time string with GMT offset together with a timezone argument"},
+		{"$dateFromString", bson.M{"dateString": "2024-01-02T03:04:05+02:00", "timezone": "Europe/Helsinki"}, 241, "you cannot pass in a date/time string with GMT offset together with a timezone argument"},
+		{"$dateFromString", bson.M{"dateString": "2024-01-02 UTC", "timezone": "Europe/Helsinki"}, 241, "you cannot pass in a date/time string with time zone information ('UTC') together with a timezone argument"},
+		{"$dateFromString", bson.M{"dateString": "", "timezone": "Europe/Helsinki"}, 241, "Error parsing date string ''; 0: Empty string '\u0000'"},
 		{"$size", "$missing", 17124, "The argument to $size must be an array, but was of type: missing"},
 		{"$size", nil, 17124, "The argument to $size must be an array, but was of type: null"},
 		{"$in", bson.A{1, "$missing"}, 40081, "$in requires an array as a second argument, found: missing"},
@@ -998,7 +1019,12 @@ func TestExpressionOperatorFailures(t *testing.T) {
 			d := failure.Details.Lookup("details", "details")
 			require.Equal(t, bson.TypeEmbeddedDocument, d.Type, failure.Details.String())
 			name := fmt.Sprintf("Location%d", tc.code)
-			if tc.code == 14 {
+			switch tc.code {
+			case 9:
+				name = "FailedToParse"
+			case 241:
+				name = "ConversionFailure"
+			case 14:
 				name = "TypeMismatch"
 			}
 			require.Equal(t, tc.code, d.Document().Lookup("code").Int32(), d.String())

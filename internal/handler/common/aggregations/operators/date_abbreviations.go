@@ -15,7 +15,6 @@
 package operators
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -75,7 +74,7 @@ func splitDateZone(s string, loc *time.Location) (string, *time.Location, error)
 		return s, loc, nil
 	}
 	if loc != time.UTC {
-		return "", nil, fmt.Errorf("cannot combine a time zone in the date string with a timezone argument")
+		return "", nil, dateZoneConflict(name)
 	}
 	// The first byte of the match is the last digit of the date or time.
 	return s[:len(s)-len(m[0])+1], time.FixedZone(name, seconds), nil

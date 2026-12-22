@@ -740,9 +740,20 @@ func normalizeAutomaticISO(s string) (string, error) {
 	return date + zone, nil
 }
 
+// dateZoneConflict distinguishes numeric offsets from named zones in conversion errors.
+func dateZoneConflict(zone string) error {
+	if zone == "" {
+		return fmt.Errorf("you cannot pass in a date/time string with GMT offset together with a timezone argument")
+	}
+	return fmt.Errorf("you cannot pass in a date/time string with time zone information ('%s') together with a timezone argument", zone)
+}
+
 // parseDateString implements the automatic formats shared by $dateFromString,
 // $toDate and $convert. Parse wall times in UTC first to retain skipped hours.
 func parseDateString(s string, loc *time.Location) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, fmt.Errorf("Error parsing date string ''; 0: Empty string '\x00'")
+	}
 	s, loc, err := splitDateZone(strings.TrimSpace(s), loc)
 	if err != nil {
 		return time.Time{}, err
@@ -758,14 +769,17 @@ func parseDateString(s string, loc *time.Location) (time.Time, error) {
 	} {
 		if t, err := time.ParseInLocation(layout, s, time.UTC); err == nil {
 			if loc != time.UTC {
-				return time.Time{}, fmt.Errorf("cannot combine a time zone in the date string with a timezone argument")
+				if strings.HasSuffix(s, "Z") {
+					return time.Time{}, dateZoneConflict("Z")
+				}
+				return time.Time{}, dateZoneConflict("")
 			}
 			return t, nil
 		}
 	}
 	if strings.HasSuffix(s, " UTC") || strings.HasSuffix(s, " GMT") {
 		if loc != time.UTC {
-			return time.Time{}, fmt.Errorf("cannot combine a time zone in the date string with a timezone argument")
+			return time.Time{}, dateZoneConflict(s[len(s)-3:])
 		}
 		s = s[:len(s)-4]
 	}
@@ -822,6 +836,7 @@ func parseFormattedDate(s, format string, loc *time.Location) (time.Time, error)
 	invalid := fmt.Errorf("Error parsing date string %q with format %q", s, format)
 	parts := make(map[byte]int)
 	zoneSeen := false
+	explicitZone := loc != time.UTC
 	for i := 0; i < len(format); i++ {
 		if format[i] != '%' {
 			if len(s) == 0 || s[0] != format[i] {
@@ -856,11 +871,14 @@ func parseFormattedDate(s, format string, loc *time.Location) (time.Time, error)
 				return time.Time{}, invalid
 			}
 		case 'z', 'Z':
-			if zoneSeen || loc != time.UTC {
+			if zoneSeen {
 				return time.Time{}, invalid
 			}
 			zoneSeen = true
 			if code == 'z' && strings.HasPrefix(s, "Z") {
+				if explicitZone {
+					return time.Time{}, dateZoneConflict("Z")
+				}
 				s = s[1:]
 				continue
 			}
@@ -875,6 +893,9 @@ func parseFormattedDate(s, format string, loc *time.Location) (time.Time, error)
 				minutes, err := strconv.Atoi(s[:n])
 				if err != nil || minutes > 1439 || minutes < -1439 {
 					return time.Time{}, invalid
+				}
+				if explicitZone {
+					return time.Time{}, dateZoneConflict("")
 				}
 				loc = time.FixedZone(s[:n], minutes*60)
 				s = s[n:]
@@ -893,6 +914,9 @@ func parseFormattedDate(s, format string, loc *time.Location) (time.Time, error)
 			loc, ok = parseFixedOffset(s[:n])
 			if !ok {
 				return time.Time{}, invalid
+			}
+			if explicitZone {
+				return time.Time{}, dateZoneConflict("")
 			}
 			s = s[n:]
 		default:
