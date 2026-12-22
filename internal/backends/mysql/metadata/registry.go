@@ -1154,7 +1154,9 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 				return err
 			}
 		}
-		if index.Unique && index.ordinaryBTree() && (index.PartialFilterExpression != nil || index.Collation != nil || !index.Sparse && slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Field == "_id" })) {
+		// A prefix cannot establish uniqueness. Check complete BSON tuples
+		// under the catalog lock, as for a converted index.
+		if index.Unique && index.ordinaryBTree() && (!index.Sparse || index.Collation != nil || index.PartialFilterExpression != nil) {
 			if _, err := makeUniqueKeys(index); err != nil {
 				return err
 			}
@@ -1174,10 +1176,14 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 		}
 
 		q := `
-			SELECT column_name FROM INFORMATION_SCHEMA.COLUMNS WHERE table_schema = ? AND table_name = ?
+			SELECT c.column_name, c.data_type='varchar' AND c.extra LIKE '%GENERATED%' AND NOT EXISTS (
+				SELECT 1 FROM information_schema.statistics s WHERE s.table_schema=c.table_schema
+				AND s.table_name=c.table_name AND s.column_name=c.column_name
+			) FROM information_schema.columns c WHERE c.table_schema = ? AND c.table_name = ?
 		`
 
 		var allColumns []string
+		unusedLegacy := map[string]bool{}
 
 		var rows *fsql.Rows
 
@@ -1189,10 +1195,11 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 
 		for rows.Next() {
 			var c string
-
-			if err = rows.Scan(&c); err != nil {
+			var unused bool
+			if err = rows.Scan(&c, &unused); err != nil {
 				return lazyerrors.Error(err)
 			}
+			unusedLegacy[c] = unused
 			allColumns = append(allColumns, c)
 		}
 
@@ -1234,24 +1241,18 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 			}
 			columnName := SafeColumnName(key.Field)
 
-			// ensure that the column hasn't already been extracted
-			if !slices.Contains(allColumns, columnName) {
+			// Older releases retained VARCHAR columns after DROP INDEX.
+			// Widen an unused one when the field is indexed again.
+			widen := key.Field != "_id" && unusedLegacy[columnName]
+			if !slices.Contains(allColumns, columnName) || widen {
+				action := "ADD"
+				if widen {
+					action = "MODIFY"
+					delete(unusedLegacy, columnName)
+				}
 				adds = append(adds, fmt.Sprintf(
-					// utf8mb4_bin: the table's default collation is case- and
-					// accent-insensitive (utf8mb4_uca1400_ai_ci, utf8mb4_0900_ai_ci), and
-					// a unique index on such a column refused _id "A" beside "a" - a
-					// duplicate key error for two different MongoDB values.
-					// VIRTUAL: a STORED generated column is written into every row, so
-					// adding one rebuilt the whole table - 20 minutes on MySQL and 40 on
-					// MariaDB for a client's 44 indexes over 600,000 documents. A
-					// VIRTUAL column costs nothing to add; its index still stores the
-					// value, which is all the queries read.
-					`ADD COLUMN %s VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin GENERATED ALWAYS AS ((JSON_EXTRACT(%s, %s))) VIRTUAL`,
-					QuoteIdent(columnName),
-					DefaultColumn,
-					QuoteString(IndexJSONPath(key.Field)),
-				))
-
+					`%s COLUMN %s LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin GENERATED ALWAYS AS ((JSON_EXTRACT(%s, %s))) VIRTUAL`,
+					action, QuoteIdent(columnName), DefaultColumn, QuoteString(IndexJSONPath(key.Field))))
 				// Within one createIndexes call the same field may appear twice; the
 				// column is added once.
 				allColumns = append(allColumns, columnName)
@@ -1276,36 +1277,20 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 			}
 		}
 
-		// An index key is at most 3,072 bytes, and each VARCHAR(255) utf8mb4 column
-		// is 1,020 of them: a compound index of four or more fields was refused
-		// ("Specified key was too long"). A non-unique index then indexes a prefix
-		// of each value instead - an equality still finds every match through the
-		// prefix, and the query's own condition keeps only the exact ones. A unique
-		// index keeps whole values: on prefixes, two different values would be
-		// duplicates.
-		if !index.Unique || index.ConvertedUnique {
-			var textColumns []string
-			for i, key := range index.Key {
-				if !key.Hashed {
-					textColumns = append(textColumns, columns[i])
-				}
-			}
-			if len(textColumns)*keyColumnBytes <= maxKeyBytes {
-				for i, col := range textColumns {
-					id := QuoteIdent(SafeColumnName("_id"))
-					if col == id || col == id+" DESC" {
-						textColumns[i] = strings.Replace(col, id, id+"(255)", 1)
-					}
-				}
-			}
-			textColumns = PrefixedKeyColumns(textColumns)
-			for i, key := range index.Key {
-				if !key.Hashed {
-					columns[i], textColumns = textColumns[0], textColumns[1:]
-				}
+		// Reserve eight bytes per BIGINT hash and share the remaining
+		// InnoDB key budget among the utf8mb4 text prefixes.
+		var textColumns []string
+		for i, key := range index.Key {
+			if !key.Hashed {
+				textColumns = append(textColumns, columns[i])
 			}
 		}
-
+		textColumns = prefixedKeyColumns(textColumns, len(columns)-len(textColumns))
+		for i, key := range index.Key {
+			if !key.Hashed {
+				columns[i], textColumns = textColumns[0], textColumns[1:]
+			}
+		}
 		q = "CREATE "
 
 		if index.Unique && !index.ConvertedUnique {
@@ -1554,22 +1539,17 @@ var (
 	_ prometheus.Collector = (*Registry)(nil)
 )
 
-// maxKeyBytes is InnoDB's largest index key, and keyColumnBytes what one
-// VARCHAR(255) utf8mb4 generated column takes of it.
-const (
-	maxKeyBytes    = 3072
-	keyColumnBytes = 255 * 4
-)
-
-// PrefixedKeyColumns returns the key columns of a non-unique index, each limited
-// to a prefix when the whole key would exceed maxKeyBytes. A column may carry
-// " DESC" after its quoted name.
+// PrefixedKeyColumns limits LONGTEXT key parts to the InnoDB index budget.
 func PrefixedKeyColumns(columns []string) []string {
-	if len(columns)*keyColumnBytes <= maxKeyBytes {
+	return prefixedKeyColumns(columns, 0)
+}
+
+func prefixedKeyColumns(columns []string, hashes int) []string {
+	if len(columns) == 0 {
 		return columns
 	}
-
-	chars := maxKeyBytes / 4 / len(columns)
+	const maxKeyBytes = 3072
+	chars := min(255, (maxKeyBytes-8*hashes)/4/len(columns))
 	res := make([]string, len(columns))
 
 	for i, c := range columns {

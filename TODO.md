@@ -276,8 +276,7 @@ newest push, and the platforms each test image publishes from its registry.
   document counts increment them.
 - **Staged uniqueness:** extend conversion to HANA DocStore.
   Optimize MySQL and MariaDB converted index writes with persisted BSON
-  key lookups. Extend support beyond the generated column size limits
-  for secondary fields other than `_id`. Verify upgrades of legacy tables
+  key lookups. Verify upgrades of legacy tables
   with additional compound indexes referencing the old ID column.
   Verify staged conversion and locale-aware index rebuilds on hosted
   shared SQL dialects.

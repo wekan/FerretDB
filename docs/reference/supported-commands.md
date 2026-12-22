@@ -2832,13 +2832,25 @@ and finalization persist in the index catalog. A prepared index allows
 an existing owner to keep a duplicate key. Leaving a partial filter
 releases the key. Reentering the filter counts as a new claim.
 
-For converted indexes and new partial or locale-aware unique indexes,
-FerretDB serializes writes using the collection catalog row. It scans
-stored documents under a shared lock to compare BSON keys. Each such
-index can add a collection scan per write batch. The physical SQL index
-remains non-unique. Upgrade all writers together and route writes through
-FerretDB. Secondary fields other than `_id` still have generated column
-size limits.
+New secondary indexes store each extracted text value in a virtual
+`LONGTEXT` column. InnoDB indexes up to 255 characters per field.
+Compound indexes share a 3,072-byte budget, reserving eight bytes for
+each hashed field. Two values can share a prefix and still match
+different queries or coexist in a unique index.
+
+For converted indexes and new ordinary unique indexes, including partial
+and locale-aware ones, FerretDB locks the collection catalog row and
+compares complete BSON keys under a shared lock on stored documents.
+Each such index can add a collection scan per write batch. The physical
+SQL prefix index remains non-unique. Simple sparse unique indexes use
+the separate fingerprint checks. Upgrade all writers together and route
+writes through FerretDB.
+
+Legacy generated `VARCHAR(255)` columns retain their limit while any
+index references them. To upgrade a field, save the index definitions,
+pause writes, drop all indexes using that field, then recreate them.
+FerretDB widens the unused column when rebuilding the first index.
+Verify the rebuilt indexes before resuming writes.
 
 MySQL and MariaDB store the complete serialized `_id` in a virtual
 `LONGTEXT` column and index the first 255 characters. The database enforces

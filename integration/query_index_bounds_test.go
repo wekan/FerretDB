@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -778,4 +779,45 @@ func TestUniqueIndexDirectTuples(t *testing.T) {
 	_, err = c.Indexes().DropOne(ctx, "candidate")
 	require.NoError(t, err)
 	require.NoError(t, add(7, 1, nil))
+}
+
+func TestLargeSecondaryKeys(t *testing.T) {
+	if !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires large secondary keys")
+	}
+	prefix := strings.Repeat("雪", 4096)
+	for _, mode := range []string{"direct", "converted"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, c := setup.Setup(t)
+			insert := func(id int, tenant int, key any) error {
+				_, err := c.InsertOne(ctx, bson.M{"_id": id, "tenant": tenant, "k": key})
+				return err
+			}
+			require.NoError(t, insert(1, 1, prefix+"a"))
+			require.NoError(t, insert(2, 1, prefix+"b"))
+			_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"k", -1}}, Options: options.Index().SetName("candidate").SetUnique(mode == "direct")})
+			require.NoError(t, err)
+			if mode == "converted" {
+				for _, option := range []string{"prepareUnique", "unique"} {
+					require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "candidate", option: true}}}).Err())
+				}
+			}
+			require.NoError(t, insert(3, 2, prefix+"a"))
+			require.NoError(t, insert(4, 1, bson.A{prefix + "c", prefix + "d"}))
+			require.True(t, mongo.IsDuplicateKeyError(insert(5, 1, prefix+"d")))
+			require.True(t, mongo.IsDuplicateKeyError(insert(5, 1, prefix+"b")))
+			_, err = c.UpdateByID(ctx, 1, bson.M{"$set": bson.M{"k": prefix + "b"}})
+			require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+			var got struct {
+				ID int `bson:"_id"`
+			}
+			require.NoError(t, c.FindOne(ctx, bson.M{"tenant": 1, "k": prefix + "a"}, options.FindOne().SetHint("candidate")).Decode(&got))
+			require.Equal(t, 1, got.ID)
+			_, err = c.Indexes().DropOne(ctx, "candidate")
+			require.NoError(t, err)
+			require.NoError(t, insert(5, 1, prefix+"b"))
+			_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"k", -1}}, Options: options.Index().SetName("candidate").SetUnique(true)})
+			require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+		})
+	}
 }

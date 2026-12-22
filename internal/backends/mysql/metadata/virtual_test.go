@@ -40,7 +40,7 @@ func TestMetadataGeneratedColumnsAreVirtual(t *testing.T) {
 	// MariaDB fallback for a CAST (a DECIMAL column indexed instead of the
 	// expression), which is outside the metadata table and keeps working as it did.
 	for _, line := range strings.Split(src, "\n") {
-		if !strings.Contains(line, "ADD COLUMN %s VARCHAR(255) GENERATED ALWAYS AS") {
+		if !strings.Contains(line, "COLUMN %s VARCHAR(255)") && !strings.Contains(line, "COLUMN %s LONGTEXT") {
 			continue
 		}
 
@@ -48,5 +48,6 @@ func TestMetadataGeneratedColumnsAreVirtual(t *testing.T) {
 		assert.Contains(t, line, "VIRTUAL", line)
 	}
 
-	assert.Equal(t, 3, strings.Count(src, "ADD COLUMN %s VARCHAR(255)"), "the metadata table's two columns and the index column")
+	assert.Equal(t, 2, strings.Count(src, "ADD COLUMN %s VARCHAR(255)"))
+	assert.Equal(t, 1, strings.Count(src, "COLUMN %s LONGTEXT"))
 }

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support long secondary keys on MySQL and MariaDB. Index bounded
+  prefixes and compare full BSON keys for ordinary unique indexes,
+  including compound and multikey indexes. Recreating indexes widens
+  unused legacy generated columns.
+
 - Support large document IDs on MySQL and MariaDB, including duplicate
   reports with an 8 MiB first ID. Check complete IDs under the collection
   lock when their indexed prefixes match. Normalize escaped IDs when

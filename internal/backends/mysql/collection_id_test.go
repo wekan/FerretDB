@@ -100,7 +100,7 @@ func TestPrefixedKeyColumns(t *testing.T) {
 	t.Parallel()
 
 	three := []string{"`a`", "`b` DESC", "`c`"}
-	assert.Equal(t, three, prefixedKeyColumnsForTest(three), "three columns fit in 3,072 bytes")
+	assert.Equal(t, []string{"`a`(255)", "`b`(255) DESC", "`c`(255)"}, prefixedKeyColumnsForTest(three))
 
 	six := []string{"`a`", "`b`", "`c`", "`d` DESC", "`e`", "`f`"}
 	assert.Equal(t, []string{"`a`(128)", "`b`(128)", "`c`(128)", "`d`(128) DESC", "`e`(128)", "`f`(128)"},
@@ -114,7 +114,7 @@ func TestIndexJSONPath(t *testing.T) {
 		"title":                                `$."title"`,
 		"services.accounts-lockout.unlockTime": `$."services"."accounts-lockout"."unlockTime"`,
 		"profile.emailBuffer.0":                `$."profile"."emailBuffer"."0"`,
-		`a"b\c`:                               `$."a\"b\\c"`,
+		`a"b\c`:                                `$."a\"b\\c"`,
 	} {
 		assert.Equal(t, expected, metadata.IndexJSONPath(field), field)
 	}

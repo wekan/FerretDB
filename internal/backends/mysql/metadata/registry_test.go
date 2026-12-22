@@ -1028,3 +1028,29 @@ func TestLargeIDUpgrade(t *testing.T) {
 	require.True(t, backends.ErrorCodeIs(check(prefix+"a"), backends.ErrorCodeInsertDuplicateID))
 	require.True(t, backends.ErrorCodeIs(check(prefix+"b", prefix+"b"), backends.ErrorCodeInsertDuplicateID))
 }
+
+func TestLargeSecondaryUpgrade(t *testing.T) {
+	if os.Getenv("TEST_MYSQL_URL") == "" {
+		t.Skip("requires a MySQL test server")
+	}
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	r, p, schema := createDatabase(t, ctx)
+	const name = "legacy"
+	_, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: schema, Name: name})
+	require.NoError(t, err)
+	c, err := r.CollectionGet(ctx, schema, name)
+	require.NoError(t, err)
+	table := QuoteIdent(schema) + "." + QuoteIdent(c.TableName)
+	col := QuoteIdent(SafeColumnName("value"))
+	// A dropped index from an older release leaves a short generated column.
+	_, err = p.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN "+col+" VARCHAR(255) AS (JSON_EXTRACT("+DefaultColumn+", '$.value')) VIRTUAL")
+	require.NoError(t, err)
+	require.NoError(t, r.IndexesCreate(ctx, schema, name, []IndexInfo{{Name: "value_1", Key: []IndexKeyPair{{Field: "value"}}}}))
+	value := strings.Repeat("x", 8192)
+	raw := must.NotFail(sjson.Marshal(must.NotFail(types.NewDocument("_id", "long", "value", value))))
+	_, err = p.ExecContext(ctx, "INSERT INTO "+table+" ("+DefaultColumn+") VALUES (?)", raw)
+	require.NoError(t, err)
+	var got string
+	require.NoError(t, p.QueryRowContext(ctx, "SELECT "+col+" FROM "+table).Scan(&got))
+	require.Equal(t, string(must.NotFail(sjson.MarshalSingleValue(value))), got)
+}

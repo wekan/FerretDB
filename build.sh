@@ -616,9 +616,9 @@ act_unit() {
   info "Running unit tests (./internal/... ./cmd/..., -tags ferretdb_debug) ..."
   go test -count=1 -short -tags=ferretdb_debug ./internal/... ./cmd/... || return
   if [ -n "${TEST_MYSQL_URL:-}" ]; then
-    (cd "$ROOT/integration" && go test -count=1 -timeout=5m -run '^Test(LargeIDConcurrent|LargeIDPrefix|StringAsID|QueryIDDoc|InsertIDDifferentTypes|CollModUnique(ReportLimit|LargeOwners|OversizedFirstID|Conversion|Keys|Writes|ConflictOrder|Concurrent|Partial|PartialCompound|PartialConcurrent|Collation|SparseCollation|PartialCollation|MixedCollations|CollationUnsupported|LocaleRange))$' . -target-tls -target-backend=ferretdb-mysql -mysql-url="$TEST_MYSQL_URL") || return 1
+    (cd "$ROOT/integration" && go test -count=1 -timeout=5m -run '^Test(LargeSecondaryKeys|LargeIDConcurrent|LargeIDPrefix|StringAsID|QueryIDDoc|InsertIDDifferentTypes|CollModUnique(ReportLimit|LargeOwners|OversizedFirstID|Conversion|Keys|Writes|ConflictOrder|Concurrent|Partial|PartialCompound|PartialConcurrent|Collation|SparseCollation|PartialCollation|MixedCollations|CollationUnsupported|LocaleRange))$' . -target-tls -target-backend=ferretdb-mysql -mysql-url="$TEST_MYSQL_URL") || return 1
     go test -count=1 -tags=ferretdb_debug -run '^TestMySQL(RechecksTTLDocuments|UniqueRestart|SparseMembership|HashedIndexKeys|SearchIndexCatalogDrop)$' ./internal/backends/mysql || return
-    go test -count=1 -tags=ferretdb_debug -run '^Test(LargeIDUpgrade|DetachedCollectionCleanupAfterRestart|GeoHistoryUpgrade|SparseIndexUpgrade|SparseDigestBatches|SparseMultiDigests)$' ./internal/backends/mysql/metadata || return
+    go test -count=1 -tags=ferretdb_debug -run '^Test(LargeSecondaryUpgrade|LargeIDUpgrade|DetachedCollectionCleanupAfterRestart|GeoHistoryUpgrade|SparseIndexUpgrade|SparseDigestBatches|SparseMultiDigests)$' ./internal/backends/mysql/metadata || return
   fi
   if [ -n "${FERRETDB_HANA_URL:-}" ]; then
     go test -count=1 -tags ferretdb_debug,ferretdb_hana -run '^(TestHANABatchRollback|TestHANACollectionUUIDLifecycle|TestHANATextIndexLifecycle|TestSessionCatalogPersistence)$' ./internal/backends/hana || return

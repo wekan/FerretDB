@@ -95,7 +95,7 @@ func hashedPrefixCondition(field string, values []any) (string, []any) {
 		}
 
 		encoded := jsonValue(value)
-		// Indexed ordinary keys use VARCHAR(255) generated columns.
+		// Legacy indexes may still use VARCHAR(255) generated columns.
 		if len(encoded) > 255 {
 			return "", nil
 		}
@@ -103,7 +103,7 @@ func hashedPrefixCondition(field string, values []any) (string, []any) {
 	}
 
 	col := metadata.QuoteIdent(metadata.SafeColumnName(field))
-	// The generated VARCHAR column uses the server's JSON text for numeric values.
+	// The generated text column uses the server's JSON text for numeric values.
 	const marker = "CAST(JSON_EXTRACT(?, '$') AS CHAR)"
 	var clauses []string
 	if null {
