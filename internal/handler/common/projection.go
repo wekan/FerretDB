@@ -94,7 +94,12 @@ func flattenProjection(fields []projectionField, prefix string, projection *type
 //   - `ErrElementMismatchPositionalProjection` when unexpected array was found on positional projection path;
 //   - `ErrNotImplemented` when there is unimplemented projection operators and expressions.
 func ValidateProjection(projection *types.Document) (*types.Document, bool, error) {
-	return prepareProjection(context.Background(), projection, nil)
+	return ValidateProjectionContext(context.Background(), projection)
+}
+
+// ValidateProjectionContext folds constants using the command's comparison rules.
+func ValidateProjectionContext(ctx context.Context, projection *types.Document) (*types.Document, bool, error) {
+	return prepareProjection(ctx, projection, nil)
 }
 
 // BindFindProjection validates a projection with the find command's variables
@@ -407,8 +412,8 @@ func ProjectionNeedsWholeDocument(projection *types.Document) bool {
 	return false
 }
 
-func applyComputedProjection(path []string, expression any, source, projected *types.Document) error {
-	value, err := evaluateAddedField(expression, source)
+func applyComputedProjection(ctx context.Context, path []string, expression any, source, projected *types.Document) error {
+	value, err := evaluateAddedFieldContext(ctx, expression, source)
 	if err != nil {
 		return projectionExpressionError(err)
 	}
@@ -511,7 +516,7 @@ func ProjectDocumentContext(ctx context.Context, doc, projection, filter *types.
 			}
 
 			if operator == projectionComputed {
-				err = applyComputedProjection([]string{"_id"}, arg, doc, projected)
+				err = applyComputedProjection(ctx, []string{"_id"}, arg, doc, projected)
 			} else {
 				err = applyProjectionOperator(ctx, operator, arg, idPath, doc, projected, filter, true)
 			}
@@ -523,7 +528,7 @@ func ProjectDocumentContext(ctx context.Context, doc, projection, filter *types.
 
 		case *types.Array, string, types.Binary, types.ObjectID,
 			time.Time, types.NullType, types.Regex, types.Timestamp: // all this types are treated as new fields value
-			if err := applyComputedProjection([]string{"_id"}, idValue, doc, projected); err != nil {
+			if err := applyComputedProjection(ctx, []string{"_id"}, idValue, doc, projected); err != nil {
 				return nil, err
 			}
 			set = projected.Has("_id")
@@ -635,7 +640,8 @@ func projectDocumentFields(ctx context.Context, doc *types.Document, projection,
 				// inclusion projection copies the field on the path from source to projected.
 				position := -1
 				if path.Suffix() == "$" {
-					position, err = matchingPositionalIndex(doc, filter)
+					prepared := NewReadFilter(ctx, filter)
+					position, err = matchingPositionalIndex(prepared.locale.Key(doc).(*types.Document), prepared.filter)
 					if err != nil {
 						return nil, err
 					}
@@ -655,7 +661,7 @@ func projectDocumentFields(ctx context.Context, doc *types.Document, projection,
 	}
 
 	for _, field := range computed {
-		if err := applyComputedProjection(field.path.Slice(), field.expression, doc, projected); err != nil {
+		if err := applyComputedProjection(ctx, field.path.Slice(), field.expression, doc, projected); err != nil {
 			return nil, err
 		}
 	}

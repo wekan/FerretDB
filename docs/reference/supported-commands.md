@@ -138,10 +138,22 @@ db.schools.find({
 }).collation({ locale: "en", strength: 1, numericOrdering: true })
 ```
 
-Find command `let` expressions use the same locale. Use ordinary field
-sorts and inclusion or exclusion projections. Unsupported combinations
-include regex filters, computed or positional projections,
-index hints, explicit bounds, `returnKey`, tailable cursors and custom
+Find command `let` expressions and computed projections use the same
+locale, including comparisons evaluated before the scan. Use the
+[listed aggregation expressions](#locale-aware-grouping-and-ranking)
+in computed fields. Array projections support `$slice`, `$elemMatch` and
+positional `$`. For example, given `items: ["Item10", "Item2", "ITEM2"]`,
+this query returns `items: ["Item2"]` and `lowest: "Item2"`.
+
+```javascript
+db.schools.find(
+  { items: "item2" },
+  { _id: 0, "items.$": 1, lowest: { $min: "$items" } }
+).collation({ locale: "en", strength: 1, numericOrdering: true })
+```
+
+Use ordinary field sorts. Unsupported combinations include regex filters,
+`$meta` projections, index hints, explicit bounds, `returnKey`, tailable cursors and custom
 `backwards` ordering. Locale tables can differ from MongoDB's ICU version.
 The option applies to the individual command.
 

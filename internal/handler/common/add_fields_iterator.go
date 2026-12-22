@@ -85,11 +85,7 @@ type addedField struct {
 // Objects returned by expressions such as $literal remain ordinary values.
 type addedObject []addedField
 
-// evaluateAddedField preserves missing values for standalone field references.
-func evaluateAddedField(expr any, source *types.Document) (any, error) {
-	return evaluateAddedFieldContext(context.Background(), expr, source)
-}
-
+// evaluateAddedFieldContext preserves missing values for standalone field references.
 func evaluateAddedFieldContext(ctx context.Context, expr any, source *types.Document) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

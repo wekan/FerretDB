@@ -16,23 +16,38 @@ import (
 // SetFindCollation prepares a cursor-local collator after command validation.
 func (p *FindParams) SetFindCollation(spec *types.Document, transform func(any) any) error {
 	unsupported := handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
-		"Locale collation requires supported find comparisons, field projections and an unhinted scan", "collation")
+		"Locale collation requires supported find comparisons and projections and an unhinted scan", "collation")
 	if p.Hint != nil || p.Min.Len() != 0 || p.Max.Len() != 0 || p.ReturnKey || p.Tailable || !collatableFilter(p.Filter) || (p.Let != nil && !CollatableOperand(p.Let)) {
 		return unsupported
 	}
-	for _, opts := range []*types.Document{p.Sort, p.Projection} {
-		if opts.Len() == 0 {
-			continue
+	for _, field := range p.Sort.Keys() {
+		if strings.HasSuffix(field, ".$") {
+			return unsupported
 		}
-		for _, field := range opts.Keys() {
-			if strings.HasSuffix(field, ".$") {
-				return unsupported
+		switch must.NotFail(p.Sort.Get(field)).(type) {
+		case bool, int32, int64, float64:
+		default:
+			return unsupported
+		}
+	}
+	fields, err := flattenProjection(nil, "", p.Projection)
+	if err != nil {
+		return err
+	}
+	for _, field := range fields {
+		if expr, ok := field.value.(*types.Document); ok && expr.Len() == 1 {
+			switch expr.Command() {
+			case projectionSlice:
+				continue
+			case projectionElemMatch:
+				if !collatableField(must.NotFail(expr.Get(projectionElemMatch))) {
+					return unsupported
+				}
+				continue
 			}
-			switch must.NotFail(opts.Get(field)).(type) {
-			case bool, int32, int64, float64:
-			default:
-				return unsupported
-			}
+		}
+		if !CollatableOperand(field.value) {
+			return unsupported
 		}
 	}
 	p.Collation = spec

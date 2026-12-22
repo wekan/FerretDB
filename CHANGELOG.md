@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Apply the find locale to computed projections, including constant
+  expressions, nested fields and `_id`. Support `$slice`, `$elemMatch` and
+  positional array projections while preserving original element values.
+
 - Combine supported `$expr` comparisons with ordinary fields and nested
   logical predicates in locale-aware find, count, distinct and aggregation
   filters. Evaluate find command variables under the same locale.

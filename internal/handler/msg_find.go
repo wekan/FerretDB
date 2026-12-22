@@ -551,7 +551,7 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 	qp.OrderByIndex = qp.IndexHint != nil && cInfo.IndexBounds && params.Sort.Len() == 0 && !params.Tailable
 
 	// Filters and computed projections can read fields their keys do not name.
-	projection, inclusion, projectionErr := common.ValidateProjection(params.Projection)
+	projection, inclusion, projectionErr := common.ValidateProjectionContext(params.WithFindCollation(ctx), params.Projection)
 	if !bounded && !qp.OrderByIndex && projectionErr == nil && inclusion && !common.ProjectionNeedsWholeDocument(projection) && !filterNeedsWholeDocument(params.Filter) {
 		// ProjectDocument always reads _id first because MongoDB includes it by
 		// default and only then applies an explicit {_id: 0}. Keep it available in

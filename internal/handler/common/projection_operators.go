@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -493,7 +494,9 @@ func applyProjectionOperator(ctx context.Context, operator string, arg any, path
 			return nil
 		}
 
-		index, err := firstElemMatch(ctx, arr, arg.(*types.Document), path.String(), path.Suffix())
+		// Select by comparison key, then return the element from the original array.
+		locale := aggregations.ReadCollation(ctx)
+		index, err := firstElemMatch(ctx, locale.Key(arr).(*types.Array), locale.Key(arg).(*types.Document), path.String(), path.Suffix())
 		if err != nil {
 			return err
 		}

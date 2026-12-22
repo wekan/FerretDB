@@ -3371,3 +3371,52 @@ func TestMixedLocaleCollation(t *testing.T) {
 	require.ErrorAs(t, err, &failure)
 	require.EqualValues(t, 238, failure.Code)
 }
+
+func TestProjectionLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	items := bson.A{"Item10", "Item2", "ITEM2"}
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "name": "École", "items": items, "tags": bson.A{bson.M{"name": "red"}, bson.M{"name": "Blúe"}}},
+		bson.M{"_id": 2, "name": "ECOLE", "items": items},
+	})
+	require.NoError(t, err)
+	locale := &options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}
+	projection := bson.M{
+		"_id":      bson.M{"$eq": bson.A{"$name", "ecole"}},
+		"original": "$name",
+		"low":      bson.M{"$min": "$items"},
+		"chosen":   bson.M{"$cond": bson.A{bson.M{"$eq": bson.A{"A", "a"}}, "$name", "missing"}},
+		"info":     bson.M{"matches": bson.M{"$in": bson.A{"item2", "$items"}}},
+		"items":    bson.M{"$slice": 1},
+		"tags":     bson.M{"$elemMatch": bson.M{"name": "blue"}},
+	}
+	cur, err := c.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"_id", 1}}).SetBatchSize(1).SetProjection(projection).SetCollation(locale))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 2)
+	for i, name := range []string{"École", "ECOLE"} {
+		require.Equal(t, true, rows[i]["_id"])
+		require.Equal(t, name, rows[i]["original"])
+		require.Equal(t, name, rows[i]["chosen"])
+		require.Equal(t, "Item2", rows[i]["low"])
+		require.Equal(t, bson.M{"matches": true}, rows[i]["info"])
+		require.Equal(t, bson.A{"Item10"}, rows[i]["items"])
+	}
+	require.Equal(t, bson.A{bson.M{"name": "Blúe"}}, rows[0]["tags"])
+	require.NotContains(t, rows[1], "tags")
+	var result bson.M
+	err = c.FindOne(ctx, bson.M{"items": "item2"}, options.FindOne().SetProjection(bson.D{{"_id", 0}, {"items.$", 1}, {"lowest", bson.M{"$min": "$items"}}}).SetCollation(locale)).Decode(&result)
+	require.NoError(t, err)
+	require.Equal(t, bson.M{"items": bson.A{"Item2"}, "lowest": "Item2"}, result)
+	result = nil
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": 1}, options.FindOne().SetProjection(projection)).Decode(&result))
+	require.Equal(t, false, result["_id"])
+	require.Equal(t, "missing", result["chosen"])
+	require.NotContains(t, result, "tags")
+	bad := bson.M{"tags": bson.M{"$elemMatch": bson.M{"name": bson.M{"$regex": "blue"}}}}
+	_, err = c.Find(ctx, bson.M{}, options.Find().SetProjection(bad).SetCollation(locale))
+	var failure mongo.CommandError
+	require.ErrorAs(t, err, &failure)
+	require.EqualValues(t, 238, failure.Code)
+}
