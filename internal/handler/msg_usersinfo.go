@@ -419,9 +419,9 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 		refs = types.MakeArray(2)
 		if show {
 			refs.Append("read")
-			refs.Append("readWrite")
+			refs.Append("readWrite", "dbAdmin")
 			if db == "admin" {
-				refs.Append("readAnyDatabase", "readWriteAnyDatabase", "clusterMonitor", "hostManager", "clusterManager", "clusterAdmin")
+				refs.Append("dbAdminAnyDatabase", "readAnyDatabase", "readWriteAnyDatabase", "clusterMonitor", "hostManager", "clusterManager", "clusterAdmin")
 			}
 		}
 	}
@@ -456,7 +456,7 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			if len(grant.ClusterActions) > 0 {
 				appendDiagnosticPrivileges(actions, grant.ClusterActions)
 			} else {
-				appendDatabasePrivileges(actions, scope, grant.Write)
+				appendDatabasePrivileges(actions, scope, !grant.Admin, grant.Write, grant.Admin)
 			}
 			if grant.Global && !grant.Write {
 				appendListDatabases(actions)
@@ -503,7 +503,7 @@ func addInheritedDetails(user *types.Document, roles *types.Array, restrictions 
 func databasePrivileges(roles *types.Array) *types.Array {
 	var databases []string
 	var cluster []string
-	write := map[string]bool{}
+	grants := map[string]struct{ read, write, admin bool }{}
 	for i := range roles.Len() {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
 		db := must.NotFail(role.Get("db")).(string)
@@ -519,20 +519,25 @@ func databasePrivileges(roles *types.Array) *types.Array {
 		if grant.Global {
 			db = ""
 		}
-		if _, ok := write[db]; !ok {
+		if _, ok := grants[db]; !ok {
 			databases = append(databases, db)
 		}
-		write[db] = write[db] || grant.Write
+		g := grants[db]
+		g.read = g.read || !grant.Admin
+		g.write = g.write || grant.Write
+		g.admin = g.admin || grant.Admin
+		grants[db] = g
 	}
 	result := types.MakeArray(2 * len(databases))
-	if _, global := write[""]; global {
+	if _, global := grants[""]; global {
 		cluster = append(cluster, "listDatabases")
 	}
 	if len(cluster) > 0 {
 		appendDiagnosticPrivileges(result, cluster)
 	}
 	for _, db := range databases {
-		appendDatabasePrivileges(result, db, write[db])
+		g := grants[db]
+		appendDatabasePrivileges(result, db, g.read, g.write, g.admin)
 	}
 	return result
 }
@@ -543,12 +548,27 @@ func appendListDatabases(result *types.Array) {
 }
 
 // MongoDB 8.0 built-in role metadata. Command authorization is handled separately.
-func appendDatabasePrivileges(result *types.Array, db string, write bool) {
+func appendDatabasePrivileges(result *types.Array, db string, read, write, admin bool) {
 	names := []string{"changeStream", "collStats", "dbHash", "dbStats", "find", "killCursors", "listCollections", "listIndexes", "listSearchIndexes", "planCacheRead"}
 	if write {
 		names = []string{"changeStream", "cleanupStructuredEncryptionData", "collStats", "compactStructuredEncryptionData", "convertToCapped", "createCollection", "createIndex", "createSearchIndexes", "dbHash", "dbStats", "dropCollection", "dropIndex", "dropSearchIndex", "find", "insert", "killCursors", "listCollections", "listIndexes", "listSearchIndexes", "updateSearchIndex", "planCacheRead", "remove", "renameCollectionSameDB", "update"}
 	}
+	dataNames := names
+	if !read {
+		names = nil
+	}
+	if admin {
+		names = append(names, "bypassDocumentValidation", "collMod", "collStats", "compact", "createCollection", "createIndex", "createSearchIndexes", "dbStats", "dropCollection", "dropDatabase", "dropIndex", "dropSearchIndex", "listCollections", "listIndexes", "renameCollectionSameDB", "updateSearchIndex", "validate")
+		slices.Sort(names)
+		names = slices.Compact(names)
+	}
 	for _, collection := range []string{"", "system.js"} {
+		if collection == "system.js" {
+			if !read {
+				continue
+			}
+			names = dataNames
+		}
 		resource := must.NotFail(types.NewDocument("db", db, "collection", collection))
 		actions := types.MakeArray(len(names))
 		for _, name := range names {

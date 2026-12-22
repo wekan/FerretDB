@@ -28,8 +28,8 @@ type roleKey struct{}
 // DatabaseRole describes a supported data grant. Global grants are defined
 // only on admin, even when assigned to a user from another database.
 type DatabaseRole struct {
-	Global, Write  bool
-	ClusterActions []string
+	Global, Write, Admin bool
+	ClusterActions       []string
 }
 
 // Keep the advertised privileges and command checks on the same action list.
@@ -51,6 +51,9 @@ func LookupDatabaseRole(db, name string) (DatabaseRole, bool) {
 		return DatabaseRole{ClusterActions: actions}, db == "admin"
 	}
 	switch name {
+	case "dbAdmin", "dbAdminAnyDatabase":
+		global := name == "dbAdminAnyDatabase"
+		return DatabaseRole{Global: global, Admin: true}, !global || db == "admin"
 	case "read", "readWrite":
 		return DatabaseRole{Write: name == "readWrite"}, true
 	case "readAnyDatabase", "readWriteAnyDatabase":
@@ -126,7 +129,7 @@ func HasDatabaseRole(ctx context.Context, db string, write bool) bool {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
 		scope := must.NotFail(role.Get("db")).(string)
 		grant, ok := LookupDatabaseRole(scope, must.NotFail(role.Get("role")).(string))
-		if !ok || len(grant.ClusterActions) > 0 || write && !grant.Write {
+		if !ok || grant.Admin || len(grant.ClusterActions) > 0 || write && !grant.Write {
 			continue
 		}
 		if grant.Global {
@@ -134,6 +137,26 @@ func HasDatabaseRole(ctx context.Context, db string, write bool) bool {
 				return true
 			}
 		} else if db == scope {
+			return true
+		}
+	}
+	return false
+}
+
+// HasDatabaseAdmin checks maintenance grants independently of document access.
+func HasDatabaseAdmin(ctx context.Context, db string) bool {
+	if db == "" || db == "local" || db == "admin" || db == "config" {
+		return false
+	}
+	roles, ok := ctx.Value(roleKey{}).(*types.Array)
+	if !ok {
+		return false
+	}
+	for i := range roles.Len() {
+		role := must.NotFail(roles.Get(i)).(*types.Document)
+		scope := must.NotFail(role.Get("db")).(string)
+		grant, ok := LookupDatabaseRole(scope, must.NotFail(role.Get("role")).(string))
+		if ok && grant.Admin && (grant.Global || scope == db) {
 			return true
 		}
 	}

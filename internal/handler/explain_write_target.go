@@ -53,9 +53,6 @@ func aggregationWriteStage(stage *types.Document, last bool) (string, error) {
 
 // validateAggregationWriteTarget checks options and reads index metadata when required.
 func (h *Handler) validateAggregationWriteTarget(ctx context.Context, stage string, target any, command, collation *types.Document) error {
-	if err := checkValidationBypass(ctx, command, true); err != nil {
-		return err
-	}
 	var err error
 	switch value := target.(type) {
 	case string:
@@ -77,7 +74,7 @@ func (h *Handler) validateAggregationWriteTarget(ctx context.Context, stage stri
 		return err
 	}
 	db, _ := aggregateWriteNamespace(must.NotFail(command.Get("$db")).(string), target)
-	return authorizeAggregationTarget(ctx, stage, db)
+	return authorizeAggregationTarget(ctx, stage, db, command)
 }
 
 // aggregateWriteNamespace resolves a validated string or document target.
@@ -257,7 +254,7 @@ func (h *Handler) validateExplainMerge(ctx context.Context, spec, command, colla
 	}
 	target := must.NotFail(spec.Get("into"))
 	database, collection := aggregateWriteNamespace(must.NotFail(command.Get("$db")).(string), target)
-	if err := authorizeAggregationTarget(ctx, "$merge", database); err != nil {
+	if err := authorizeAggregationTarget(ctx, "$merge", database, command); err != nil {
 		return err
 	}
 	if len(keys) != 0 {
@@ -683,7 +680,10 @@ func invalidExplainMergeMode(field, value string) error {
 }
 
 // authorizeAggregationTarget runs before any destination metadata lookup.
-func authorizeAggregationTarget(ctx context.Context, stage, db string) error {
+func authorizeAggregationTarget(ctx context.Context, stage, db string, command *types.Document) error {
+	if err := checkValidationBypass(ctx, command, db); err != nil {
+		return err
+	}
 	if err := validateAggregationWriteDatabase(stage, db); err != nil {
 		return err
 	}
@@ -695,7 +695,7 @@ func authorizeAggregationTarget(ctx context.Context, stage, db string) error {
 
 // checkValidationBypass checks the flag even for read-only pipelines. Only
 // writing commands require the privilege, including when explained.
-func checkValidationBypass(ctx context.Context, command *types.Document, write bool) error {
+func checkValidationBypass(ctx context.Context, command *types.Document, destination string) error {
 	const key = "bypassDocumentValidation"
 	value, _ := command.Get(key)
 	if value == nil {
@@ -711,7 +711,7 @@ func checkValidationBypass(ctx context.Context, command *types.Document, write b
 			return err
 		}
 	}
-	if write && bypass && common.HasLocalRoleRestrictions(ctx) {
+	if destination != "" && bypass && common.HasLocalRoleRestrictions(ctx) && !common.HasDatabaseAdmin(ctx, destination) {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to bypass document validation")
 	}
 	return nil

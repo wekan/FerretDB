@@ -458,7 +458,7 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	}
 	switch name {
 	case "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase",
-		"dropDatabase", "collMod", "compact", "validate", "replSetInitiate",
+		"replSetInitiate",
 		"getFreeMonitoringStatus", "setFreeMonitoring":
 		if !setup {
 			return deny()
@@ -502,11 +502,16 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	}
 	// Catalog writes can require a write grant even when they do not
 	// advance the applied timestamp through operationReply.
-	write := false
+	var write, maintenance, adminOnly bool
 	switch name {
-	case "getMore", "explain", "find", "aggregate", "count", "distinct", "listCollections", "listIndexes", "collStats", "dbStats", "dbstats":
-	case "insert", "update", "delete", "findAndModify", "findandmodify", "create", "drop", "createIndexes", "dropIndexes",
-		"createSearchIndexes", "updateSearchIndex", "dropSearchIndex":
+	case "dropDatabase", "collMod", "compact", "validate":
+		adminOnly = true
+	case "listCollections", "listIndexes", "collStats", "dbStats", "dbstats":
+		maintenance = true
+	case "create", "drop", "createIndexes", "dropIndexes", "createSearchIndexes", "updateSearchIndex", "dropSearchIndex":
+		write, maintenance = true, true
+	case "getMore", "explain", "find", "aggregate", "count", "distinct":
+	case "insert", "update", "delete", "findAndModify", "findandmodify":
 		write = true
 	default:
 		return ctx, nil
@@ -538,7 +543,13 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 			return ctx, nil
 		}
 	}
-	if strings.HasPrefix(collection, "system.") || target == "admin" && name != "find" || target == "config" || target == "local" || !common.HasDatabaseRole(ctx, target, write) {
+	if strings.HasPrefix(collection, "system.") || target == "admin" && name != "find" || target == "config" || target == "local" {
+		return deny()
+	}
+	if (maintenance || adminOnly) && common.HasDatabaseAdmin(ctx, target) {
+		return ctx, nil
+	}
+	if adminOnly || !common.HasDatabaseRole(ctx, target, write) {
 		return deny()
 	}
 	return ctx, nil

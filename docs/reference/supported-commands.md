@@ -977,21 +977,21 @@ revocation is safe. Inspect `connectionStatus.authInfo.authenticatedUserRoles`
 on the user's connection or project `$$USER_ROLES.role` in a pipeline.
 
 Local accounts need a read grant or readWrite grant for ordinary queries,
-and readWrite for CRUD writes, collection and index changes, and the target
+and readWrite for CRUD writes and the target
 of `$out` or `$merge`, including when explaining those stages. Changes apply
 to subsequent commands on existing connections. An empty list denies ordinary
 data access. Review existing users before upgrading.
 
 Local accounts with read access can inspect search indexes through
 `$listSearchIndexes`. Creating, updating or dropping text and vector search
-indexes requires write access to the collection's database. FerretDB checks
+indexes requires write or database administration access. FerretDB checks
 these grants before looking up the collection or search index.
 
 For `dataSize`, the read grant must cover the database in the supplied
 namespace. For example, `db.runCommand({ dataSize: "reports.daily" })`
 requires read access to `reports` even if issued from another database.
-The local data roles do not grant `compact` or `validate`. Use the setup
-account for those commands.
+The local data roles do not grant `compact` or `validate`. Use a database
+administration grant or the setup account.
 
 With local SCRAM, even `readWriteAnyDatabase` grants no server administration
 rights. Free monitoring (`getFreeMonitoringStatus` and `setFreeMonitoring`)
@@ -1030,10 +1030,10 @@ replica set name. `getCmdLineOpts` returns the compatibility response with
 an empty `parsed` document.
 
 Run `renameCollection` on `admin` with both collection names qualified.
-For example, a user with `readWrite` on `reports` can run
+For example, a user with `readWrite` or `dbAdmin` on `reports` can run
 `db.getSiblingDB("admin").runCommand({ renameCollection: "reports.draft", to: "reports.final" })`.
 FerretDB checks the grant on `reports`. The same rule applies to
-`readWriteAnyDatabase` and to `dropTarget: true` where the backend supports
+`readWriteAnyDatabase`, `dbAdminAnyDatabase` and to `dropTarget: true` where the backend supports
 replacement. Restricted accounts cannot rename across databases, rename
 collections in `admin`, `config` or `local`, or use a `system.*` name at either end.
 
@@ -1147,17 +1147,50 @@ union, write, nested facet or new diagnostic source in any branch
 disqualifies the entire pipeline from this grant.
 
 
+#### Database administration
+
+With local SCRAM, assign `dbAdmin` on an application database for
+maintenance. For example, as the setup user, grant an existing account
+in `staff` permission to maintain `reports`.
+
+```javascript
+const staff = db.getSiblingDB("staff")
+const role = { role: "dbAdmin", db: "reports" }
+staff.runCommand({ grantRolesToUser: "maintainer", roles: [role] })
+db.getSiblingDB("reports").runCommand({ rolesInfo: "dbAdmin", showPrivileges: true })
+```
+
+The account can list collections and indexes, inspect statistics,
+create and drop collections and indexes, manage search indexes,
+rename collections within the database, and run `collMod`, `validate`
+and `compact` where the backend supports them. **The role also allows
+`dropDatabase`.** It grants no ordinary document reads, inserts,
+updates, deletes or user administration. To remove the grant, run
+`staff.runCommand({ revokeRolesFromUser: "maintainer", roles: [role] })`.
+The next command checks the updated grants.
+
+Use `{ role: "dbAdminAnyDatabase", db: "admin" }` for the same maintenance
+permissions across application databases and unrestricted database
+listing. Neither role permits maintenance in `admin`, `config`, `local`
+or on `system.*` collections. Profile reads, plan cache management and
+`applyOps` are outside the supported subset. The `$listSearchIndexes`
+aggregation stage still requires read access.
+
 #### Validation bypass on writes
 
 Local `readWrite` and `readWriteAnyDatabase` grants do not include `bypassDocumentValidation`.
 Omit the option or set it to `false` on inserts, updates, deletes,
 `findAndModify` and pipelines writing through `$out` or `$merge`.
-A request to bypass validation on these writes returns Unauthorized
+Without a separate administration grant, requesting bypass returns Unauthorized
 (code 13), including when wrapped in `explain`. Explaining a CRUD write
 requires write access even when bypass is disabled.
 
 Read-only pipelines may set the flag without a separate privilege.
 The trusted setup account can request bypass for [collection validation](#collection-validation).
+A local account needs both write and administration access on the
+destination. For example, `dbAdmin` on the source and `readWrite` on
+the target cannot bypass validation on a cross-database `$merge`.
+Granting `dbAdmin` on the target enables bypass for that write.
 
 #### List accessible databases
 
@@ -1174,7 +1207,7 @@ db.getSiblingDB("admin").runCommand({
 ```
 
 With `authorizedDatabases: true`, local SCRAM users see databases covered
-by their grants. The setup account and both cross-database roles can list
+by their grants. The setup account and cross-database roles can list
 all databases by omitting the option or setting it to `false`. Other accounts
 default to authorized databases and cannot request an unrestricted list. With
 `nameOnly: true`, filters see only names. Otherwise, size totals include

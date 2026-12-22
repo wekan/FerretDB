@@ -113,7 +113,7 @@ func (h *Handler) MsgRenameCollection(connCtx context.Context, msg *wire.OpMsg) 
 		if commandDB != "admin" || oldDBName != newDBName ||
 			oldDBName == "admin" || oldDBName == "local" || oldDBName == "config" ||
 			strings.HasPrefix(oldCName, "system.") || strings.HasPrefix(newCName, "system.") ||
-			!common.HasDatabaseRole(connCtx, oldDBName, true) {
+			(!common.HasDatabaseRole(connCtx, oldDBName, true) && !common.HasDatabaseAdmin(connCtx, oldDBName)) {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to execute renameCollection")
 		}
 	}

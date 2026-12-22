@@ -84,7 +84,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return nil, err
 	}
 
-	if err := checkValidationBypass(connCtx, document, false); err != nil {
+	if err := checkValidationBypass(connCtx, document, ""); err != nil {
 		return nil, err
 	}
 	common.Ignored(document, h.L, "readConcern", "comment")

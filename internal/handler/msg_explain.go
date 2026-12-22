@@ -56,17 +56,18 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	switch inner.Command() {
 	case "insert", "delete", "update", "findAndModify", "findandmodify", "aggregate":
 		write := inner.Command() != "aggregate"
-		if err := checkValidationBypass(connCtx, inner, write); err != nil {
-			return nil, err
-		}
+		var destination string
 		if write {
-			db, err := common.GetRequiredParam[string](document, "$db")
+			destination, err = common.GetRequiredParam[string](document, "$db")
 			if err != nil {
 				return nil, err
 			}
-			if !common.HasDatabaseRole(connCtx, db, true) {
-				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to explain a write")
-			}
+		}
+		if err := checkValidationBypass(connCtx, inner, destination); err != nil {
+			return nil, err
+		}
+		if write && !common.HasDatabaseRole(connCtx, destination, true) {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to explain a write")
 		}
 	}
 	params, err := common.GetExplainParams(document, h.L)

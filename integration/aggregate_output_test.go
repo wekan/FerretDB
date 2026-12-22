@@ -1226,3 +1226,112 @@ func TestAggregateRoleDestinations(t *testing.T) {
 		denied(run("$out", bson.M{"db": target.Name(), "coll": "after_recreate"}, false))
 	}
 }
+
+func TestDatabaseAdminPrivileges(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local SCRAM")
+	}
+	s := setup.SetupWithOpts(t, nil)
+	ctx, db := s.Ctx, s.Collection.Database()
+	user := "maint_" + primitive.NewObjectID().Hex()
+	otherName := "other_" + primitive.NewObjectID().Hex()
+	defer db.Client().Database(otherName).Drop(ctx)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"createUser", user}, {"pwd", "test-pass"}, {"roles", bson.A{"dbAdmin"}}}).Err())
+	defer db.RunCommand(ctx, bson.D{{"dropUser", user}})
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(s.MongoDBURI).SetAuth(options.Credential{AuthSource: db.Name(), Username: user, Password: "test-pass", AuthMechanism: "SCRAM-SHA-256"}))
+	require.NoError(t, err)
+	defer client.Disconnect(ctx)
+	local, other, admin := client.Database(db.Name()), client.Database(otherName), client.Database("admin")
+	denied := func(err error) {
+		t.Helper()
+		var ce mongo.ServerError
+		require.ErrorAs(t, err, &ce)
+		require.True(t, ce.HasErrorCode(13), "%v", err)
+	}
+	change := func(command string, roles ...any) error {
+		return db.RunCommand(ctx, bson.D{{command, user}, {"roles", bson.A(roles)}}).Err()
+	}
+	run := func(database *mongo.Database, cmd bson.D) error { return database.RunCommand(ctx, cmd).Err() }
+	var info bson.M
+	require.NoError(t, local.RunCommand(ctx, bson.D{{"rolesInfo", "dbAdmin"}, {"showPrivileges", true}}).Decode(&info))
+	privileges := info["roles"].(bson.A)[0].(bson.M)["privileges"].(bson.A)
+	require.Len(t, privileges, 1)
+	actions := privileges[0].(bson.M)["actions"]
+	require.Contains(t, actions, "collMod")
+	require.Contains(t, actions, "bypassDocumentValidation")
+	require.NotContains(t, actions, "find")
+	require.NotContains(t, actions, "insert")
+	require.NoError(t, local.CreateCollection(ctx, "orders"))
+	names, err := client.ListDatabaseNames(ctx, bson.M{}, options.ListDatabases().SetAuthorizedDatabases(true))
+	require.NoError(t, err)
+	require.Contains(t, names, db.Name())
+	_, err = client.ListDatabaseNames(ctx, bson.M{}, options.ListDatabases().SetAuthorizedDatabases(false))
+	denied(err)
+
+	orders := local.Collection("orders")
+	require.NoError(t, run(local, bson.D{{"collMod", "orders"}, {"validator", bson.M{"qty": bson.M{"$gt": 0}}}}))
+	require.NoError(t, run(local, bson.D{{"createIndexes", "orders"}, {"indexes", bson.A{bson.M{"key": bson.M{"qty": 1}, "name": "qty_1"}}}}))
+	for _, cmd := range []bson.D{{{"listIndexes", "orders"}}, {{"listCollections", 1}}, {{"collStats", "orders"}}, {{"dbStats", 1}}, {{"validate", "orders"}}} {
+		require.NoError(t, run(local, cmd), cmd)
+		denied(run(other, cmd))
+	}
+	denied(orders.FindOne(ctx, bson.M{}).Err())
+	_, err = orders.InsertOne(ctx, bson.M{"qty": 1})
+	denied(err)
+	_, err = orders.InsertOne(ctx, bson.M{"qty": 0}, options.InsertOne().SetBypassDocumentValidation(true))
+	denied(err)
+	denied(run(local, bson.D{{"aggregate", "orders"}, {"pipeline", bson.A{}}, {"cursor", bson.M{}}}))
+	denied(run(local, bson.D{{"validate", "system.users"}}))
+	denied(run(admin, bson.D{{"serverStatus", 1}}))
+	denied(other.CreateCollection(ctx, "items"))
+	denied(other.Drop(ctx))
+	require.NoError(t, run(admin, bson.D{{"renameCollection", db.Name() + ".orders"}, {"to", db.Name() + ".renamed"}}))
+	require.NoError(t, run(admin, bson.D{{"renameCollection", db.Name() + ".renamed"}, {"to", db.Name() + ".orders"}}))
+	global := bson.M{"role": "dbAdminAnyDatabase", "db": "admin"}
+	require.Error(t, change("grantRolesToUser", "dbAdminAnyDatabase"))
+	require.NoError(t, change("grantRolesToUser", "readWrite", bson.M{"role": "readWrite", "db": otherName}))
+	_, err = orders.InsertOne(ctx, bson.M{"qty": 0})
+	var rejected mongo.ServerError
+	require.ErrorAs(t, err, &rejected)
+	require.True(t, rejected.HasErrorCode(121))
+	_, err = orders.InsertOne(ctx, bson.M{"qty": 0}, options.InsertOne().SetBypassDocumentValidation(true))
+	require.NoError(t, err)
+	require.NoError(t, admin.RunCommand(ctx, bson.D{{"connectionStatus", 1}, {"showPrivileges", true}}).Decode(&info))
+	found := false
+	for _, v := range info["authInfo"].(bson.M)["authenticatedUserPrivileges"].(bson.A) {
+		p := v.(bson.M)
+		if r := p["resource"].(bson.M); r["db"] == db.Name() && r["collection"] == "" {
+			require.False(t, found)
+			found = true
+			require.Contains(t, p["actions"], "find")
+			require.Contains(t, p["actions"], "collMod")
+		}
+	}
+	require.True(t, found)
+	for _, stage := range []string{"$merge", "$out"} {
+		var dest any = bson.M{"db": otherName, "coll": "items"}
+		if stage == "$merge" {
+			dest = bson.M{"into": dest}
+		}
+		cmd := bson.D{{"aggregate", "orders"}, {"pipeline", bson.A{bson.M{stage: dest}}}, {"cursor", bson.M{}}, {"bypassDocumentValidation", true}}
+		denied(run(local, cmd))
+		denied(run(local, bson.D{{"explain", cmd}}))
+		require.NoError(t, change("grantRolesToUser", global))
+		require.NoError(t, run(local, cmd))
+		require.NoError(t, change("revokeRolesFromUser", global))
+	}
+	require.NoError(t, change("revokeRolesFromUser", "dbAdmin", "readWrite", bson.M{"role": "readWrite", "db": otherName}))
+	denied(run(local, bson.D{{"validate", "orders"}}))
+	require.NoError(t, change("grantRolesToUser", global))
+	names, err = client.ListDatabaseNames(ctx, bson.M{}, options.ListDatabases().SetAuthorizedDatabases(false))
+	require.NoError(t, err)
+	require.Contains(t, names, otherName)
+	require.NoError(t, run(other, bson.D{{"validate", "items"}}))
+	denied(other.Collection("items").FindOne(ctx, bson.M{}).Err())
+	for _, name := range []string{"admin", "config", "local"} {
+		denied(run(client.Database(name), bson.D{{"validate", "items"}}))
+	}
+	require.NoError(t, other.Drop(ctx))
+	require.NoError(t, change("revokeRolesFromUser", global))
+	denied(run(local, bson.D{{"listCollections", 1}}))
+}

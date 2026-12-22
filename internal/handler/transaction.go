@@ -45,7 +45,13 @@ func inTransaction(ctx context.Context) bool {
 func writeCommandDocument(ctx context.Context, msg *wire.OpMsg) (*types.Document, error) {
 	doc, err := opMsgDocument(msg)
 	if err == nil && doc.Command() != "create" {
-		err = checkValidationBypass(ctx, doc, true)
+		db, err := common.GetRequiredParam[string](doc, "$db")
+		if err != nil {
+			return nil, err
+		}
+		if err := checkValidationBypass(ctx, doc, db); err != nil {
+			return nil, err
+		}
 	}
 	if err == nil && inTransaction(ctx) {
 		doc.Remove("readConcern")

@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Support local SCRAM `dbAdmin` and `dbAdminAnyDatabase` grants for
+  collection and index maintenance, statistics, validation, compaction
+  and database removal. They grant no document reads or CRUD writes.
+  Combined with write access, they allow validation bypass on the
+  destination database, including for `$out` and `$merge`.
+
 - Grant `getLog` on `admin` to local SCRAM `clusterMonitor` and
   `clusterAdmin` accounts. Review existing grants before upgrading.
   These users can see startup warnings, event timing, severity and
