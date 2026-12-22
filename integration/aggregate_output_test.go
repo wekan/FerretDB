@@ -2560,6 +2560,10 @@ func TestProfilerSecondarySources(t *testing.T) {
 	rejected := bson.M{"v": "c", "tags": bson.M{"$size": 2}}
 	batch(rejected)
 	batch(bson.M{"v": "c", "$and": bson.A{bson.M{"$and": bson.A{bson.M{"tags": bson.M{"$size": 2}}}}}})
+	batch(bson.M{"v": "c", "$and": bson.A{
+		bson.M{"tags": bson.M{"$size": 1}},
+		bson.M{"$and": bson.A{bson.M{"tags": bson.M{"$size": 2}}}},
+	}})
 	require.ErrorIs(t, c.FindOne(ctx, rejected).Err(), mongo.ErrNoDocuments)
 	cur, err = c.Aggregate(ctx, mongo.Pipeline{{{"$match", rejected}}})
 	require.NoError(t, err)
@@ -2575,8 +2579,8 @@ func TestProfilerSecondarySources(t *testing.T) {
 	require.NoError(t, err)
 	var rows []bson.M
 	require.NoError(t, cur.All(ctx, &rows))
-	require.Len(t, rows, 10, "%v", rows)
-	for i, want := range []int{1, 0, 2, -1, 2, 2, 1, 1, 1, 1} {
+	require.Len(t, rows, 11, "%v", rows)
+	for i, want := range []int{1, 0, 2, -1, 2, 2, 2, 1, 1, 1, 1} {
 		row := rows[i]
 		require.Equal(t, "IXSCAN { v: 1 }", row["planSummary"], "%v", row)
 		if want < 0 {
@@ -2585,7 +2589,7 @@ func TestProfilerSecondarySources(t *testing.T) {
 		}
 		require.EqualValues(t, want, row["keysExamined"], "%v", row)
 	}
-	require.EqualValues(t, 1, rows[7]["execStats"].(bson.M)["totalKeysExamined"])
+	require.EqualValues(t, 1, rows[8]["execStats"].(bson.M)["totalKeysExamined"])
 	require.EqualValues(t, 1, rows[1]["execStats"].(bson.M)["totalKeysExamined"])
 }
 

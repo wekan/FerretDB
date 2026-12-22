@@ -86,6 +86,9 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 						// SQLite can scan the hinted index for a numeric prefix
 						// because the SQL predicate includes all decimal spellings.
 						// The BSON prefix check yields exact logical hits in either case.
+						// Repeated predicates share one hash plan for the original filter.
+						var fields []string
+						var checkedHash bool
 						lookup := params.ProfileLookup(info, func(extra *types.Document) bool {
 							where, _ := prepareWhereClause(extra)
 							if where != "" || params.IndexHint != nil {
@@ -96,7 +99,10 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 							if multikeyCandidates(meta, extra).where != "" {
 								return false
 							}
-							_, _, _, fields := hashedCandidates(meta, params.Filter, "")
+							if !checkedHash {
+								_, _, _, fields = hashedCandidates(meta, params.Filter, "")
+								checkedHash = true
+							}
 							for _, field := range fields {
 								if extra.Has(field) {
 									return false

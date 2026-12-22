@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve ordinary secondary index counts for repeated conditions on
+  a non-indexed field across `$and` branches. Check each condition for
+  SQL filtering before reporting a count, regardless of branch order.
+
 - Count ordinary secondary index hits before non-indexed conditions
   nested in `$and` when the backend verifies those checks run after
   storage reads. Preserve separate range endpoints and batch totals.

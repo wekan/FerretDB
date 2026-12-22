@@ -175,7 +175,7 @@ func (p QueryParams) ProfileLookup(index IndexInfo, afterRead func(*types.Docume
 		return p
 	}
 	extra := types.MakeDocument(0)
-	lookup := profileIndexConditions(p.Filter, index, extra)
+	lookup := profileIndexConditions(p.Filter, index, extra, afterRead)
 	if lookup == nil {
 		return p
 	}
@@ -191,8 +191,8 @@ func (p QueryParams) ProfileLookup(index IndexInfo, afterRead func(*types.Docume
 // profileIndexConditions preserves separate bounds on the same indexed
 // field. Check the other fields together as a flat conjunction so the
 // backend also considers narrowing paths that only handle top-level fields.
-// Reject repeated extra fields instead of overwriting an earlier condition.
-func profileIndexConditions(filter *types.Document, index IndexInfo, extra *types.Document) *types.Document {
+// Check each repeated operand separately without overwriting the first.
+func profileIndexConditions(filter *types.Document, index IndexInfo, extra *types.Document, afterRead func(*types.Document) bool) *types.Document {
 	if _, dup := filter.DuplicateKey(); dup {
 		return nil
 	}
@@ -212,7 +212,7 @@ func profileIndexConditions(filter *types.Document, index IndexInfo, extra *type
 				if !ok {
 					return nil
 				}
-				part := profileIndexConditions(branch, index, extra)
+				part := profileIndexConditions(branch, index, extra, afterRead)
 				if part == nil {
 					return nil
 				}
@@ -228,7 +228,9 @@ func profileIndexConditions(filter *types.Document, index IndexInfo, extra *type
 		case slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Field == field }):
 			lookup.Set(field, value)
 		case extra.Has(field):
-			return nil
+			if !afterRead(must.NotFail(types.NewDocument(field, value))) {
+				return nil
+			}
 		default:
 			extra.Set(field, value)
 		}

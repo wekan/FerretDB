@@ -546,8 +546,11 @@ the storage read. For example, an automatic lookup on `v` for
 nothing. With an ordinary secondary index, writing the same query as
 `{ v: "c", $and: [{ tags: { $size: 2 } }] }` preserves that count.
 FerretDB keeps separate upper and lower bounds on indexed fields.
-Repeated conditions on the same non-indexed field can leave the count
-unavailable.
+When several `$and` branches test the same non-indexed field, FerretDB
+checks each condition separately. For example, with an index on `v`,
+`{ v: "c", $and: [{ tags: { $size: 1 } }, { tags: { $size: 2 } }] }`
+can examine a key even though no array satisfies both sizes. If SQL can
+discard candidates for either condition, FerretDB omits the count.
 
 The flat query also works with verified automatic hash lookups on SQLite,
 PostgreSQL, MySQL and MariaDB. On shared SQL backends, automatic

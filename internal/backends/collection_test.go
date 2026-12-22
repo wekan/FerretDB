@@ -766,7 +766,30 @@ func TestProfileLookupConjunction(t *testing.T) {
 	require.Equal(t, doc("$and", arr(key)), lookup.Filter)
 	require.Same(t, lookup.Filter, p.PlanStats.LookupFilter)
 	require.Equal(t, doc("$and", arr(key, doc("$and", arr(size)))), p.Filter)
-	for _, invalid := range []any{arr(), true, arr(false), arr(size, size), arr(size, doc("$or", arr(key, size)))} {
+	for _, tc := range []struct {
+		pair     *types.Array
+		measured bool
+	}{
+		{arr(size, doc("tags", doc("$size", int32(3)))), true},
+		{arr(size, doc("tags", "stored")), false},
+		{arr(doc("tags", "stored"), size), false},
+	} {
+		q := backends.QueryParams{Filter: doc("v", "c", "$and", tc.pair), PlanStats: new(backends.QueryPlanStats)}
+		proof := func(extra *types.Document) bool {
+			cond, _ := extra.Get("tags")
+			_, ok := cond.(*types.Document)
+			return ok
+		}
+		result := q.ProfileLookup(index, proof)
+		if tc.measured {
+			require.Equal(t, key, result.Filter)
+			require.Same(t, result.Filter, q.PlanStats.LookupFilter)
+		} else {
+			require.Nil(t, q.PlanStats.LookupFilter)
+			require.Same(t, q.Filter, result.Filter)
+		}
+	}
+	for _, invalid := range []any{arr(), true, arr(false), arr(size, doc("$or", arr(key, size)))} {
 		q := backends.QueryParams{Filter: doc("v", "c", "$and", invalid), PlanStats: new(backends.QueryPlanStats)}
 		result := q.ProfileLookup(index, func(*types.Document) bool { return true })
 		require.Nil(t, q.PlanStats.LookupFilter)

@@ -151,6 +151,9 @@ func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...
 				access, _ := row.Get("type")
 				equality := access == "const" || access == "ref" || access == "eq_ref" || query.hashEquality && (access == "range" || access == "ref_or_null")
 				matchingIndex := info.Name == backends.DefaultIndexName || query.hashEquality && query.hashedIndex.Index == physical
+				// Repeated predicates share one hash plan for the original filter.
+				var fields []string
+				var checkedHash bool
 				lookup := params.ProfileLookup(info, func(extra *types.Document) bool {
 					where, _, err := prepareWhereClause(extra)
 					if err != nil || where != "" {
@@ -167,7 +170,10 @@ func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...
 					if cond, _ := multikeyWhere("", meta, func(string) bool { return true }, extra); cond != "" {
 						return false
 					}
-					_, _, fields, _ := hashedNarrowing(params.Filter, meta.HashedIndexes())
+					if !checkedHash {
+						_, _, fields, _ = hashedNarrowing(params.Filter, meta.HashedIndexes())
+						checkedHash = true
+					}
 					for _, field := range fields {
 						if extra.Has(field) {
 							return false
