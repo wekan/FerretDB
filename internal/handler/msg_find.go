@@ -171,7 +171,8 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		ctx = common.WithIndexProjection(ctx, lookup)
 	}
 	var candidates, examined *int64
-	if reads := measureProfileRead(connCtx); reads != nil {
+	reads := measureProfileRead(connCtx)
+	if reads != nil {
 		candidates = new(int64)
 		examined = &reads.candidates
 		qp.PlanStats = &reads.plan
@@ -206,12 +207,17 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	if lifetime == nil {
 		cancelCursor = retainOperation(ctx)
 	}
+	var summary string
+	if reads != nil {
+		summary = reads.plan.Summary
+	}
 	c := h.cursors.NewCursor(ctx, iter, &cursor.NewParams{
-		Owner:      owner,
-		Origin:     "find",
-		Candidates: candidates,
-		Budget:     cursorBudget,
-		Cancel:     cancelCursor,
+		Owner:       owner,
+		Origin:      "find",
+		Candidates:  candidates,
+		PlanSummary: summary,
+		Budget:      cursorBudget,
+		Cancel:      cancelCursor,
 		Data: &findCursorData{
 			coll:         coll,
 			qp:           qp,

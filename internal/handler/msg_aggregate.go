@@ -849,15 +849,20 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	if lifetime == nil {
 		cancelCursor = retainOperation(ctx)
 	}
+	var summary string
+	if reads != nil {
+		summary = reads.plan.Summary
+	}
 	cursor := h.cursors.NewCursor(ctx, iterator.WithClose(results, closer.Close), &cursor.NewParams{
-		Data:       listingData,
-		Owner:      owner,
-		Origin:     "aggregate",
-		Candidates: candidates,
-		Budget:     budget,
-		Cancel:     cancelCursor,
-		DB:         dbName,
-		Collection: cName,
+		Data:        listingData,
+		Owner:       owner,
+		Origin:      "aggregate",
+		Candidates:  candidates,
+		PlanSummary: summary,
+		Budget:      budget,
+		Cancel:      cancelCursor,
+		DB:          dbName,
+		Collection:  cName,
 
 		Type:        cursor.Normal,
 		Session:     cursorSession,

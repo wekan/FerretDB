@@ -64,7 +64,7 @@ func (c *collection) OpenArchivedChangeJournal(ctx context.Context, id string) (
 // Query implements backends.Collection interface.
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
 	if params.PlanStats != nil {
-		params.PlanStats.IndexesUsed = nil
+		*params.PlanStats = backends.QueryPlanStats{}
 	}
 	p, err := c.r.DatabaseGetExisting(ctx, c.dbName)
 	if err != nil {
@@ -166,7 +166,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		args = append([]any{pgx.QueryExecModeDescribeExec}, args...)
 		var plan []byte
 		if err := conn.QueryRow(ctx, "EXPLAIN (FORMAT JSON) "+q, args...).Scan(&plan); err == nil {
-			params.PlanStats.IndexesUsed = queryPlanIndexes(plan, meta.Indexes)
+			params.PlanStats.IndexesUsed = queryPlanIndexes(plan, meta.Indexes, meta.TableName, params.PlanStats)
 		}
 		rows, err := conn.Query(ctx, q, args...)
 		if err != nil {

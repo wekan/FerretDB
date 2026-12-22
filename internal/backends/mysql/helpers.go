@@ -24,6 +24,7 @@ import (
 
 	"golang.org/x/exp/maps"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/mysql/metadata"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
@@ -107,16 +108,17 @@ func explainRows(ctx context.Context, read func(context.Context, string, ...any)
 }
 
 // readPlanIndexes reads selected keys from the statement's traditional EXPLAIN.
-func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...any) (*fsql.Rows, error), query selectStatement, meta *metadata.Collection) []string {
+func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...any) (*fsql.Rows, error), query selectStatement, meta *metadata.Collection, stats *backends.QueryPlanStats) []string {
+	stats.Summary = ""
 	plan, err := explainRows(ctx, read, "EXPLAIN FORMAT=TRADITIONAL "+query.sql, query.args)
 	if err != nil {
 		return nil
 	}
 	raw, _ := plan.Get("rows")
 	rows := raw.(*types.Array)
-	names := make(map[string]string, len(meta.Indexes))
+	names := make(map[string]metadata.IndexInfo, len(meta.Indexes))
 	for _, index := range meta.Indexes {
-		names[index.Index] = index.Name
+		names[index.Index] = index
 	}
 	var used []string
 	for i := 0; i < rows.Len(); i++ {
@@ -130,6 +132,9 @@ func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...
 			used = make([]string, 0)
 		}
 		table, _ := row.Get("table")
+		if access, _ := row.Get("type"); table == meta.TableName && access == "ALL" && stats.Summary == "" {
+			stats.Summary = "COLLSCAN"
+		}
 		physical, _ := key.(string)
 		if table != meta.TableName || physical == "" {
 			continue
@@ -139,8 +144,9 @@ func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...
 			keys = strings.Split(physical, ",")
 		}
 		for _, physical := range keys {
-			if name, ok := names[physical]; ok {
-				used = append(used, name)
+			if index, ok := names[physical]; ok {
+				stats.AddIndex(index.BackendInfo())
+				used = append(used, index.Name)
 				delete(names, physical)
 			}
 		}

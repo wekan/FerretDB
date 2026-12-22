@@ -54,7 +54,7 @@ func newCollection(r *metadata.Registry, dbName, name string) backends.Collectio
 // Query implements backends.Collection interface.
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
 	if params.PlanStats != nil {
-		params.PlanStats.IndexesUsed = nil
+		*params.PlanStats = backends.QueryPlanStats{}
 	}
 	db := c.r.DatabaseGetExisting(ctx, c.dbName)
 	if db == nil {
@@ -196,7 +196,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			suffix := indexClause + whereClause + orderBy
 			var indexes []string
 			if tracker != nil || params.PlanStats != nil {
-				indexes = sqlitePlanIndexes(ctx, db, meta, orderedRowIDQuery(meta.TableName, suffix), args)
+				indexes = sqlitePlanIndexes(ctx, db, meta, orderedRowIDQuery(meta.TableName, suffix), args, params.PlanStats)
 			}
 			iter, err := queryOrdered(ctx, db, meta.TableName, suffix, args, params.DecodeFields)
 			if err != nil {
@@ -230,7 +230,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	var indexes []string
 	if tracker != nil || params.PlanStats != nil {
-		indexes = sqlitePlanIndexes(ctx, db, meta, q, args)
+		indexes = sqlitePlanIndexes(ctx, db, meta, q, args, params.PlanStats)
 	}
 
 	queryStarted := time.Now()
@@ -267,9 +267,10 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	var result types.DocumentsIterator = iter
 	if indexes != nil && (params.PlanStats != nil || len(indexes) != 0 && tracker != nil) {
+		stats := params.PlanStats
 		result = &indexUsageIterator{DocumentsIterator: iter, record: func() {
-			if params.PlanStats != nil {
-				params.PlanStats.IndexesUsed = indexes
+			if stats != nil {
+				stats.IndexesUsed = indexes
 			}
 			if tracker != nil && len(indexes) != 0 {
 				tracker(indexes)

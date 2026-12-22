@@ -54,7 +54,7 @@ func newCollection(r *metadata.Registry, dbName, name string) backends.Collectio
 // Query implements backends.Collection interface.
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
 	if params.PlanStats != nil {
-		params.PlanStats.IndexesUsed = nil
+		*params.PlanStats = backends.QueryPlanStats{}
 	}
 	p, err := c.r.DatabaseGetExisting(ctx, c.dbName)
 	if err != nil {
@@ -113,7 +113,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	execute := func(query selectStatement) (*fsql.Rows, error) {
 		if measurePlan {
-			params.PlanStats.IndexesUsed = readPlanIndexes(ctx, read, query, meta)
+			params.PlanStats.IndexesUsed = readPlanIndexes(ctx, read, query, meta, params.PlanStats)
 		}
 		return read(ctx, query.sql, query.args...)
 	}

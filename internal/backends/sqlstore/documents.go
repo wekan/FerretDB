@@ -68,11 +68,12 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		query += documentsByDatabase + p(1) + " AND c.collection_name = " + p(2)
 		args = []any{[]byte(c.database), []byte(c.name)}
 	}
-	var ordinaryRange bool
+	var ordinaryRange, byID, hashLookup bool
 	_, hashed := hashedEqualityIndex(nil, index)
 	if storedMembership(index) && params.IndexHint != nil {
 		query, args = c.membershipCandidates(query, args, index)
 	} else if ids := exactDocumentIDs(params.Filter); len(ids) != 0 {
+		byID = true
 		markers := make([]string, 0, len(ids))
 		for _, id := range ids {
 			key, err := documentKey(id)
@@ -84,7 +85,9 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}
 		query += " AND d.document_key IN (" + strings.Join(markers, ", ") + ")"
 	} else if hashed {
+		before := len(args)
 		query, args = c.hintedHashCandidates(query, args, index, params.Filter)
+		hashLookup = len(args) > before
 	} else {
 		if storedMembership(index) {
 			query, args = c.autoMembershipCandidates(query, args, index)
@@ -95,7 +98,9 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			return nil, err
 		}
 	}
+	beforeRange := len(args)
 	query, args = c.hintedHashRange(query, args, index, bounds)
+	hashRange := len(args) > beforeRange
 	if params.StartRecordID != 0 {
 		query += " AND d.record_id >= " + p(len(args)+1)
 		args = append(args, params.StartRecordID)
@@ -115,9 +120,18 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		return nil, queryError(ctx, err)
 	}
 	if params.PlanStats != nil {
-		params.PlanStats.IndexesUsed = nil
-		if storedMembership(index) || ordinaryRange {
+		*params.PlanStats = backends.QueryPlanStats{}
+		// Describe the logical document access path. SQL catalogs and
+		// internal equality tables are not user-visible MongoDB indexes.
+		switch {
+		case byID:
+			params.PlanStats.IndexesUsed = []string{backends.DefaultIndexName}
+			params.PlanStats.AddIndex(backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "_id"}}})
+		case storedMembership(index) || ordinaryRange || hashLookup || hashRange:
 			params.PlanStats.IndexesUsed = []string{index.Name}
+			params.PlanStats.AddIndex(index)
+		case params.Filter.Len() == 0 && bounds == nil:
+			params.PlanStats.Summary = "COLLSCAN"
 		}
 	}
 	source := &documentRows{ctx: ctx, rows: rows, onlyIDs: onlyIDs}

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Profile fast counts, collection scans and index key patterns with `planSummary`.
+  Preserve the source plan for cursor batches and capture SQLite index
+  usage after the first read, including write target scans.
+
 - Profile command failures with filterable wire error codes and names.
   Redact error messages and retain the cursor ID for failed getMore batches.
 

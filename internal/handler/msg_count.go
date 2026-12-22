@@ -113,6 +113,9 @@ func (h *Handler) executeCount(ctx context.Context, c backends.Collection, param
 			return stats, lazyerrors.Error(err)
 		}
 		stats.fast = true
+		if reads != nil {
+			reads.plan.Summary = "RECORD_STORE_FAST_COUNT"
+		}
 		stats.skipped = params.Skip
 		stats.counted = max(res.Count-params.Skip, 0)
 		if params.Limit > 0 {

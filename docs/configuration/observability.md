@@ -170,6 +170,30 @@ internal graph traversal. To run the HNSW integration checks, enable the
 `TEST_POSTGRESQL_URL` and `TEST_POSTGRESQL_VECTOR=1`, then run
 `bash build.sh test`.
 
+### Query plans
+
+When the backend identifies an access path, `planSummary` describes the
+collection scan (`COLLSCAN`) or the index key pattern, for example
+`IXSCAN { priority: -1, createdAt: 1 }`. A `getMore` record carries the
+originating cursor's source plan. A direct unfiltered `count` that uses
+the backend count operation reports `RECORD_STORE_FAST_COUNT` and zero
+keys examined. The summary describes the primary
+input of an aggregation. It excludes foreign reads and later stages.
+
+SQLite, PostgreSQL and MySQL-family storage use the database query plan.
+Shared SQL storage reports the logical access path when FerretDB can
+identify it, including direct document ID lookups. A missing summary
+means the access path was unavailable or a write batch used different
+plans. For a confirmed collection scan, single-source commands such as
+`find` report `keysExamined: 0`. Indexed queries omit the key count
+when the storage engine reports only the index name.
+
+To sample only collection scans, run
+
+```javascript
+reports.runCommand({ profile: 1, filter: { planSummary: "COLLSCAN" } })
+```
+
 When available, `indexesUsed` lists the registered indexes reported by the
 backend for the initial query. Plan collection can add work, including a
 SQL planning request, even if sampling or a filter later excludes the record.

@@ -18,6 +18,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -125,6 +126,43 @@ type QueryPlanStats struct {
 	// IndexesUsed contains registered index names. Nil means the backend
 	// did not report index information for an executed statement.
 	IndexesUsed []string
+	// Summary describes the source access path without SQL or predicate values.
+	Summary string
+}
+
+// AddIndex formats a registered index key pattern in storage plan order.
+func (s *QueryPlanStats) AddIndex(index IndexInfo) {
+	if len(index.Key) == 0 {
+		return
+	}
+	var b strings.Builder
+	b.WriteString("IXSCAN { ")
+	for i, k := range index.Key {
+		if i != 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(k.Field)
+		b.WriteString(": ")
+		switch {
+		case k.Hashed:
+			b.WriteString(`"hashed"`)
+		case k.Text:
+			b.WriteString(`"text"`)
+		case k.Plane2D:
+			b.WriteString(`"2d"`)
+		case k.Sphere2D:
+			b.WriteString(`"2dsphere"`)
+		case k.Descending:
+			b.WriteString("-1")
+		default:
+			b.WriteString("1")
+		}
+	}
+	b.WriteString(" }")
+	if s.Summary != "" {
+		s.Summary += ", "
+	}
+	s.Summary += b.String()
 }
 
 // QueryResult represents the results of Collection.Query method.

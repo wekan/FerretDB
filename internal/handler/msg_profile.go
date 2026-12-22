@@ -181,8 +181,11 @@ func (h *Handler) MsgProfile(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg,
 
 type profileReadKey struct{}
 type profileRead struct {
-	stats   *explainReadStats
-	journal *int64
+	stats         *explainReadStats
+	journal       *int64
+	pending       *backends.QueryPlanStats
+	writePlanSeen bool
+	findBatch     bool
 }
 
 // A change stream reads journal records, including events later filtered out.
@@ -221,6 +224,26 @@ func queryWriteTargets(ctx context.Context, c backends.Collection, qp *backends.
 		r.stats = new(explainReadStats)
 	}
 	result.Iter = iterator.WithCount(result.Iter, &r.stats.candidates)
+	r.finishWritePlan()
+	r.pending = &plan
+	return result, nil
+}
+
+// SQLite reports index names on the first iterator read. Merge each plan
+// after consumption, before the next statement or the final profile write.
+func (r *profileRead) finishWritePlan() {
+	plan := r.pending
+	if plan == nil {
+		return
+	}
+	r.pending = nil
+	if !r.writePlanSeen {
+		r.stats.plan.Summary = plan.Summary
+		r.writePlanSeen = true
+	} else if r.stats.plan.Summary != plan.Summary {
+		// A single plan would misrepresent a batch with mixed access paths.
+		r.stats.plan.Summary = ""
+	}
 	if plan.IndexesUsed != nil {
 		indexes := r.stats.plan.IndexesUsed
 		if indexes == nil {
@@ -233,7 +256,6 @@ func queryWriteTargets(ctx context.Context, c backends.Collection, qp *backends.
 		}
 		r.stats.plan.IndexesUsed = indexes
 	}
-	return result, nil
 }
 
 type profileModifyKey struct{}
@@ -367,6 +389,13 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 			doc.Set("nJournalRecordsExamined", *r.journal)
 			doc.Set("docsExamined", *r.journal)
 		} else if r.stats != nil {
+			r.finishWritePlan()
+			if summary := r.stats.plan.Summary; summary != "" {
+				doc.Set("planSummary", summary)
+				if summary == "RECORD_STORE_FAST_COUNT" || summary == "COLLSCAN" && name != "aggregate" && (name != "getMore" || r.findBatch) {
+					doc.Set("keysExamined", int64(0))
+				}
+			}
 			r.stats.addTo(doc)
 			doc.Set("docsExamined", r.stats.candidates)
 		}

@@ -378,10 +378,13 @@ func (h *Handler) makeNextBatch(ctx context.Context, c *cursor.Cursor, batchSize
 	// One getMore can drain an existing iterator and poll several more.
 	var examined int64
 	docs, exhausted, err := c.ReadBatchMeasured(batchSize, &examined)
-	if c.Candidates != nil {
-		if reads := measureProfileRead(ctx); reads != nil {
-			reads.candidates += examined
+	if r, ok := ctx.Value(profileReadKey{}).(*profileRead); ok && c.Candidates != nil {
+		if r.stats == nil {
+			r.stats = new(explainReadStats)
 		}
+		r.stats.candidates += examined
+		r.stats.plan.Summary = c.PlanSummary
+		r.findBatch = c.Origin == "find" && c.Type == cursor.Normal
 	}
 	if err != nil {
 		return nil, false, indexHintError(err)

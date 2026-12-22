@@ -39,7 +39,7 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 	return c.r.IndexUsage(c.dbName, c.name, meta.Settings.UUID)
 }
 
-func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collection, query string, args []any) []string {
+func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collection, query string, args []any, stats *backends.QueryPlanStats) []string {
 	rows, err := db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
 	if err != nil {
 		return nil
@@ -55,6 +55,9 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 		}
 		target, usage, found := strings.Cut(detail, " USING ")
 		if !found {
+			if stats != nil && detail == "SCAN "+meta.TableName && stats.Summary == "" {
+				stats.Summary = "COLLSCAN"
+			}
 			continue
 		}
 		usage, _ = strings.CutPrefix(usage, "COVERING ")
@@ -72,6 +75,11 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 				continue
 			}
 			if !seen[index.Name] {
+				if stats != nil {
+					if info, err := index.BackendInfo(); err == nil {
+						stats.AddIndex(info)
+					}
+				}
 				seen[index.Name] = true
 				indexes = append(indexes, index.Name)
 			}
@@ -81,6 +89,9 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 		}
 	}
 	if rows.Err() != nil {
+		if stats != nil {
+			stats.Summary = ""
+		}
 		return nil
 	}
 	return indexes

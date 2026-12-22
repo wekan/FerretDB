@@ -1798,3 +1798,84 @@ func TestProfilerErrors(t *testing.T) {
 	require.Equal(t, batchError.Code, row["errCode"])
 	require.NotContains(t, row, "nreturned")
 }
+
+// TestProfilerPlans checks actual access paths and plan-based sampling.
+func TestProfilerPlans(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) {
+		t.Skip("requires capped profiler storage")
+	}
+	s := setup.SetupWithOpts(t, nil)
+	ctx, c := s.Ctx, s.Collection
+	db := c.Database()
+	_, err := c.InsertMany(ctx, []any{bson.M{"v": 1}, bson.M{"v": 2}, bson.M{"v": 3}})
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	cur, err := c.Find(ctx, bson.M{}, options.Find().SetBatchSize(2))
+	require.NoError(t, err)
+	var docs []bson.M
+	require.NoError(t, cur.All(ctx, &docs))
+	require.Len(t, docs, 3)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"count", c.Name()}}).Err())
+	_, err = c.UpdateMany(ctx, bson.M{}, bson.M{"$set": bson.M{"v": 4}})
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 1}, {"filter", bson.M{"planSummary": "COLLSCAN"}}}).Err())
+	_, err = c.InsertOne(ctx, bson.M{"v": 5})
+	require.NoError(t, err)
+	require.NoError(t, c.FindOne(ctx, bson.M{}).Err())
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}, {"filter", "unset"}}).Err())
+	logs := db.Collection("system.profile")
+	cur, err = logs.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 5, "%v", rows)
+	for i, op := range []string{"query", "getmore", "command", "update", "query"} {
+		require.Equal(t, op, rows[i]["op"])
+		plan := "COLLSCAN"
+		if op == "command" {
+			plan = "RECORD_STORE_FAST_COUNT"
+		}
+		require.Equal(t, plan, rows[i]["planSummary"], "%v", rows[i])
+		require.EqualValues(t, 0, rows[i]["keysExamined"])
+	}
+	if setup.IsSQLite(t) {
+		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", -1}, {"other", 1}}, Options: options.Index().SetName("by_value")})
+		require.NoError(t, err)
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+		require.NoError(t, c.FindOne(ctx, bson.M{"v": 5}, options.FindOne().SetHint("by_value")).Err())
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+		var row bson.M
+		require.NoError(t, logs.FindOne(ctx, bson.M{}, options.FindOne().SetSort(bson.D{{"$natural", -1}})).Decode(&row))
+		require.Equal(t, "IXSCAN { v: -1, other: 1 }", row["planSummary"], "%v", row)
+		require.Equal(t, bson.A{"by_value"}, row["indexesUsed"])
+		require.NotContains(t, row, "keysExamined")
+	}
+	require.NoError(t, logs.Drop(ctx))
+	data := make([]any, 1024)
+	for i := range data {
+		data[i] = bson.M{"_id": fmt.Sprintf("key%04d", i), "group": fmt.Sprintf("group%04d", i)}
+	}
+	_, err = c.InsertMany(ctx, data)
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"group", "hashed"}}, Options: options.Index().SetName("by_group")})
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	opts := options.FindOne()
+	if setup.IsSQLStore(t) {
+		opts.SetHint("by_group")
+	}
+	require.NoError(t, c.FindOne(ctx, bson.M{"group": "group0001"}, opts).Err())
+	_, err = c.UpdateOne(ctx, bson.M{"_id": "key0001"}, bson.M{"$set": bson.M{"seen": true}})
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	cur, err = logs.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 2)
+	require.Equal(t, `IXSCAN { group: "hashed" }`, rows[0]["planSummary"], "%v", rows)
+	require.Equal(t, bson.A{"by_group"}, rows[0]["indexesUsed"])
+	require.Equal(t, "IXSCAN { _id: 1 }", rows[1]["planSummary"], "%v", rows)
+	require.Equal(t, bson.A{"_id_"}, rows[1]["indexesUsed"])
+
+}
