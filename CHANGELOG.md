@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support `$cond`, `$switch`, array membership and access, rounding and
+  string expressions in profiler filters. Validate field references in
+  every branch and evaluate only the selected result on each record.
+
 - Count logical profiler hits for null, binary and multi-value `$in`
   prefixes of compound hashed indexes. Include missing fields for null
   matches and distinguish binary subtypes with identical bytes.

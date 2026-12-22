@@ -66,6 +66,54 @@ Use `$expr` for comparisons, Boolean logic, arithmetic, `$ifNull`,
 Unknown top-level record fields return error 4910200. A known counter
 can still be absent on individual operations. Persistent filters exclude JavaScript.
 
+### Conditional profiler filters
+
+Use `$switch` to apply different thresholds to reads and inserts. This
+example captures reads that use two or more indexes and inserts of at
+least 100 documents. The `$cond` guard prevents `$size` from running
+when the plan has no `indexesUsed` array.
+
+```javascript
+reports.runCommand({
+  profile: 1,
+  filter: {
+    $expr: {
+      $switch: {
+        branches: [
+          {
+            case: { $in: ["$op", ["query", "getmore"]] },
+            then: {
+              $cond: [
+                { $isArray: "$indexesUsed" },
+                { $gte: [{ $size: "$indexesUsed" }, 2] },
+                false
+              ]
+            }
+          },
+          { case: { $eq: ["$op", "insert"] }, then: { $gte: ["$ninserted", 100] } }
+        ],
+        default: false
+      }
+    }
+  }
+})
+// Run the workload, then disable profiling and remove the filter.
+reports.runCommand({ profile: 0, filter: "unset" })
+```
+
+Both array and object forms of `$cond` work. FerretDB checks syntax and
+field references in every branch before replacing the active filter.
+It evaluates only the selected result. If evaluation fails for one
+record, the profiler skips that record.
+
+Other supported expressions include the following.
+
+- Use `$first`, `$last`, `$arrayElemAt` and `$indexOfArray` for index lists.
+- Use `$round`, `$trunc`, `$ceil` and `$floor` for numeric thresholds.
+- Use `$concat`, `$strcasecmp`, `$toUpper` and `$toLower` for strings.
+  Length, substring and search support bytes (`$strLenBytes`, `$substrBytes`,
+  `$indexOfBytes`) and code points (`$strLenCP`, `$substrCP`, `$indexOfCP`).
+
 ### Regular expressions in profiler filters
 
 To capture reads of collections whose names begin with `orders`, use

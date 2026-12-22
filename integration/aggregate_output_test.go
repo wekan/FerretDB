@@ -2198,6 +2198,36 @@ func TestProfilerFilters(t *testing.T) {
 	require.NoError(t, cur.All(ctx, &rows))
 	require.Len(t, rows, 1, "%v", rows)
 	require.Equal(t, "query", rows[0]["op"])
+
+	// Choose thresholds by operation. A rejected replacement must leave
+	// the active predicate intact, including its conditional branches.
+	require.NoError(t, logs.Drop(ctx))
+	branch := bson.M{
+		"case": bson.M{"$in": bson.A{bson.M{"$toUpper": "$op"}, bson.A{"INSERT", "UPDATE"}}},
+		"then": bson.M{"$cond": bson.M{
+			"if":   bson.M{"$isNumber": "$ninserted"},
+			"then": bson.M{"$gte": bson.A{"$ninserted", 2}},
+			"else": false,
+		}},
+	}
+	require.NoError(t, configure(bson.M{"$expr": bson.M{"$switch": bson.M{
+		"branches": bson.A{branch}, "default": false,
+	}}}))
+	require.ErrorAs(t, configure(bson.M{"$expr": bson.M{"$cond": bson.A{true, true, "$missingMetric"}}}), &unknown)
+	require.EqualValues(t, 4910200, unknown.Code)
+	_, err = c.InsertOne(ctx, bson.M{"v": 10})
+	require.NoError(t, err)
+	_, err = c.InsertMany(ctx, []any{bson.M{"v": 11}, bson.M{"v": 12}})
+	require.NoError(t, err)
+	require.NoError(t, c.FindOne(ctx, bson.M{}).Err())
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}, {"filter", "unset"}}).Err())
+	cur, err = logs.Find(ctx, bson.M{})
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 1, "%v", rows)
+	require.EqualValues(t, 2, rows[0]["ninserted"])
+
 }
 
 func TestProfilerCompoundHash(t *testing.T) {

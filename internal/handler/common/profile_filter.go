@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -45,8 +44,8 @@ func (p *ProfileFilter) Match(ctx context.Context, doc *types.Document) (bool, e
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 10*time.Millisecond)
 		defer cancel()
-		ctx = context.WithValue(ctx, profileFilterKey{}, p)
 	}
+	ctx = context.WithValue(ctx, profileFilterKey{}, p)
 	return FilterDocumentContext(ctx, doc, p.doc)
 }
 
@@ -100,7 +99,8 @@ func (p *ProfileFilter) validateProfileClauses(filter *types.Document) error {
 			if err := validateProfileExpression(value); err != nil {
 				return err
 			}
-			if _, err := operators.NewExpr(filter, "$expr"); err != nil {
+			// Validate syntax without evaluating branches against a nil record.
+			if err := validateGraphFilterExpression(value); err != nil {
 				return err
 			}
 		default:
@@ -202,11 +202,25 @@ func (p *ProfileFilter) validateProfilePredicates(doc *types.Document) error {
 	return nil
 }
 
-// Restrict expressions to scalar operations on the redacted profile record.
+// Restrict expressions to approved operations on the redacted profile record.
 // Check nested operands before calling the expression parser, which can fold constants.
 func validateProfileExpression(value any) error {
 	switch v := value.(type) {
 	case *types.Document:
+		// Named $cond arguments, $switch options and individual branches
+		// are documents. Inspect every value, including unreachable branches.
+		// The expression parser checks the operator-specific option names.
+		if v.Len() == 0 || !strings.HasPrefix(v.Command(), "$") {
+			for _, key := range v.Keys() {
+				if strings.HasPrefix(key, "$") {
+					return unsupportedProfileFilter()
+				}
+				if err := validateProfileExpression(must.NotFail(v.Get(key))); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 		if v.Len() != 1 {
 			return unsupportedProfileFilter()
 		}
@@ -215,7 +229,11 @@ func validateProfileExpression(value any) error {
 		case "$literal", "$const":
 			return nil
 		case "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$and", "$or", "$not",
-			"$add", "$subtract", "$multiply", "$divide", "$mod", "$ifNull", "$abs", "$isNumber", "$type":
+			"$add", "$subtract", "$multiply", "$divide", "$mod", "$ifNull", "$abs", "$isNumber", "$type",
+			"$cond", "$switch", "$round", "$trunc", "$ceil", "$floor",
+			"$in", "$isArray", "$size", "$arrayElemAt", "$first", "$last", "$indexOfArray",
+			"$concat", "$strcasecmp", "$strLenBytes", "$strLenCP", "$substrBytes", "$substrCP",
+			"$toLower", "$toUpper", "$indexOfBytes", "$indexOfCP":
 			return validateProfileExpression(must.NotFail(v.Get(op)))
 		default:
 			return unsupportedProfileFilter()

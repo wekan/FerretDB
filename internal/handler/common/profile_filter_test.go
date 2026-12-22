@@ -103,3 +103,65 @@ func TestProfileRegex(t *testing.T) {
 		})
 	}
 }
+
+func TestProfileExpressions(t *testing.T) {
+	t.Parallel()
+	doc := func(a ...any) *types.Document { return must.NotFail(types.NewDocument(a...)) }
+	arr := func(a ...any) *types.Array { return must.NotFail(types.NewArray(a...)) }
+	eq := func(a, b any) *types.Document { return doc("$eq", arr(a, b)) }
+	record := doc("op", "query", "ns", "db.cards", "indexesUsed", arr("_id_", "tenant"), "millis", 2.5)
+	invalid := doc("$divide", arr(int32(1), int32(0)))
+	for _, expr := range []*types.Document{
+		doc("$cond", arr(true, true, invalid)),
+		doc("$cond", doc("if", doc("$isArray", "$indexesUsed"), "then", eq(doc("$size", "$indexesUsed"), int32(2)), "else", false)),
+		doc("$switch", doc("branches", arr(doc("case", doc("$in", arr("$op", arr("query", "getmore"))), "then", true)), "default", invalid)),
+		eq(doc("$first", "$indexesUsed"), "_id_"), eq(doc("$last", "$indexesUsed"), "tenant"),
+		eq(doc("$arrayElemAt", arr("$indexesUsed", int32(-1))), "tenant"),
+		eq(doc("$indexOfArray", arr("$indexesUsed", "tenant")), int32(1)),
+		eq(doc("$toUpper", "$op"), "QUERY"), eq(doc("$toLower", "$op"), "query"),
+		eq(doc("$strcasecmp", arr("$op", "QUERY")), int32(0)),
+		eq(doc("$concat", arr("$ns", ".", "$op")), "db.cards.query"),
+		eq(doc("$strLenCP", "$ns"), int32(8)), eq(doc("$strLenBytes", "$ns"), int32(8)),
+		eq(doc("$substrCP", arr("$ns", int32(3), int32(5))), "cards"),
+		eq(doc("$substrBytes", arr("$ns", int32(3), int32(5))), "cards"),
+		eq(doc("$indexOfCP", arr("$ns", ".")), int32(2)), eq(doc("$indexOfBytes", arr("$ns", ".")), int32(2)),
+		eq(doc("$round", "$millis"), 2.0), eq(doc("$trunc", "$millis"), 2.0),
+		eq(doc("$floor", "$millis"), 2.0), eq(doc("$ceil", "$millis"), 3.0),
+	} {
+		f, err := CompileProfileFilter(doc("$expr", expr))
+		require.NoError(t, err, "%v", expr)
+		matched, err := f.Match(t.Context(), record)
+		require.NoError(t, err, "%v", expr)
+		require.True(t, matched, "%v", expr)
+	}
+	// A known field can be absent on an individual record. Guarding
+	// $size must avoid evaluating it when no index list is available.
+	guard := doc("$cond", arr(doc("$isArray", "$indexesUsed"), doc("$gte", arr(doc("$size", "$indexesUsed"), int32(2))), false))
+	f, err := CompileProfileFilter(doc("$expr", doc("$switch", doc("branches", arr(
+		doc("case", doc("$in", arr("$op", arr("query", "getmore"))), "then", guard),
+		doc("case", eq("$op", "insert"), "then", doc("$gte", arr("$ninserted", int32(100)))),
+	), "default", false))))
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		row  *types.Document
+		want bool
+	}{
+		{record, true}, {doc("op", "getmore"), false}, {doc("op", "insert", "ninserted", int32(100)), true},
+		{doc("op", "insert", "ninserted", int32(99)), false}, {doc("op", "update"), false},
+	} {
+		matched, err := f.Match(t.Context(), tc.row)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, matched)
+	}
+	for _, expr := range []*types.Document{
+		doc("$cond", arr(true, true, "$missingMetric")),
+		doc("$cond", doc("if", true, "then", true, "else", doc("$function", doc()))),
+		doc("$switch", doc("branches", arr(doc("case", true, "then", true), doc("case", false, "then", "$unknown")))),
+		doc("$switch", doc("branches", arr(doc("case", true)))),
+		doc("$cond", arr(true, false)), doc("$in", arr("$op")),
+		doc("$cond", doc("if", true, "then", true, "else", doc("field", true, "$function", doc()))),
+	} {
+		_, err := CompileProfileFilter(doc("$expr", expr))
+		require.Error(t, err, "%v", expr)
+	}
+}

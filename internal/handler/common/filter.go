@@ -544,6 +544,11 @@ func filterExprOperator(ctx context.Context, doc, filter *types.Document) (bool,
 }
 
 func evaluateFilterExpression(ctx context.Context, doc, filter *types.Document) (any, error) {
+	// Profile predicates were validated at configuration time. Evaluate
+	// only the selected conditional branch against the actual record.
+	if _, ok := ctx.Value(profileFilterKey{}).(*ProfileFilter); ok {
+		return operators.EvaluateExpressionPreservingMissingContext(ctx, must.NotFail(filter.Get("$expr")), doc)
+	}
 	// TODO https://github.com/FerretDB/FerretDB/issues/3170
 	op, err := operators.NewExprContext(ctx, filter, "$expr")
 	if err != nil {

@@ -86,7 +86,8 @@ newest push, and the platforms each test image publishes from its registry.
   lookups with unconstrained prefixes, ranges, residual filters and
   plans with incomplete storage statistics. Investigate MongoDB interval
   boundary counts beyond logical hits for multi-bucket hash scans.
-  Support more aggregation expressions in filters.
+  Extend profiler expressions to date operations, type conversions and
+  scoped variables.
   Verify retention on remote shared SQL engines and concurrent profiler
   changes across server processes, including writes that preserve row counts.
 
