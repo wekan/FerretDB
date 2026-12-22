@@ -573,7 +573,7 @@ func (h *Handler) writeProfiles(ctx context.Context, dbName string, docs []*type
 		return
 	}
 	delete(h.profiler.retention, dbName)
-	if _, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: accepted}); err != nil {
+	if _, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: accepted, ProfileUUID: info.UUID}); err != nil {
 		return
 	}
 	count, err := coll.CountAll(ctx, new(backends.CountAllParams))

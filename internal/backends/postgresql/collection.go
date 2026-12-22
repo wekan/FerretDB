@@ -253,14 +253,16 @@ func yugabyteIDFilter(p *metadata.Placeholder, filter *types.Document, where str
 
 // InsertAll implements backends.Collection interface.
 func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllParams) (*backends.InsertAllResult, error) {
-	if _, err := c.r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
-		DBName: c.dbName,
-		Name:   c.name,
-	}); err != nil {
-		if boundTransaction(ctx) != nil {
-			err = transactionConflict(err)
+	if params.ProfileUUID == "" {
+		if _, err := c.r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
+			DBName: c.dbName,
+			Name:   c.name,
+		}); err != nil {
+			if boundTransaction(ctx) != nil {
+				err = transactionConflict(err)
+			}
+			return nil, lazyerrors.Error(err)
 		}
-		return nil, lazyerrors.Error(err)
 	}
 
 	p, err := c.r.DatabaseGetExisting(ctx, c.dbName)
@@ -299,6 +301,17 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			}
 			if err := backends.OrderProfileRecords(params.Docs, tail); err != nil {
 				return err
+			}
+		}
+		if params.ProfileUUID != "" {
+			var placeholder metadata.Placeholder
+			var matches bool
+			q := "SELECT " + metadata.MatchCollectionUUIDPredicate(c.dbName, &placeholder)
+			if err := tx.QueryRow(ctx, q, c.name, meta.TableName, params.ProfileUUID).Scan(&matches); err != nil {
+				return err
+			}
+			if !matches {
+				return fmt.Errorf("profile collection changed")
 			}
 		}
 		var work *metadata.WriteIndexes
@@ -517,8 +530,8 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 	var placeholders []string
 	var args []any
 
+	var placeholder metadata.Placeholder
 	if params.RecordIDs == nil {
-		var placeholder metadata.Placeholder
 		placeholders = make([]string, len(params.IDs))
 		args = make([]any, len(params.IDs))
 
@@ -532,7 +545,6 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 
 		column = metadata.IDColumn
 	} else {
-		var placeholder metadata.Placeholder
 		placeholders = make([]string, len(params.RecordIDs))
 		args = make([]any, len(params.RecordIDs))
 
@@ -549,6 +561,10 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 
 	table := pgx.Identifier{c.dbName, meta.TableName}.Sanitize()
 	where := fmt.Sprintf("%s IN (%s)", column, strings.Join(placeholders, ", "))
+	if params.ProfileUUID != "" {
+		where += " AND " + metadata.MatchCollectionUUIDPredicate(c.dbName, &placeholder)
+		args = append(args, c.name, meta.TableName, params.ProfileUUID)
+	}
 	q := fmt.Sprintf("DELETE FROM %s WHERE %s", table, where)
 
 	exec := p.Exec

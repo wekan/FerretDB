@@ -124,7 +124,7 @@ func (u *profileUsage) trimChecked(ctx context.Context, coll backends.Collection
 			return nil
 		}
 		check = false
-		deleted, err := coll.DeleteAll(ctx, &backends.DeleteAllParams{RecordIDs: ids})
+		deleted, err := coll.DeleteAll(ctx, &backends.DeleteAllParams{RecordIDs: ids, ProfileUUID: info.UUID})
 		if err != nil {
 			return err
 		}

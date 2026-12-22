@@ -87,8 +87,8 @@ newest push, and the platforms each test image publishes from its registry.
   plans with incomplete storage statistics. Investigate MongoDB interval
   boundary counts beyond logical hits for multi-bucket hash scans.
   Verify retention and multi-process append ordering on remote shared SQL
-  engines and PostgreSQL-compatible services. Verify concurrent collection
-  recreation and cross-process cleanup under sustained contention.
+  engines and PostgreSQL-compatible services. Stress-test cross-process cleanup
+  during repeated drops and recreations under sustained contention.
 
 - Improve find key reporting for planner choices among competing indexes,
   including skew beyond the document trial window.

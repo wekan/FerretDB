@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Guard profiler appends and retention deletes with the UUID of
+  `system.profile` on SQLite, PostgreSQL, MySQL, MariaDB and shared SQL
+  storage. Pending writes cannot recreate a dropped collection or
+  delete records from its replacement.
+
 - Preserve profiler append order across servers using native PostgreSQL,
   MySQL and MariaDB. Serialize record ID assignment in the profile insert
   transaction so overlapping counters cannot evict the newest record.

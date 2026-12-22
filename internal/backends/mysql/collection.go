@@ -390,11 +390,13 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 
 // InsertAll implements backends.Collection interface.
 func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllParams) (*backends.InsertAllResult, error) {
-	if _, err := c.r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
-		DBName: c.dbName,
-		Name:   c.name,
-	}); err != nil {
-		return nil, lazyerrors.Error(err)
+	if params.ProfileUUID == "" {
+		if _, err := c.r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
+			DBName: c.dbName,
+			Name:   c.name,
+		}); err != nil {
+			return nil, lazyerrors.Error(err)
+		}
 	}
 
 	p, err := c.r.DatabaseGetExisting(ctx, c.dbName)
@@ -407,6 +409,9 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		return nil, lazyerrors.Error(err)
 	}
 
+	if meta == nil {
+		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+	}
 	large, err := metadata.LargeIDs(params.Docs)
 	if err != nil {
 		return nil, err
@@ -420,6 +425,9 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	// the first insert where no record exists to lock yet.
 	profile := c.name == backends.ProfileCollectionName && meta.Capped()
 	err = metadata.InIndexWriteTransaction(ctx, p, c.dbName, meta.TableName, params.Docs, len(large) > 0 || profile, func(tx *fsql.Tx, current *metadata.Collection) error {
+		if params.ProfileUUID != "" && (current == nil || current.UUID != params.ProfileUUID) {
+			return fmt.Errorf("profile collection changed")
+		}
 		if profile {
 			var tail int64
 			q := fmt.Sprintf("SELECT COALESCE(MAX(%s),0) FROM %s.%s", metadata.RecordIDColumn, metadata.QuoteIdent(c.dbName), metadata.QuoteIdent(meta.TableName))
@@ -709,6 +717,26 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 		q, args = deleteByIDs(c.dbName, meta.TableName, args)
 	}
 
+	if params.ProfileUUID != "" {
+		result := new(backends.DeleteAllResult)
+		err := p.InTransaction(ctx, func(tx *fsql.Tx) error {
+			current, err := metadata.LockCollectionIndexes(ctx, tx, c.dbName, meta.TableName, false)
+			if err != nil || current == nil || current.UUID != params.ProfileUUID {
+				return err
+			}
+			res, err := tx.ExecContext(ctx, q, args...)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			result.Deleted = int32(n)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		return result, nil
+	}
 	res, err := p.ExecContext(ctx, q, args...)
 	if legacy != "" && unknownColumn(err) {
 		// A table made before the generated column had its current name.

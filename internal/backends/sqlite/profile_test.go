@@ -27,4 +27,18 @@ func TestSQLiteProfileAppendOrder(t *testing.T) {
 	_, err = r.CollectionCreate(ctx, &metadata.CollectionCreateParams{DBName: db, Name: backends.ProfileCollectionName, CappedSize: 1 << 20})
 	require.NoError(t, err)
 	testbackend.ProfileAppendOrder(t, ctx, &collection{r: r, dbName: db, name: backends.ProfileCollectionName})
+	name := backends.ProfileCollectionName
+	testbackend.ProfileRecreation(t, ctx, &collection{r: r, dbName: db, name: name}, func() string {
+		m, err := r.CollectionGet(ctx, db, name)
+		require.NoError(t, err)
+		return m.Settings.UUID
+	}, func() {
+		ok, err := r.CollectionDrop(ctx, db, name)
+		require.NoError(t, err)
+		require.True(t, ok)
+	}, func() {
+		ok, err := r.CollectionCreate(ctx, &metadata.CollectionCreateParams{DBName: db, Name: name, CappedSize: 1 << 20})
+		require.NoError(t, err)
+		require.True(t, ok)
+	})
 }

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/testbackend"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -721,6 +722,20 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	})
 	t.Run("SearchIndexCatalogDrop", func(t *testing.T) {
 		testSearchIndexCatalogDrop(t, ctx, &backend{db: db, dialect: dialect}, database)
+	})
+	t.Run("ProfileRecreation", func(t *testing.T) {
+		profileDB := must.NotFail((&backend{db: db, dialect: dialect}).Database(database))
+		name := backends.ProfileCollectionName
+		create := func() {
+			require.NoError(t, profileDB.CreateCollection(ctx, &backends.CreateCollectionParams{Name: name, CappedSize: 1 << 20}))
+		}
+		create()
+		testbackend.ProfileRecreation(t, ctx, must.NotFail(profileDB.Collection(name)), func() string {
+			result := must.NotFail(profileDB.ListCollections(ctx, &backends.ListCollectionsParams{Name: name}))
+			require.Len(t, result.Collections, 1)
+			return result.Collections[0].UUID
+		}, func() { require.NoError(t, profileDB.DropCollection(ctx, &backends.DropCollectionParams{Name: name})) }, create)
+		require.NoError(t, profileDB.DropCollection(ctx, &backends.DropCollectionParams{Name: name}))
 	})
 }
 

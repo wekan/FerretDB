@@ -52,3 +52,40 @@ func ProfileAppendOrder(t *testing.T, ctx context.Context, c backends.Collection
 		require.Equal(t, int64(10+i), doc.RecordID())
 	}
 }
+
+// ProfileRecreation resumes pending work after a drop and a recreation
+// that reuses the old record ID.
+func ProfileRecreation(t *testing.T, ctx context.Context, c backends.Collection, uuid func() string, drop, create func()) {
+	t.Helper()
+	insert := func(id string) error {
+		doc := must.NotFail(types.NewDocument("_id", types.NewObjectID()))
+		doc.SetRecordID(10)
+		doc.Freeze()
+		_, err := c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}, ProfileUUID: id})
+		return err
+	}
+	var recordID int64
+	remove := func(id string) int32 {
+		res, err := c.DeleteAll(ctx, &backends.DeleteAllParams{RecordIDs: []int64{recordID}, ProfileUUID: id})
+		require.NoError(t, err)
+		return res.Deleted
+	}
+	old := uuid()
+	require.NotEmpty(t, old)
+	drop()
+	require.Error(t, insert(old))
+	create()
+	fresh := uuid()
+	require.NotEmpty(t, fresh)
+	require.NotEqual(t, old, fresh)
+	require.NoError(t, insert(fresh))
+	res, err := c.Query(ctx, &backends.QueryParams{})
+	require.NoError(t, err)
+	_, doc, err := res.Iter.Next()
+	res.Iter.Close()
+	require.NoError(t, err)
+	recordID = doc.RecordID()
+	require.Error(t, insert(old))
+	require.Zero(t, remove(old))
+	require.Equal(t, int32(1), remove(fresh))
+}

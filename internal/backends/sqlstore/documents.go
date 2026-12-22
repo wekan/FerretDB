@@ -333,7 +333,7 @@ func (c *collection) recheckValidation(ctx context.Context, tx *sql.Tx, id int64
 
 func (c *collection) insert(ctx context.Context, params *backends.InsertAllParams) error {
 	docs := params.Docs
-	return c.writeDocuments(ctx, true, func(tx *sql.Tx, id int64) error {
+	return c.writeDocumentsWithUUID(ctx, true, params.ProfileUUID, func(tx *sql.Tx, id int64) error {
 		if err := c.recheckValidation(ctx, tx, id, params.Recheck, docs); err != nil {
 			return err
 		}
@@ -472,7 +472,7 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 		result.DeletedIDs = make([]any, 0)
 	}
 
-	err := c.writeDocuments(ctx, false, func(tx *sql.Tx, id int64) error {
+	err := c.writeDocumentsWithUUID(ctx, false, params.ProfileUUID, func(tx *sql.Tx, id int64) error {
 		if recheck {
 			matches, err := c.matchesExpirationPolicy(ctx, tx, id, params.TTLIndex)
 			if err != nil || !matches {
@@ -544,6 +544,10 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 }
 
 func (c *collection) writeDocuments(ctx context.Context, create bool, write func(*sql.Tx, int64) error) error {
+	return c.writeDocumentsWithUUID(ctx, create, "", write)
+}
+
+func (c *collection) writeDocumentsWithUUID(ctx context.Context, create bool, profileUUID string, write func(*sql.Tx, int64) error) error {
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -556,6 +560,9 @@ func (c *collection) writeDocuments(ctx context.Context, create bool, write func
 		if !create {
 			return nil
 		}
+		if profileUUID != "" {
+			return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+		}
 		if err = catalog.createCollection(ctx, c.database, &backends.CreateCollectionParams{Name: c.name}); err != nil {
 			return err
 		}
@@ -563,6 +570,18 @@ func (c *collection) writeDocuments(ctx context.Context, create bool, write func
 	}
 	if err != nil {
 		return err
+	}
+	if profileUUID != "" {
+		options, err := catalog.optionsByCollectionID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if options.UUID != profileUUID {
+			if create {
+				return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+			}
+			return nil
+		}
 	}
 	if err = write(tx, id); err != nil {
 		return err

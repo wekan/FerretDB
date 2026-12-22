@@ -311,7 +311,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
-	if meta == nil {
+	if meta == nil && params.ProfileUUID == "" {
 		if _, err := c.r.CollectionCreate(ctx, &metadata.CollectionCreateParams{DBName: c.dbName, Name: c.name}); err != nil {
 			return nil, lazyerrors.Error(err)
 		}
@@ -341,6 +341,15 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	}
 
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		if params.ProfileUUID != "" {
+			var matches bool
+			if err := tx.QueryRowContext(ctx, "SELECT "+metadata.MatchCollectionUUIDPredicate, c.name, meta.TableName, params.ProfileUUID).Scan(&matches); err != nil {
+				return err
+			}
+			if !matches {
+				return fmt.Errorf("profile collection changed")
+			}
+		}
 		if err := meta.RecheckValidation(ctx, tx, params.Recheck, params.Docs); err != nil {
 			return err
 		}
@@ -596,6 +605,10 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 	}
 
 	where := fmt.Sprintf("%s IN (%s)", column, strings.Join(placeholders, ", "))
+	if params.ProfileUUID != "" {
+		where += " AND " + metadata.MatchCollectionUUIDPredicate
+		args = append(args, c.name, meta.TableName, params.ProfileUUID)
+	}
 	if ttl := params.TTLIndex; ttl != nil {
 		var filter any
 		if ttl.PartialFilterExpression != nil {

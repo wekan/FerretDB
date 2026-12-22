@@ -363,8 +363,10 @@ func OrderProfileRecords(docs []*types.Document, tail int64) error {
 
 // InsertAllParams represents the parameters of Collection.InsertAll method.
 type InsertAllParams struct {
-	Recheck ValidationRecheck
-	Docs    []*types.Document
+	// ProfileUUID identifies the capped collection selected by the profiler.
+	ProfileUUID string
+	Recheck     ValidationRecheck
+	Docs        []*types.Document
 }
 
 // InsertAllResult represents the results of Collection.InsertAll method.
@@ -379,7 +381,7 @@ type InsertAllResult struct{}
 // All documents are expected to be valid and include _id fields.
 // They will be frozen.
 //
-// Both database and collection may or may not exist; they should be created automatically if needed.
+// Missing namespaces are created automatically except for UUID-bound profile writes.
 func (cc *collectionContract) InsertAll(ctx context.Context, params *InsertAllParams) (*InsertAllResult, error) {
 	ctx, span := otel.Tracer("").Start(ctx, "InsertAll")
 	defer span.End()
@@ -395,7 +397,7 @@ func (cc *collectionContract) InsertAll(ctx context.Context, params *InsertAllPa
 		span.SetStatus(otelcodes.Error, "")
 	}
 
-	checkError(err, ErrorCodeInsertDuplicateID)
+	checkError(err, ErrorCodeInsertDuplicateID, ErrorCodeCollectionDoesNotExist)
 
 	return res, err
 }
@@ -454,6 +456,8 @@ func (cc *collectionContract) UpdateAll(ctx context.Context, params *UpdateAllPa
 
 // DeleteAllParams represents the parameters of Collection.Delete method.
 type DeleteAllParams struct {
+	// ProfileUUID identifies the capped collection selected by the profiler.
+	ProfileUUID string
 	// TTLIndex is the index whose expiration settings selected these documents.
 	TTLIndex *IndexInfo
 	// TTLMatch reevaluates expiration against the current document on backends
