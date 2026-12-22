@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Apply locale-aware uniqueness on shared SQL for direct builds and staged
+  conversion, including sparse and partial B-tree indexes. Rebuild stored
+  comparison keys on version changes and roll back a conflicting rebuild.
+  Recreate older binary-only unique indexes to enable their stored locale.
+
 - Automatically select visible partial B-tree indexes on shared SQL when
   the query constrains the leading key and implies the filter. Recheck
   the index definition at execution to avoid losing matches after a

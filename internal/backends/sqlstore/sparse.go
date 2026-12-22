@@ -25,7 +25,9 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -34,33 +36,54 @@ import (
 // SupportsSparseIndexes reports support for sparse ordinary keys.
 func (c *collection) SupportsSparseIndexes() bool { return true }
 
+// SupportsCollatedSparseIndexes enables locale-aware sparse uniqueness.
+func (c *collection) SupportsCollatedSparseIndexes() bool { return true }
+
 func ordinarySparse(index backends.IndexInfo) bool {
 	return index.Sparse && !slices.ContainsFunc(index.Key, func(k backends.IndexKeyPair) bool { return k.Text || k.Plane2D || k.Sphere2D || k.Hashed })
 }
 
 type sparseIndex struct {
+	transform                func(any) any
 	key                      []byte
 	unique, prepared, sparse bool
 	previous, filter         *types.Document
 	paths                    [][]string
 }
 
-func makeSparseIndex(key []byte, index backends.IndexInfo) sparseIndex {
+func makeSparseIndex(key []byte, index backends.IndexInfo) (sparseIndex, error) {
 	result := sparseIndex{key: key, unique: index.Unique, prepared: index.PrepareUnique, sparse: index.Sparse, filter: index.PartialFilterExpression}
 	for _, k := range index.Key {
 		result.paths = append(result.paths, strings.Split(k.Field, "."))
 	}
-	return result
+	if index.Collation != nil {
+		c, err := indexcollation.New(index.Collation)
+		if err != nil {
+			return sparseIndex{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, err.Error())
+		}
+		result.transform = c.Transform()
+	}
+	return result, nil
 }
 
 // Evaluate membership on each version independently. An unchanged tuple
 // entering the filter is a new claim even during preparation.
 func (index sparseIndex) fingerprints(doc *types.Document) ([]indexbounds.SparseFingerprint, error) {
 	if index.filter != nil {
-		matches, err := common.FilterDocument(doc, index.filter)
+		var matches bool
+		var err error
+		if index.transform != nil && common.FilterUsesStringComparison(index.filter) {
+			// Matching rewrites string operands. Preserve the reusable predicate.
+			matches, err = indexcollation.MatchFilter(doc, index.filter.DeepCopy(), index.transform)
+		} else {
+			matches, err = common.FilterDocument(doc, index.filter)
+		}
 		if err != nil || !matches {
 			return nil, err
 		}
+	}
+	if index.transform != nil {
+		doc = index.transform(doc.DeepCopy()).(*types.Document)
 	}
 	return indexbounds.UniqueFingerprints(doc, index.paths, index.sparse)
 }

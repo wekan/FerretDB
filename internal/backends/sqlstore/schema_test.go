@@ -521,6 +521,42 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	t.Run("IndexVisibility", func(t *testing.T) {
 		testIndexVisibility(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "visibility"})
 	})
+	t.Run("CollationUpgrade", func(t *testing.T) {
+		coll := &collection{db: db, dialect: dialect, database: database, name: "collation_upgrade"}
+		doc := func(v ...any) *types.Document { return must.NotFail(types.NewDocument(v...)) }
+		idx := backends.IndexInfo{Name: "names", Key: []backends.IndexKeyPair{{Field: "name"}}, Unique: true, Collation: doc("locale", "en", "strength", int32(3))}
+		_, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc("_id", "a", "name", "alice"), doc("_id", "b", "name", "Alice")}})
+		require.NoError(t, err)
+		_, err = coll.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{idx}})
+		require.NoError(t, err)
+		list := func() backends.IndexInfo {
+			result, err := coll.ListIndexes(ctx, nil)
+			require.NoError(t, err)
+			return result.Indexes[1]
+		}
+		idx = list()
+		version := idx.CollationKeyVersion
+		require.NotEmpty(t, version)
+		// Simulate a change in comparison weights that makes two existing keys equal.
+		idx.CollationKeyVersion = "older"
+		idx.Collation.Set("strength", int32(2))
+		id := must.NotFail(c.collectionID(ctx, database, coll.name))
+		key := sha256.Sum256([]byte(idx.Name))
+		p := dialect.bind
+		_, err = db.ExecContext(ctx, "UPDATE ferret_indexes SET definition="+p(1)+" WHERE collection_id="+p(2)+" AND index_key="+p(3), dialect.binaryValue(must.NotFail(marshalIndex(idx))), id, key[:])
+		require.NoError(t, err)
+		require.Error(t, dialect.backfillIndexes(ctx, db))
+		require.Equal(t, "older", list().CollationKeyVersion)
+		var count int
+		require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ferret_equality_keys WHERE collection_id="+p(1)+" AND index_key="+p(2), id, key[:]).Scan(&count))
+		require.Equal(t, 2, count)
+		_, err = coll.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{"b"}})
+		require.NoError(t, err)
+		require.NoError(t, dialect.backfillIndexes(ctx, db))
+		require.Equal(t, version, list().CollationKeyVersion)
+		_, err = coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc("_id", "c", "name", "ALICE")}})
+		require.Error(t, err)
+	})
 	t.Run("PartialPlanning", func(t *testing.T) {
 		coll := &collection{db: db, dialect: dialect, database: database, name: "partial_planning"}
 		doc := func(v ...any) *types.Document { return must.NotFail(types.NewDocument(v...)) }

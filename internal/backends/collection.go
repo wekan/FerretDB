@@ -528,12 +528,13 @@ type IndexInfo struct {
 	Key               []IndexKeyPair
 	// ExpireAfterSeconds, when non-nil, marks this as a TTL index; documents whose
 	// indexed date field is older than this many seconds are removed by the background reaper.
-	ExpireAfterSeconds *int32
-	Unique             bool
-	PrepareUnique      bool
-	ConvertedUnique    bool `json:",omitempty"`
-	PartialKeys        bool `json:",omitempty"` // Shared SQL stores complete tuples for this partial index.
-	Sparse             bool
+	ExpireAfterSeconds  *int32
+	Unique              bool
+	PrepareUnique       bool
+	ConvertedUnique     bool   `json:",omitempty"`
+	CollationKeyVersion string `json:",omitempty"`
+	PartialKeys         bool   `json:",omitempty"` // Shared SQL stores complete tuples for this partial index.
+	Sparse              bool
 	// TextOptions, when non-nil, marks this as a text index and carries its options.
 	TextOptions *TextIndexOptions
 	// Hidden marks an index excluded from planning on backends supporting visibility.

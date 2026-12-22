@@ -276,8 +276,8 @@ newest push, and the platforms each test image publishes from its registry.
   Unhinted whole-collection fast counts leave counters unchanged, and hinted
   document counts increment them.
 - **Staged uniqueness:** extend conversion to native PostgreSQL, MySQL and
-  HANA DocStore. Verify hosted shared SQL dialects and support collations
-  on shared SQL.
+  HANA DocStore. Verify staged conversion and locale-aware index rebuilds
+  on hosted shared SQL dialects.
 - **Index visibility:**
   Extend index visibility edits to native HANA DocStore hash indexes.
   Verify the text index visibility lifecycle on a live HANA DocStore server.

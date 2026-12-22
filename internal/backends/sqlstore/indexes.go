@@ -27,6 +27,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
@@ -188,6 +189,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 				stored.GeoPrefixMultikey = false
 				stored.ConvertedUnique = false
 				stored.PartialKeys = false
+				stored.CollationKeyVersion = ""
 				stored.CatalogOrder = 0
 				existing, decodeErr = marshalIndex(stored)
 				if decodeErr != nil {
@@ -209,13 +211,15 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 				}
 				index.PartialKeys = index.Collation == nil
 				if index.Unique {
-					if index.Collation != nil {
-						return handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Partial unique indexes require simple collation")
-					}
-					// Persist the tuple storage format so older collection-wide constraints
-					// remain readable until the administrator rebuilds them.
 					index.ConvertedUnique = true
 				}
+			}
+			if index.Collation != nil && (index.Unique || ordinarySparse(index)) {
+				if slices.ContainsFunc(index.Key, func(k backends.IndexKeyPair) bool { return k.Text || k.Plane2D || k.Sphere2D || k.Hashed }) {
+					return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "collated uniqueness requires a B-tree index")
+				}
+				index.CollationKeyVersion = indexcollation.CollationKeyVersion
+				index.ConvertedUnique = index.Unique
 			}
 			last++
 			index.CatalogOrder = last
@@ -228,7 +232,11 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 				return err
 			}
 			if ordinarySparse(index) || index.PartialKeys || index.ConvertedUnique {
-				indexes.sparse = []sparseIndex{makeSparseIndex(key[:], index)}
+				idx, err := makeSparseIndex(key[:], index)
+				if err != nil {
+					return err
+				}
+				indexes.sparse = []sparseIndex{idx}
 			} else if hashed, ok := hashedEqualityIndex(key[:], index); ok {
 				indexes.equality = []equalityIndex{hashed}
 			} else if leading := equalityField(index); leading != "" {
@@ -344,7 +352,7 @@ func estimatedIndexPages(bytes int64) int64 {
 
 // plannerField is used only for candidate selection. Hidden indexes still receive keys.
 func plannerField(index backends.IndexInfo) []byte {
-	if index.Hidden {
+	if index.Hidden || index.Collation != nil {
 		return nil
 	}
 	if storedMembership(index) {

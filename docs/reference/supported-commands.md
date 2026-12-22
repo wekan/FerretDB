@@ -2472,9 +2472,8 @@ can share an address. Activating an account checks its key immediately.
 Deactivating it frees that key. The same filter limits conflict reports and
 write checks during staged conversion. Omit `sparse`.
 
-Shared SQL supports simple binary comparison for partial uniqueness. For
-example, setting `active` to true checks the tenant and email even if
-neither field changed. SQLite also supports [collated uniqueness](#collated-uniqueness-on-sqlite).
+For example, setting `active` to true checks the tenant and email even if
+neither field changed. Both backends support [collated uniqueness](#collated-uniqueness-on-sqlite-and-shared-sql).
 
 Older releases could enforce a partial unique index across the whole
 collection. Upgrade all writers, pause writes, and drop and recreate
@@ -2518,7 +2517,7 @@ The membership check also applies to older physical indexes that include all
 rows. Use an explicit `active: true` filter when the result must exclude
 inactive accounts regardless of the index selected.
 
-#### Collated uniqueness on SQLite
+#### Collated uniqueness on SQLite and shared SQL
 
 To make usernames case-insensitive within each tenant while distinguishing
 accents, use an English index with strength 2.
@@ -2580,14 +2579,14 @@ The same locale applies to the filter and the indexed values. Both `ACTIVE`
 and `active` qualify, so `Sam` and `sam` conflict within a tenant. Missing
 and null aliases fail the type check. Changing the state to `inactive`
 releases the alias. This works for direct builds and staged conversion.
-SQLite excludes collated partial indexes from automatic binary query
+Both backends exclude collated partial indexes from automatic binary query
 planning and explicit `find` hints.
 
-SQLite uses Go's `x/text/collate` data. Locale tailoring and Unicode versions
+Both backends use Go's `x/text/collate` data. Locale tailoring and Unicode versions
 can differ from MongoDB's ICU implementation. Test application-specific
 values before migration. This feature covers uniqueness on ordinary B-tree
 indexes, including staged conversion. Query sorting and matching have
-separate collation support. SQLite supports shifted punctuation handling
+separate collation support. Both support shifted punctuation handling
 (the Thai default) and the `@collation=search` variant. Additional tested
 locale rules include the following.
 
@@ -2645,6 +2644,24 @@ weights trigger a one-time rebuild of stored collation keys on upgrade.
 Rebuild older unique indexes created with binary enforcement to apply their
 stored locale options. Check for conflicts before replacing an existing index.
 
+#### Upgrading shared SQL collation data
+
+Shared SQL stores the comparison format and Unicode table versions with
+locale-aware keys. Upgrade all writers together. Back up the database
+first and allow time for a scan of each affected collection. At startup
+FerretDB rebuilds outdated keys from the original documents under the
+collection write lock. Each index rebuild runs in its own transaction.
+
+If two keys become equal in a finalized unique index, the rebuild fails
+and rolls back that index. Resolve the conflict with the previous version
+on a backup before retrying. Prepared indexes retain existing conflicts
+for inspection with `collMod`. Older binary-only unique indexes require
+the manual rebuild described above.
+
+Use `./build.sh test-sqlstore-local` to run the locale, partial filter
+and upgrade tests on Turso and DuckDB. Other shared SQL dialects still
+need live verification.
+
 #### Upgrading SQLite collation data
 
 SQLite records the comparison key format and the Unicode, normalization,
@@ -2683,12 +2700,13 @@ conflicting writes are rejected.
 
 For an ordinary collection, start with a non-unique B-tree index. SQLite
 supports compound, multikey, sparse and partial indexes for this operation.
-For [collated uniqueness](#collated-uniqueness-on-sqlite), use a regular
+For [collated uniqueness](#collated-uniqueness-on-sqlite-and-shared-sql), use a regular
 B-tree with supported locale options. Use either the name or the complete
 key pattern to select one index.
 
 Shared SQL storage supports this workflow for ordinary, sparse and partial
-B-tree indexes with simple collation, including compound and multikey keys. The local suite exercises Turso and DuckDB. Other shared
+B-tree indexes with supported collations, including compound and multikey
+keys. The local suite exercises Turso and DuckDB. Other shared
 SQL dialects still need live verification.
 
 On shared SQL, preparing an ordinary unfiltered index replaces its scalar lookup
@@ -2816,7 +2834,7 @@ table of BSON keys for the lifetime of the constraint.
 |                                   |                                | `name`                    | ✅️    |                                                           |
 |                                   |                                | `unique`                  | ✅     |                                                           |
 |                                   |                                | `partialFilterExpression` | ⚠️     | [Partial uniqueness on SQLite and shared SQL](#partial-uniqueness-on-sqlite-and-shared-sql) |
-|                                   |                                | `sparse`                  | ⚠️     | Ordinary keys without expiration on SQLite, including [collated uniqueness](#collated-uniqueness-on-sqlite). Native PostgreSQL, MySQL, MariaDB and shared SQL storage require ordinary keys without collation or expiration. |
+|                                   |                                | `sparse`                  | ⚠️     | Ordinary keys without expiration on SQLite and shared SQL, including [collated uniqueness](#collated-uniqueness-on-sqlite-and-shared-sql). Native PostgreSQL, MySQL and MariaDB require ordinary keys without collation or expiration. |
 |                                   |                                | `expireAfterSeconds`      | ⚠️     | Ordinary single-field TTL cleanup checks BSON date index keys, including multikey, dotted, and positional paths, and honors partial filters. SQLite, native PostgreSQL, MySQL, and the shared SQL backend recheck the current index policy and document inside the deletion transaction. The shared SQL path was verified through the MongoDB endpoint on Turso and DuckDB. Native PostgreSQL and the MySQL backend persist TTL settings for newly created indexes. Cleanup was verified on MySQL 8.4.13 and MariaDB 12.3.4. Earlier versions discarded the TTL setting on those backends. Time-series TTL supports metadata-only partial filters on SQLite. |
 |                                   |                                | `hidden`                  | ⚠️     | SQLite, native PostgreSQL, MySQL and shared SQL keep hidden indexes updated and enforce uniqueness. Queries cannot hint hidden indexes. MySQL excludes them with `IGNORE INDEX` while allowing other indexes. While any index is hidden, native PostgreSQL scans the collection for queries and explain, even when another index is visible. When a hidden index exists and FerretDB selects no visible index, SQLite falls back to a table scan. |
 |                                   |                                | `storageEngine`           | ❌     | Unimplemented                                             |
@@ -2829,7 +2847,7 @@ table of BSON keys for the lifetime of the constraint.
 |                                   |                                | `min`                     | ❌     | Unimplemented                                             |
 |                                   |                                | `max`                     | ❌     | Unimplemented                                             |
 |                                   |                                | `bucketSize`              | ❌     | Unimplemented                                             |
-|                                   |                                | `collation`               | 🟡     | Validates collation and applies binary comparison for the simple locale. Locale-specific options participate in index conflict checks. SQLite supports [collated uniqueness](#collated-uniqueness-on-sqlite). Text, 2d, and default _id indexes require binary collation.                                             |
+|                                   |                                | `collation`               | 🟡     | Validates collation and applies binary comparison for the simple locale. Locale-specific options participate in index conflict checks. SQLite and shared SQL support [collated uniqueness](#collated-uniqueness-on-sqlite-and-shared-sql). Text, 2d, and default _id indexes require binary collation.                                             |
 |                                   |                                | `wildcardProjection`      | ❌     | Unimplemented                                             |
 |                                   | `writeConcern`                 |                           | 🟡     | See [catalog write concern](#catalog-write-concern) |
 |                                   | `commitQuorum`                 |                           | ⚠️     |                                                           |

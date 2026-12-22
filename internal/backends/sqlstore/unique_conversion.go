@@ -23,6 +23,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -40,8 +41,8 @@ func (c *collection) modifyUniqueness(ctx context.Context, tx *sql.Tx, id int64,
 	if target.Unique {
 		return nil
 	}
-	if target.Collation != nil || slices.ContainsFunc(target.Key, func(k backends.IndexKeyPair) bool { return k.Text || k.Hashed || k.Plane2D || k.Sphere2D }) {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "unique conversion requires a simple B-tree index without collation")
+	if slices.ContainsFunc(target.Key, func(k backends.IndexKeyPair) bool { return k.Text || k.Hashed || k.Plane2D || k.Sphere2D }) {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "unique conversion requires a B-tree index")
 	}
 	if target.PartialFilterExpression != nil && change.PrepareUnique != nil && *change.PrepareUnique {
 		if err := common.ValidatePartialFilter(nil, target.PartialFilterExpression); err != nil {
@@ -53,7 +54,11 @@ func (c *collection) modifyUniqueness(ctx context.Context, tx *sql.Tx, id int64,
 		if !target.PrepareUnique {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Run collMod with prepareUnique=true first.")
 		}
-		if err := c.uniqueViolations(ctx, tx, id, makeSparseIndex(key[:], *target), target.Key, old); err != nil {
+		idx, err := makeSparseIndex(key[:], *target)
+		if err != nil {
+			return err
+		}
+		if err := c.uniqueViolations(ctx, tx, id, idx, target.Key, old); err != nil {
 			return err
 		}
 		if !change.DryRun && old.Violations.Len() == 0 {
@@ -79,9 +84,16 @@ func (c *collection) modifyUniqueness(ctx context.Context, tx *sql.Tx, id int64,
 	if _, err := tx.ExecContext(ctx, "DELETE FROM ferret_equality_keys WHERE collection_id="+p(1)+" AND index_key="+p(2), id, key[:]); err != nil {
 		return err
 	}
+	target.CollationKeyVersion = ""
 	var indexes documentIndexes
 	if target.PrepareUnique {
-		idx := makeSparseIndex(key[:], *target)
+		idx, err := makeSparseIndex(key[:], *target)
+		if err != nil {
+			return err
+		}
+		if target.Collation != nil {
+			target.CollationKeyVersion = indexcollation.CollationKeyVersion
+		}
 		idx.prepared = false
 		indexes.sparse = []sparseIndex{idx}
 	} else if field := equalityField(*target); field != "" {
@@ -151,4 +163,34 @@ func (c *collection) uniqueViolations(ctx context.Context, tx *sql.Tx, id int64,
 		ids.Append(must.NotFail(doc.Get("_id")))
 		return !old.ViolationsTruncated
 	})
+}
+
+// Older binary indexes lack tuple storage and require an explicit rebuild.
+func needsCollationRebuild(index backends.IndexInfo) bool {
+	return index.Collation != nil && (index.ConvertedUnique || index.PrepareUnique || ordinarySparse(index)) && index.CollationKeyVersion != indexcollation.CollationKeyVersion
+}
+
+// Rebuild and publish the version under the collection lock. A new
+// equivalence may invalidate a unique index. Roll back the entire change
+// in that case, but retain existing conflicts on a prepared index.
+func (c *collection) rebuildCollation(ctx context.Context, tx *sql.Tx, id int64, key []byte, index backends.IndexInfo) error {
+	idx, err := makeSparseIndex(key, index)
+	if err != nil {
+		return err
+	}
+	idx.prepared = false
+	p := c.dialect.bind
+	if _, err := tx.ExecContext(ctx, "DELETE FROM ferret_equality_keys WHERE collection_id="+p(1)+" AND index_key="+p(2), id, key); err != nil {
+		return err
+	}
+	if err := c.backfillIndex(ctx, tx, id, documentIndexes{sparse: []sparseIndex{idx}}); err != nil {
+		return err
+	}
+	index.CollationKeyVersion = indexcollation.CollationKeyVersion
+	raw, err := marshalIndex(index)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE ferret_indexes SET definition="+p(1)+" WHERE collection_id="+p(2)+" AND index_key="+p(3), c.dialect.binaryValue(raw), id, key)
+	return err
 }

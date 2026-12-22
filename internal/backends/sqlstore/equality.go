@@ -328,7 +328,11 @@ func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int
 		}
 
 		if ordinarySparse(index) || index.PartialKeys || index.PrepareUnique || index.ConvertedUnique {
-			result.sparse = append(result.sparse, makeSparseIndex(key, index))
+			idx, err := makeSparseIndex(key, index)
+			if err != nil {
+				return result, err
+			}
+			result.sparse = append(result.sparse, idx)
 			continue
 		}
 		if hashed, ok := hashedEqualityIndex(key, index); ok {

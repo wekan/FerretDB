@@ -720,7 +720,7 @@ func TestCollModUniquePartial(t *testing.T) {
 }
 
 func TestCollModUniqueCollation(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires collated unique indexes")
 	}
 	for _, tc := range []struct {
@@ -855,8 +855,8 @@ func TestCollModUniqueCollation(t *testing.T) {
 }
 
 func TestCollModUniqueCollationUnsupported(t *testing.T) {
-	if !setup.IsSQLite(t) {
-		t.Skip("SQLite option validation")
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) {
+		t.Skip("requires locale option validation")
 	}
 	ctx, c := setup.Setup(t)
 	for _, collation := range []*options.Collation{
@@ -877,7 +877,7 @@ func TestCollModUniqueCollationUnsupported(t *testing.T) {
 }
 
 func TestCollModUniqueSparseCollation(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires collated sparse indexes")
 	}
 	for _, direct := range []bool{false, true} {
@@ -939,7 +939,7 @@ func TestCollModUniqueSparseCollation(t *testing.T) {
 }
 
 func TestCollModUniquePartialCollation(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires collated partial indexes")
 	}
 	for _, direct := range []bool{false, true} {
@@ -1002,7 +1002,7 @@ func TestCollModUniquePartialCollation(t *testing.T) {
 }
 
 func TestCollModUniqueLocaleRange(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires locale-aware partial membership")
 	}
 	for _, tc := range []struct{ name, locale, min, max, inside, outside string }{
