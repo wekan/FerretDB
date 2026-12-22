@@ -3277,3 +3277,43 @@ func TestLookupLocaleCollation(t *testing.T) {
 	require.ErrorAs(t, err, &failure)
 	require.EqualValues(t, 238, failure.Code)
 }
+
+func TestGraphLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "name": "École", "next": bson.A{"CAFE", "skip"}, "status": "Open"},
+		bson.M{"_id": 2, "name": "Café", "next": "ECOLE", "status": "OPEN"},
+		bson.M{"_id": 3, "name": "skip", "status": "closed"},
+	})
+	require.NoError(t, err)
+	graph := bson.M{"from": c.Name(), "as": "nodes", "connectFromField": "next", "connectToField": "name", "depthField": "depth",
+		"startWith":               bson.M{"$cond": bson.A{bson.M{"$eq": bson.A{"$name", "ecole"}}, "ecole", "missing"}},
+		"restrictSearchWithMatch": bson.M{"status": "open"}}
+	pipeline := mongo.Pipeline{{{"$match", bson.M{"_id": 1}}}, {{"$graphLookup", graph}}}
+	run := func(opts ...*options.AggregateOptions) bson.A {
+		t.Helper()
+		cur, err := c.Aggregate(ctx, pipeline, opts...)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Len(t, rows, 1)
+		return rows[0]["nodes"].(bson.A)
+	}
+	require.Empty(t, run())
+	locale := options.Aggregate().SetCollation(&options.Collation{Locale: "en", Strength: 1})
+	nodes := run(locale)
+	require.Len(t, nodes, 2)
+	depths := map[string]int64{}
+	for _, node := range nodes {
+		doc := node.(bson.M)
+		depths[doc["name"].(string)] = doc["depth"].(int64)
+	}
+	require.Equal(t, map[string]int64{"École": 0, "Café": 1}, depths)
+	graph["maxDepth"] = 0
+	require.Len(t, run(locale), 1)
+	graph["restrictSearchWithMatch"] = bson.M{"status": bson.M{"$regex": "open"}}
+	_, err = c.Aggregate(ctx, pipeline, locale)
+	var failure mongo.CommandError
+	require.ErrorAs(t, err, &failure)
+	require.EqualValues(t, 238, failure.Code)
+}

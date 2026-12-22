@@ -236,6 +236,11 @@ func (g *graphLookup) readGraph(ctx context.Context) (_ *graphIndex, resultErr e
 	}
 	defer iter.Close()
 
+	locale := aggregations.ReadCollation(ctx)
+	filter := g.filter
+	if filter != nil && locale != nil {
+		filter = locale.Key(filter).(*types.Document)
+	}
 	index := new(graphIndex)
 	defer func() {
 		if resultErr != nil && index.disk != nil {
@@ -255,8 +260,8 @@ func (g *graphLookup) readGraph(ctx context.Context) (_ *graphIndex, resultErr e
 		if err != nil {
 			return nil, err
 		}
-		if g.filter != nil {
-			matches, err := common.FilterDocument(doc, g.filter)
+		if filter != nil {
+			matches, err := common.FilterDocumentContext(ctx, locale.Key(doc).(*types.Document), filter)
 			if err != nil {
 				return nil, err
 			}
@@ -274,6 +279,24 @@ func (g *graphLookup) readGraph(ctx context.Context) (_ *graphIndex, resultErr e
 		docSize, err := graphDocumentSize(doc)
 		if err != nil {
 			return nil, err
+		}
+		if locale != nil {
+			// Keep the original vertex for output, outgoing paths and regex matching.
+			comparisonKeys := make([]any, len(keys))
+			for i, key := range keys {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				comparisonKeys[i] = locale.Key(key)
+				if index.disk == nil {
+					keySize, err := graphDocumentSize(must.NotFail(types.NewDocument("key", comparisonKeys[i])))
+					if err != nil {
+						return nil, err
+					}
+					size += keySize
+				}
+			}
+			keys = comparisonKeys
 		}
 		if index.disk == nil {
 			size += docSize + 64 + 32*len(keys)
@@ -328,7 +351,8 @@ func (index *graphIndex) addEntry(ctx context.Context, position int, key any) er
 }
 
 func (g *graphLookup) walk(ctx context.Context, index *graphIndex, input *types.Document) (*types.Document, error) {
-	start, err := operators.EvaluateExpressionPreservingMissing(g.start, input)
+	locale := aggregations.ReadCollation(ctx)
+	start, err := operators.EvaluateExpressionPreservingMissingContext(ctx, g.start, input)
 	if err != nil {
 		return nil, err
 	}
@@ -391,6 +415,7 @@ func (g *graphLookup) walk(ctx context.Context, index *graphIndex, input *types.
 				}
 				continue
 			}
+			key = locale.Key(key)
 			if index.disk != nil {
 				if err := index.disk.visitKey(ctx, key, visit); err != nil {
 					return nil, err

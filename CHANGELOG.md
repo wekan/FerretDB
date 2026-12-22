@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Apply the aggregation locale to `$graphLookup` start expressions,
+  traversal keys and supported `restrictSearchWithMatch` filters.
+  Preserve original documents in both memory and disk traversal.
+
 - Apply the aggregation locale to equality and correlated `$lookup` joins,
   `$unionWith` pipelines and standalone `$expr` predicates in `$match`.
   Scan foreign documents so binary filters cannot discard equivalent keys.

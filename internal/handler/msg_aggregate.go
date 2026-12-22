@@ -1356,6 +1356,21 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 				continue
 			}
 			filters = append(filters, filter)
+		case "$graphLookup":
+			spec, ok := arg.(*types.Document)
+			if !ok {
+				return ctx, unsupported
+			}
+			if start, err := spec.Get("startWith"); err == nil && !collatableOperand(start) {
+				return ctx, unsupported
+			}
+			if restriction, err := spec.Get("restrictSearchWithMatch"); err == nil {
+				filter, ok := restriction.(*types.Document)
+				if !ok {
+					return ctx, unsupported
+				}
+				filters = append(filters, filter)
+			}
 		case "$lookup", "$unionWith":
 			if _, ok := arg.(string); ok && name == "$unionWith" {
 				continue

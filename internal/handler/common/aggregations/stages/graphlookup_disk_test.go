@@ -22,6 +22,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
+	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -106,4 +108,39 @@ func TestGraphLookupSpill(t *testing.T) {
 	disk.disk.Close()
 	_, err = os.Stat(path)
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestGraphLocaleSpill(t *testing.T) {
+	collator, err := indexcollation.New(must.NotFail(types.NewDocument("locale", "en", "strength", int32(1))))
+	require.NoError(t, err)
+	ctx := aggregations.WithCollation(t.Context(), collator.Transform())
+	docs := []*types.Document{
+		must.NotFail(types.NewDocument("_id", int32(1), "key", "École", "next", "CAFÉ")),
+		must.NotFail(types.NewDocument("_id", int32(2), "key", "cafe", "next", "Ecole")),
+	}
+	g := &graphLookup{
+		maxDepth: 5, start: "ecole", allowDiskUse: true,
+		connectFrom: must.NotFail(types.NewPathFromString("next")),
+		connectTo:   must.NotFail(types.NewPathFromString("key")),
+		as:          must.NotFail(types.NewPathFromString("matches")),
+		open: func(context.Context, string) (types.DocumentsIterator, error) {
+			return iterator.Values(iterator.ForSlice(docs)), nil
+		},
+	}
+	for _, limit := range []int{1, graphLookupLimit} {
+		g.memoryLimit = limit
+		index, err := g.readGraph(ctx)
+		require.NoError(t, err)
+		if index.disk != nil {
+			t.Cleanup(index.disk.Close)
+		}
+		require.Equal(t, limit == 1, index.disk != nil)
+		result, err := g.walk(ctx, index, types.MakeDocument(0))
+		require.NoError(t, err)
+		matches := must.NotFail(result.Get("matches")).(*types.Array)
+		require.Equal(t, 2, matches.Len())
+		for i, doc := range docs {
+			require.Equal(t, types.Equal, types.CompareForAggregation(doc, must.NotFail(matches.Get(i))))
+		}
+	}
 }
