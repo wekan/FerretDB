@@ -237,10 +237,7 @@ func (g *graphLookup) readGraph(ctx context.Context) (_ *graphIndex, resultErr e
 	defer iter.Close()
 
 	locale := aggregations.ReadCollation(ctx)
-	filter := g.filter
-	if filter != nil && locale != nil {
-		filter = locale.Key(filter).(*types.Document)
-	}
+	filter := common.NewReadFilter(ctx, g.filter)
 	index := new(graphIndex)
 	defer func() {
 		if resultErr != nil && index.disk != nil {
@@ -260,8 +257,8 @@ func (g *graphLookup) readGraph(ctx context.Context) (_ *graphIndex, resultErr e
 		if err != nil {
 			return nil, err
 		}
-		if filter != nil {
-			matches, err := common.FilterDocumentContext(ctx, locale.Key(doc).(*types.Document), filter)
+		if g.filter != nil {
+			matches, err := filter.Matches(ctx, doc)
 			if err != nil {
 				return nil, err
 			}

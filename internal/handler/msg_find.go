@@ -372,7 +372,19 @@ func (h *Handler) parseFindParams(ctx context.Context, document *types.Document)
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$natural sort is not allowed with a $text query")
 	}
 
+	// Use the canonical binary representation even for explicit "simple".
+	params.Collation = nil
+	if spec != nil {
+		transform, err := readComparisonKey(spec)
+		if err != nil {
+			return nil, err
+		}
+		if err := params.SetFindCollation(spec, transform); err != nil {
+			return nil, err
+		}
+	}
 	if params.Let != nil || referencesSystemVariables(params.Filter) || referencesSystemVariables(params.Projection) {
+		ctx = params.WithFindCollation(ctx)
 		vars, err := operators.ConstantBindingsContext(ctx, params.Let)
 		if err != nil {
 			return nil, err
@@ -388,17 +400,6 @@ func (h *Handler) parseFindParams(ctx context.Context, document *types.Document)
 		}
 	}
 
-	// Use the canonical binary representation even for explicit "simple".
-	params.Collation = nil
-	if spec != nil {
-		transform, err := readComparisonKey(spec)
-		if err != nil {
-			return nil, err
-		}
-		if err := params.SetFindCollation(spec, transform); err != nil {
-			return nil, err
-		}
-	}
 	return params, nil
 }
 

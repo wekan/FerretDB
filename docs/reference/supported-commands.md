@@ -126,9 +126,21 @@ use more memory and CPU than binary comparisons. Explicit
 `{ locale: "simple" }` retains normal binary index planning.
 
 Supported predicates include equality, ranges, membership, logical
-groups, `$exists`, `$size`, `$all` and `$elemMatch`. Use ordinary field
+groups, `$exists`, `$size`, `$all`, `$elemMatch` and supported `$expr`
+expressions. Combine `$expr` with field predicates at the query root or
+inside `$and`, `$or` and `$nor`. For example, this filter matches an
+`OPEN` school with label `Item2` and excludes one with label `Item20`.
+
+```javascript
+db.schools.find({
+  status: "open",
+  $expr: { $lt: ["$label", "Item10"] }
+}).collation({ locale: "en", strength: 1, numericOrdering: true })
+```
+
+Find command `let` expressions use the same locale. Use ordinary field
 sorts and inclusion or exclusion projections. Unsupported combinations
-include regex and expression filters, computed or positional projections,
+include regex filters, computed or positional projections,
 index hints, explicit bounds, `returnKey`, tailable cursors and custom
 `backwards` ordering. Locale tables can differ from MongoDB's ICU version.
 The option applies to the individual command.
@@ -249,9 +261,9 @@ db.schools.aggregate([
 ], { collation: { locale: "en", strength: 1 } })
 ```
 
-For a locale-aware `$match`, put `$expr` in its own stage and use a
-separate `$match` for field predicates. The expression must use supported
-operators. FerretDB loads the foreign collection for a locale-aware
+A single `$match` can combine field predicates and supported `$expr`
+comparisons, including inside the foreign pipeline.
+FerretDB loads the foreign collection for a locale-aware
 `$lookup`, so allow memory for the foreign documents as well as the results.
 
 ### Locale-aware graph traversal

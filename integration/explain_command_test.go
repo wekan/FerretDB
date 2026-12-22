@@ -3317,3 +3317,57 @@ func TestGraphLocaleCollation(t *testing.T) {
 	require.ErrorAs(t, err, &failure)
 	require.EqualValues(t, 238, failure.Code)
 }
+
+func TestMixedLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "name": "École", "status": "OPEN", "label": "Item2"},
+		bson.M{"_id": 2, "name": "ECOLE", "status": "Open", "label": "Item3"},
+		bson.M{"_id": 3, "name": "Ecole", "status": "closed", "label": "Item4"},
+		bson.M{"_id": 4, "name": "other", "status": "open", "label": "Item1"},
+		bson.M{"_id": 5, "name": "ecole", "status": "open", "label": "Item20"},
+	})
+	require.NoError(t, err)
+	locale := &options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}
+	filter := bson.M{
+		"status": "open",
+		"$expr":  bson.M{"$eq": bson.A{"$name", "ecole"}},
+		"$and": bson.A{
+			bson.M{"$or": bson.A{bson.M{"$expr": bson.M{"$lt": bson.A{"$label", "Item10"}}}, bson.M{"status": "special"}}},
+			bson.M{"$nor": bson.A{bson.M{"$expr": bson.M{"$eq": bson.A{"$name", "other"}}}}},
+		},
+	}
+	cur, err := c.Find(ctx, filter, options.Find().SetCollation(locale).SetBatchSize(1))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 2)
+	require.ElementsMatch(t, []string{"École", "ECOLE"}, []string{rows[0]["name"].(string), rows[1]["name"].(string)})
+	require.ErrorIs(t, c.FindOne(ctx, filter).Err(), mongo.ErrNoDocuments)
+	n, err := c.CountDocuments(ctx, filter, options.Count().SetCollation(locale))
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	values, err := c.Distinct(ctx, "label", filter, options.Distinct().SetCollation(locale))
+	require.NoError(t, err)
+	require.ElementsMatch(t, []any{"Item2", "Item3"}, values)
+	spec := bson.M{"locale": "en", "strength": 1, "numericOrdering": true}
+	var result bson.M
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"count", c.Name()}, {"query", filter}, {"collation", spec}}).Decode(&result))
+	require.EqualValues(t, 2, result["n"])
+	cmd := bson.D{{"find", c.Name()}, {"filter", filter}, {"collation", spec}}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&result))
+	require.EqualValues(t, 2, result["executionStats"].(bson.M)["nReturned"])
+	// Command variables are evaluated before scanning, under the same locale.
+	let := bson.M{"wanted": bson.M{"$cond": bson.A{bson.M{"$eq": bson.A{"É", "e"}}, "ecole", "missing"}}}
+	bound := bson.M{"status": "open", "$expr": bson.M{"$eq": bson.A{"$name", "$$wanted"}}}
+	cur, err = c.Find(ctx, bound, options.Find().SetCollation(locale).SetLet(let))
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 3)
+	bad := bson.M{"status": "open", "$or": bson.A{bson.M{"$expr": bson.M{"$strcasecmp": bson.A{"$name", "ecole"}}}}}
+	_, err = c.Find(ctx, bad, options.Find().SetCollation(locale))
+	var failure mongo.CommandError
+	require.ErrorAs(t, err, &failure)
+	require.EqualValues(t, 238, failure.Code)
+}

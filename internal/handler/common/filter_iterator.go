@@ -18,7 +18,6 @@ import (
 	"context"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
-	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -34,14 +33,7 @@ func FilterIterator(ctx context.Context, iter types.DocumentsIterator, closer *i
 	res := &filterIterator{
 		ctx:    ctx,
 		iter:   iterator.WithContext(ctx, iter),
-		filter: filter,
-	}
-	// A standalone $expr compares evaluated operands and needs original field paths.
-	if filter.Len() > 0 && !(filter.Len() == 1 && filter.Has("$expr")) {
-		if transform := aggregations.ReadCollation(ctx); transform != nil {
-			res.transform = transform
-			res.filter = transform(filter.DeepCopy()).(*types.Document)
-		}
+		filter: NewReadFilter(ctx, filter),
 	}
 	closer.Add(res)
 
@@ -73,10 +65,9 @@ func WithTextScores(ctx context.Context, iter types.DocumentsIterator, closer *i
 
 // filterIterator is returned by FilterIterator.
 type filterIterator struct {
-	transform func(any) any
-	ctx       context.Context
-	iter      types.DocumentsIterator
-	filter    *types.Document
+	ctx    context.Context
+	iter   types.DocumentsIterator
+	filter ReadFilter
 }
 
 // Next implements iterator.Interface. See FilterIterator for details.
@@ -89,11 +80,7 @@ func (iter *filterIterator) Next() (struct{}, *types.Document, error) {
 			return unused, nil, lazyerrors.Error(err)
 		}
 
-		candidate := doc
-		if iter.transform != nil {
-			candidate = iter.transform(doc.DeepCopy()).(*types.Document)
-		}
-		matches, err := FilterDocumentContext(iter.ctx, candidate, iter.filter)
+		matches, err := iter.filter.Matches(iter.ctx, doc)
 		if err != nil {
 			return unused, nil, lazyerrors.Error(err)
 		}
@@ -120,5 +107,5 @@ func FilterHashPrefix(ctx context.Context, iter types.DocumentsIterator, stats *
 	if stats == nil || !stats.KeyPerCandidate || stats.HashPrefix == nil {
 		return iter
 	}
-	return &filterIterator{ctx: ctx, iter: iter, filter: stats.HashPrefix}
+	return &filterIterator{ctx: ctx, iter: iter, filter: ReadFilter{filter: stats.HashPrefix}}
 }

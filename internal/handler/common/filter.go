@@ -514,6 +514,9 @@ func filterOperator(ctx context.Context, doc *types.Document, operator string, f
 		return rate == 1 || rate != 0 && rand.Float64() < rate, nil
 
 	case "$expr":
+		if original, ok := ctx.Value(expressionSourceKey{}).(*types.Document); ok {
+			doc = original
+		}
 		return filterExprOperator(ctx, doc, must.NotFail(types.NewDocument(operator, filterValue)))
 
 	case "$where":

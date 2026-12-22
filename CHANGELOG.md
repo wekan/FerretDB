@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Combine supported `$expr` comparisons with ordinary fields and nested
+  logical predicates in locale-aware find, count, distinct and aggregation
+  filters. Evaluate find command variables under the same locale.
+
 - Apply the aggregation locale to `$graphLookup` start expressions,
   traversal keys and supported `restrictSearchWithMatch` filters.
   Preserve original documents in both memory and disk traversal.

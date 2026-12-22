@@ -1349,19 +1349,13 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 			if !ok {
 				return ctx, unsupported
 			}
-			if filter.Len() == 1 && filter.Has("$expr") {
-				if !collatableOperand(must.NotFail(filter.Get("$expr"))) {
-					return ctx, unsupported
-				}
-				continue
-			}
 			filters = append(filters, filter)
 		case "$graphLookup":
 			spec, ok := arg.(*types.Document)
 			if !ok {
 				return ctx, unsupported
 			}
-			if start, err := spec.Get("startWith"); err == nil && !collatableOperand(start) {
+			if start, err := spec.Get("startWith"); err == nil && !common.CollatableOperand(start) {
 				return ctx, unsupported
 			}
 			if restriction, err := spec.Get("restrictSearchWithMatch"); err == nil {
@@ -1379,7 +1373,7 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 			if !ok {
 				return ctx, unsupported
 			}
-			if bindings, err := spec.Get("let"); err == nil && !collatableOperand(bindings) {
+			if bindings, err := spec.Get("let"); err == nil && !common.CollatableOperand(bindings) {
 				return ctx, unsupported
 			}
 			if nested, err := spec.Get("pipeline"); err == nil {
@@ -1393,7 +1387,7 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 			}
 		case "$sort", "$skip", "$limit", "$count":
 		case "$project", "$set", "$addFields":
-			if !collatableOperand(arg) {
+			if !common.CollatableOperand(arg) {
 				return ctx, unsupported
 			}
 		case "$setWindowFields":
@@ -1432,39 +1426,8 @@ func collatableGroup(group *types.Document) bool {
 				return false
 			}
 		}
-		if !collatableOperand(value) {
+		if !common.CollatableOperand(value) {
 			return false
-		}
-	}
-	return true
-}
-
-func collatableOperand(value any) bool {
-	switch v := value.(type) {
-	case *types.Document:
-		for _, k := range v.Keys() {
-			if strings.HasPrefix(k, "$") {
-				switch k {
-				case "$literal", "$const":
-					continue
-				case "$map", "$filter", "$reduce", "$let",
-					"$setUnion", "$setIntersection", "$setDifference", "$setEquals", "$setIsSubset",
-					"$cond", "$ifNull", "$switch", "$and", "$or", "$not", "$allElementsTrue", "$anyElementTrue",
-					"$cmp", "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$indexOfArray", "$min", "$max",
-					"$sortArray", "$minN", "$maxN", "$firstN", "$lastN", "$top", "$bottom", "$topN", "$bottomN":
-				default:
-					return false
-				}
-			}
-			if !collatableOperand(must.NotFail(v.Get(k))) {
-				return false
-			}
-		}
-	case *types.Array:
-		for i := range v.Len() {
-			if !collatableOperand(must.NotFail(v.Get(i))) {
-				return false
-			}
 		}
 	}
 	return true
@@ -1476,7 +1439,7 @@ func collatableWindow(fields *types.Document) bool {
 	for _, name := range fields.Keys() {
 		value := must.NotFail(fields.Get(name))
 		if name != "output" {
-			if !collatableOperand(value) {
+			if !common.CollatableOperand(value) {
 				return false
 			}
 			continue
@@ -1491,7 +1454,7 @@ func collatableWindow(fields *types.Document) bool {
 				return false
 			}
 			for _, op := range spec.Keys() {
-				if !collatableOperand(must.NotFail(spec.Get(op))) {
+				if !common.CollatableOperand(must.NotFail(spec.Get(op))) {
 					return false
 				}
 			}

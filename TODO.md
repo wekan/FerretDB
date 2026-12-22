@@ -63,10 +63,10 @@ newest push, and the platforms each test image publishes from its registry.
   tests to remote SQL engines beyond SQLite, PostgreSQL, MySQL, MariaDB,
   Turso, and DuckDB.
   Extend locale-aware aggregation to remaining expressions such as string functions,
-  mixed $expr and field predicates, and stages beyond match,
+  and stages beyond match,
   sort, skip, limit, count, group, project, set, addFields, setWindowFields,
   lookup, graphLookup and unionWith.
-  Extend locale-specific find execution to expression and regex filters,
+  Extend locale-specific find execution to regex filters,
   computed projections, tailable cursors and collated index selection.
   Extend locale comparisons to writes and remaining read commands
   beyond unhinted find, count, distinct and counting pipelines.
