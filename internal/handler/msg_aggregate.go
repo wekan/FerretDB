@@ -653,7 +653,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		}
 		result, err := coll.Query(ctx, params)
 		if err == nil {
-			result.Iter = aggregateInput(result.Iter, candidates, execution, params.PlanStats)
+			result.Iter = profileInput(ctx, result.Iter, candidates, execution, params)
 		}
 		return result, err
 	}); err != nil {
@@ -1096,7 +1096,7 @@ func processStagesDocuments(ctx context.Context, closer *iterator.MultiCloser, p
 			return nil, lazyerrors.Error(indexHintError(err))
 		}
 
-		iter = aggregateInput(queryRes.Iter, p.candidates, p.execution, p.qp.PlanStats)
+		iter = profileInput(ctx, queryRes.Iter, p.candidates, p.execution, p.qp)
 	}
 
 	closer.Add(iter)
@@ -1265,7 +1265,7 @@ func aggregateSource(db backends.Database, candidates *int64, execution *cursor.
 		if err != nil {
 			return nil, err
 		}
-		return aggregateInput(res.Iter, candidates, execution, qp.PlanStats), nil
+		return profileInput(ctx, res.Iter, candidates, execution, qp), nil
 	}
 }
 

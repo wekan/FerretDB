@@ -439,7 +439,8 @@ for a hit and zero for a miss. A hit still counts when a later stage
 discards the document. For example, `distinct` can examine one key and
 return no values if the requested field is absent.
 
-For `find` and `getMore` using one ordinary secondary index, FerretDB
+For `find`, `getMore`, `update`, `delete`, `findAndModify` and
+aggregation sources using one ordinary secondary index, FerretDB
 counts distinct matching BSON keys per document. Two documents with
 the same key contribute two entries. A single document with
 `tags: ["blue", "blue", "green"]` contributes two entries for
@@ -498,7 +499,11 @@ does not estimate those steps from SQL results.
 
 Extra predicates, sparse and partial hashed indexes can prevent
 measurement. A write batch sums the measured keys of its executed
-statements. Cursor batches charge each key to the batch that fetched
+statements. For example, two updates that each find one document by an
+indexed scalar equality contribute two keys. If a third statement has
+an unmeasurable plan, the profiler omits the batch total. The count
+describes the lookup before the write, excluding index maintenance.
+Cursor batches charge each key to the batch that fetched
 it, including when a result
 is held for the next batch to stay within the BSON size limit.
 The last aggregation record also reports `execStats.totalKeysExamined`

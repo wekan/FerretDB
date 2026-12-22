@@ -82,8 +82,8 @@ newest push, and the platforms each test image publishes from its registry.
   role changes across server processes. When collection-specific grants
   are added, recheck each foreign collection on cursor continuation.
 
-- Extend `profile` key counts for ordinary secondary indexes to writes,
-  aggregation sources, sparse and partial indexes, collation, multiple
+- Extend `profile` key counts for ordinary secondary indexes to
+  sparse and partial indexes, collation, multiple
   ranges, residual predicates and plans with incomplete decoded keys.
   Extend hashed counts to unconstrained prefixes, ranges, residual
   filters and plans with incomplete storage statistics. Investigate MongoDB interval

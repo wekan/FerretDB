@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Count ordinary secondary index entries for profiled updates, deletes,
+  `findAndModify` and aggregation sources. Sum measured write statements
+  and report pipeline totals on exhaustion. Omit totals when a source
+  cannot be measured.
+
 - Report `keysExamined` for `find` and `getMore` on a confirmed ordinary
   secondary index. Count distinct BSON keys per document for full scans,
   explicit bounds, scalar equality and membership prefixes, and a final

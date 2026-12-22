@@ -187,6 +187,7 @@ type profileRead struct {
 	journal                 *int64
 	pending                 *backends.QueryPlanStats
 	pendingStart, writeKeys int64
+	statement               cursor.AggregateStats
 	unknownKeys             bool
 	writePlans              []string
 	unknownPlan             bool
@@ -199,13 +200,23 @@ type profiledSource struct {
 	execution       *cursor.AggregateStats
 	plan            *backends.QueryPlanStats
 	keyPerCandidate bool
+	ctx             context.Context
+	qp              *backends.QueryParams
+	count           func(context.Context, *types.Document) (int, error)
 }
 
 func (s *profiledSource) Next() (struct{}, *types.Document, error) {
 	key, doc, err := s.DocumentsIterator.Next()
 	if p := s.plan; p != nil {
 		s.plan = nil
+		if p.SingleIndex != nil && p.Summary != "" && !s.qp.OnlyRecordIDs && s.qp.DistinctField == "" {
+			params := &common.FindParams{Filter: s.qp.Filter, Min: s.qp.Min, Max: s.qp.Max}
+			s.count = common.FindKeyCounter(params, p.SingleIndex, s.qp.DecodeFields)
+		}
+		s.qp = nil
 		switch {
+		case s.count != nil:
+			s.execution.Seeks++
 		case p.KeyPerCandidate:
 			s.keyPerCandidate = true
 			s.execution.Seeks++
@@ -222,16 +233,26 @@ func (s *profiledSource) Next() (struct{}, *types.Document, error) {
 	}
 	if err == nil {
 		s.execution.Tracked++
-		if s.keyPerCandidate {
+		if s.count != nil && !s.execution.UnknownKeys {
+			n, countErr := s.count(s.ctx, doc)
+			if countErr != nil {
+				s.execution.UnknownKeys = true
+			} else {
+				s.execution.Keys += int64(n)
+			}
+		} else if s.keyPerCandidate {
 			s.execution.Keys++
 		}
 	}
 	return key, doc, err
 }
 
-func aggregateInput(source types.DocumentsIterator, candidates *int64, execution *cursor.AggregateStats, plan *backends.QueryPlanStats) types.DocumentsIterator {
-	if execution != nil && plan != nil {
-		source = &profiledSource{DocumentsIterator: source, execution: execution, plan: plan}
+// profileInput counts logical keys before a pipeline or write filter
+// consumes the source. Keep a snapshot for plans resolved on first read.
+func profileInput(ctx context.Context, source types.DocumentsIterator, candidates *int64, execution *cursor.AggregateStats, qp *backends.QueryParams) types.DocumentsIterator {
+	if execution != nil && qp.PlanStats != nil {
+		snapshot := *qp
+		source = &profiledSource{DocumentsIterator: source, execution: execution, plan: qp.PlanStats, ctx: ctx, qp: &snapshot}
 	}
 	return iterator.WithCount(source, candidates)
 }
@@ -277,8 +298,9 @@ func queryWriteTargets(ctx context.Context, c backends.Collection, qp *backends.
 	if r.stats == nil {
 		r.stats = new(explainReadStats)
 	}
-	result.Iter = iterator.WithCount(result.Iter, &r.stats.candidates)
 	r.finishWritePlan()
+	r.statement = cursor.AggregateStats{}
+	result.Iter = profileInput(ctx, result.Iter, &r.stats.candidates, &r.statement, qp)
 	r.pending = &plan
 	r.pendingStart = r.stats.candidates
 	return result, nil
@@ -292,10 +314,10 @@ func (r *profileRead) finishWritePlan() {
 		return
 	}
 	r.pending = nil
-	switch {
-	case plan.KeyPerCandidate:
-		r.writeKeys += r.stats.candidates - r.pendingStart
-	case plan.Summary != "COLLSCAN":
+	r.statement.Examined = r.stats.candidates - r.pendingStart
+	if keys := r.statement.KeyTotal(); keys.Known {
+		r.writeKeys += keys.Value
+	} else {
 		r.unknownKeys = true
 	}
 	if plan.Summary == "" {

@@ -2453,3 +2453,58 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 	rows = profile(bson.M{"v": "b", "extra": false}, options.Find())
 	require.NotContains(t, rows[0], "keysExamined")
 }
+
+// TestProfilerSecondarySources exercises stores that select an ordinary
+// secondary index for equality predicates without an explicit hint.
+func TestProfilerSecondarySources(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) {
+		t.Skip("requires automatic secondary index plans")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	docs := []any{bson.M{"v": "b"}, bson.M{"v": "c"}}
+	for i := 0; i < 1024; i++ {
+		docs = append(docs, bson.M{"v": fmt.Sprintf("z%04d", i)})
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}}, Options: options.Index().SetName("by_v")})
+	require.NoError(t, err)
+	level := func(n int) { t.Helper(); require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", n}}).Err()) }
+	level(2)
+	filter := bson.M{"v": "b"}
+	cur, err := c.Aggregate(ctx, mongo.Pipeline{{{"$match", filter}}}, options.Aggregate().SetBatchSize(1))
+	require.NoError(t, err)
+	var got []bson.M
+	require.NoError(t, cur.All(ctx, &got))
+	require.Len(t, got, 1)
+	update := bson.M{"$set": bson.M{"seen": true}}
+	batch := func(second bson.M) {
+		t.Helper()
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"update", c.Name()}, {"updates", bson.A{
+			bson.M{"q": filter, "u": update}, bson.M{"q": second, "u": update},
+		}}}).Err())
+	}
+	batch(bson.M{"v": "c"})
+	batch(bson.M{"v": "c", "seen": true})
+	require.NoError(t, c.FindOneAndUpdate(ctx, filter, update).Err())
+	_, err = c.DeleteOne(ctx, filter)
+	require.NoError(t, err)
+	level(0)
+	logs := db.Collection("system.profile")
+	cur, err = logs.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 6, "%v", rows)
+	for i, want := range []int{1, 0, 2, -1, 1, 1} {
+		row := rows[i]
+		require.Equal(t, "IXSCAN { v: 1 }", row["planSummary"], "%v", row)
+		if want < 0 {
+			require.NotContains(t, row, "keysExamined")
+			continue
+		}
+		require.EqualValues(t, want, row["keysExamined"], "%v", row)
+	}
+	require.EqualValues(t, 1, rows[1]["execStats"].(bson.M)["totalKeysExamined"])
+}
