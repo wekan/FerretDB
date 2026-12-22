@@ -119,8 +119,19 @@ still reflect the reply, including cached results.
 Each cursor batch reports its own work. A sort can consume all documents
 in the first batch. A document read ahead at the BSON size limit counts
 toward the batch that fetched it, even if the next batch returns it.
-The profiler omits this measurement for tailable cursors, change streams
-and cursors opened while profiling was off.
+For document queries, enable profiling before opening the cursor so the
+source iterator can count candidates.
+
+Tailable cursors count the documents read to locate the last delivered
+record when polling resumes. An empty batch can therefore have a positive
+`docsExamined`. With `awaitData`, the count includes all polls during that
+`getMore`. Concurrent polls on the same tailable cursor run in sequence.
+
+For a collection change stream, `docsExamined` and
+`nJournalRecordsExamined` report the journal records examined by that
+batch, including events excluded by the pipeline. For example, a match
+that accepts one of two events reports two examined and one returned.
+This measures journal activity and excludes any extra document lookups.
 
 Aggregation counts input documents, including repeated reads and foreign
 collections. For example, a pipeline that uses `$unionWith` to read the

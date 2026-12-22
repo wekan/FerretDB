@@ -22,6 +22,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/FerretDB/wire"
@@ -170,14 +171,14 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		ctx = common.WithIndexProjection(ctx, lookup)
 	}
 	var candidates, examined *int64
-	if !params.Tailable && !params.AwaitData {
-		if reads := measureProfileRead(connCtx); reads != nil {
-			candidates = new(int64)
-			examined = &reads.candidates
-			qp.PlanStats = &reads.plan
-		}
+	if reads := measureProfileRead(connCtx); reads != nil {
+		candidates = new(int64)
+		examined = &reads.candidates
+		qp.PlanStats = &reads.plan
 	}
 	queryRes, err := common.QueryIndexProjection(ctx, coll, qp, lookup, closer)
+	// Tailable cursors retain qp for later polls. The plan belongs only to find.
+	qp.PlanStats = nil
 	if err != nil {
 		closer.Close()
 		return nil, handleMaxTimeMSError(indexHintError(err), params.MaxTimeMS, "find")
@@ -296,6 +297,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 }
 
 type findCursorData struct {
+	tailMu       sync.Mutex
 	coll         backends.Collection
 	qp           *backends.QueryParams
 	findParams   *common.FindParams

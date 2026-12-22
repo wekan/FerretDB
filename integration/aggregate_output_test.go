@@ -1640,3 +1640,85 @@ func TestDatabaseProfiler(t *testing.T) {
 	require.EqualValues(t, 3, rows[1]["ninserted"])
 	require.NoError(t, logs.Drop(ctx))
 }
+
+// TestProfilerCursorReads checks empty and resumed cursor batches.
+func TestProfilerCursorReads(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires capped collections and a change journal")
+	}
+	s := setup.SetupWithOpts(t, nil)
+	ctx, c := s.Ctx, s.Collection
+	db := c.Database()
+	profile := func(level int) {
+		t.Helper()
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", level}}).Err())
+	}
+	check := func(id int64, journal bool, counts ...int) {
+		t.Helper()
+		profile(0)
+		logs := db.Collection("system.profile")
+		cur, err := logs.Find(ctx, bson.M{"cursorid": id}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Len(t, rows, len(counts), "%v", rows)
+		for i, count := range counts {
+			if !journal && i == 1 {
+				// awaitData can poll more than once before its deadline.
+				require.GreaterOrEqual(t, rows[i]["docsExamined"].(int64), int64(count))
+			} else {
+				require.EqualValues(t, count, rows[i]["docsExamined"], "%v", rows)
+			}
+			if journal {
+				require.EqualValues(t, count, rows[i]["nJournalRecordsExamined"])
+			} else {
+				require.NotContains(t, rows[i], "nJournalRecordsExamined")
+			}
+		}
+		require.EqualValues(t, 0, rows[1]["nreturned"])
+		require.EqualValues(t, 1, rows[2]["nreturned"])
+		require.NoError(t, logs.Drop(ctx))
+	}
+	for _, kind := range []options.CursorType{options.Tailable, options.TailableAwait} {
+		tail := db.Collection(fmt.Sprintf("tail%d", kind))
+		require.NoError(t, db.CreateCollection(ctx, tail.Name(), options.CreateCollection().SetCapped(true).SetSizeInBytes(1<<20)))
+		_, err := tail.InsertOne(ctx, bson.M{"v": 1})
+		require.NoError(t, err)
+		profile(2)
+		opts := options.Find().SetCursorType(kind).SetBatchSize(2)
+		if kind == options.TailableAwait {
+			opts.SetMaxAwaitTime(100 * time.Millisecond)
+		}
+		cur, err := tail.Find(ctx, bson.M{}, opts)
+		require.NoError(t, err)
+		id := cur.ID()
+		require.NotZero(t, id)
+		require.True(t, cur.TryNext(ctx))
+		require.False(t, cur.TryNext(ctx))
+		require.NoError(t, cur.Err())
+		_, err = tail.InsertOne(ctx, bson.M{"v": 2})
+		require.NoError(t, err)
+		require.True(t, cur.TryNext(ctx), "%v", cur.Err())
+		require.Equal(t, id, cur.ID())
+		require.NoError(t, cur.Close(ctx))
+		// Each poll rereads the last delivered document to locate the checkpoint.
+		check(id, false, 1, 1, 2)
+	}
+	_, err := c.InsertOne(ctx, bson.M{"v": 0})
+	require.NoError(t, err)
+	profile(2)
+	stream, err := c.Watch(ctx, mongo.Pipeline{{{"$match", bson.M{"fullDocument.v": 2}}}}, options.ChangeStream().SetMaxAwaitTime(100*time.Millisecond))
+	require.NoError(t, err)
+	id := stream.ID()
+	require.NotZero(t, id)
+	// Drain the empty initial batch, then issue one idle getMore.
+	require.False(t, stream.TryNext(ctx))
+	require.NoError(t, stream.Err())
+	require.False(t, stream.TryNext(ctx))
+	require.NoError(t, stream.Err())
+	_, err = c.InsertMany(ctx, []any{bson.M{"v": 1}, bson.M{"v": 2}})
+	require.NoError(t, err)
+	require.True(t, stream.TryNext(ctx), "%v", stream.Err())
+	require.NoError(t, stream.Close(ctx))
+	check(id, true, 0, 0, 2)
+}

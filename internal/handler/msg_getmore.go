@@ -230,6 +230,18 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response
 	}
 	defer c.EndBatch()
 
+	// A tail poll installs a request-scoped iterator and notification.
+	// Keep concurrent getMore requests from consuming another poll's reads
+	// between Reset and Close.
+	if c.Type == cursor.Tailable || c.Type == cursor.TailableAwait {
+		data := c.Data.(*findCursorData)
+		data.tailMu.Lock()
+		defer data.tailMu.Unlock()
+		if err := connCtx.Err(); err != nil {
+			return nil, err
+		}
+	}
+
 	if c.Cancel != nil {
 		interrupt := func() {
 			cause := context.Cause(connCtx)
@@ -254,6 +266,7 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response
 			c.Close()
 			return nil, err
 		}
+		profileJournalRead(connCtx, batch.recordsExamined)
 		if batch.exhausted {
 			c.Close()
 			return h.changeStreamReply(0, db+"."+collection, "nextBatch", batch)
@@ -301,7 +314,7 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response
 			closer := iterator.NewMultiCloser()
 			defer closer.Close()
 
-			iter, err := h.makeFindIter(common.WithTextIndex(connCtx, data.textIndex), queryRes.Iter, closer, data.findParams, queryRes.Ordered)
+			iter, err := h.makeFindIter(common.WithTextIndex(connCtx, data.textIndex), profileTailSource(connCtx, c, queryRes.Iter), closer, data.findParams, queryRes.Ordered)
 			if err != nil {
 				return nil, lazyerrors.Error(err)
 			}
@@ -348,15 +361,28 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response
 	)
 }
 
+// A refreshed iterator lives for one getMore only. Charge checkpoint
+// reads in Reset and all subsequent polls directly to that request.
+func profileTailSource(ctx context.Context, c *cursor.Cursor, source types.DocumentsIterator) types.DocumentsIterator {
+	if c.Candidates == nil {
+		return source
+	}
+	if reads := measureProfileRead(ctx); reads != nil {
+		return iterator.WithCount(source, &reads.candidates)
+	}
+	return source
+}
+
 // makeNextBatch returns the next batch of documents from the cursor.
 func (h *Handler) makeNextBatch(ctx context.Context, c *cursor.Cursor, batchSize int64) (*types.Array, bool, error) {
-	var examined *int64
+	// One getMore can drain an existing iterator and poll several more.
+	var examined int64
+	docs, exhausted, err := c.ReadBatchMeasured(batchSize, &examined)
 	if c.Candidates != nil {
 		if reads := measureProfileRead(ctx); reads != nil {
-			examined = &reads.candidates
+			reads.candidates += examined
 		}
 	}
-	docs, exhausted, err := c.ReadBatchMeasured(batchSize, examined)
 	if err != nil {
 		return nil, false, indexHintError(err)
 	}
@@ -438,7 +464,7 @@ func (h *Handler) awaitData(ctx context.Context, params *awaitDataParams) (resBa
 
 		var iter types.DocumentsIterator
 
-		iter, err = h.makeFindIter(common.WithTextIndex(ctx, data.textIndex), queryRes.Iter, closer, data.findParams, queryRes.Ordered)
+		iter, err = h.makeFindIter(common.WithTextIndex(ctx, data.textIndex), profileTailSource(ctx, c, queryRes.Iter), closer, data.findParams, queryRes.Ordered)
 		if err != nil {
 			return
 		}

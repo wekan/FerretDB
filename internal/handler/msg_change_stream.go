@@ -562,6 +562,7 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name st
 		cancel()
 		return nil, err
 	}
+	profileJournalRead(connCtx, batch.recordsExamined)
 	if batch.exhausted {
 		cancel()
 		return h.changeStreamReply(0, db+"."+name, "firstBatch", batch)

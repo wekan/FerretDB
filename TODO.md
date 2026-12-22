@@ -83,8 +83,7 @@ newest push, and the platforms each test image publishes from its registry.
   are added, recheck each foreign collection on cursor continuation.
 
 - Extend `profile` to transaction statements, command errors, plan summaries,
-  keys examined, document counts for tailable cursors and change streams,
-  and additional MongoDB filter expressions. Verify size-based
+  keys examined and additional MongoDB filter expressions. Verify size-based
   retention, document limits on other backends and concurrent profiler
   changes across server processes.
 

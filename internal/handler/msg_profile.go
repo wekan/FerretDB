@@ -180,7 +180,17 @@ func (h *Handler) MsgProfile(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg,
 }
 
 type profileReadKey struct{}
-type profileRead struct{ stats *explainReadStats }
+type profileRead struct {
+	stats   *explainReadStats
+	journal *int64
+}
+
+// A change stream reads journal records, including events later filtered out.
+func profileJournalRead(ctx context.Context, examined int64) {
+	if r, ok := ctx.Value(profileReadKey{}).(*profileRead); ok {
+		r.journal = &examined
+	}
+}
 
 // Only attach measurements to requests with an instrumented source.
 func measureProfileRead(ctx context.Context) *explainReadStats {
@@ -188,7 +198,9 @@ func measureProfileRead(ctx context.Context) *explainReadStats {
 	if r == nil {
 		return nil
 	}
-	r.stats = new(explainReadStats)
+	if r.stats == nil {
+		r.stats = new(explainReadStats)
+	}
 	return r.stats
 }
 
@@ -315,9 +327,14 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 	} else if result, err := reply.Section0(); err == nil {
 		profileResults(doc, name, id, result)
 	}
-	if r, ok := ctx.Value(profileReadKey{}).(*profileRead); ok && r.stats != nil {
-		r.stats.addTo(doc)
-		doc.Set("docsExamined", r.stats.candidates)
+	if r, ok := ctx.Value(profileReadKey{}).(*profileRead); ok {
+		if r.journal != nil {
+			doc.Set("nJournalRecordsExamined", *r.journal)
+			doc.Set("docsExamined", *r.journal)
+		} else if r.stats != nil {
+			r.stats.addTo(doc)
+			doc.Set("docsExamined", r.stats.candidates)
+		}
 	}
 	if level == 1 && filter != nil {
 		matched, err := common.FilterDocumentContext(ctx, doc, filter)

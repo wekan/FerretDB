@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Count tailable cursor polls and change journal reads in profiler
+  `docsExamined`. Serialize concurrent polls on each tailable cursor.
+
 - Profile documents examined when selecting update, delete and
   `findAndModify` targets. Accumulate scans across batches of statements
   and exclude work already satisfied by retry history.
