@@ -74,14 +74,18 @@ newest push, and the platforms each test image publishes from its registry.
   Verify validator races at remote SQL isolation levels and on
   backend-specific write paths outside local insert/update transactions.
   Extend local database grants to remaining built-ins, custom roles,
-  remaining `dbAdmin` privileges such as profile access and plan cache
-  management, `dbAdminAnyDatabase` support for `applyOps`,
+  remaining `dbAdmin` privileges such as plan cache management, `dbAdminAnyDatabase` support for `applyOps`,
   general role inheritance, role-based authentication restrictions,
   collection privileges, remaining `clusterAdmin` actions,
   collection-scoped `killAnyCursor` grants,
   remaining command authorization, and concurrent
   role changes across server processes. When collection-specific grants
   are added, recheck each foreign collection on cursor continuation.
+
+- Extend `profile` to transaction statements, command errors, execution
+  statistics and additional MongoDB filter expressions. Verify capped
+  retention and concurrent profiler changes across server processes.
+  Extend profile reads to aggregation with scoped source checks.
 
 - Improve find key reporting for planner choices among competing indexes,
   including skew beyond the document trial window.

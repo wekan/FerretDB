@@ -113,6 +113,7 @@ Keep this trusted account configured to manage local users. Assign
 [`read`, `readWrite`, `readAnyDatabase` or `readWriteAnyDatabase` roles](docs/reference/supported-commands.md#local-database-roles)
 before upgrading users with empty grants.
 For maintenance, see [dbAdmin and dbAdminAnyDatabase](docs/reference/supported-commands.md#database-administration).
+See [database profiling](docs/configuration/observability.md#database-profiling) for slow-operation sampling and filters.
 For cross-user session listings,
 see [the supported clusterMonitor privileges](docs/reference/supported-commands.md#session-listing-privileges).
 See [operation monitoring and cancellation](docs/reference/supported-commands.md#operation-cancellation) for separate monitoring and interruption grants.

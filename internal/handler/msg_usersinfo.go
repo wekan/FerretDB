@@ -558,7 +558,7 @@ func appendDatabasePrivileges(result *types.Array, db string, read, write, admin
 		names = nil
 	}
 	if admin {
-		names = append(names, "bypassDocumentValidation", "collMod", "collStats", "compact", "createCollection", "createIndex", "createSearchIndexes", "dbStats", "dropCollection", "dropDatabase", "dropIndex", "dropSearchIndex", "listCollections", "listIndexes", "renameCollectionSameDB", "updateSearchIndex", "validate")
+		names = append(names, "bypassDocumentValidation", "collMod", "collStats", "compact", "createCollection", "createIndex", "createSearchIndexes", "dbStats", "dropCollection", "dropDatabase", "dropIndex", "dropSearchIndex", "enableProfiler", "listCollections", "listIndexes", "renameCollectionSameDB", "updateSearchIndex", "validate")
 		slices.Sort(names)
 		names = slices.Compact(names)
 	}
@@ -575,6 +575,10 @@ func appendDatabasePrivileges(result *types.Array, db string, read, write, admin
 			actions.Append(name)
 		}
 		result.Append(must.NotFail(types.NewDocument("resource", resource, "actions", actions)))
+	}
+	if admin {
+		resource := must.NotFail(types.NewDocument("db", db, "collection", profileCollection))
+		result.Append(must.NotFail(types.NewDocument("resource", resource, "actions", must.NotFail(types.NewArray("collStats", "dropCollection", "find", "killCursors", "listIndexes")))))
 	}
 }
 

@@ -51,7 +51,7 @@ func (h *Handler) lockMutation(ctx context.Context) (func(), error) {
 func (h *Handler) serializeMutationCommands() {
 	for _, name := range []string{
 		"update", "findAndModify", "findandmodify", "insert", "delete",
-		"create", "drop", "dropDatabase", "renameCollection", "collMod",
+		"profile", "create", "drop", "dropDatabase", "renameCollection", "collMod",
 		"createIndexes", "dropIndexes", "compact", "replSetInitiate",
 		"grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase",
 	} {

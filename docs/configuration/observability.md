@@ -5,6 +5,52 @@ description: Observability
 
 # Observability
 
+## Database profiling
+
+With local SCRAM, use the setup account or an account with `dbAdmin`
+on the application database or `dbAdminAnyDatabase` on `admin`.
+Review those grants before upgrading. Profiling can reveal collection
+names and activity patterns and adds a storage write for each sample.
+
+```javascript
+const reports = db.getSiblingDB("reports")
+reports.runCommand({ profile: -1 })
+reports.runCommand({ profile: 1, slowms: 100, sampleRate: 0.25 })
+// Run the workload, then inspect the latest samples.
+reports.getCollection("system.profile").find().sort({ $natural: -1 }).limit(10)
+reports.runCommand({ profile: 0 })
+```
+
+The reply describes the previous settings. Level 0 disables profiling,
+level 1 samples slow operations and level 2 captures every eligible
+operation. Level -1 reports the settings. The level and filter belong
+to the database. **Changing `slowms` or `sampleRate` affects all databases
+on the server.** Defaults are 100 milliseconds and 1. Settings reset on
+restart. Profile records remain in storage.
+
+At level 1 a filter replaces the threshold and sampling rate. Use
+equality, range comparisons or supported partial-index predicates on
+the recorded fields. Level 2 ignores the filter. Disabling profiling
+preserves the filter until explicitly cleared.
+
+```javascript
+reports.runCommand({ profile: 1, filter: { op: "query", millis: { $gte: 50 } } })
+reports.runCommand({ profile: 0, filter: "unset" })
+```
+
+FerretDB creates a capped `system.profile` collection with a 1 MiB size
+target and a 4096-document limit. Disable profiling before dropping it.
+Each record includes `ts`, `ns`, `op`, `millis` and a command summary
+limited to the command name, collection and database. Query bodies,
+documents and credentials are omitted.
+
+The profiler covers collection-level find, getMore, aggregate, count,
+distinct, insert, update, delete and findAndModify commands. It skips
+system collections, explicit transaction statements and commands that
+return a command error. Recording is best effort. A busy backend or
+a profiling write exceeding 250 ms can leave gaps. The profiler is
+unsuitable for auditing.
+
 ## Logging
 
 FerretDB writes structured logs to the standard error (`stderr`) stream.

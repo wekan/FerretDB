@@ -55,6 +55,9 @@ func (h *Handler) MsgDrop(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, err
 	}
 
+	if collectionName == profileCollection && h.profiler.level(dbName) != 0 {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrIllegalOperation, "turn off profiling before dropping system.profile")
+	}
 	// Most backends would block on `DropCollection` below otherwise.
 	//
 	// There is a race condition: another client could create a new cursor for that collection

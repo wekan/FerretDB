@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Add database profiling levels, slow operation sampling and per-database
+  filters. Store operation timings in capped `system.profile` collections
+  without query bodies. Review existing local `dbAdmin` and
+  `dbAdminAnyDatabase` grants before upgrading. These roles can now
+  configure profiling, inspect profile entries and drop disabled profiles.
+
 - Support local SCRAM `dbAdmin` and `dbAdminAnyDatabase` grants for
   collection and index maintenance, statistics, validation, compaction
   and database removal. They grant no document reads or CRUD writes.

@@ -1,0 +1,260 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package handler
+
+import (
+	"context"
+	"math"
+	"math/rand/v2"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/wire"
+)
+
+const profileCollection = "system.profile"
+
+// Levels belong to individual databases. Sampling settings are server-wide.
+type databaseProfiler struct {
+	enabled atomic.Bool
+	mu      sync.RWMutex
+	levels  map[string]int32
+	filters map[string]*types.Document
+	slow    int32
+	rate    float64
+}
+
+func (p *databaseProfiler) level(db string) int32 {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.levels[db]
+}
+
+func (p *databaseProfiler) forget(db string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.levels, db)
+	delete(p.filters, db)
+	p.enabled.Store(len(p.levels) > 0)
+}
+
+func profileNumber(doc *types.Document, key string) (float64, error) {
+	v, _ := doc.Get(key)
+	n, ok := operators.PercentileNumericValue(v)
+	if !ok {
+		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "profile."+key+" must be numeric")
+	}
+	if math.IsNaN(n) || math.IsInf(n, 0) {
+		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "profile."+key+" must be finite")
+	}
+	return n, nil
+}
+
+// MsgProfile configures profiling or returns the current settings.
+func (h *Handler) MsgProfile(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
+	doc, err := opMsgDocument(msg)
+	if err != nil {
+		return nil, err
+	}
+	name, err := common.GetRequiredParam[string](doc, "$db")
+	if err != nil {
+		return nil, err
+	}
+	n, err := profileNumber(doc, "profile")
+	if err != nil {
+		return nil, err
+	}
+	if math.Trunc(n) != n || n < math.MinInt32 || n > math.MaxInt32 {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "profile level must be an integer")
+	}
+	level := int32(n)
+	p := &h.profiler
+	p.mu.RLock()
+	filter := p.filters[name]
+	slow, rate, previous := p.slow, p.rate, p.levels[name]
+	p.mu.RUnlock()
+	reply := must.NotFail(types.NewDocument("was", previous, "slowms", slow, "sampleRate", rate, "ok", float64(1)))
+	if filter != nil {
+		reply.Set("filter", filter.DeepCopy())
+	}
+	if raw, e := doc.Get("filter"); e == nil {
+		switch v := raw.(type) {
+		case *types.Document:
+			// Accept bounded match predicates only. A persistent filter must not
+			// execute arbitrary expressions on behalf of unrelated connections.
+			if common.ValidatePartialFilter(nil, v) != nil {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Unsupported profiling filter")
+			}
+			if err := common.ValidateMatchFilter(v); err != nil {
+				return nil, err
+			}
+			filter = v.DeepCopy()
+			filter.Freeze()
+		case string:
+			if v != "unset" {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Expected an object, or the string 'unset'.")
+			}
+			filter = nil
+		default:
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Expected an object, or the string 'unset'.")
+		}
+	}
+	if doc.Has("slowms") {
+		v, err := profileNumber(doc, "slowms")
+		if err != nil {
+			return nil, err
+		}
+		if math.Trunc(v) != v || v < math.MinInt32 || v > math.MaxInt32 {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "slowms must be a 32-bit integer")
+		}
+		slow = int32(v)
+	}
+	if doc.Has("sampleRate") {
+		rate, err = profileNumber(doc, "sampleRate")
+		if err != nil {
+			return nil, err
+		}
+		if rate < 0 || rate > 1 {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "'sampleRate' must be between 0.0 and 1.0 inclusive")
+		}
+	}
+	if level == 1 || level == 2 {
+		db, err := h.Backend.Database(name)
+		if err != nil {
+			return nil, err
+		}
+		list, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: profileCollection})
+		if err != nil {
+			return nil, err
+		}
+		if len(list.Collections) == 0 {
+			if err := db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: profileCollection, CappedSize: 1 << 20, CappedDocuments: 4096}); err != nil {
+				return nil, err
+			}
+		} else if !list.Collections[0].Capped() {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "system.profile must be capped")
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.slow, p.rate = slow, rate
+	if filter == nil {
+		delete(p.filters, name)
+	} else {
+		if p.filters == nil {
+			p.filters = make(map[string]*types.Document)
+		}
+		p.filters[name] = filter
+	}
+	switch level {
+	case 0:
+		delete(p.levels, name)
+	case 1, 2:
+		p.levels[name] = level
+	}
+	p.enabled.Store(len(p.levels) > 0)
+	return documentOpMsg(reply)
+}
+
+// Capture only namespace and timing. Neither client-supplied documents nor
+// authentication fields should enter the profiler.
+func (h *Handler) profileCommand(name string, inner func(context.Context, *wire.OpMsg) (*wire.OpMsg, error)) func(context.Context, *wire.OpMsg) (*wire.OpMsg, error) {
+	return func(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
+		p := &h.profiler
+		if !p.enabled.Load() {
+			return inner(ctx, msg)
+		}
+		header, err := msg.Section0()
+		if err != nil {
+			return nil, err
+		}
+		db, _ := header.Get("$db").(string)
+		collection, _ := header.Get(name).(string)
+		if name == "getMore" {
+			collection, _ = header.Get("collection").(string)
+		}
+		if collection == "" || strings.HasPrefix(collection, "system.") || header.Get("autocommit") != nil || p.level(db) == 0 {
+			return inner(ctx, msg)
+		}
+		start := time.Now()
+		reply, err := inner(ctx, msg)
+		if err == nil {
+			h.recordProfile(ctx, db, collection, name, start)
+		}
+		return reply, err
+	}
+}
+
+func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name string, start time.Time) {
+	now := time.Now()
+	millis := now.Sub(start).Milliseconds()
+	p := &h.profiler
+	p.mu.RLock()
+	filter := p.filters[dbName]
+	level, slow, rate := p.levels[dbName], p.slow, p.rate
+	p.mu.RUnlock()
+	if level == 0 || level == 1 && filter == nil && (millis < int64(slow) || rand.Float64() >= rate) {
+		return
+	}
+	// A completed cursor may already have canceled its operation context.
+	// Bound the independent profiling write so a busy writer cannot stall the caller.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 250*time.Millisecond)
+	defer cancel()
+	op := "command"
+	switch name {
+	case "find":
+		op = "query"
+	case "getMore":
+		op = "getmore"
+	case "insert", "update":
+		op = name
+	case "delete":
+		op = "remove"
+	}
+	doc := must.NotFail(types.NewDocument("_id", types.NewObjectID(), "ts", now.UTC(), "op", op, "ns", dbName+"."+collection, "millis", millis, "command", must.NotFail(types.NewDocument(name, collection, "$db", dbName))))
+	if level == 1 && filter != nil {
+		matched, err := common.FilterDocumentContext(ctx, doc, filter)
+		if err != nil || !matched {
+			return
+		}
+	}
+	release, err := h.lockMutation(ctx)
+	if err != nil {
+		return
+	}
+	defer release()
+	if p.level(dbName) != level {
+		return
+	}
+	db, err := h.Backend.Database(dbName)
+	if err != nil {
+		return
+	}
+	coll, err := db.Collection(profileCollection)
+	if err != nil {
+		return
+	}
+	if _, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}}); err == nil {
+		h.trimCappedByCount(ctx, db, profileCollection)
+	}
+}

@@ -65,6 +65,7 @@ func (h *Handler) MsgDropDatabase(connCtx context.Context, msg *wire.OpMsg) (*wi
 
 	switch {
 	case err == nil:
+		h.profiler.forget(dbName)
 		res.Set("dropped", dbName)
 	case backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseNameIsInvalid):
 		// nothing?

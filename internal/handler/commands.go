@@ -259,6 +259,7 @@ func (h *Handler) initCommands() {
 			anonymous: true,
 			Help:      "Returns a pong response.",
 		},
+		"profile": {Handler: h.MsgProfile, Help: "Configure database profiling or inspect profiling settings."},
 		"refreshSessions": {
 			Handler: h.MsgRefreshSessions,
 			Help:    "Refreshes logical sessions (compatibility no-op; sessions carry no server-side state).",
@@ -367,6 +368,10 @@ func (h *Handler) initCommands() {
 			cmd.Handler = func(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
 				return h.dispatchTransaction(ctx, msg, name, inner)
 			}
+		}
+		switch name {
+		case "find", "getMore", "aggregate", "count", "distinct", "insert", "update", "delete", "findAndModify", "findandmodify":
+			cmd.Handler = h.profileCommand(name, cmd.Handler)
 		}
 		if h.EnableNewAuth && !cmd.anonymous {
 			cmdHandler := h.commands[name].Handler
@@ -504,7 +509,7 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	// advance the applied timestamp through operationReply.
 	var write, maintenance, adminOnly bool
 	switch name {
-	case "dropDatabase", "collMod", "compact", "validate":
+	case "profile", "dropDatabase", "collMod", "compact", "validate":
 		adminOnly = true
 	case "listCollections", "listIndexes", "collStats", "dbStats", "dbstats":
 		maintenance = true
@@ -540,6 +545,12 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 			return nil, err
 		}
 		if diagnosticPipeline(doc) {
+			return ctx, nil
+		}
+	}
+	if collection == profileCollection && common.HasDatabaseAdmin(ctx, target) {
+		switch name {
+		case "find", "getMore", "count", "distinct", "listIndexes", "collStats", "drop":
 			return ctx, nil
 		}
 	}

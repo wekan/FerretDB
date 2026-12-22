@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -1255,7 +1256,7 @@ func TestDatabaseAdminPrivileges(t *testing.T) {
 	var info bson.M
 	require.NoError(t, local.RunCommand(ctx, bson.D{{"rolesInfo", "dbAdmin"}, {"showPrivileges", true}}).Decode(&info))
 	privileges := info["roles"].(bson.A)[0].(bson.M)["privileges"].(bson.A)
-	require.Len(t, privileges, 1)
+	require.Len(t, privileges, 2)
 	actions := privileges[0].(bson.M)["actions"]
 	require.Contains(t, actions, "collMod")
 	require.Contains(t, actions, "bypassDocumentValidation")
@@ -1334,4 +1335,94 @@ func TestDatabaseAdminPrivileges(t *testing.T) {
 	require.NoError(t, other.Drop(ctx))
 	require.NoError(t, change("revokeRolesFromUser", global))
 	denied(run(local, bson.D{{"listCollections", 1}}))
+}
+
+// TestDatabaseProfiler checks sampling and isolation using a second SCRAM connection.
+func TestDatabaseProfiler(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local SCRAM and capped collections")
+	}
+	s := setup.SetupWithOpts(t, nil)
+	ctx, c := s.Ctx, s.Collection
+	db := c.Database()
+	user := "profiler_" + primitive.NewObjectID().Hex()
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"createUser", user}, {"pwd", "test-pass"}, {"roles", bson.A{"read"}}}).Err())
+	defer db.RunCommand(ctx, bson.D{{"dropUser", user}})
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(s.MongoDBURI).SetAuth(options.Credential{AuthSource: db.Name(), Username: user, Password: "test-pass", AuthMechanism: "SCRAM-SHA-256"}))
+	require.NoError(t, err)
+	defer client.Disconnect(ctx)
+	local := client.Database(db.Name())
+	logs := local.Collection("system.profile")
+	denied := func(err error) {
+		t.Helper()
+		var ce mongo.ServerError
+		require.ErrorAs(t, err, &ce)
+		require.True(t, ce.HasErrorCode(13), "%v", err)
+	}
+	denied(local.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	denied(logs.FindOne(ctx, bson.M{}).Err())
+	setRole := func(role string) {
+		t.Helper()
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"updateUser", user}, {"roles", bson.A{role}}}).Err())
+	}
+	setRole("dbAdmin")
+	denied(client.Database("ungranted").RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	denied(local.Collection(c.Name()).FindOne(ctx, bson.M{}).Err())
+	profile := func(level int, opts ...bson.E) bson.M {
+		t.Helper()
+		var reply bson.M
+		require.NoError(t, local.RunCommand(ctx, append(bson.D{{"profile", level}}, opts...)).Decode(&reply))
+		return reply
+	}
+	settings := profile(-1)
+	require.EqualValues(t, 0, settings["was"])
+	require.EqualValues(t, 100, settings["slowms"])
+	require.EqualValues(t, 1, settings["sampleRate"])
+	require.Error(t, local.RunCommand(ctx, bson.D{{"profile", 2}, {"sampleRate", 2}}).Err())
+	require.Error(t, local.RunCommand(ctx, bson.D{{"profile", 2}, {"filter", "bad"}}).Err())
+	require.EqualValues(t, 0, profile(1, bson.E{Key: "slowms", Value: -1}, bson.E{Key: "sampleRate", Value: 0})["was"])
+	_, err = c.InsertOne(ctx, bson.M{"private": "not-for-profile"})
+	require.NoError(t, err)
+	require.ErrorIs(t, logs.FindOne(ctx, bson.M{}).Err(), mongo.ErrNoDocuments)
+	require.EqualValues(t, 1, profile(2)["was"])
+	require.Error(t, logs.Drop(ctx))
+	require.NoError(t, c.FindOne(ctx, bson.M{"private": "not-for-profile"}).Err())
+	_, err = c.InsertOne(ctx, bson.M{"private": "not-for-profile"})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, profile(1, bson.E{Key: "sampleRate", Value: 1})["was"])
+	require.NoError(t, c.FindOne(ctx, bson.M{}).Err())
+	profile(1, bson.E{Key: "filter", Value: bson.M{"op": "insert"}}, bson.E{Key: "sampleRate", Value: 0})
+	require.NoError(t, c.FindOne(ctx, bson.M{}).Err())
+	_, err = c.InsertOne(ctx, bson.M{"private": "not-for-profile"})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, profile(0)["was"])
+	require.Contains(t, profile(-1), "filter")
+	profile(0, bson.E{Key: "filter", Value: "unset"})
+	require.NotContains(t, profile(-1), "filter")
+	require.NoError(t, c.FindOne(ctx, bson.M{}).Err())
+	cur, err := logs.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 4)
+	for i, row := range rows {
+		require.Equal(t, db.Name()+"."+c.Name(), row["ns"])
+		require.Equal(t, []string{"query", "insert", "query", "insert"}[i], row["op"])
+		require.Contains(t, row, "ts")
+		require.Contains(t, row, "millis")
+		require.Len(t, row["command"], 2)
+		require.NotContains(t, fmt.Sprint(row), "not-for-profile")
+	}
+	_, err = logs.InsertOne(ctx, bson.M{"fake": true})
+	denied(err)
+	cur, err = logs.Find(ctx, bson.M{}, options.Find().SetBatchSize(1))
+	require.NoError(t, err)
+	require.True(t, cur.Next(ctx))
+	require.NotZero(t, cur.ID())
+	setRole("read")
+	require.False(t, cur.Next(ctx))
+	denied(cur.Err())
+	_ = cur.Close(ctx)
+	setRole("dbAdmin")
+	require.NoError(t, logs.Drop(ctx))
 }

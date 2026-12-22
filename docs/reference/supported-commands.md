@@ -1172,8 +1172,11 @@ The next command checks the updated grants.
 Use `{ role: "dbAdminAnyDatabase", db: "admin" }` for the same maintenance
 permissions across application databases and unrestricted database
 listing. Neither role permits maintenance in `admin`, `config`, `local`
-or on `system.*` collections. Profile reads, plan cache management and
-`applyOps` are outside the supported subset. The `$listSearchIndexes`
+or on `system.*` collections except for [database profiling](../configuration/observability.md#database-profiling).
+On an application database these roles can configure the profiler, read
+`system.profile` with `find`, `getMore`, `count` and `distinct`, inspect its
+statistics and indexes, and drop it after disabling profiling. Plan cache
+management and `applyOps` are outside the supported subset. The `$listSearchIndexes`
 aggregation stage still requires read access.
 
 #### Validation bypass on writes
@@ -3354,7 +3357,7 @@ Local operations check for cancellation at several points.
 | `lockInfo`           |                        | ❌     | Unimplemented                    |
 | `netstat`            |                        | ❌     | Unimplemented                    |
 | `ping`               |                        | ✅     | Basic command is fully supported |
-| `profile`            |                        | ❌     | Unimplemented                    |
+| `profile`            |                        | ⚠️     | [Levels, sampling and filters](../configuration/observability.md#database-profiling) for collection operations outside explicit transactions. |
 |                      | `slowms`               | ⚠️     |                                  |
 |                      | `sampleRate`           | ⚠️     |                                  |
 |                      | `filter`               | ⚠️     |                                  |

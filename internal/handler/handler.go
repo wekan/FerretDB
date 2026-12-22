@@ -69,7 +69,8 @@ const (
 type Handler struct {
 	*NewOpts
 
-	b backends.Backend
+	b        backends.Backend
+	profiler databaseProfiler
 
 	cursors  *cursor.Registry
 	sessions *session.Registry
@@ -211,6 +212,7 @@ func New(opts *NewOpts) (*Handler, error) {
 		sessionTimeout = time.Duration(logicalSessionTimeoutMinutes) * time.Minute
 	}
 	h := &Handler{
+		profiler: databaseProfiler{levels: make(map[string]int32), slow: 100, rate: 1},
 		applied:  localOperationClock{last: types.NewTimestamp(time.Now(), 0)},
 		b:        b,
 		NewOpts:  opts,
