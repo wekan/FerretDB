@@ -266,7 +266,7 @@ func (p *QueryParams) HashedLookupPrefix(index IndexInfo) (*types.Document, bool
 		return nil, false
 	}
 	equalities := types.MakeDocument(hash + 1)
-	if !collectLookupEqualities(p.Filter, equalities, hash+1) || equalities.Len() != hash+1 {
+	if !collectLookupEqualities(ProfileKeyFilter(p.Filter), equalities, hash+1) || equalities.Len() != hash+1 {
 		return nil, false
 	}
 	for _, key := range index.Key[:hash] {

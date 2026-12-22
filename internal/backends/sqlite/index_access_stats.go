@@ -86,7 +86,11 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 						// SQLite can scan the hinted index for a numeric prefix
 						// because the SQL predicate includes all decimal spellings.
 						// The BSON prefix check yields exact logical hits in either case.
-						eligible := len(indexes) == 0 && params.KeyPerCandidateLookup(info)
+						lookup := params.ProfileLookup(info, func(extra *types.Document) bool {
+							where, _ := prepareWhereClause(extra)
+							return where == ""
+						})
+						eligible := len(indexes) == 0 && lookup.KeyPerCandidateLookup(info)
 						stats.KeyPerCandidate = eligible && (target == "SEARCH "+meta.TableName || target == "SCAN "+meta.TableName && stats.HashPrefix != nil)
 					}
 				}

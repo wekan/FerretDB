@@ -526,8 +526,17 @@ examines three logical entries and returns two documents. MongoDB can
 count additional keys while moving between index intervals. FerretDB
 does not estimate those steps from SQL results.
 
-Extra predicates, sparse and partial hashed indexes can prevent
-measurement. A write batch sums the measured keys of its executed
+FerretDB counts index hits before it applies top-level `$expr`,
+`$jsonSchema` or `$where` conditions in the handler. For example, a
+hinted lookup of `{ tenant: "east", value: 7.1, tags: { $size: 2 } }`
+can examine two keys and return no documents if the east bucket holds
+7.1 and 7.9 and neither document has two tags.
+
+For hinted secondary and hashed indexes, additional field conditions
+can preserve the count when the backend confirms that they run after
+the storage read. If SQL can discard candidates before FerretDB sees
+them, the count can be unavailable. Sparse and partial hashed indexes
+also limit measurement. A write batch sums the measured keys of its executed
 statements. For example, two updates that each find one document by an
 indexed scalar equality contribute two keys. If a third statement has
 an unmeasurable plan, the profiler omits the batch total. The count

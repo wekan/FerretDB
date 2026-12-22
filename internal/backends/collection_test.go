@@ -641,6 +641,28 @@ func TestHashedKeyAccounting(t *testing.T) {
 	doc := func(args ...any) *types.Document { return must.NotFail(types.NewDocument(args...)) }
 	arr := func(args ...any) *types.Array { return must.NotFail(types.NewArray(args...)) }
 	index := backends.IndexInfo{Name: "by_group", Key: []backends.IndexKeyPair{{Field: "group", Hashed: true}}}
+	original := doc("group", "key", "tags", doc("$size", int32(2)))
+	hinted := backends.QueryParams{Filter: original, IndexHint: index.Name, PlanStats: new(backends.QueryPlanStats)}
+	blocked := hinted.ProfileLookup(index, func(*types.Document) bool { return false })
+	require.False(t, blocked.KeyPerCandidateLookup(index))
+	require.Nil(t, hinted.PlanStats.LookupFilter)
+	allowed := hinted.ProfileLookup(index, func(extra *types.Document) bool {
+		require.Equal(t, doc("tags", doc("$size", int32(2))), extra)
+		return true
+	})
+	require.True(t, allowed.KeyPerCandidateLookup(index))
+	require.Equal(t, doc("group", "key"), hinted.PlanStats.LookupFilter)
+	require.Same(t, original, hinted.Filter)
+	require.Equal(t, 2, original.Len())
+	for _, op := range []string{"$expr", "$jsonSchema", "$where", "$comment"} {
+		q := backends.QueryParams{Filter: doc("group", "key", op, false)}
+		require.True(t, q.KeyPerCandidateLookup(index))
+		require.True(t, q.Filter.Has(op))
+		q.Filter = doc("_id", "id", op, false)
+		require.True(t, q.SingleIDEquality())
+		q.Filter = doc("group", "key", op, false, "extra", true)
+		require.False(t, q.KeyPerCandidateLookup(index))
+	}
 	for _, value := range []any{"key", int32(7), doc("$eq", "key"), doc("$in", arr("key")), doc("$in", arr("a", "b", "a"))} {
 		q := backends.QueryParams{Filter: doc("group", value)}
 		require.True(t, q.KeyPerCandidateLookup(index))

@@ -110,8 +110,7 @@ func explainRows(ctx context.Context, read func(context.Context, string, ...any)
 // readPlanIndexes reads selected keys from the statement's traditional EXPLAIN.
 func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...any) (*fsql.Rows, error), query selectStatement, meta *metadata.Collection, params *backends.QueryParams) []string {
 	stats := params.PlanStats
-	stats.Summary = ""
-	stats.KeyPerCandidate = false
+	*stats = backends.QueryPlanStats{}
 	plan, err := explainRows(ctx, read, "EXPLAIN FORMAT=TRADITIONAL "+query.sql, query.args)
 	if err != nil {
 		return nil
@@ -152,7 +151,11 @@ func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...
 				access, _ := row.Get("type")
 				equality := access == "const" || access == "ref" || access == "eq_ref" || query.hashEquality && (access == "range" || access == "ref_or_null")
 				matchingIndex := info.Name == backends.DefaultIndexName || query.hashEquality && query.hashedIndex.Index == physical
-				stats.KeyPerCandidate = rows.Len() == 1 && equality && matchingIndex && params.KeyPerCandidateLookup(info)
+				lookup := params.ProfileLookup(info, func(extra *types.Document) bool {
+					where, _, err := prepareWhereClause(extra)
+					return err == nil && where == ""
+				})
+				stats.KeyPerCandidate = rows.Len() == 1 && equality && matchingIndex && lookup.KeyPerCandidateLookup(info)
 				used = append(used, index.Name)
 				delete(names, physical)
 			}

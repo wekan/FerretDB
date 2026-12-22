@@ -2321,28 +2321,36 @@ func TestProfilerCompoundHash(t *testing.T) {
 	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"value", "hashed"}, {"rank", -1}}, Options: options.Index().SetName("tenant_hash")})
 	require.NoError(t, err)
 	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
-	cases := []struct {
-		tenant  any
-		operand any
-		hits    int
-		values  []any
-	}{
-		{nil, 7.1, 3, []any{7.1, 7.1}},
-		{bin, 7.1, 1, []any{7.1}},
-		{empty, 7.1, 1, []any{7.1}},
-		{bson.M{"$in": bson.A{nil, bin, "east", "east"}}, 7.1, 6, []any{7.1, 7.1, 7.1, 7.1}},
-		{int32(42), 7.1, 3, []any{7.1, 7.1}},
-		{equal, 7.1, 3, []any{7.1, 7.1}},
-		{int64(42), 7.1, 3, []any{7.1, 7.1}},
-		{42.0, 7.1, 3, []any{7.1, 7.1}},
-		{"east", 7.1, 2, []any{7.1}},
+	type lookup struct {
+		tenant   any
+		operand  any
+		hits     int
+		values   []any
+		residual bson.M
+	}
+	cases := []lookup{
+		{nil, 7.1, 3, []any{7.1, 7.1}, nil},
+		{bin, 7.1, 1, []any{7.1}, nil},
+		{empty, 7.1, 1, []any{7.1}, nil},
+		{bson.M{"$in": bson.A{nil, bin, "east", "east"}}, 7.1, 6, []any{7.1, 7.1, 7.1, 7.1}, nil},
+		{int32(42), 7.1, 3, []any{7.1, 7.1}, nil},
+		{equal, 7.1, 3, []any{7.1, 7.1}, nil},
+		{int64(42), 7.1, 3, []any{7.1, 7.1}, nil},
+		{42.0, 7.1, 3, []any{7.1, 7.1}, nil},
+		{"east", 7.1, 2, []any{7.1}, nil},
 		// Duplicate operands and misses add no entries. 7.9 fails the BSON recheck.
-		{"east", bson.M{"$in": bson.A{7.1, 9, 9, 8888}}, 3, []any{7.1, int32(9)}},
-		{"east", bson.M{"$in": bson.A{7.1, 7.9}}, 2, []any{7.1, 7.9}},
-		{"east", bson.M{"$in": bson.A{8888, 8889}}, 0, nil},
+		{"east", bson.M{"$in": bson.A{7.1, 9, 9, 8888}}, 3, []any{7.1, int32(9)}, nil},
+		{"east", bson.M{"$in": bson.A{7.1, 7.9}}, 2, []any{7.1, 7.9}, nil},
+		{"east", bson.M{"$in": bson.A{8888, 8889}}, 0, nil, nil},
+		// A handler-only rejection still examines both entries in the east bucket.
+		{"east", 7.1, 2, nil, bson.M{"tags": bson.M{"$size": 2}}},
+		{"east", 7.1, 2, nil, bson.M{"$expr": bson.M{"$eq": bson.A{"$rank", 99999}}}},
 	}
 	for _, tc := range cases {
 		filter := bson.M{"tenant": tc.tenant, "value": tc.operand}
+		for field, value := range tc.residual {
+			filter[field] = value
+		}
 		cur, err := c.Find(ctx, filter, options.Find().SetHint("tenant_hash"))
 		require.NoError(t, err)
 		var rows []bson.M
@@ -2466,6 +2474,12 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 	require.EqualValues(t, 512+3, rows[0]["keysExamined"], "%v", rows[0])
 	rows = profile(bson.M{"v": "x"}, options.Find())
 	require.EqualValues(t, 0, rows[0]["keysExamined"], "%v", rows)
+	rows = profile(bson.M{"v": "b", "$expr": bson.M{"$eq": bson.A{"$v", "x"}}}, options.Find())
+	require.EqualValues(t, 1, rows[0]["keysExamined"], "%v", rows)
+	require.EqualValues(t, 0, rows[0]["nreturned"])
+	rows = profile(bson.M{"v": "b", "tags": bson.M{"$size": 2}}, options.Find())
+	require.EqualValues(t, 1, rows[0]["keysExamined"], "%v", rows)
+	require.EqualValues(t, 0, rows[0]["nreturned"])
 	rows = profile(bson.M{"v": "b", "extra": false}, options.Find())
 	require.NotContains(t, rows[0], "keysExamined")
 }
@@ -2570,6 +2584,16 @@ func TestProfilerIndexMembership(t *testing.T) {
 			row = nil
 			require.NoError(t, logs.FindOne(ctx, bson.M{}).Decode(&row))
 			require.EqualValues(t, 2, row["keysExamined"], "%v", row)
+			require.NoError(t, logs.Drop(ctx))
+
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+			err := c.FindOne(ctx, bson.M{"v": "b", "tags": bson.M{"$size": 2}}, options.FindOne().SetHint(name)).Err()
+			require.ErrorIs(t, err, mongo.ErrNoDocuments)
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+			row = nil
+			require.NoError(t, logs.FindOne(ctx, bson.M{}).Decode(&row))
+			require.EqualValues(t, 1, row["keysExamined"], "%v", row)
+			require.EqualValues(t, 0, row["nreturned"])
 			require.NoError(t, logs.Drop(ctx))
 		}
 		if name == "active" {

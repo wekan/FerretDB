@@ -211,6 +211,9 @@ func (s *profiledSource) Next() (struct{}, *types.Document, error) {
 		s.plan = nil
 		if p.SingleIndex != nil && p.Summary != "" && !s.qp.OnlyRecordIDs && s.qp.DistinctField == "" {
 			params := &common.FindParams{Filter: s.qp.Filter, Min: s.qp.Min, Max: s.qp.Max}
+			if p.LookupFilter != nil {
+				params.Filter = p.LookupFilter
+			}
 			s.count = common.FindKeyCounter(params, p.SingleIndex, s.qp.DecodeFields)
 		}
 		s.qp = nil

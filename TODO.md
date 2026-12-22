@@ -83,10 +83,11 @@ newest push, and the platforms each test image publishes from its registry.
   are added, recheck each foreign collection on cursor continuation.
 
 - Extend `profile` key counts for ordinary secondary indexes to
-  collation, unions spanning multiple indexes, residual predicates and plans with
-  incomplete decoded keys, including projected partial index reads.
-  Extend hashed counts to unconstrained prefixes, ranges, residual
-  filters and plans with incomplete storage statistics. Investigate MongoDB interval
+  collation, unions spanning multiple indexes, automatic plans with
+  additional field predicates and incomplete decoded keys.
+  Extend hashed counts to unconstrained prefixes, ranges and automatic
+  plans with additional field predicates. Measure keys discarded by
+  SQL filters when storage statistics permit. Investigate MongoDB interval
   boundary counts beyond logical hits for multi-bucket hash scans.
   Verify retention and multi-process append ordering on remote shared SQL
   engines and PostgreSQL-compatible services. Stress-test repeated profile

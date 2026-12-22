@@ -188,7 +188,11 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	var findKeys *cursor.KeyCount
 	var measuredKeys *cursor.KeyCount
 	if reads != nil && !params.Tailable && lookup == nil && near == nil && reads.plan.Summary != "" {
-		if count := common.FindKeyCounter(params, reads.plan.SingleIndex, qp.DecodeFields); count != nil {
+		measured := *params
+		if reads.plan.LookupFilter != nil {
+			measured.Filter = reads.plan.LookupFilter
+		}
+		if count := common.FindKeyCounter(&measured, reads.plan.SingleIndex, qp.DecodeFields); count != nil {
 			findKeys = &cursor.KeyCount{Known: true}
 			measuredKeys = &connCtx.Value(profileReadKey{}).(*profileRead).batchKeys
 			source := queryRes.Iter

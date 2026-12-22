@@ -865,6 +865,11 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 	if index == nil || index.Collation != nil || p.Collation != nil {
 		return nil
 	}
+	if filter := backends.ProfileKeyFilter(p.Filter); filter != p.Filter {
+		copyParams := *p
+		copyParams.Filter = filter
+		p = &copyParams
+	}
 	filters := []*types.Document{p.Filter}
 	if p.Filter.Len() > 0 && p.Filter.Has("$or") {
 		if _, duplicate := p.Filter.DuplicateKey(); duplicate {

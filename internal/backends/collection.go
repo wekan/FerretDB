@@ -127,6 +127,8 @@ type QueryParams struct {
 type QueryPlanStats struct {
 	// SingleIndex retains the key pattern only for a single reported access path.
 	SingleIndex *IndexInfo
+	// LookupFilter excludes conditions proven to run after the index read.
+	LookupFilter *types.Document
 	// KeyPerCandidate marks a confirmed lookup where every logical key hit
 	// yields one candidate before the handler rechecks BSON equality.
 	KeyPerCandidate bool
@@ -139,13 +141,67 @@ type QueryPlanStats struct {
 	Summary string
 }
 
+// ProfileKeyFilter removes top-level conditions evaluated only by the
+// handler, after the SQL candidate iterator. Never change the actual filter
+// or remove a field condition that could narrow the storage read.
+func ProfileKeyFilter(filter *types.Document) *types.Document {
+	if filter.Len() == 0 || !(filter.Has("$expr") || filter.Has("$jsonSchema") || filter.Has("$where") || filter.Has("$comment")) {
+		return filter
+	}
+	if _, dup := filter.DuplicateKey(); dup {
+		return filter
+	}
+	result := types.MakeDocument(filter.Len())
+	for _, field := range filter.Keys() {
+		switch field {
+		case "$expr", "$jsonSchema", "$where", "$comment":
+			continue
+		}
+		value, _ := filter.Get(field)
+		result.Set(field, value)
+	}
+	return result
+}
+
+// ProfileLookup returns a copy for key accounting only. The caller must
+// establish that no extra field can discard a row before the handler.
+func (p QueryParams) ProfileLookup(index IndexInfo, afterRead func(*types.Document) bool) QueryParams {
+	if p.IndexHint == nil || p.Filter.Len() < 2 || index.Name == DefaultIndexName {
+		return p
+	}
+	if _, dup := p.Filter.DuplicateKey(); dup {
+		return p
+	}
+	p.Filter = ProfileKeyFilter(p.Filter)
+	lookup, extra := types.MakeDocument(len(index.Key)), types.MakeDocument(0)
+	for _, field := range p.Filter.Keys() {
+		if strings.HasPrefix(field, "$") {
+			return p
+		}
+		value, _ := p.Filter.Get(field)
+		if slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Field == field }) {
+			lookup.Set(field, value)
+		} else {
+			extra.Set(field, value)
+		}
+	}
+	if lookup.Len() > 0 && extra.Len() > 0 && afterRead(extra) {
+		p.Filter = lookup
+		if p.PlanStats != nil {
+			p.PlanStats.LookupFilter = lookup
+		}
+	}
+	return p
+}
+
 // SingleIDEquality excludes ranges, residual predicates and cursor bounds
 // that could discard an index hit before the handler sees the candidate.
 func (p *QueryParams) SingleIDEquality() bool {
-	if p.Filter.Len() != 1 || p.Min.Len() != 0 || p.Max.Len() != 0 || p.StartRecordID != 0 {
+	filter := ProfileKeyFilter(p.Filter)
+	if filter.Len() != 1 || p.Min.Len() != 0 || p.Max.Len() != 0 || p.StartRecordID != 0 {
 		return false
 	}
-	id, _ := p.Filter.Get("_id")
+	id, _ := filter.Get("_id")
 	if predicate, ok := id.(*types.Document); ok && predicate.Len() == 1 {
 		if values, _ := predicate.Get("$in"); values != nil {
 			ids, ok := values.(*types.Array)
@@ -187,6 +243,7 @@ func (s *QueryPlanStats) AddIndex(index IndexInfo) {
 		return
 	}
 	s.SingleIndex = nil
+	s.LookupFilter = nil
 	if s.Summary == "" && index.Name != "" && index.Name != DefaultIndexName {
 		s.SingleIndex = &index
 	}

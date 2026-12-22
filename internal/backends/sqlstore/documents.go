@@ -125,7 +125,9 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	var prefix *types.Document
 	var countHashKeys bool
 	if hashLookup && !onlyIDs && (len(index.Key) > 1 || params.PlanStats != nil) {
-		prefix, countHashKeys = params.HashedLookupPrefix(index)
+		// A hinted hash lookup bypasses ordinary SQL filter pushdown.
+		lookup := params.ProfileLookup(index, func(*types.Document) bool { return true })
+		prefix, countHashKeys = lookup.HashedLookupPrefix(index)
 	}
 	if params.PlanStats != nil {
 		*params.PlanStats = backends.QueryPlanStats{}
@@ -140,6 +142,9 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			params.PlanStats.KeyPerCandidate = countHashKeys
 			params.PlanStats.IndexesUsed = []string{index.Name}
 			params.PlanStats.AddIndex(index)
+			if storedMembership(index) {
+				params.ProfileLookup(index, func(*types.Document) bool { return true })
+			}
 		case params.Filter.Len() == 0 && bounds == nil:
 			params.PlanStats.Summary = "COLLSCAN"
 		}

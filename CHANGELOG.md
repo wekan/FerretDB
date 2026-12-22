@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Preserve profiler key counts when the handler applies a top-level
+  expression or schema check after a lookup. Count hinted secondary
+  and hashed index hits before additional field conditions when the
+  backend confirms those conditions run after the storage read.
+
 - Count the union of logical keys for `$or` branches on one ordinary
   secondary index. Apply shared compound prefix conditions to every
   branch and count overlapping entries only once per document.
