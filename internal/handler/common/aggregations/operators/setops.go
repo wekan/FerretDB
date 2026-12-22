@@ -280,7 +280,7 @@ func setIsSubsetOperandError(code handlererrors.ErrorCode, position string, valu
 // evalSets combines sorted, distinct operands in argument order.
 func evalSets(ctx context.Context, op string, args []any, doc *types.Document) (any, error) {
 	var result *types.Array
-	for _, arg := range args {
+	for i, arg := range args {
 		v, err := EvaluateExpressionContext(ctx, arg, doc)
 		if err != nil {
 			return nil, err
@@ -290,7 +290,20 @@ func evalSets(ctx context.Context, op string, args []any, doc *types.Document) (
 		}
 		arr, ok := v.(*types.Array)
 		if !ok {
-			return nil, newOperatorError(ErrArgsInvalidLen, op,
+			code := handlererrors.ErrorCode(17043)
+			switch op {
+			case "$setIntersection":
+				code = 17047
+			case "$setDifference":
+				position := "First"
+				code = 17048
+				if i == 1 {
+					position = "Second"
+					code = 17049
+				}
+				return nil, handlererrors.NewCommandErrorMsg(code, fmt.Sprintf("both operands of $setDifference must be arrays. %s argument is of type: %s", position, handlerparams.AliasFromType(v)))
+			}
+			return nil, handlererrors.NewCommandErrorMsg(code,
 				fmt.Sprintf("All operands of %s must be arrays. One argument is of type: %s", op, handlerparams.AliasFromType(v)))
 		}
 		set, err := sortedSetContext(ctx, arr)

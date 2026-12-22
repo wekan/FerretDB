@@ -487,7 +487,9 @@ func (t *validationTrace) evaluate(ctx context.Context, doc, filter *types.Docum
 	}
 	var result validationResult
 	if key == "$expr" {
-		result.value, result.err = evaluateFilterExpression(ctx, doc, must.NotFail(types.NewDocument(key, arg)))
+		// Evaluate the actual document once. A preliminary evaluation with
+		// no document reports valid field operands as missing.
+		result.value, result.err = operators.EvaluateExpressionPreservingMissingContext(ctx, arg, doc)
 	} else {
 		result.value, result.err = filterOperator(ctx, doc, key, arg)
 	}

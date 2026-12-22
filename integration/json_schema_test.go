@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -923,4 +924,94 @@ func TestSchemaFailureOrder(t *testing.T) {
 			slices.Reverse(tc.schema)
 		}
 	}
+}
+
+// TestExpressionOperatorFailures checks the exception embedded in error 121.
+func TestExpressionOperatorFailures(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 0})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		op      string
+		arg     any
+		code    int32
+		message string
+	}{
+		{"$size", "$missing", 17124, "The argument to $size must be an array, but was of type: missing"},
+		{"$size", nil, 17124, "The argument to $size must be an array, but was of type: null"},
+		{"$in", bson.A{1, "$missing"}, 40081, "$in requires an array as a second argument, found: missing"},
+		{"$in", bson.A{1, nil}, 40081, "$in requires an array as a second argument, found: null"},
+		{"$arrayElemAt", bson.A{bson.A{}, "text"}, 28690, "$arrayElemAt's second argument must be a numeric value, but is string"},
+		{"$arrayElemAt", bson.A{bson.A{}, 1.5}, 28691, "$arrayElemAt's second argument must be representable as a 32-bit integer: 1.5"},
+		{"$arrayElemAt", bson.A{bson.A{}, int64(1) << 32}, 28691, "$arrayElemAt's second argument must be representable as a 32-bit integer: 4.29497e+09"},
+		{"$range", bson.A{"bad", 1}, 34443, "$range requires a numeric starting value, found value of type: string"},
+		{"$range", bson.A{1.5, 2}, 34444, "$range requires a starting value that can be represented as a 32-bit integer, found value: 1.5"},
+		{"$range", bson.A{1, "bad"}, 34445, "$range requires a numeric ending value, found value of type: string"},
+		{"$range", bson.A{0, 1.5}, 34446, "$range requires an ending value that can be represented as a 32-bit integer, found value: 1.5"},
+		{"$range", bson.A{0, 1, "bad"}, 34447, "$range requires a numeric step value, found value of type:string"},
+		{"$range", bson.A{0, 1, 1.5}, 34448, "$range requires a step value that can be represented as a 32-bit integer, found value: 1.5"},
+		{"$setDifference", bson.A{"$limit", bson.A{}}, 17048, "both operands of $setDifference must be arrays. First argument is of type: int"},
+		{"$size", "$limit", 17124, "The argument to $size must be an array, but was of type: int"},
+		{"$arrayElemAt", bson.A{"$limit", 0}, 28689, "$arrayElemAt's first argument must be an array, but is int"},
+		{"$first", "$limit", 28689, "$first's argument must be an array, but is int"},
+		{"$last", "$limit", 28689, "$last's argument must be an array, but is int"},
+		{"$in", bson.A{1, "$limit"}, 40081, "$in requires an array as a second argument, found: int"},
+		{"$concatArrays", bson.A{bson.A{}, "$limit"}, 28664, "$concatArrays only supports arrays, not int"},
+		{"$reverseArray", "$limit", 34435, "The argument to $reverseArray must be an array, but was of type: int"},
+		{"$indexOfArray", bson.A{"$limit", 0}, 40090, "$indexOfArray requires an array as a first argument, found: int"},
+		{"$slice", bson.A{"$limit", 0}, 28724, "First argument to $slice must be an array, but is of type: int"},
+		{"$range", bson.A{0, 1, "$qty"}, 34449, "$range requires a non-zero step value"},
+		{"$zip", bson.M{"inputs": bson.A{"$limit"}}, 34468, "$zip found a non-array expression in input: 5"},
+		{"$arrayToObject", "$limit", 40386, "$arrayToObject requires an array input, found: int"},
+		{"$objectToArray", "$limit", 40390, "$objectToArray requires a document input, found: int"},
+		{"$map", bson.M{"input": "$limit", "in": "$$this"}, 16883, "input to $map must be an array not int"},
+		{"$filter", bson.M{"input": "$limit", "cond": true}, 28651, "input to $filter must be an array not int"},
+		{"$reduce", bson.M{"input": "$limit", "initialValue": 0, "in": "$$this"}, 40080, "$reduce requires that 'input' be an array, found: 5"},
+		{"$sortArray", bson.M{"input": "$limit", "sortBy": 1}, 2942504, "The input argument to $sortArray must be an array, but was of type: int"},
+		{"$setUnion", bson.A{bson.A{}, "$limit"}, 17043, "All operands of $setUnion must be arrays. One argument is of type: int"},
+		{"$setIntersection", bson.A{bson.A{}, "$limit"}, 17047, "All operands of $setIntersection must be arrays. One argument is of type: int"},
+		{"$setDifference", bson.A{bson.A{}, "$limit"}, 17049, "both operands of $setDifference must be arrays. Second argument is of type: int"},
+		{"$setEquals", bson.A{bson.A{}, "$limit"}, 17044, "All operands of $setEquals must be arrays. 2-th argument is of type: int"},
+		{"$setIsSubset", bson.A{bson.A{}, "$limit"}, 17042, "both operands of $setIsSubset must be arrays. Second argument is of type: int"},
+		{"$allElementsTrue", "$limit", 17040, "$allElementsTrue's argument must be an array, but is int"},
+		{"$anyElementTrue", "$limit", 17041, "$anyElementTrue's argument must be an array, but is int"},
+		{"$concat", "$limit", 16702, "$concat only supports strings, not int"},
+		{"$strLenCP", "$limit", 34471, "$strLenCP requires a string argument, found: int"},
+		{"$strLenBytes", "$limit", 34473, "$strLenBytes requires a string argument, found: int"},
+		{"$split", bson.A{"$limit", "a"}, 40085, "$split requires an expression that evaluates to a string as a first argument, found: int"},
+		{"$add", bson.A{"$limit", "text"}, 14, "$add only supports numeric or date types, not string"},
+		{"$subtract", bson.A{"$limit", "text"}, 14, "can't $subtract string from int"},
+		{"$multiply", bson.A{"$limit", "text"}, 14, "$multiply only supports numeric types, not string"},
+		{"$pow", bson.A{"$limit", "text"}, 28763, "$pow's exponent must be numeric, not string"},
+		{"$round", bson.A{"$limit", 101}, 51083, "cannot apply $round with precision value 101 value must be in [-20, 100]"},
+		{"$trunc", bson.A{"$limit", 101}, 51083, "cannot apply $trunc with precision value 101 value must be in [-20, 100]"},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			filter := bson.M{"$expr": bson.M{tc.op: tc.arg}}
+			require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", filter}}).Err())
+			_, err := c.InsertOne(ctx, bson.M{"qty": 0, "limit": 5})
+			var write mongo.WriteException
+			require.ErrorAs(t, err, &write)
+			require.Len(t, write.WriteErrors, 1)
+			failure := write.WriteErrors[0]
+			require.Equal(t, 121, failure.Code)
+			d := failure.Details.Lookup("details", "details")
+			require.Equal(t, bson.TypeEmbeddedDocument, d.Type, failure.Details.String())
+			name := fmt.Sprintf("Location%d", tc.code)
+			if tc.code == 14 {
+				name = "TypeMismatch"
+			}
+			require.Equal(t, tc.code, d.Document().Lookup("code").Int32(), d.String())
+			require.Equal(t, name, d.Document().Lookup("codeName").StringValue())
+			require.Equal(t, tc.message, d.Document().Lookup("errmsg").StringValue())
+		})
+	}
+
+	// Field-dependent operands must not be evaluated against an empty document.
+	valid := bson.M{"$expr": bson.M{"$and": bson.A{
+		bson.M{"$strLenCP": "$label"}, bson.M{"$setEquals": bson.A{"$values", bson.A{1, 2}}}, bson.M{"$allElementsTrue": "$values"},
+	}}}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", valid}}).Err())
+	_, err = c.InsertOne(ctx, bson.M{"label": "ok", "values": bson.A{1, 2}})
+	require.NoError(t, err)
 }

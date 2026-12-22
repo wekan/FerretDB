@@ -100,12 +100,22 @@ func TestConversionBounds(t *testing.T) {
 	t.Run("ArrayElementLargeIndex", func(t *testing.T) {
 		arr, err := types.NewArray(int32(1), int32(2))
 		require.NoError(t, err)
-		op, err := newArrayElemAt(arr, int64(math.MaxInt64))
-		require.NoError(t, err)
+		for _, idx := range []int64{math.MinInt64, math.MinInt32 - 1, math.MaxInt32 + 1, math.MaxInt64} {
+			op, err := newArrayElemAt(arr, idx)
+			require.NoError(t, err)
+			_, err = op.Process(doc)
+			var commandErr *handlererrors.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, handlererrors.ErrorCode(28691), commandErr.Code())
+		}
 
-		actual, err := op.Process(doc)
-		require.NoError(t, err)
-		assert.Equal(t, types.Null, actual)
+		for _, idx := range []int64{math.MinInt32, math.MaxInt32} {
+			op, err := newArrayElemAt(arr, idx)
+			require.NoError(t, err)
+			actual, err := op.Process(doc)
+			require.NoError(t, err)
+			assert.Equal(t, types.Null, actual)
+		}
 	})
 
 	t.Run("ArraySliceLargeCount", func(t *testing.T) {

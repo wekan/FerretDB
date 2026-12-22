@@ -385,6 +385,18 @@ Modulo by zero returns `Location16610` (16610) for integers and
 domain errors include the offending value. For example, a base of
 Decimal128 `1.00` produces `Location28759` even if the argument is NaN.
 
+Validators evaluate field references against the document being written.
+For example, with `{ $expr: { $size: "$items" } }`, an array containing
+one item passes. An empty array yields an `expressionResult` of zero.
+An integer, null or missing field produces `Location17124` with the
+actual operand type in `errmsg`.
+
+Nested exception details also distinguish invalid operands of array,
+set, string and arithmetic operators. For example, `$arrayElemAt`
+reports a nonnumeric index as 28690 and an index outside the signed
+32-bit integer domain as 28691. For `$range`, codes 34443 through 34448
+identify the invalid start, end or step. A zero step returns 34449.
+
 For `$sampleRate`, the result
 is the original sampling decision. Diagnostics reuse these results and
 omit expressions skipped by logical short-circuiting.

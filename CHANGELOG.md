@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate `$expr` validators against the actual document so valid field
+  references pass and errors report the correct operand type. Match
+  MongoDB's nested error 121 details for array, set, string and numeric
+  failures, including `$range` arguments and `$arrayElemAt` indexes.
+
 - Grant `killAnyCursor` to local SCRAM `hostManager` and `clusterAdmin`
   on `admin`. Review existing assignments before upgrading. These roles
   can now close other users' cursors within the original namespace and

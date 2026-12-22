@@ -104,7 +104,7 @@ func loadRule(ctx context.Context, options backends.ValidationOptions) (document
 		return documentRule{}, err
 	}
 	return documentRule{filter: filter, moderate: options.Level == "moderate", warn: options.Action == "warn",
-		traceExpressions: options.Action != "warn" && !repeatableClause(filter)}, nil
+		traceExpressions: !repeatableClause(filter)}, nil
 }
 
 func (r documentRule) check(ctx context.Context, doc, old *types.Document) (handlererrors.ErrorCode, error) {
@@ -122,6 +122,9 @@ func (r documentRule) check(ctx context.Context, doc, old *types.Document) (hand
 		return 0, nil
 	}
 	if r.moderate && old != nil {
+		if trace != nil {
+			ctx = context.WithValue(ctx, validationTraceKey{}, &validationTrace{results: make(map[validationClause]validationResult)})
+		}
 		if valid, e := FilterDocumentContext(ctx, old, r.filter); e == nil && !valid {
 			return 0, nil
 		}

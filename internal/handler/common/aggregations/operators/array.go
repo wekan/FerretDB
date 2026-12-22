@@ -56,23 +56,19 @@ func (o *size) Process(doc *types.Document) (any, error) {
 }
 
 func (o *size) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
-	v, err := evaluateExpressionValue(ctx, o.arg, doc, false)
+	v, err := evaluateExpressionValue(ctx, o.arg, doc, true)
 	if err != nil {
 		return nil, err
 	}
 
 	// null is tolerated during the $project dry-run validation.
-	if isNullValue(v) {
+	if doc == nil && (v == nil || isNullValue(v)) {
 		return types.Null, nil
 	}
 
 	arr, ok := v.(*types.Array)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$size",
-			fmt.Sprintf("The argument to $size must be an array, but was of type: %s", handlerparams.AliasFromType(v)),
-		)
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(17124, fmt.Sprintf("The argument to $size must be an array, but was of type: %s", setOperandType(v)), "$size")
 	}
 
 	return int32(arr.Len()), nil
@@ -121,20 +117,16 @@ func (o *arrayElemAt) processWithContext(ctx context.Context, doc *types.Documen
 
 	arr, ok := arrValue.(*types.Array)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$arrayElemAt",
-			fmt.Sprintf("$arrayElemAt's first argument must be an array, but is %s", handlerparams.AliasFromType(arrValue)),
-		)
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(28689, fmt.Sprintf("$arrayElemAt's first argument must be an array, but is %s", handlerparams.AliasFromType(arrValue)), "$arrayElemAt")
 	}
 
-	idx, err := handlerparams.GetWholeNumberParam(idxValue)
-	if err != nil {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$arrayElemAt",
-			fmt.Sprintf("$arrayElemAt's second argument must be a numeric value, but is %s", handlerparams.AliasFromType(idxValue)),
-		)
+	idx, integral, ok := types.NumericInt64Ceiling(idxValue)
+	if !ok || !integral || idx < math.MinInt32 || idx > math.MaxInt32 {
+		n, numeric := PercentileNumericValue(idxValue)
+		if !numeric {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(28690, fmt.Sprintf("$arrayElemAt's second argument must be a numeric value, but is %s", handlerparams.AliasFromType(idxValue)), "$arrayElemAt")
+		}
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(28691, fmt.Sprintf("$arrayElemAt's second argument must be representable as a 32-bit integer: %.6g", n), "$arrayElemAt")
 	}
 
 	length := int64(arr.Len())
@@ -234,11 +226,7 @@ func (o *concatArrays) processWithContext(ctx context.Context, doc *types.Docume
 
 		arr, ok := v.(*types.Array)
 		if !ok {
-			return nil, newOperatorError(
-				ErrArgsInvalidLen,
-				"$concatArrays",
-				fmt.Sprintf("$concatArrays only supports arrays, but got %s", handlerparams.AliasFromType(v)),
-			)
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(28664, fmt.Sprintf("$concatArrays only supports arrays, not %s", handlerparams.AliasFromType(v)), "$concatArrays")
 		}
 
 		if err = appendAll(ctx, res, arr); err != nil {
@@ -318,23 +306,19 @@ func (o *inArray) processWithContext(ctx context.Context, doc *types.Document) (
 		return nil, err
 	}
 
-	arrValue, err := EvaluateExpressionContext(ctx, o.args[1], doc)
+	arrValue, err := EvaluateExpressionPreservingMissingContext(ctx, o.args[1], doc)
 	if err != nil {
 		return nil, err
 	}
 
 	// null is tolerated during the $project dry-run validation.
-	if isNullValue(arrValue) {
+	if doc == nil && (arrValue == nil || isNullValue(arrValue)) {
 		return false, nil
 	}
 
 	arr, ok := arrValue.(*types.Array)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$in",
-			fmt.Sprintf("$in requires an array as a second argument, found: %s", handlerparams.AliasFromType(arrValue)),
-		)
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(40081, fmt.Sprintf("$in requires an array as a second argument, found: %s", setOperandType(arrValue)), "$in")
 	}
 
 	iter := arr.Iterator()
@@ -396,11 +380,7 @@ func (o *reverseArray) processWithContext(ctx context.Context, doc *types.Docume
 
 	arr, ok := v.(*types.Array)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$reverseArray",
-			fmt.Sprintf("The argument to $reverseArray must be an array, but was of type: %s", handlerparams.AliasFromType(v)),
-		)
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(34435, fmt.Sprintf("The argument to $reverseArray must be an array, but was of type: %s", handlerparams.AliasFromType(v)), "$reverseArray")
 	}
 
 	res := types.MakeArray(arr.Len())
@@ -452,11 +432,7 @@ func (o *sliceArray) processWithContext(ctx context.Context, doc *types.Document
 
 	arr, ok := arrValue.(*types.Array)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$slice",
-			fmt.Sprintf("First argument to $slice must be an array, but is of type: %s", handlerparams.AliasFromType(arrValue)),
-		)
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(28724, fmt.Sprintf("First argument to $slice must be an array, but is of type: %s", handlerparams.AliasFromType(arrValue)), "$slice")
 	}
 
 	l := int64(arr.Len())
@@ -591,12 +567,12 @@ func (o *rangeOp) Process(doc *types.Document) (any, error) {
 }
 
 func (o *rangeOp) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
-	start, err := o.intArg(ctx, o.args[0], doc)
+	start, err := o.intArg(ctx, 0, doc)
 	if err != nil {
 		return nil, err
 	}
 
-	end, err := o.intArg(ctx, o.args[1], doc)
+	end, err := o.intArg(ctx, 1, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -604,24 +580,14 @@ func (o *rangeOp) processWithContext(ctx context.Context, doc *types.Document) (
 	step := int64(1)
 
 	if len(o.args) == 3 {
-		step, err = o.intArg(ctx, o.args[2], doc)
+		step, err = o.intArg(ctx, 2, doc)
 		if err != nil {
 			return nil, err
 		}
 	}
 
 	if step == 0 {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$range",
-			"$range requires a non-zero step value",
-		)
-	}
-
-	for _, v := range []int64{start, end, step} {
-		if v > math.MaxInt32 || v < math.MinInt32 {
-			return nil, newOperatorError(ErrArgsInvalidLen, "$range", "$range arguments must fit in a 32-bit integer")
-		}
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(34449, "$range requires a non-zero step value", "$range")
 	}
 
 	// MongoDB estimates the memory requirement before allocating the array.
@@ -667,24 +633,31 @@ func checkedInt32(v int64) (int32, error) {
 	return int32(v), nil
 }
 
-// intArg evaluates arg and converts it to an int64, erroring when it is not a
-// whole number.
-func (o *rangeOp) intArg(ctx context.Context, arg any, doc *types.Document) (int64, error) {
-	v, err := EvaluateExpressionContext(ctx, arg, doc)
+// intArg validates each operand in order before computing the allocation size.
+func (o *rangeOp) intArg(ctx context.Context, pos int, doc *types.Document) (int64, error) {
+	v, err := EvaluateExpressionPreservingMissingContext(ctx, o.args[pos], doc)
 	if err != nil {
 		return 0, err
 	}
-
-	n, err := handlerparams.GetWholeNumberParam(v)
-	if err != nil {
-		return 0, newOperatorError(
-			ErrArgsInvalidLen,
-			"$range",
-			fmt.Sprintf("$range requires a numeric starting value, found value of type: %s", handlerparams.AliasFromType(v)),
-		)
+	n, integral, ok := types.NumericInt64Ceiling(v)
+	if ok && integral && n >= math.MinInt32 && n <= math.MaxInt32 {
+		return n, nil
 	}
-
-	return n, nil
+	name := [...]string{"starting", "ending", "step"}[pos]
+	code := handlererrors.ErrorCode(34443 + 2*pos)
+	value, numeric := PercentileNumericValue(v)
+	if !numeric {
+		space := " "
+		if pos == 2 {
+			space = ""
+		}
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(code, fmt.Sprintf("$range requires a numeric %s value, found value of type:%s%s", name, space, setOperandType(v)), "$range")
+	}
+	article := "a"
+	if pos == 1 {
+		article = "an"
+	}
+	return 0, handlererrors.NewCommandErrorMsgWithArgument(code+1, fmt.Sprintf("$range requires %s %s value that can be represented as a 32-bit integer, found value: %.6g", article, name, value), "$range")
 }
 
 // indexOfArray represents `$indexOfArray` operator.
@@ -822,11 +795,7 @@ func (o *arrayToObject) processWithContext(ctx context.Context, doc *types.Docum
 
 	arr, ok := v.(*types.Array)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$arrayToObject",
-			fmt.Sprintf("$arrayToObject requires an array input, but got: %s", handlerparams.AliasFromType(v)),
-		)
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(40386, fmt.Sprintf("$arrayToObject requires an array input, found: %s", handlerparams.AliasFromType(v)), "$arrayToObject")
 	}
 
 	res := new(types.Document)
@@ -1000,7 +969,7 @@ func (o *zip) processWithContext(ctx context.Context, doc *types.Document) (any,
 		arr, ok := elem.(*types.Array)
 		if !ok {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrZipInputType,
-				fmt.Sprintf("$zip found a non-array expression in input: %s", handlerparams.AliasFromType(elem)))
+				fmt.Sprintf("$zip found a non-array expression in input: %s", types.FormatAnyValue(elem)))
 		}
 
 		arrays[i] = arr

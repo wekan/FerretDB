@@ -65,7 +65,7 @@ func (o *objectToArray) processWithContext(ctx context.Context, doc *types.Docum
 
 	d, ok := v.(*types.Document)
 	if !ok {
-		return nil, handlererrors.NewCommandErrorMsg(40390, fmt.Sprintf("$objectToArray requires a document input, but got %s", handlerparams.AliasFromType(v)))
+		return nil, handlererrors.NewCommandErrorMsg(40390, fmt.Sprintf("$objectToArray requires a document input, found: %s", handlerparams.AliasFromType(v)))
 	}
 
 	res := types.MakeArray(d.Len())

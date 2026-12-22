@@ -67,8 +67,9 @@ newest push, and the platforms each test image publishes from its registry.
   Implement locale-specific collection defaults and index comparison semantics.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
-  Verify error 121 exception details for expression operators beyond
-  `$divide`, `$mod`, `$toInt`, `$ln`, `$log10`, `$log`, `$sqrt` and `$abs`.
+  Extend error 121 exception coverage beyond TestExpressionValidationDetails
+  and TestExpressionOperatorFailures, including date expressions,
+  additional conversion errors and nested invalid operands.
   Check remaining query predicates.
   Check concurrent validator changes across server processes and
   backend-specific write paths outside local insert/update transactions.

@@ -282,7 +282,7 @@ func (o *rounding) processWithContext(ctx context.Context, doc *types.Document) 
 		}
 		if place < -20 || place > 100 {
 			return nil, handlererrors.NewCommandErrorMsg(51083,
-				fmt.Sprintf("cannot apply %s with precision value %d outside [-20, 100]", o.name, place))
+				fmt.Sprintf("cannot apply %s with precision value %d value must be in [-20, 100]", o.name, place))
 		}
 	}
 
