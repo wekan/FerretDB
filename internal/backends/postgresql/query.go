@@ -23,6 +23,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -35,13 +36,57 @@ import (
 // selectParams contains params that specify how prepareSelectClause function will
 // build the SELECT SQL query.
 type selectParams struct {
-	Indexes metadata.Indexes
-	Schema  string
-	Table   string
-	Comment string
+	Indexes    metadata.Indexes
+	InnerWhere string
+	Schema     string
+	Table      string
+	Comment    string
 
 	Capped        bool
 	OnlyRecordIDs bool
+}
+
+// indexedSelect lets the planner see predicates independent of every hidden
+// index below the OFFSET barrier. Remove all compound key parts, including
+// array roots used by auxiliary GIN indexes. Removing an unconstrained OR
+// branch must weaken the entire OR, never exclude matching documents.
+func (c *collection) indexedSelect(opts *selectParams, p *metadata.Placeholder, filter *types.Document, args []any, useHash bool) (string, []any, error) {
+	var excluded []string
+	for _, idx := range opts.Indexes {
+		if !idx.Hidden {
+			continue
+		}
+		for _, key := range idx.Key {
+			excluded = append(excluded, key.Field)
+			if root, _, nested := strings.Cut(key.Field, "."); nested {
+				excluded = append(excluded, root)
+			}
+		}
+	}
+	if len(excluded) == 0 || filter.Len() == 0 || !c.r.NativePostgreSQL() {
+		return prepareSelectClause(opts), args, nil
+	}
+	safe := backends.WithoutHashedIndexFields(filter, excluded)
+	next := *p
+	meta := &metadata.Collection{Indexes: opts.Indexes}
+	where, extra, residual, _, err := c.prepareIndexedRead(&next, meta, safe, nil, nil, nil, false, useHash)
+	if err != nil {
+		return "", nil, err
+	}
+	if !opts.Capped {
+		if mk, values := multikeyWhere(&next, meta, residual); mk != "" {
+			where = appendIndexPredicate(where, mk)
+			extra = append(extra, values...)
+		}
+	}
+	// The outer query is authoritative. Skip this optional predicate if
+	// doubling parameters could exceed the protocol limit (reserve LIMIT).
+	if where != "" && next < 65535 {
+		opts.InnerWhere = where
+		*p = next
+		args = append(args, extra...)
+	}
+	return prepareSelectClause(opts), args, nil
 }
 
 // prepareSelectClause returns SELECT clause for default column of provided schema and table name.
@@ -66,10 +111,10 @@ func prepareSelectClause(params *selectParams) string {
 	table := pgx.Identifier{params.Schema, params.Table}.Sanitize()
 	for _, index := range params.Indexes {
 		if index.Hidden {
-			// Keep predicates and sorting outside the base scan. PostgreSQL
+			// Keep the complete filter and sort outside the base scan. PostgreSQL
 			// could otherwise use the hidden index even without a hint.
 			// Project ctid explicitly for $natural ordering.
-			table = "(SELECT ctid, * FROM " + table + " OFFSET 0) AS visible_documents"
+			table = "(SELECT ctid, * FROM " + table + params.InnerWhere + " OFFSET 0) AS visible_documents"
 			break
 		}
 	}

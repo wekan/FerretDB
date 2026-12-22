@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Let native PostgreSQL use visible indexes on unrelated fields while
+  another index is hidden. Apply the same planning rules to reads and
+  explain, including mixed `$and` and `$or` filters.
+
 - Use persisted BSON key fingerprints to narrow uniqueness checks on
   MySQL and MariaDB for new ordinary unique indexes and staged
   conversions. Compare complete candidate keys and keep the scan

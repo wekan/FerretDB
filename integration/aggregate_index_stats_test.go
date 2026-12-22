@@ -293,7 +293,7 @@ func TestCollModIndexVisibility(t *testing.T) {
 		err := c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", spec}}).Decode(&reply)
 		return reply, err
 	}
-	stats := func(hidden bool, ops int64) int64 {
+	indexStats := func(name string, hidden bool, ops int64) int64 {
 		t.Helper()
 		if setup.IsSQLStore(t) {
 			// Shared SQL has no native index usage counters.
@@ -305,7 +305,7 @@ func TestCollModIndexVisibility(t *testing.T) {
 			}
 			require.NoError(t, rows.All(ctx, &specs))
 			for _, spec := range specs {
-				if spec.Name == "idx" {
+				if spec.Name == name {
 					require.Equal(t, hidden, spec.Hidden)
 					return ops
 				}
@@ -313,7 +313,7 @@ func TestCollModIndexVisibility(t *testing.T) {
 			t.Fatal("index missing")
 		}
 		read := func() int64 {
-			rows, err := c.Aggregate(ctx, bson.A{bson.M{"$indexStats": bson.M{}}, bson.M{"$match": bson.M{"name": "idx"}}})
+			rows, err := c.Aggregate(ctx, bson.A{bson.M{"$indexStats": bson.M{}}, bson.M{"$match": bson.M{"name": name}}})
 			require.NoError(t, err)
 			var data []struct {
 				Spec     struct{ Hidden bool }
@@ -341,6 +341,7 @@ func TestCollModIndexVisibility(t *testing.T) {
 		}
 		return n
 	}
+	stats := func(hidden bool, ops int64) int64 { return indexStats("idx", hidden, ops) }
 	hint := options.FindOne().SetHint("idx")
 	require.NoError(t, c.FindOne(ctx, filter, hint).Err())
 	// Native counters measure physical fetches or scans. Capture the
@@ -376,6 +377,17 @@ func TestCollModIndexVisibility(t *testing.T) {
 		require.Contains(t, plan.String(), "Seq Scan")
 		require.NotContains(t, plan.String(), "Index Name")
 		require.NoError(t, c.FindOne(ctx, filter, options.FindOne().SetSort(bson.D{{"$natural", -1}})).Err())
+		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"other", 1}}, Options: options.Index().SetName("visible")})
+		require.NoError(t, err)
+		_, err = c.InsertOne(ctx, bson.M{"value": "during", "other": "lookup"})
+		require.NoError(t, err)
+		mixed := bson.M{"$and": bson.A{bson.M{"value": "during"}, bson.M{"other": "lookup"}}}
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", bson.D{{"find", c.Name()}, {"filter", mixed}}}}).Decode(&plan))
+		require.Contains(t, plan.String(), "_visible_")
+		require.NoError(t, c.FindOne(ctx, mixed, options.FindOne().SetHint("visible")).Err())
+		indexStats("visible", false, -1)
+		require.ErrorIs(t, c.FindOne(ctx, bson.M{"value": "sample", "other": "lookup"}).Err(), mongo.ErrNoDocuments)
+		require.NoError(t, c.FindOne(ctx, bson.M{"$or": bson.A{filter, bson.M{"other": "missing"}}}).Err())
 	}
 	if setup.IsMySQL(t) {
 		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"other", 1}}, Options: options.Index().SetName("visible")})

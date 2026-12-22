@@ -281,7 +281,6 @@ newest push, and the platforms each test image publishes from its registry.
   Extend index visibility edits to native HANA DocStore hash indexes.
   Verify the text index visibility lifecycle on a live HANA DocStore server.
   Verify visibility on other MySQL-compatible engines.
-  Allow native PostgreSQL to plan with other visible indexes while one is hidden.
   Verify visibility changes on hosted shared SQL dialects.
 - **TTL indexes:** verify ordinary `collMod` TTL edits and atomic cleanup on
   the remaining SQL dialects. SQLite, native PostgreSQL, the MySQL

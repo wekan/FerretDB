@@ -88,14 +88,14 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}, nil
 	}
 
-	q := prepareSelectClause(&selectParams{
+	opts := &selectParams{
 		Schema:        c.dbName,
 		Table:         meta.TableName,
 		Indexes:       meta.Indexes,
 		Comment:       params.Comment,
 		Capped:        meta.Capped(),
 		OnlyRecordIDs: params.OnlyRecordIDs,
-	})
+	}
 
 	var placeholder metadata.Placeholder
 
@@ -124,6 +124,10 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}
 		where += metadata.MatchCollectionUUIDPredicate(c.dbName, &placeholder)
 		args = append(args, c.name, meta.TableName, params.MatchCollectionUUID)
+	}
+	q, args, err := c.indexedSelect(opts, &placeholder, params.Filter, args, params.Limit == 0 && !params.OnlyRecordIDs)
+	if err != nil {
+		return nil, err
 	}
 	q += where
 
@@ -577,8 +581,6 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		Capped:  meta.Capped(),
 	}
 
-	q := `EXPLAIN (VERBOSE true, FORMAT JSON) ` + prepareSelectClause(opts)
-
 	var placeholder metadata.Placeholder
 
 	where, args, filter, _, err := c.prepareIndexedRead(&placeholder, meta, params.Filter, params.IndexHint,
@@ -599,8 +601,11 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	}
 
 	res.FilterPushdown = where != ""
-
-	q += where
+	selectSQL, args, err := c.indexedSelect(opts, &placeholder, params.Filter, args, params.IndexHint != nil && params.Limit == 0)
+	if err != nil {
+		return nil, err
+	}
+	q := `EXPLAIN (VERBOSE true, FORMAT JSON) ` + selectSQL + where
 
 	sort, sortArgs := prepareOrderByClause(params.Sort, meta.Capped())
 	res.SortPushdown = sort != ""
