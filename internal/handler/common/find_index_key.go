@@ -1004,57 +1004,162 @@ func profileAlternatives(filter *types.Document, budget *int) []*types.Document 
 	return alternatives
 }
 
-// profileFactors separates conjunctive groups before distributing unions.
-// An alternative can constrain several fields that must stay paired.
-func profileFactors(filter, common *types.Document, groups *[][]*types.Document, budget *int) bool {
+// profileFactors flattens conjunctions while keeping each union intact.
+// Merge separate endpoints before compiling direct field constraints.
+func profileFactors(filter, common *types.Document, groups *[]*types.Array) bool {
 	if _, dup := filter.DuplicateKey(); dup {
 		return false
 	}
 	filter = backends.ProfileKeyFilter(filter)
 	for _, field := range filter.Keys() {
 		value, _ := filter.Get(field)
-		if field == "$and" {
+		switch field {
+		case "$and", "$or":
 			parts, ok := value.(*types.Array)
 			if !ok || parts.Len() == 0 {
 				return false
 			}
+			if field == "$or" {
+				*groups = append(*groups, parts)
+				continue
+			}
 			for i := range parts.Len() {
 				child, ok := must.NotFail(parts.Get(i)).(*types.Document)
-				if !ok || !profileFactors(child, common, groups, budget) {
+				if !ok || !profileFactors(child, common, groups) {
 					return false
 				}
 			}
-			continue
-		}
-		clause := must.NotFail(types.NewDocument(field, value))
-		if field == "$or" {
-			group := profileAlternatives(clause, budget)
-			if len(group) == 0 {
+		default:
+			if !collectProfileBounds(must.NotFail(types.NewDocument(field, value)), common) {
 				return false
 			}
-			*groups = append(*groups, group)
-		} else if !collectProfileBounds(clause, common) {
-			return false
 		}
 	}
 	return true
 }
 
-// factoredKeyCounter evaluates independent groups on each distinct full
-// key. Each group owns disjoint fields of the index prefix. Overlapping
-// fields would require merging bounds across groups, especially on arrays.
+// profileFactor represents either a leaf, a union, or a conjunction.
+// Each alternative covers a prefix of positions, at least required long.
+// Positions are relative to the full index even inside a nested union.
+type profileFactor struct {
+	positions []int
+	required  int
+	children  []*profileFactor
+	union     bool
+	leaf      *profileKeyBranch
+	slot      int
+}
+
+func compileProfileFactor(filter *types.Document, index *backends.IndexInfo, leaves *[]*profileKeyBranch) *profileFactor {
+	common := types.MakeDocument(0)
+	var groups []*types.Array
+	if !profileFactors(filter, common, &groups) {
+		return nil
+	}
+	var children []*profileFactor
+	if common.Len() > 0 {
+		sub := backends.IndexInfo{}
+		f := &profileFactor{slot: len(*leaves)}
+		for j, key := range index.Key {
+			if common.Has(key.Field) {
+				sub.Key = append(sub.Key, key)
+				f.positions = append(f.positions, j)
+			}
+		}
+		f.required = len(f.positions)
+		if f.required != common.Len() {
+			return nil
+		}
+		f.leaf = compileProfileBranch(&FindParams{Filter: common}, &sub, nil)
+		if f.leaf == nil || f.leaf.plan.matches == nil {
+			return nil
+		}
+		*leaves = append(*leaves, f.leaf)
+		children = append(children, f)
+	}
+	for _, group := range groups {
+		u := &profileFactor{union: true, required: len(index.Key)}
+		for i := range group.Len() {
+			child, ok := must.NotFail(group.Get(i)).(*types.Document)
+			if !ok {
+				return nil
+			}
+			part := compileProfileFactor(child, index, leaves)
+			if part == nil {
+				return nil
+			}
+			// All choices must have the same field order up to the shorter end.
+			short, long := part.positions, u.positions
+			if len(short) > len(long) {
+				short, long = long, short
+			}
+			if !slices.Equal(short, long[:len(short)]) {
+				return nil
+			}
+			u.positions = long
+			u.required = min(u.required, part.required)
+			u.children = append(u.children, part)
+		}
+		children = append(children, u)
+	}
+	if len(children) == 0 {
+		return nil
+	}
+	if len(children) == 1 {
+		return children[0]
+	}
+	result := &profileFactor{children: children}
+	roots := make(map[string]bool)
+	optional := -1
+	for _, part := range children {
+		for _, pos := range part.positions {
+			root, _, _ := strings.Cut(index.Key[pos].Field, ".")
+			if roots[root] {
+				return nil
+			}
+			roots[root] = true
+		}
+		// An optional field cannot precede a field in another independent
+		// group. Choosing the shorter branch would leave a hole in the key.
+		if part.required < len(part.positions) {
+			if optional >= 0 {
+				return nil
+			}
+			optional = part.positions[part.required]
+		}
+		result.required += part.required
+		result.positions = append(result.positions, part.positions...)
+	}
+	slices.Sort(result.positions)
+	if optional >= 0 && result.positions[result.required] != optional {
+		return nil
+	}
+	return result
+}
+
+func (f *profileFactor) matches(values, tmp []any, active []bool) bool {
+	if f.leaf != nil {
+		if !active[f.slot] {
+			return false
+		}
+		for j, pos := range f.positions {
+			tmp[j] = values[pos]
+		}
+		return f.leaf.plan.matches(tmp[:len(f.positions)])
+	}
+	for _, child := range f.children {
+		if child.matches(values, tmp, active) == f.union {
+			return f.union
+		}
+	}
+	return !f.union
+}
+
+// Evaluate the logical tree directly when distributing unions would
+// exceed the expansion budget. Deduplicate only at the full-key level.
 func factoredKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) func(context.Context, *types.Document) (int, error) {
 	if p.Min.Len() != 0 || p.Max.Len() != 0 {
 		return nil
-	}
-	var groups [][]*types.Document
-	common := types.MakeDocument(0)
-	budget := profileExpansionLimit
-	if !profileFactors(p.Filter, common, &groups, &budget) || len(groups) < 2 {
-		return nil
-	}
-	if common.Len() > 0 {
-		groups = append(groups, []*types.Document{common})
 	}
 	params := *p
 	params.Filter = types.MakeDocument(0)
@@ -1062,64 +1167,13 @@ func factoredKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []stri
 	if base == nil {
 		return nil
 	}
-	type factor struct {
-		positions []int
-		branches  []*profileKeyBranch
-	}
-	factors := make([]factor, len(groups))
-	roots := make(map[string]bool)
-	used := make([]bool, len(index.Key))
-	// Every combination must form a prefix. Once a branch can stop
-	// early, all later positions must belong to that same group.
-	optionalStart, required := -1, 0
-	for i, group := range groups {
-		f := &factors[i]
-		sub := backends.IndexInfo{}
-		shortest, longest := group[0].Len(), group[0]
-		for _, filter := range group {
-			shortest = min(shortest, filter.Len())
-			if filter.Len() > longest.Len() {
-				longest = filter
-			}
-		}
-		required += shortest
-		for j, key := range index.Key {
-			if !longest.Has(key.Field) {
-				continue
-			}
-			root, _, _ := strings.Cut(key.Field, ".")
-			if roots[root] {
-				return nil
-			}
-			roots[root] = true
-			used[j] = true
-			if len(f.positions) == shortest {
-				if optionalStart != -1 {
-					return nil
-				}
-				optionalStart = j
-			}
-			f.positions = append(f.positions, j)
-			sub.Key = append(sub.Key, key)
-		}
-		for _, filter := range group {
-			if filter.Len() == 0 || filter.Has("$and") {
-				return nil
-			}
-			params.Filter = filter
-			branch := compileProfileBranch(&params, &sub, decoded)
-			if branch == nil || branch.plan.matches == nil {
-				return nil
-			}
-			f.branches = append(f.branches, branch)
-		}
-	}
-	// The shortest combination must end exactly where the suffix begins.
-	if optionalStart >= 0 && optionalStart != required {
+	var leaves []*profileKeyBranch
+	root := compileProfileFactor(p.Filter, index, &leaves)
+	if root == nil {
 		return nil
 	}
-	for _, present := range used[:len(roots)] {
-		if !present {
+	for i, pos := range root.positions {
+		if pos != i {
 			return nil
 		}
 	}
@@ -1130,27 +1184,20 @@ func factoredKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []stri
 				return 0, err
 			}
 		}
-		active := make([][]*profileKeyBranch, len(factors))
-		for i, f := range factors {
-			branches, err := activeProfileBranches(ctx, doc, f.branches)
-			if err != nil || len(branches) == 0 {
+		active := make([]bool, len(leaves))
+		for i, leaf := range leaves {
+			if err := ctx.Err(); err != nil {
 				return 0, err
 			}
-			active[i] = branches
+			ok, err := leaf.accepts(ctx, doc)
+			if err != nil {
+				return 0, err
+			}
+			active[i] = ok
 		}
 		tmp := make([]any, len(index.Key))
 		return base.plan.bounds.DistinctKeyCount(ctx, doc, func(values []any) bool {
-			for i, f := range factors {
-				for j, pos := range f.positions {
-					tmp[j] = values[pos]
-				}
-				if !slices.ContainsFunc(active[i], func(branch *profileKeyBranch) bool {
-					return branch.plan.matches(tmp[:len(f.positions)])
-				}) {
-					return false
-				}
-			}
-			return true
+			return root.matches(values, tmp, active)
 		})
 	}
 }

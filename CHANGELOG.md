@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Report profiler `keysExamined` for nested `$and` and `$or` products
+  above the 1,024-combination expansion limit. Check independent groups
+  against the same compound key and count overlapping hits once.
+
 - Count logical keys examined in explicit `min` and `max` ranges on
   ordinary and hashed indexes even when a filter rejects indexed values.
   Evaluate the filter after scanning the interval so hash collisions

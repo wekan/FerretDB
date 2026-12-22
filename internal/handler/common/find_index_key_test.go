@@ -137,6 +137,30 @@ func TestProfileFindKeysRanges(t *testing.T) {
 			require.Equal(t, want, hits)
 		}
 	}
+	// Compare the tree and expanded plans on the same small products.
+	// Include a scalar range that can reject one branch while its sibling
+	// still qualifies, and an alternative that accepts every suffix key.
+	for _, filter := range []*types.Document{
+		or(independent, specific),
+		or(and(groups, or(doc("obj.n", bounds), doc("obj.n", int32(1)))), doc("group", int32(3))),
+		and(or(groups, doc("group", int32(4))), or(doc("$or", shared), doc("obj.n", int32(2)))),
+	} {
+		params := &FindParams{Filter: filter}
+		expanded := FindKeyCounter(params, index, nil)
+		tree := factoredKeyCounter(params, index, nil)
+		require.NotNil(t, expanded)
+		require.NotNil(t, tree)
+		for group := range int32(6) {
+			for _, value := range []any{arr, int32(0), int32(1), int32(2), int32(5)} {
+				row := doc("group", group, "obj", doc("n", value))
+				want, err := expanded(t.Context(), row)
+				require.NoError(t, err)
+				got, err := tree(t.Context(), row)
+				require.NoError(t, err)
+				require.Equal(t, want, got, "filter %v, row %v", filter, row)
+			}
+		}
+	}
 	large := types.MakeArray(33)
 	for i := range 33 {
 		large.Append(doc("group", int32(i)))
@@ -194,11 +218,31 @@ func TestProfileFindKeysRanges(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, tc.want, hits)
 	}
+	// The first alternative exceeds the expansion budget. A second
+	// alternative can overlap it or match a key outside its intervals.
+	nested := or(query, doc("group", int32(1), "obj.n", int32(2)), doc("group", int32(33), "obj.n", int32(4)))
+	nestedCount := FindKeyCounter(&FindParams{Filter: nested}, index, nil)
+	require.NotNil(t, nestedCount)
+	for group, want := range map[int32]int{1: 4, 33: 1, 34: 0} {
+		hits, err := nestedCount(t.Context(), doc("group", group, "obj", doc("n", arr)))
+		require.NoError(t, err)
+		require.Equal(t, want, hits)
+	}
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: or(query, doc("$expr", true))}, index, nil))
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: or(query, doc("obj.n", int32(2)))}, index, nil))
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: nested}, index, []string{"group"}))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: query}, index, []string{"group"}))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: and(query, doc("group", int32(1)))}, index, nil))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: and(query, doc("missing", true))}, index, nil))
 	wider := &backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "tenant"}, {Field: "group"}, {Field: "obj.n"}}}
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: query}, wider, nil))
+	tenantCount := FindKeyCounter(&FindParams{Filter: and(doc("tenant", int32(7)), nested)}, wider, nil)
+	require.NotNil(t, tenantCount)
+	for tenant, want := range map[int32]int{7: 1, 8: 0} {
+		hits, err := tenantCount(t.Context(), doc("tenant", tenant, "group", int32(33), "obj", doc("n", arr)))
+		require.NoError(t, err)
+		require.Equal(t, want, hits)
+	}
 	paired := types.MakeArray(33)
 	for i := range 33 {
 		paired.Append(doc("tenant", int32(i), "group", int32(i+1)))

@@ -2662,6 +2662,15 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 	for i, want := range []int{2, 1, 0} {
 		require.EqualValues(t, want, rows[i]["keysExamined"], "%v", rows)
 	}
+	// The nested product overlaps a/d and the outer union adds c/d.
+	rows = profile(bson.M{"$or": bson.A{
+		bson.M{"$and": bson.A{bson.M{"$or": groups}, bson.M{"$or": choices}}},
+		bson.M{"group": "a", "v": "d"}, bson.M{"group": "c", "v": "d"},
+	}}, options.Find())
+	require.Len(t, rows, 4)
+	for i, want := range []int{2, 1, 1, 0} {
+		require.EqualValues(t, want, rows[i]["keysExamined"], "%v", rows)
+	}
 	// Only the d branch requires rank. The array document qualifies on
 	// e, but its d key has rank 1 and must not contribute another hit.
 	hint = "group_v_rank"

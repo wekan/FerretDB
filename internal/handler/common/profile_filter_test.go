@@ -168,7 +168,8 @@ func TestProfileExpressions(t *testing.T) {
 }
 
 func TestProfileExpressionScopes(t *testing.T) {
-	t.Parallel()
+	// Run serially so other parallel tests do not consume the 10 ms
+	// Match deadline while the first expression loads timezone data.
 	doc := func(a ...any) *types.Document { return must.NotFail(types.NewDocument(a...)) }
 	arr := func(a ...any) *types.Array { return must.NotFail(types.NewArray(a...)) }
 	eq := func(a, b any) *types.Document { return doc("$eq", arr(a, b)) }

@@ -509,6 +509,24 @@ key without generating 1,225 branches. A key that satisfies two score
 intervals still contributes one hit. A tenant from one pair and a group
 from another pair do not qualify unless that combination is also listed.
 
+The same rule applies when an outer `$or` includes that product.
+For example, with `pairs` and `intervals` holding the two lists above,
+the following query adds a single exception.
+
+```javascript
+db.results.find({
+  $or: [
+    { $and: [{ $or: pairs }, { $or: intervals }] },
+    { tenant: "east", group: "a", score: 2 }
+  ]
+}).hint({ tenant: 1, group: 1, score: 1 })
+```
+
+If the east tenant's group a already includes score 2, the exception
+adds no keys. Otherwise it contributes only matching keys for that
+tenant and group. The profiler checks each distinct compound key
+against the nested conditions before counting it.
+
 For the same index, one group can select tenants while another accepts
 either `{ group: "a" }` or `{ group: "b", score: 2 }`. The first branch
 accepts every score for group a. The second counts only score 2 for
