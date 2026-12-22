@@ -166,7 +166,7 @@ func ProfileKeyFilter(filter *types.Document) *types.Document {
 // ProfileLookup returns a copy for key accounting only. The caller must
 // establish that no extra field can discard a row before the handler.
 func (p QueryParams) ProfileLookup(index IndexInfo, afterRead func(*types.Document) bool) QueryParams {
-	if p.IndexHint == nil || p.Filter.Len() < 2 || index.Name == DefaultIndexName {
+	if p.Filter.Len() < 2 || index.Name == DefaultIndexName {
 		return p
 	}
 	if _, dup := p.Filter.DuplicateKey(); dup {

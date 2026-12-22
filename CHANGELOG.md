@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Count logical keys examined by automatic secondary index scans before
+  handler-only field checks such as `$size`, including reads, aggregation
+  and write batches. Cover automatic hash lookups on SQLite, PostgreSQL,
+  MySQL and MariaDB and eligible shared SQL membership scans.
+
 - Preserve profiler key counts when the handler applies a top-level
   expression or schema check after a lookup. Count hinted secondary
   and hashed index hits before additional field conditions when the

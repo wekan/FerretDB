@@ -2346,12 +2346,20 @@ func TestProfilerCompoundHash(t *testing.T) {
 		{"east", 7.1, 2, nil, bson.M{"tags": bson.M{"$size": 2}}},
 		{"east", 7.1, 2, nil, bson.M{"$expr": bson.M{"$eq": bson.A{"$rank", 99999}}}},
 	}
-	for _, tc := range cases {
+	hinted := len(cases)
+	if !setup.IsSQLStore(t) {
+		cases = append(cases, lookup{tenant: "east", operand: 7.1, hits: 2, residual: bson.M{"tags": bson.M{"$size": 2}}})
+	}
+	for i, tc := range cases {
 		filter := bson.M{"tenant": tc.tenant, "value": tc.operand}
 		for field, value := range tc.residual {
 			filter[field] = value
 		}
-		cur, err := c.Find(ctx, filter, options.Find().SetHint("tenant_hash"))
+		opts := options.Find()
+		if i < hinted {
+			opts.SetHint("tenant_hash")
+		}
+		cur, err := c.Find(ctx, filter, opts)
 		require.NoError(t, err)
 		var rows []bson.M
 		require.NoError(t, cur.All(ctx, &rows))
@@ -2522,6 +2530,15 @@ func TestProfilerSecondarySources(t *testing.T) {
 	}
 	batch(bson.M{"v": "c"})
 	batch(bson.M{"v": "c", "seen": true})
+	// The missing tags field rejects the second hit after storage reads it.
+	rejected := bson.M{"v": "c", "tags": bson.M{"$size": 2}}
+	batch(rejected)
+	require.ErrorIs(t, c.FindOne(ctx, rejected).Err(), mongo.ErrNoDocuments)
+	cur, err = c.Aggregate(ctx, mongo.Pipeline{{{"$match", rejected}}})
+	require.NoError(t, err)
+	got = nil
+	require.NoError(t, cur.All(ctx, &got))
+	require.Empty(t, got)
 	require.NoError(t, c.FindOneAndUpdate(ctx, filter, update).Err())
 	_, err = c.DeleteOne(ctx, filter)
 	require.NoError(t, err)
@@ -2531,8 +2548,8 @@ func TestProfilerSecondarySources(t *testing.T) {
 	require.NoError(t, err)
 	var rows []bson.M
 	require.NoError(t, cur.All(ctx, &rows))
-	require.Len(t, rows, 6, "%v", rows)
-	for i, want := range []int{1, 0, 2, -1, 1, 1} {
+	require.Len(t, rows, 9, "%v", rows)
+	for i, want := range []int{1, 0, 2, -1, 2, 1, 1, 1, 1} {
 		row := rows[i]
 		require.Equal(t, "IXSCAN { v: 1 }", row["planSummary"], "%v", row)
 		if want < 0 {
@@ -2541,6 +2558,7 @@ func TestProfilerSecondarySources(t *testing.T) {
 		}
 		require.EqualValues(t, want, row["keysExamined"], "%v", row)
 	}
+	require.EqualValues(t, 1, rows[6]["execStats"].(bson.M)["totalKeysExamined"])
 	require.EqualValues(t, 1, rows[1]["execStats"].(bson.M)["totalKeysExamined"])
 }
 

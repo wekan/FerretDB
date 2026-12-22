@@ -143,7 +143,15 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			params.PlanStats.IndexesUsed = []string{index.Name}
 			params.PlanStats.AddIndex(index)
 			if storedMembership(index) {
-				params.ProfileLookup(index, func(*types.Document) bool { return true })
+				params.ProfileLookup(index, func(extra *types.Document) bool {
+					if params.IndexHint != nil {
+						return true
+					}
+					// Automatic membership scans still run filterCandidates. Starting
+					// with no bindings gives every condition room to be pushed down.
+					sql, _, err := c.filterCandidates("", nil, extra)
+					return err == nil && sql == ""
+				})
 			}
 		case params.Filter.Len() == 0 && bounds == nil:
 			params.PlanStats.Summary = "COLLSCAN"

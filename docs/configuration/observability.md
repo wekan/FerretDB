@@ -532,9 +532,17 @@ hinted lookup of `{ tenant: "east", value: 7.1, tags: { $size: 2 } }`
 can examine two keys and return no documents if the east bucket holds
 7.1 and 7.9 and neither document has two tags.
 
-For hinted secondary and hashed indexes, additional field conditions
-can preserve the count when the backend confirms that they run after
-the storage read. If SQL can discard candidates before FerretDB sees
+For automatic and hinted secondary index scans, FerretDB counts hits
+before any extra field conditions that the backend confirms run after
+the storage read. For example, an automatic lookup on `v` for
+`{ v: "c", tags: { $size: 2 } }` examines one key if one document has
+`v: "c"`, even when that document has no tags and the query returns
+nothing. This also applies to verified automatic hash lookups on SQLite,
+PostgreSQL, MySQL and MariaDB. On shared SQL backends, automatic
+measurement covers eligible sparse and partial membership scans.
+Use a hint for hash lookups there.
+
+If SQL can discard candidates before FerretDB sees
 them, the count can be unavailable. Sparse and partial hashed indexes
 also limit measurement. A write batch sums the measured keys of its executed
 statements. For example, two updates that each find one document by an

@@ -88,7 +88,21 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 						// The BSON prefix check yields exact logical hits in either case.
 						lookup := params.ProfileLookup(info, func(extra *types.Document) bool {
 							where, _ := prepareWhereClause(extra)
-							return where == ""
+							if where != "" || params.IndexHint != nil {
+								return where == ""
+							}
+							// An automatic plan can also narrow rows with a side table or a
+							// different hashed index before the BSON matcher sees them.
+							if multikeyCandidates(meta, extra).where != "" {
+								return false
+							}
+							_, _, _, fields := hashedCandidates(meta, params.Filter, "")
+							for _, field := range fields {
+								if extra.Has(field) {
+									return false
+								}
+							}
+							return true
 						})
 						eligible := len(indexes) == 0 && lookup.KeyPerCandidateLookup(info)
 						stats.KeyPerCandidate = eligible && (target == "SEARCH "+meta.TableName || target == "SCAN "+meta.TableName && stats.HashPrefix != nil)

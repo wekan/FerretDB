@@ -654,6 +654,14 @@ func TestHashedKeyAccounting(t *testing.T) {
 	require.Equal(t, doc("group", "key"), hinted.PlanStats.LookupFilter)
 	require.Same(t, original, hinted.Filter)
 	require.Equal(t, 2, original.Len())
+	automatic := backends.QueryParams{Filter: original, PlanStats: new(backends.QueryPlanStats)}
+	unmeasured := automatic.ProfileLookup(index, func(*types.Document) bool { return false })
+	require.False(t, unmeasured.KeyPerCandidateLookup(index))
+	require.Nil(t, automatic.PlanStats.LookupFilter)
+	measured := automatic.ProfileLookup(index, func(extra *types.Document) bool { return extra.Has("tags") })
+	require.True(t, measured.KeyPerCandidateLookup(index))
+	require.Equal(t, doc("group", "key"), automatic.PlanStats.LookupFilter)
+	require.Same(t, original, automatic.Filter)
 	for _, op := range []string{"$expr", "$jsonSchema", "$where", "$comment"} {
 		q := backends.QueryParams{Filter: doc("group", "key", op, false)}
 		require.True(t, q.KeyPerCandidateLookup(index))

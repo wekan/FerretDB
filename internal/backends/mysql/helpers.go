@@ -153,7 +153,27 @@ func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...
 				matchingIndex := info.Name == backends.DefaultIndexName || query.hashEquality && query.hashedIndex.Index == physical
 				lookup := params.ProfileLookup(info, func(extra *types.Document) bool {
 					where, _, err := prepareWhereClause(extra)
-					return err == nil && where == ""
+					if err != nil || where != "" {
+						return false
+					}
+					if params.IndexHint != nil {
+						return true
+					}
+					// Automatic narrowing also uses generated columns and side tables.
+					// Treat every side table as ready to avoid relying on a stale cache.
+					if cond, _ := indexedNarrowing(extra, indexedFields(meta.Indexes)); cond != "" {
+						return false
+					}
+					if cond, _ := multikeyWhere("", meta, func(string) bool { return true }, extra); cond != "" {
+						return false
+					}
+					_, _, fields, _ := hashedNarrowing(params.Filter, meta.HashedIndexes())
+					for _, field := range fields {
+						if extra.Has(field) {
+							return false
+						}
+					}
+					return true
 				})
 				stats.KeyPerCandidate = rows.Len() == 1 && equality && matchingIndex && lookup.KeyPerCandidateLookup(info)
 				used = append(used, index.Name)

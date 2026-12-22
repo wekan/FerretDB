@@ -97,7 +97,15 @@ func queryPlanIndexes(data []byte, indexes []metadata.IndexInfo, table string, p
 			lookup := params.ProfileLookup(info, func(extra *types.Document) bool {
 				var placeholder metadata.Placeholder
 				where, _, err := prepareWhereClause(&placeholder, extra)
-				return err == nil && where == ""
+				if err != nil || where != "" {
+					return false
+				}
+				if params.IndexHint == nil {
+					if mk, _ := multikeyWhere(&placeholder, &metadata.Collection{Indexes: indexes}, extra); mk != "" {
+						return false
+					}
+				}
+				return true
 			})
 			stats.KeyPerCandidate = node.Condition != "" && (node.Kind == "Index Scan" || node.Kind == "Bitmap Index Scan") && lookup.KeyPerCandidateLookup(info)
 			used = append(used, index.Name)
@@ -114,7 +122,11 @@ func queryPlanIndexes(data []byte, indexes []metadata.IndexInfo, table string, p
 	// Null and absent prefix fields can use separate branches of the
 	// same index. BitmapOr returns each candidate row only once.
 	oneLookup := scans == 1 || stats.HashPrefix != nil && bitmapOr && sameBitmap
-	if stats.LookupFilter != nil && (!oneLookup || residual) {
+	// Scalar equality can also probe the array range of the same ordinary
+	// index. The heap rechecks the indexed field and merges duplicate rows.
+	// Extra fields have already passed the after-read check above.
+	ordinaryBitmap := bitmapOr && sameBitmap && stats.HashPrefix == nil && !stats.KeyPerCandidate
+	if stats.LookupFilter != nil && !ordinaryBitmap && (!oneLookup || residual) {
 		stats.KeyPerCandidate = false
 		stats.LookupFilter = nil
 	}
