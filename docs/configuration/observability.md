@@ -40,6 +40,15 @@ reports.runCommand({ profile: 0, filter: "unset" })
 
 FerretDB creates a capped `system.profile` collection with a 1 MiB size
 target and a 4096-document limit. Disable profiling before dropping it.
+To customize retention, use the setup account to create the collection
+before first enabling profiling. FerretDB rejects an existing uncapped
+collection. With a positive `max`, each successful profiling write triggers
+a check that trims the oldest records above that count.
+
+```javascript
+reports.createCollection("system.profile", { capped: true, size: 4194304, max: 10000 })
+```
+
 Each record includes `ts`, `ns`, `op`, `millis` and a command summary
 limited to the command name, collection and database. Query bodies,
 documents and credentials are omitted.

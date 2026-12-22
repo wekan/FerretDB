@@ -1525,4 +1525,30 @@ func TestDatabaseProfiler(t *testing.T) {
 	require.EqualValues(t, 1, rows[12]["nreturned"])
 	require.NotContains(t, rows[12], "cursorid")
 	require.NoError(t, logs.Drop(ctx))
+
+	// A pre-created collection must be capped. Use a small document limit to
+	// verify immediate oldest-first eviction independently of size cleanup.
+	require.NoError(t, db.CreateCollection(ctx, "system.profile"))
+	require.Error(t, local.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	require.EqualValues(t, 0, profile(-1)["was"])
+	require.NoError(t, logs.Drop(ctx))
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"create", "system.profile"}, {"capped", true}, {"size", 1048576}, {"max", 2}}).Err())
+	profile(2)
+	for n := 1; n <= 3; n++ {
+		docs := make([]any, n)
+		for j := range docs {
+			docs[j] = bson.M{"v": j}
+		}
+		_, err = c.InsertMany(ctx, docs)
+		require.NoError(t, err)
+	}
+	profile(0)
+	cur, err = logs.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 2)
+	require.EqualValues(t, 2, rows[0]["ninserted"])
+	require.EqualValues(t, 3, rows[1]["ninserted"])
+	require.NoError(t, logs.Drop(ctx))
 }

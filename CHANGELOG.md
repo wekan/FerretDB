@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Verify oldest-first profiler eviction at a custom document limit on
+  SQLite and PostgreSQL. Test rejection of uncapped profile collections.
+
 - Allow local database administrators to summarize `system.profile` with
   read-only aggregation pipelines and driver `countDocuments` calls.
   Check the grant again on each cursor batch.

@@ -84,8 +84,8 @@ newest push, and the platforms each test image publishes from its registry.
 
 - Extend `profile` to transaction statements, command errors, query plan
   statistics, documents and keys examined, and additional MongoDB filter
-  expressions. Verify capped retention and concurrent profiler changes
-  across server processes.
+  expressions. Verify size-based retention, document limits on other
+  backends and concurrent profiler changes across server processes.
 
 - Improve find key reporting for planner choices among competing indexes,
   including skew beyond the document trial window.
