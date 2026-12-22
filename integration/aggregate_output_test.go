@@ -2199,3 +2199,39 @@ func TestProfilerFilters(t *testing.T) {
 	require.Len(t, rows, 1, "%v", rows)
 	require.Equal(t, "query", rows[0]["op"])
 }
+
+func TestProfilerCompoundHash(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) {
+		t.Skip("requires capped profiler storage")
+	}
+	s := setup.SetupWithOpts(t, nil)
+	ctx, c := s.Ctx, s.Collection
+	db := c.Database()
+	docs := []any{
+		bson.M{"tenant": "east", "value": 7.1, "rank": 1},
+		bson.M{"tenant": "east", "value": 7.9, "rank": 2},
+		bson.M{"tenant": "west", "value": 7.1, "rank": 1},
+	}
+	for i := 0; i < 1024; i++ {
+		docs = append(docs, bson.M{"tenant": fmt.Sprint(i), "value": i + 10, "rank": i})
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"value", "hashed"}, {"rank", -1}}, Options: options.Index().SetName("tenant_hash")})
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	cur, err := c.Find(ctx, bson.M{"tenant": "east", "value": 7.1}, options.Find().SetHint("tenant_hash"))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 1)
+	require.Equal(t, "east", rows[0]["tenant"])
+	require.Equal(t, 7.1, rows[0]["value"])
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	var record bson.M
+	require.NoError(t, db.Collection("system.profile").FindOne(ctx, bson.M{"op": "query"}).Decode(&record))
+	require.Equal(t, `IXSCAN { tenant: 1, value: "hashed", rank: -1 }`, record["planSummary"])
+	require.EqualValues(t, 2, record["keysExamined"])
+	require.EqualValues(t, 2, record["docsExamined"])
+	require.EqualValues(t, 1, record["nreturned"])
+}

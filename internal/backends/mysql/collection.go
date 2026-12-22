@@ -142,6 +142,7 @@ type selectStatement struct {
 	sortPushdown   bool
 	limitPushdown  bool
 	hashedIndex    metadata.IndexInfo
+	hashEquality   bool
 	bounds         *indexbounds.Bounds
 }
 
@@ -196,6 +197,7 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 		filter = backends.WithoutHashedIndexFields(filter, fields)
 	}
 
+	hashEquality := hashes != ""
 	where, args, err := prepareWhereClauseWith(filter, whereOptions{textJSON: c.r.TextJSON()})
 	if err != nil {
 		return query, fallback, lazyerrors.Error(err)
@@ -244,7 +246,7 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 			a = append(a, params.Limit)
 		}
 
-		return selectStatement{sql: query, args: a, filterPushdown: w != "", sortPushdown: sort != "", limitPushdown: limitPushdown}
+		return selectStatement{hashEquality: hashEquality && narrow != "", sql: query, args: a, filterPushdown: w != "", sortPushdown: sort != "", limitPushdown: limitPushdown}
 	}
 
 	if hint == nil && hashes == "" && params.Limit == 0 {

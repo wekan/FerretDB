@@ -654,6 +654,23 @@ func TestSingleHashedLookup(t *testing.T) {
 	} {
 		require.False(t, q.SingleKeyLookup(index))
 	}
+	compound := backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "tenant"}, {Field: "group", Hashed: true}, {Field: "rank"}}}
+	filter := doc("$and", arr(doc("group", doc("$in", arr("key"))), doc("tenant", doc("$eq", "east"))))
+	lookup := backends.QueryParams{Filter: filter}
+	prefix, ok := lookup.HashedLookupPrefix(compound)
+	require.True(t, ok)
+	require.Equal(t, doc("tenant", "east"), prefix)
+	require.True(t, lookup.SingleKeyLookup(compound))
+	for _, f := range []*types.Document{
+		doc("group", "key"),
+		doc("tenant", int32(1), "group", "key"),
+		doc("tenant", "east", "group", "key", "rank", true),
+		doc("$and", arr(filter, doc("tenant", "east"))),
+		doc("tenant", doc("$in", arr("east", "west")), "group", "key"),
+	} {
+		query := backends.QueryParams{Filter: f}
+		require.False(t, query.SingleKeyLookup(compound))
+	}
 	q := backends.QueryParams{Filter: doc("group", "key")}
 	index.Sparse = true
 	require.False(t, q.SingleKeyLookup(index))

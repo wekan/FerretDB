@@ -119,6 +119,14 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	if err != nil {
 		return nil, queryError(ctx, err)
 	}
+	// Shared hash entries store the hashed component. Restrict its bucket
+	// to the requested compound prefix before counting candidates, retaining
+	// collisions for the handler's final equality check.
+	var prefix *types.Document
+	var singleBucket bool
+	if hashLookup && !onlyIDs && (len(index.Key) > 1 || params.PlanStats != nil) {
+		prefix, singleBucket = params.HashedLookupPrefix(index)
+	}
 	if params.PlanStats != nil {
 		*params.PlanStats = backends.QueryPlanStats{}
 		// Describe the logical document access path. SQL catalogs and
@@ -129,7 +137,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			params.PlanStats.IndexesUsed = []string{backends.DefaultIndexName}
 			params.PlanStats.AddIndex(backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "_id"}}})
 		case storedMembership(index) || ordinaryRange || hashLookup || hashRange:
-			params.PlanStats.KeyPerCandidate = hashLookup && params.SingleKeyLookup(index)
+			params.PlanStats.KeyPerCandidate = singleBucket
 			params.PlanStats.IndexesUsed = []string{index.Name}
 			params.PlanStats.AddIndex(index)
 		case params.Filter.Len() == 0 && bounds == nil:
@@ -138,7 +146,10 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 	source := &documentRows{ctx: ctx, rows: rows, onlyIDs: onlyIDs}
 	if !storedMembership(index) {
-		source.partial = index.PartialFilterExpression
+		source.predicate = index.PartialFilterExpression
+	}
+	if prefix != nil {
+		source.predicate = prefix
 	}
 	return &backends.QueryResult{
 		Iter:              bounds.Wrap(ctx, source, params.OrderByIndex),
@@ -169,11 +180,11 @@ func queryError(ctx context.Context, err error) error {
 }
 
 type documentRows struct {
-	ctx     context.Context
-	mu      sync.Mutex
-	rows    *sql.Rows
-	onlyIDs bool
-	partial *types.Document
+	ctx       context.Context
+	mu        sync.Mutex
+	rows      *sql.Rows
+	onlyIDs   bool
+	predicate *types.Document
 }
 
 func (it *documentRows) Next() (struct{}, *types.Document, error) {
@@ -182,10 +193,10 @@ func (it *documentRows) Next() (struct{}, *types.Document, error) {
 
 	for {
 		key, doc, err := it.next()
-		if err != nil || it.partial == nil {
+		if err != nil || it.predicate == nil {
 			return key, doc, err
 		}
-		matched, err := common.FilterDocument(doc, it.partial)
+		matched, err := common.FilterDocument(doc, it.predicate)
 		if err != nil {
 			it.close()
 			return key, nil, err

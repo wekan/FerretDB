@@ -208,7 +208,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			}
 			if params.PlanStats != nil {
 				params.PlanStats.IndexesUsed = indexes
-				params.PlanStats.KeyPerCandidate = params.PlanStats.KeyPerCandidate && len(indexes) == 1
+				params.PlanStats.KeyPerCandidate = params.PlanStats.KeyPerCandidate && len(indexes) == 1 && (hashCond != "" || params.SingleIDEquality())
 			}
 
 			return &backends.QueryResult{Iter: iter, Ordered: true}, nil
@@ -267,7 +267,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 
 	if stats := params.PlanStats; stats != nil {
-		stats.KeyPerCandidate = stats.KeyPerCandidate && len(indexes) == 1 && (bounds == nil || hashCond != "") && !distinctPushdown
+		stats.KeyPerCandidate = stats.KeyPerCandidate && len(indexes) == 1 && (hashCond != "" || bounds == nil && params.SingleIDEquality()) && !distinctPushdown
 	}
 	var result types.DocumentsIterator = iter
 	if indexes != nil && (params.PlanStats != nil || len(indexes) != 0 && tracker != nil) {

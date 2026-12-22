@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Count profiler keys for compound hashed lookups with a fixed prefix and
+  an unconstrained suffix. Exclude other prefixes from shared SQL counts
+  while retaining hash collisions within the requested prefix.
+
 - Count `keysExamined` for confirmed single-bucket hashed index lookups.
   Include collisions rejected by BSON comparisons and attribute keys to
   the cursor batch that read them.

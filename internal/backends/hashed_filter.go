@@ -249,3 +249,74 @@ func AppendNumericEqualityJSON(args []any, value any) ([]any, bool) {
 	}
 	return args, true
 }
+
+// HashedLookupPrefix recognizes one contiguous bucket with equality on
+// every preceding key. Unconstrained trailing fields do not split the bucket.
+// Shared SQL checks the returned prefix before exposing logical index hits.
+func (p *QueryParams) HashedLookupPrefix(index IndexInfo) (*types.Document, bool) {
+	if index.Sparse || index.PartialFilterExpression != nil || index.Collation != nil ||
+		p.Min.Len() != 0 || p.Max.Len() != 0 || p.StartRecordID != 0 || p.Filter.Len() == 0 {
+		return nil, false
+	}
+	var hash int
+	for hash < len(index.Key) && !index.Key[hash].Hashed {
+		hash++
+	}
+	if hash == len(index.Key) {
+		return nil, false
+	}
+	equalities := types.MakeDocument(hash + 1)
+	if !collectLookupEqualities(p.Filter, equalities, hash+1) || equalities.Len() != hash+1 {
+		return nil, false
+	}
+	for _, key := range index.Key[:hash] {
+		value, _ := equalities.Get(key.Field)
+		// Numeric, null and binary prefix comparisons can require multiple SQL
+		// alternatives. They cannot establish a single seek on every backend.
+		switch value.(type) {
+		case string, types.ObjectID, bool, time.Time, types.Timestamp:
+		default:
+			return nil, false
+		}
+	}
+	field := index.Key[hash].Field
+	value, err := equalities.Get(field)
+	if err != nil || len(ScalarEqualityHashes([]any{value})) != 1 {
+		return nil, false
+	}
+	if hash == 0 {
+		return nil, true
+	}
+	equalities.Remove(field)
+	return equalities, true
+}
+
+// Reject duplicate fields even across nested conjunctions. The storage
+// predicate could otherwise use one operand and leave the other as a filter.
+func collectLookupEqualities(filter, out *types.Document, limit int) bool {
+	for _, field := range filter.Keys() {
+		value, _ := filter.Get(field)
+		if field == "$and" {
+			branches, ok := value.(*types.Array)
+			if !ok || branches.Len() == 0 {
+				return false
+			}
+			for i := range branches.Len() {
+				branch, ok := must.NotFail(branches.Get(i)).(*types.Document)
+				if !ok || !collectLookupEqualities(branch, out, limit) {
+					return false
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(field, "$") || out.Has(field) || out.Len() >= limit {
+			return false
+		}
+		values := hashedEqualityOperands(value)
+		if len(values) != 1 {
+			return false
+		}
+		out.Set(field, values[0])
+	}
+	return true
+}

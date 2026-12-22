@@ -301,7 +301,15 @@ discards the document. For example, `distinct` can examine one key and
 return no values if the requested field is absent.
 
 FerretDB also counts entries for a confirmed equality lookup in one
-bucket of a single-field hashed index. The count includes candidates
+bucket of a hashed index. For a compound index such as
+`{ tenant: 1, value: "hashed", rank: -1 }`, a query for
+`{ tenant: "east", value: 7 }` counts only entries in that tenant’s
+bucket. Leave trailing fields such as `rank` unconstrained. Each field
+before the hash must have one string, Boolean, ObjectId, date or timestamp
+equality. Shared SQL checks these fields after fetching hash matches, so
+the count describes logical index entries, not physical SQL rows.
+
+The count includes candidates
 that fail BSON equality after the lookup. For example, the values
 `7.1`, `7.2` and `7.3` share the integer hash for `7`. With one document
 per value, a hashed lookup for `7` can report `keysExamined: 3` and

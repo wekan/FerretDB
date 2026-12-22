@@ -82,8 +82,8 @@ newest push, and the platforms each test image publishes from its registry.
   role changes across server processes. When collection-specific grants
   are added, recheck each foreign collection on cursor continuation.
 
-- Extend `profile` key counts to ordinary secondary indexes, compound and
-  multi-bucket hashed lookups, ranges, residual filters and plans with
+- Extend `profile` key counts to ordinary secondary indexes, hashed
+  lookups with missing or numeric prefixes, multiple hash buckets, ranges, residual filters and plans with
   incomplete storage statistics. Support more aggregation expressions
   in filters.
   Verify retention on remote shared SQL engines and concurrent profiler
