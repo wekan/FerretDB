@@ -591,8 +591,21 @@ the full document to check membership, which can increase read costs
 for large documents. Other backends that return full documents need
 no additional decoding. The profiler still omits counts for unavailable
 key data and unsupported predicates. An explicit `{ locale: "simple" }`
-uses the same binary index counts as an omitted collation. Locale-aware
-finds use a scan and do not claim a locale-specific index lookup.
+uses the same binary index counts as an omitted collation.
+
+For a confirmed scan of a collated B-tree index, the profiler counts
+distinct encoded tuples per document. For example, with English strength 1,
+`{ k: ["École", "ecole", "Z"] }` contributes two keys to a full scan and
+one key to an equality lookup for `ecole`. A second document containing
+`ECOLE` contributes another key. Overlapping ranges in a single-index
+union count a matching tuple once. Explicit `min` and `max` bounds use the
+index locale before any residual filter runs.
+
+The count covers logical matches. It can differ from a MongoDB execution
+plan that includes additional index seeks. A confirmed collection scan
+still reports zero keys. Shared SQL reports a logical index scan when
+FerretDB expands and orders collated tuples in the handler. For a partial
+index, the membership test uses the original BSON with the index locale.
 
 For a sparse index on `v`, a document with `v: null` contributes one
 key. A document without `v` contributes none. A compound sparse key

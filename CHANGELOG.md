@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Count distinct collated index tuples per document in profiler
+  `keysExamined` totals. Handle bounded scans, overlapping predicates
+  on one index and partial index membership across cursor batches.
+
 - Support `returnKey` and index, sort and record ID metadata in locale-aware
   finds. Project the selected index's comparison keys for collated B-tree
   scans, including matching array elements and bounded scans.

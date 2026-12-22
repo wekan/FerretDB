@@ -205,6 +205,29 @@ type profiledSource struct {
 	count           func(context.Context, *types.Document) (int, error)
 }
 
+// profileKeyCounter compares private key values in index order. Keep the
+// source BSON intact for later filtering, projection and cursor batches.
+func profileKeyCounter(p *common.FindParams, index *backends.IndexInfo, decoded []string) func(context.Context, *types.Document) (int, error) {
+	if index == nil || index.Collation.Len() == 0 && p.Collation == nil {
+		return common.FindKeyCounter(p, index, decoded)
+	}
+	spec, _ := p.Collation.(*types.Document)
+	scan := *p
+	scan.Collation = nil
+	if !indexCollationsEqual(index.Collation, spec) && common.FilterUsesStringComparison(scan.Filter) {
+		// A mismatched string comparison is a residual predicate.
+		scan.Filter = nil
+	}
+	if index.Collation.Len() == 0 {
+		return common.FindKeyCounter(&scan, index, decoded)
+	}
+	encode, err := readComparisonKey(index.Collation)
+	if err != nil {
+		return nil
+	}
+	return common.CollatedKeyCounter(&scan, index, decoded, encode)
+}
+
 func (s *profiledSource) Next() (struct{}, *types.Document, error) {
 	key, doc, err := s.DocumentsIterator.Next()
 	if p := s.plan; p != nil {
@@ -214,7 +237,7 @@ func (s *profiledSource) Next() (struct{}, *types.Document, error) {
 			if p.LookupFilter != nil {
 				params.Filter = p.LookupFilter
 			}
-			s.count = common.FindKeyCounter(params, p.SingleIndex, p.DecodedFields)
+			s.count = profileKeyCounter(params, p.SingleIndex, p.DecodedFields)
 		}
 		s.qp = nil
 		switch {

@@ -2945,3 +2945,69 @@ func TestOutputLocaleCollation(t *testing.T) {
 	require.EqualValues(t, 66, ce.Code)
 	require.NoError(t, target.FindOne(ctx, bson.M{"_id": 9, "key": "École"}).Err())
 }
+
+func TestProfileLocaleCollation(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) {
+		t.Skip("requires local profiler")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	locale := &options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "status": "OPEN", "k": bson.A{"École", "ecole", "Z"}},
+		bson.M{"_id": 2, "status": "closed", "k": "ECOLE"},
+		bson.M{"_id": 3, "k": "other"},
+	})
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"k", 1}}, Options: options.Index().SetName("local").SetCollation(locale)})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name       string
+		filter     bson.M
+		want, keys int
+		bounded    bool
+	}{
+		{"Full", bson.M{}, 3, 4, false},
+		{"Equality", bson.M{"k": "ecole"}, 2, 2, false},
+		{"Union", bson.M{"$or": bson.A{bson.M{"k": "ecole"}, bson.M{"k": bson.M{"$in": bson.A{"École", "z"}}}}}, 2, 3, false},
+		{"Interval", bson.M{"_id": 2}, 1, 2, true},
+		{"Partial", bson.M{}, 1, 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := options.Find().SetHint("local").SetCollation(locale).SetBatchSize(1)
+			if tc.name == "Partial" {
+				_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"k", 1}, {"status", 1}}, Options: options.Index().SetName("partial").SetCollation(locale).SetPartialFilterExpression(bson.M{"status": "open"})})
+				require.NoError(t, err)
+				opts.SetHint("partial")
+			}
+			if tc.bounded {
+				opts.SetMin(bson.D{{"k", "ECOLE"}}).SetMax(bson.D{{"k", "f"}})
+			}
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+			cur, err := c.Find(ctx, tc.filter, opts)
+			require.NoError(t, err)
+			var got []bson.M
+			require.NoError(t, cur.All(ctx, &got))
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+			require.Len(t, got, tc.want)
+			logs := db.Collection("system.profile")
+			cur, err = logs.Find(ctx, bson.M{"ns": db.Name() + "." + c.Name()})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.NoError(t, logs.Drop(ctx))
+			require.NotEmpty(t, rows)
+			var total int64
+			for _, row := range rows {
+				require.Contains(t, row, "keysExamined", "%v", row)
+				total += row["keysExamined"].(int64)
+			}
+			if rows[0]["planSummary"] == "COLLSCAN" {
+				require.False(t, setup.IsSQLite(t) || setup.IsSQLStore(t), "%v", rows)
+				require.EqualValues(t, 0, total)
+				return
+			}
+			require.EqualValues(t, tc.keys, total, "%v", rows)
+		})
+	}
+}

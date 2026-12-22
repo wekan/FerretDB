@@ -138,7 +138,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			params.PlanStats.KeyPerCandidate = params.SingleIDEquality() && bounds == nil && index.PartialFilterExpression == nil
 			params.PlanStats.IndexesUsed = []string{backends.DefaultIndexName}
 			params.PlanStats.AddIndex(backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "_id"}}})
-		case storedMembership(index) || ordinaryRange || hashLookup || hashRange:
+		case storedMembership(index) || ordinaryRange || hashLookup || hashRange || index.Collation != nil && bounds != nil:
 			params.PlanStats.KeyPerCandidate = countHashKeys
 			params.PlanStats.IndexesUsed = []string{index.Name}
 			params.PlanStats.AddIndex(index)

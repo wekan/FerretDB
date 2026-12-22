@@ -24,6 +24,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -1244,6 +1245,55 @@ func factoredKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []stri
 		return base.plan.bounds.DistinctKeyCount(ctx, doc, func(values []any) bool {
 			return root.matches(values, tmp, active)
 		})
+	}
+}
+
+// CollatedKeyCounter counts encoded tuples with the same interval and union
+// rules as ordinary indexes. Membership predicates see the original BSON.
+func CollatedKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string, encode aggregations.Collation) func(context.Context, *types.Document) (int, error) {
+	scan := *p
+	plain := *index
+	plain.Collation = nil
+	partial := plain.PartialFilterExpression
+	if partial != nil && len(decoded) > 0 && !partialFieldsDecoded(partial, decoded) {
+		return nil
+	}
+	plain.PartialFilterExpression = nil
+	// Only scalar comparisons and logical combinations are accepted by the
+	// binary counter. Transform their values, never the field or operator names.
+	transform := func(doc *types.Document) *types.Document {
+		if doc == nil {
+			return nil
+		}
+		return encode.Key(doc).(*types.Document)
+	}
+	scan.Filter, scan.Min, scan.Max = transform(scan.Filter), transform(scan.Min), transform(scan.Max)
+	count := FindKeyCounter(&scan, &plain, decoded)
+	if count == nil {
+		return nil
+	}
+	roots := make(map[string]struct{})
+	for _, k := range index.Key {
+		if k.Hashed || k.Plane2D || k.Sphere2D || k.Text {
+			return nil
+		}
+		root, _, _ := strings.Cut(k.Field, ".")
+		roots[root] = struct{}{}
+	}
+	return func(ctx context.Context, doc *types.Document) (int, error) {
+		if partial != nil {
+			member, err := FilterDocumentContext(aggregations.WithCollation(ctx, encode), doc, partial)
+			if err != nil || !member {
+				return 0, err
+			}
+		}
+		keys := types.MakeDocument(len(roots))
+		for root := range roots {
+			if v, err := doc.Get(root); err == nil {
+				keys.Set(root, encode.Key(v))
+			}
+		}
+		return count(aggregations.WithCollation(ctx, nil), keys)
 	}
 }
 
