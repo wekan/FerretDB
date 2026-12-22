@@ -3654,3 +3654,57 @@ func TestBucketLocaleCollation(t *testing.T) {
 	invalid(bson.M{"$bucket": fixed}, 40194, locale)
 	invalid(bson.M{"$bucketAuto": bson.M{"groupBy": "$label", "buckets": 2, "output": bson.M{"n": bson.M{"$sum": bson.M{"$meta": "textScore"}}}}}, 238, locale)
 }
+
+func TestSeriesLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "site": "École", "tick": 1, "reading": 10, "label": "Item2", "state": "Ready"},
+		bson.M{"_id": 2, "site": "ECOLE", "tick": 3, "reading": 30, "label": "Item10"},
+		bson.M{"_id": 3, "site": "Other", "tick": 2, "label": "Item3"},
+	})
+	require.NoError(t, err)
+	locale := options.Aggregate().SetCollation(&options.Collation{Locale: "en", Strength: 1, NumericOrdering: true})
+	run := func(p mongo.Pipeline, opts ...*options.AggregateOptions) []bson.M {
+		t.Helper()
+		cur, err := c.Aggregate(ctx, p, opts...)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		return rows
+	}
+	fields := bson.A{"site"}
+	same := bson.M{"$eq": bson.A{"$site", "ecole"}}
+	series := mongo.Pipeline{
+		{{"$densify", bson.M{"field": "tick", "partitionByFields": fields, "range": bson.M{"step": 1, "bounds": "partition"}}}},
+		{{"$fill", bson.M{"partitionByFields": fields, "sortBy": bson.M{"tick": 1}, "output": bson.M{
+			"reading": bson.M{"method": "linear"}, "state": bson.M{"method": "locf"}, "selected": bson.M{"value": same},
+		}}}},
+		{{"$sort", bson.D{{"site", 1}, {"tick", 1}}}},
+	}
+	require.Len(t, run(series), 3)
+	rows := run(series, locale)
+	require.Len(t, rows, 4)
+	require.Equal(t, "École", rows[1]["site"])
+	require.EqualValues(t, 2, rows[1]["tick"])
+	require.EqualValues(t, 20, rows[1]["reading"])
+	require.Equal(t, true, rows[1]["selected"])
+	require.Equal(t, "ECOLE", rows[2]["site"])
+	require.Equal(t, "Ready", rows[2]["state"])
+	require.Nil(t, rows[3]["state"])
+	require.Equal(t, false, rows[3]["selected"])
+	fill := bson.M{"partitionBy": same, "sortBy": bson.M{"label": 1}, "output": bson.M{"state": bson.M{"method": "locf"}}}
+	rows = run(mongo.Pipeline{
+		{{"$fill", fill}},
+		{{"$match", bson.M{"_id": 2}}},
+		{{"$replaceRoot", bson.M{"newRoot": bson.M{"values": bson.A{"ready", "stop"}, "state": "$state"}}}},
+		{{"$unwind", "$values"}},
+		{{"$replaceWith", bson.M{"ok": bson.M{"$eq": bson.A{"$values", "$state"}}, "drop": "$values"}}},
+		{{"$unset", "drop"}},
+	}, locale)
+	require.Equal(t, []bson.M{{"ok": true}, {"ok": false}}, rows)
+	fill["partitionBy"] = bson.M{"$meta": "textScore"}
+	_, err = c.Aggregate(ctx, mongo.Pipeline{{{"$fill", fill}}}, locale)
+	var failure mongo.CommandError
+	require.ErrorAs(t, err, &failure)
+	require.EqualValues(t, 238, failure.Code)
+}

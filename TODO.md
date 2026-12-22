@@ -65,7 +65,7 @@ newest push, and the platforms each test image publishes from its registry.
   Extend locale-aware aggregation to $meta, JavaScript expressions and
   stages beyond match, sort, skip, limit, count, group, project, set, addFields,
   setWindowFields, lookup, graphLookup, unionWith, bucket, bucketAuto,
-  sortByCount and facet.
+  sortByCount, facet, densify, fill, unwind, unset, replaceRoot and replaceWith.
   Extend locale-specific find execution to collated index selection.
   Extend locale comparisons to writes and remaining read commands
   beyond unhinted find, count, distinct and counting pipelines.

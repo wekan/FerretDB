@@ -1418,8 +1418,8 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 					return ctx, unsupported
 				}
 			}
-		case "$sort", "$skip", "$limit", "$count":
-		case "$project", "$set", "$addFields", "$sortByCount":
+		case "$sort", "$skip", "$limit", "$count", "$densify", "$unset", "$unwind":
+		case "$project", "$set", "$addFields", "$sortByCount", "$fill", "$replaceRoot", "$replaceWith":
 			if !common.CollatableOperand(arg) {
 				return ctx, unsupported
 			}

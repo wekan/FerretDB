@@ -301,8 +301,8 @@ func setFillPartitionField(key *types.Document, path []string, expression string
 	setFillPartitionField(child, path[1:], expression)
 }
 
-func (f *fill) partitionKey(doc *types.Document) (any, error) {
-	key, err := operators.EvaluateExpressionPreservingMissing(f.partitionBy, doc)
+func (f *fill) partitionKey(ctx context.Context, doc *types.Document) (any, error) {
+	key, err := operators.EvaluateExpressionPreservingMissingContext(ctx, f.partitionBy, doc)
 	if err != nil {
 		return nil, processGroupStageError(err)
 	}
@@ -352,7 +352,7 @@ func (f *fill) Process(ctx context.Context, iter types.DocumentsIterator, closer
 }
 
 func (f *fill) applyMethods(ctx context.Context, docs []*types.Document) ([]*types.Document, error) {
-	partitions, err := partitionDocuments(ctx, docs, f.partitionKey)
+	partitions, err := partitionDocuments(ctx, docs, func(doc *types.Document) (any, error) { return f.partitionKey(ctx, doc) })
 	if err != nil {
 		return nil, err
 	}

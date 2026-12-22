@@ -634,17 +634,16 @@ func (s *setWindowFields) partition(ctx context.Context, docs []*types.Document)
 		return [][]*types.Document{docs}, nil
 	}
 
-	locale := aggregations.ReadCollation(ctx)
 	return partitionDocuments(ctx, docs, func(doc *types.Document) (any, error) {
 		key, _, err := evaluateOperand(ctx, s.partitionBy, doc)
-		if err != nil {
-			return nil, err
-		}
-		return locale.Key(key), nil
+		return key, err
 	})
 }
 
+// partitionDocuments groups by private comparison keys so filling, densifying
+// and window calculations can reuse the original BSON values for output.
 func partitionDocuments(ctx context.Context, docs []*types.Document, keyFor func(*types.Document) (any, error)) ([][]*types.Document, error) {
+	locale := aggregations.ReadCollation(ctx)
 	var keys []any
 	var parts [][]*types.Document
 
@@ -657,6 +656,7 @@ func partitionDocuments(ctx context.Context, docs []*types.Document, keyFor func
 			return nil, err
 		}
 
+		key = locale.Key(key)
 		idx := -1
 
 		for i, k := range keys {

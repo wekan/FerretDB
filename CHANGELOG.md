@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Compare partition keys with the aggregation locale in `$densify` and
+  `$fill`. Apply the locale to fill expressions and allow `$unwind`,
+  `$unset`, `$replaceRoot` and `$replaceWith` in locale-aware pipelines.
+
 - Compare `$bucket` boundaries and defaults using the aggregation locale.
   Keep equivalent values together in `$bucketAuto` and `$sortByCount`,
   including inside `$facet` branches, and preserve original bucket labels.
