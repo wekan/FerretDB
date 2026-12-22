@@ -3591,6 +3591,10 @@ func TestStringLocaleCollation(t *testing.T) {
 	require.Equal(t, []bson.M{{"_id": "École-2024", "first": "Item2", "size": int32(2)}}, run(options.Aggregate().SetCollation(locale)))
 	// Validate command variables even when the pipeline never reads them.
 	bindings := bson.M{"hidden": bson.M{"$cond": bson.A{true, "ok", bson.M{"$function": bson.M{"body": "function(){return 1}", "args": bson.A{}, "lang": "js"}}}}}
+	cur, err := c.Aggregate(ctx, pipeline, options.Aggregate().SetCollation(locale).SetLet(bindings))
+	require.NoError(t, err)
+	require.NoError(t, cur.Close(ctx))
+	bindings["hidden"] = bson.M{"$cond": bson.A{true, "ok", bson.M{"$meta": "unknown"}}}
 	_, err = c.Aggregate(ctx, pipeline, options.Aggregate().SetCollation(locale).SetLet(bindings))
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)

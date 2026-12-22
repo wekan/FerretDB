@@ -470,10 +470,34 @@ db.schools.aggregate([
 Locale-aware reads accept FerretDB's registered built-in expressions in
 supported stages, filters and projections, subject to the usual operator
 and stage restrictions. Aggregation expressions can read `$meta` values
-for `vectorSearchScore`, `score` and `scoreDetails`. Locale comparisons
+for `searchScore`, `textScore`, `vectorSearchScore`, `score` and `scoreDetails`. Locale comparisons
 apply to `$score` expressions before normalization, and to `$redact`
-decisions at each document level. Other metadata expressions, `$function`
-and JavaScript accumulators still require binary collation.
+decisions at each document level.
+
+### JavaScript and collation
+
+MongoDB expressions in `$function.args` use the operation locale. JavaScript
+receives the original strings and uses JavaScript comparison rules. MongoDB
+expressions that compare a returned string use the operation locale again.
+
+```javascript
+db.schools.aggregate([
+  { $project: { checks: { $function: {
+      body: "function(name, matches) { return [name, name === 'ecole', matches] }",
+      args: ["$name", { $eq: ["$name", "ecole"] }],
+      lang: "js"
+  } } } }
+], { collation: { locale: "en", strength: 1 } })
+```
+
+For `name: "École"`, the result is `checks: ["École", false, true]`.
+Likewise, a find filter can combine locale-aware predicates with `$where`,
+whose JavaScript sees the original document.
+
+For a JavaScript `$accumulator` in `$group`, use a document key such as
+`_id: { name: "$name" }` to expose `$name` to `initArgs`. The initializer
+reads the group key. The `accumulateArgs` expressions read each input
+document. Both sets of expressions use the command collation.
 
 ### String expressions and collation
 

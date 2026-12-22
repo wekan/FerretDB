@@ -239,6 +239,8 @@ func TestFusionLocaleCollation(t *testing.T) {
 			if stage == "$scoreFusion" {
 				branch[0] = match
 				spec["combination"] = bson.M{"method": "expression", "expression": bson.M{"$function": bson.M{"body": "function(){return 1}", "args": bson.A{}, "lang": "js"}}}
+				require.NoError(t, c.Database().RunCommand(ctx, cmd).Err())
+				spec["combination"] = bson.M{"method": "expression", "expression": bson.M{"$meta": "unknown"}}
 				assertUnsupported()
 			}
 		}

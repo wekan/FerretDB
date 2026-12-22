@@ -23,6 +23,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -659,4 +660,48 @@ func TestAggregateJavaScriptTiming(t *testing.T) {
 	for _, source := range []any{"return this.a===1", "this.a===1;", primitive.JavaScript("function(){return this.a===1}")} {
 		require.NoError(t, c.FindOne(ctx, bson.D{{"$where", source}}).Err())
 	}
+}
+
+func TestJavaScriptLocaleCollation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "name": "École", "key": "Item2"},
+		bson.M{"_id": 2, "name": "ECOLE", "key": "Item10"},
+	})
+	require.NoError(t, err)
+	locale := &options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}
+	fn := func(body string, args ...any) bson.M {
+		return bson.M{"$function": bson.M{"body": body, "args": bson.A(args), "lang": "js"}}
+	}
+	eq := bson.M{"$eq": bson.A{"$name", "ecole"}}
+	lt := bson.M{"$lt": bson.A{"$key", "item10"}}
+	identity := fn("function(s){return s}", "$name")
+	run := func(stages ...bson.M) []bson.M {
+		t.Helper()
+		cur, err := c.Aggregate(ctx, stages, options.Aggregate().SetCollation(locale))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		return rows
+	}
+	rows := run(bson.M{"$sort": bson.M{"_id": 1}}, bson.M{"$project": bson.M{
+		"original": identity, "outside": bson.M{"$eq": bson.A{identity, "ecole"}},
+		"inside": fn("function(s, same, first){return [s === 'ecole',same,first]}", "$name", eq, lt),
+	}})
+	require.Len(t, rows, 2)
+	for i, name := range []string{"École", "ECOLE"} {
+		require.Equal(t, name, rows[i]["original"])
+		require.Equal(t, true, rows[i]["outside"])
+		require.Equal(t, bson.A{false, true, i == 0}, rows[i]["inside"])
+	}
+	acc := bson.M{"init": "function(ok){return ok ? 10 : 0}", "initArgs": bson.A{eq},
+		"accumulate": "function(n,first){return first ? n+1 : n}", "accumulateArgs": bson.A{lt},
+		"merge": "function(a,b){return a+b}", "lang": "js"}
+	rows = run(bson.M{"$group": bson.M{"_id": bson.M{"name": identity}, "n": bson.M{"$accumulator": acc}}})
+	require.Len(t, rows, 1)
+	require.EqualValues(t, 11, rows[0]["n"])
+	var doc bson.M
+	require.NoError(t, c.FindOne(ctx, bson.M{"name": "ecole", "$where": "function(){return this.name === 'ECOLE'}"}, options.FindOne().SetCollation(locale)).Decode(&doc))
+	require.EqualValues(t, 2, doc["_id"])
 }

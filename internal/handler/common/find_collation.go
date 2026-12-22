@@ -82,8 +82,6 @@ func CollatableOperand(value any) bool {
 					default:
 						return false
 					}
-				case "$function":
-					return false
 				}
 				// Built-in expressions evaluate original BSON. Operators that
 				// compare values obtain comparison keys from the operation context.
@@ -113,8 +111,8 @@ func collatableFilter(filter *types.Document) bool {
 	for _, k := range filter.Keys() {
 		v := must.NotFail(filter.Get(k))
 		switch k {
-		case "$text":
-			// Tokenization and language options are handled by the text matcher.
+		case "$text", "$where":
+			// The text matcher and JavaScript runtime consume original BSON values.
 			continue
 		case "$expr":
 			if !CollatableOperand(v) {

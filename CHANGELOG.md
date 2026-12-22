@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Allow `$function`, JavaScript `$accumulator` and `$where` with locale-aware
+  queries. Apply collation to MongoDB expression arguments and comparisons
+  around JavaScript calls while preserving the original values in JavaScript.
+
 - Support locale-aware input pipelines for `$out` and `$merge`. Match
   destination keys using the command collation, check the unique index
   again at execution and preserve immutable keys in matched pipelines.

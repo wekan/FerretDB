@@ -1513,7 +1513,7 @@ func collatableGroup(group *types.Document, hasGroupKey bool) bool {
 				return false
 			}
 			switch acc.Command() {
-			case "$addToSet", "$avg", "$bottom", "$bottomN", "$concatArrays", "$count",
+			case "$accumulator", "$addToSet", "$avg", "$bottom", "$bottomN", "$concatArrays", "$count",
 				"$first", "$firstN", "$last", "$lastN", "$max", "$maxN", "$median", "$mergeObjects",
 				"$min", "$minN", "$percentile", "$push", "$setUnion", "$stdDevPop", "$stdDevSamp",
 				"$sum", "$top", "$topN":
