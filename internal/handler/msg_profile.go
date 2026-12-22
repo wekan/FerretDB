@@ -181,13 +181,16 @@ func (h *Handler) MsgProfile(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg,
 
 type profileReadKey struct{}
 type profileRead struct {
-	execution   *cursor.AggregateStats
-	stats       *explainReadStats
-	journal     *int64
-	pending     *backends.QueryPlanStats
-	writePlans  []string
-	unknownPlan bool
-	findBatch   bool
+	aggregateKeys           cursor.KeyCount
+	execution               *cursor.AggregateStats
+	stats                   *explainReadStats
+	journal                 *int64
+	pending                 *backends.QueryPlanStats
+	pendingStart, writeKeys int64
+	unknownKeys             bool
+	writePlans              []string
+	unknownPlan             bool
+	findBatch               bool
 }
 
 // Storage can defer plan selection until the first read, even for empty results.
@@ -195,14 +198,21 @@ type profiledSource struct {
 	types.DocumentsIterator
 	execution *cursor.AggregateStats
 	plan      *backends.QueryPlanStats
+	idSeek    bool
 }
 
 func (s *profiledSource) Next() (struct{}, *types.Document, error) {
 	key, doc, err := s.DocumentsIterator.Next()
 	if p := s.plan; p != nil {
 		s.plan = nil
-		if p.Summary == "COLLSCAN" {
+		switch {
+		case p.IDSeek:
+			s.idSeek = true
+			s.execution.Seeks++
+		case p.Summary == "COLLSCAN":
 			s.execution.Scans++
+		default:
+			s.execution.UnknownKeys = true
 		}
 		for _, name := range p.IndexesUsed {
 			if !slices.Contains(s.execution.Indexes, name) {
@@ -210,12 +220,18 @@ func (s *profiledSource) Next() (struct{}, *types.Document, error) {
 			}
 		}
 	}
+	if err == nil {
+		s.execution.Tracked++
+		if s.idSeek {
+			s.execution.Keys++
+		}
+	}
 	return key, doc, err
 }
 
 func aggregateInput(source types.DocumentsIterator, candidates *int64, execution *cursor.AggregateStats, plan *backends.QueryPlanStats) types.DocumentsIterator {
 	if execution != nil && plan != nil {
-		source = &profiledSource{source, execution, plan}
+		source = &profiledSource{DocumentsIterator: source, execution: execution, plan: plan}
 	}
 	return iterator.WithCount(source, candidates)
 }
@@ -264,6 +280,7 @@ func queryWriteTargets(ctx context.Context, c backends.Collection, qp *backends.
 	result.Iter = iterator.WithCount(result.Iter, &r.stats.candidates)
 	r.finishWritePlan()
 	r.pending = &plan
+	r.pendingStart = r.stats.candidates
 	return result, nil
 }
 
@@ -275,6 +292,12 @@ func (r *profileRead) finishWritePlan() {
 		return
 	}
 	r.pending = nil
+	switch {
+	case plan.IDSeek:
+		r.writeKeys += r.stats.candidates - r.pendingStart
+	case plan.Summary != "COLLSCAN":
+		r.unknownKeys = true
+	}
 	if plan.Summary == "" {
 		r.unknownPlan = true
 	} else if !r.unknownPlan && !slices.Contains(r.writePlans, plan.Summary) {
@@ -439,9 +462,17 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 			}
 			if summary := r.stats.plan.Summary; summary != "" {
 				doc.Set("planSummary", summary)
-				if summary == "RECORD_STORE_FAST_COUNT" || summary == "COLLSCAN" && name != "aggregate" && (name != "getMore" || r.findBatch) {
+				switch {
+				case len(r.writePlans) > 0 && !r.unknownKeys:
+					doc.Set("keysExamined", r.writeKeys)
+				case r.stats.plan.IDSeek && name != "aggregate":
+					doc.Set("keysExamined", r.stats.candidates)
+				case summary == "RECORD_STORE_FAST_COUNT" || summary == "COLLSCAN" && name != "aggregate" && (name != "getMore" || r.findBatch):
 					doc.Set("keysExamined", int64(0))
 				}
+			}
+			if r.aggregateKeys.Known {
+				doc.Set("keysExamined", r.aggregateKeys.Value)
 			}
 			r.stats.addTo(doc)
 			doc.Set("docsExamined", r.stats.candidates)
@@ -450,10 +481,14 @@ func (h *Handler) recordProfile(ctx context.Context, dbName, collection, name st
 				for _, name := range a.Indexes {
 					indexes.Append(name)
 				}
-				doc.Set("execStats", must.NotFail(types.NewDocument(
+				stats := must.NotFail(types.NewDocument(
 					"isEOF", int32(1), "nReturned", a.Returned, "totalDocsExamined", a.Examined,
 					"collectionScans", a.Scans, "indexesUsed", indexes,
-				)))
+				))
+				if keys := a.KeyTotal(); keys.Known {
+					stats.Set("totalKeysExamined", keys.Value)
+				}
+				doc.Set("execStats", stats)
 			}
 		}
 	}

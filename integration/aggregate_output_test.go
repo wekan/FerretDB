@@ -1885,7 +1885,9 @@ func TestProfilerPlans(t *testing.T) {
 	require.Equal(t, bson.A{"_id_"}, rows[1]["indexesUsed"])
 	require.Equal(t, "IXSCAN { _id: 1 }, COLLSCAN", rows[2]["planSummary"], "%v", rows[2])
 	require.Equal(t, bson.A{"_id_"}, rows[2]["indexesUsed"])
-	require.NotContains(t, rows[2], "keysExamined")
+	require.EqualValues(t, 1, rows[1]["keysExamined"], "%v", rows[1])
+	require.EqualValues(t, 2, rows[2]["keysExamined"], "%v", rows[2])
+	require.NotContains(t, rows[0], "keysExamined")
 	require.NoError(t, logs.Drop(ctx))
 
 	// A branch opened only on getMore still belongs to the originating plan.
@@ -1937,7 +1939,9 @@ func TestProfilerPlans(t *testing.T) {
 	require.NotContains(t, rows[0], "execStats")
 	require.Equal(t, "COLLSCAN", rows[1]["planSummary"])
 	require.EqualValues(t, 0, rows[1]["docsExamined"])
-	require.Equal(t, bson.M{"isEOF": int32(1), "nReturned": int64(1), "totalDocsExamined": int64(2), "collectionScans": int64(1), "indexesUsed": bson.A{"_id_"}}, rows[1]["execStats"])
+	require.EqualValues(t, 1, rows[0]["keysExamined"], "%v", rows)
+	require.EqualValues(t, 0, rows[1]["keysExamined"])
+	require.Equal(t, bson.M{"isEOF": int32(1), "nReturned": int64(1), "totalKeysExamined": int64(1), "totalDocsExamined": int64(2), "collectionScans": int64(1), "indexesUsed": bson.A{"_id_"}}, rows[1]["execStats"])
 
 	require.NoError(t, logs.Drop(ctx))
 	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 1}, {"filter", bson.M{"execStats.collectionScans": 2}}}).Err())
@@ -1946,7 +1950,33 @@ func TestProfilerPlans(t *testing.T) {
 	require.NoError(t, cur.All(ctx, &docs))
 	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}, {"filter", "unset"}}).Err())
 	var record bson.M
-	require.NoError(t, logs.FindOne(ctx, bson.M{"execStats.nReturned": 2, "execStats.totalDocsExamined": 2}).Decode(&record))
+	require.NoError(t, logs.FindOne(ctx, bson.M{"execStats.nReturned": 2, "execStats.totalDocsExamined": 2, "execStats.totalKeysExamined": 0}).Decode(&record))
+
+	require.NoError(t, logs.Drop(ctx))
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	cur, err = c.Find(ctx, bson.M{"_id": "key0001"}, options.Find().SetBatchSize(1))
+	require.NoError(t, err)
+	require.NoError(t, cur.All(ctx, &docs))
+	require.ErrorIs(t, c.FindOne(ctx, bson.M{"_id": "not-present"}).Err(), mongo.ErrNoDocuments)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"count", c.Name()}, {"query", bson.M{"_id": "key0001"}}}).Err())
+	_, err = c.Distinct(ctx, "group", bson.M{"_id": "key0001"})
+	require.NoError(t, err)
+	values, err := c.Distinct(ctx, "missing", bson.M{"_id": "key0001"})
+	require.Empty(t, values)
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	cur, err = logs.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 6, "%v", rows)
+	for i, want := range []int{1, 0, 0, 1, 1, 1} {
+		if i == 2 && setup.IsMySQL(t) && rows[i]["planSummary"] == nil {
+			require.NotContains(t, rows[i], "keysExamined")
+			continue
+		}
+		require.EqualValues(t, want, rows[i]["keysExamined"], "%v", rows[i])
+	}
 }
 
 // TestProfilerRetention measures the wire size to include namespace and command overhead.

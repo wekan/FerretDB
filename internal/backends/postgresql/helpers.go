@@ -43,10 +43,12 @@ func unmarshalExplain(b []byte) (*types.Document, error) {
 }
 
 type queryPlanNode struct {
-	Kind  string          `json:"Node Type"`
-	Table string          `json:"Relation Name"`
-	Index string          `json:"Index Name"`
-	Plans []queryPlanNode `json:"Plans"`
+	Condition string          `json:"Index Cond"`
+	Filter    string          `json:"Filter"`
+	Kind      string          `json:"Node Type"`
+	Table     string          `json:"Relation Name"`
+	Index     string          `json:"Index Name"`
+	Plans     []queryPlanNode `json:"Plans"`
 }
 
 // queryPlanIndexes collects registered index names in plan order, including
@@ -71,6 +73,7 @@ func queryPlanIndexes(data []byte, indexes []metadata.IndexInfo, table string, s
 		}
 		if index, ok := names[node.Index]; ok {
 			stats.AddIndex(index.BackendInfo())
+			stats.IDSeek = index.Name == backends.DefaultIndexName && node.Condition != "" && node.Filter == "" && node.Kind == "Index Scan" && len(used) == 0
 			used = append(used, index.Name)
 			delete(names, node.Index)
 		}

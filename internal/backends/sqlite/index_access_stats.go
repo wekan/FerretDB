@@ -78,6 +78,7 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 				if stats != nil {
 					if info, err := index.BackendInfo(); err == nil {
 						stats.AddIndex(info)
+						stats.IDSeek = index.Name == backends.DefaultIndexName && target == "SEARCH "+meta.TableName && len(indexes) == 0
 					}
 				}
 				seen[index.Name] = true

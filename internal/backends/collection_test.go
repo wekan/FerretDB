@@ -610,3 +610,27 @@ func TestListCollections(t *testing.T) {
 		})
 	}
 }
+
+func TestSingleIDEquality(t *testing.T) {
+	t.Parallel()
+	doc := func(args ...any) *types.Document { return must.NotFail(types.NewDocument(args...)) }
+	arr := func(args ...any) *types.Array { return must.NotFail(types.NewArray(args...)) }
+	for _, value := range []any{"key", types.NewObjectID(), doc("$eq", "key"), doc("$in", arr("key"))} {
+		q := backends.QueryParams{Filter: doc("_id", value)}
+		require.True(t, q.SingleIDEquality())
+	}
+	for _, q := range []backends.QueryParams{
+		{},
+		{Filter: doc("field", "key")},
+		{Filter: doc("_id", "key", "other", true)},
+		{Filter: doc("_id", doc("$in", arr("key", "other")))},
+		{Filter: doc("_id", doc("$in", arr()))},
+		{Filter: doc("_id", doc("$in", arr(types.Regex{Pattern: "key"})))},
+		{Filter: doc("_id", doc("$gt", "key"))},
+		{Filter: doc("_id", "key"), Min: doc("_id", "a")},
+		{Filter: doc("_id", "key"), Max: doc("_id", "z")},
+		{Filter: doc("_id", "key"), StartRecordID: 1},
+	} {
+		require.False(t, q.SingleIDEquality(), "%v", q.Filter)
+	}
+}

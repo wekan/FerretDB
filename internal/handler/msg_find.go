@@ -224,6 +224,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		Budget:      cursorBudget,
 		Cancel:      cancelCursor,
 		Data: &findCursorData{
+			idSeek:       reads != nil && reads.plan.IDSeek,
 			coll:         coll,
 			qp:           qp,
 			findParams:   params,
@@ -243,7 +244,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 
 	cursorID := c.ID
 
-	docs, exhausted, err := c.ReadBatchMeasured(params.BatchSize, examined)
+	docs, exhausted, err := c.ReadBatchMeasured(params.BatchSize, examined, nil)
 	if budget.Expired() {
 		err = context.DeadlineExceeded
 	}
@@ -308,6 +309,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 }
 
 type findCursorData struct {
+	idSeek       bool
 	tailMu       sync.Mutex
 	coll         backends.Collection
 	qp           *backends.QueryParams

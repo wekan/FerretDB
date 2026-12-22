@@ -208,6 +208,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			}
 			if params.PlanStats != nil {
 				params.PlanStats.IndexesUsed = indexes
+				params.PlanStats.IDSeek = params.PlanStats.IDSeek && params.SingleIDEquality()
 			}
 
 			return &backends.QueryResult{Iter: iter, Ordered: true}, nil
@@ -265,6 +266,9 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		})
 	}
 
+	if stats := params.PlanStats; stats != nil {
+		stats.IDSeek = stats.IDSeek && len(indexes) == 1 && params.SingleIDEquality() && bounds == nil && !distinctPushdown
+	}
 	var result types.DocumentsIterator = iter
 	if indexes != nil && (params.PlanStats != nil || len(indexes) != 0 && tracker != nil) {
 		stats := params.PlanStats

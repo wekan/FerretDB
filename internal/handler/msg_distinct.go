@@ -115,6 +115,11 @@ func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, ke
 
 	var candidates *int64
 	if reads != nil {
+		// A distinct pushdown can discard a hit when the requested field
+		// is missing. A single ID has no duplicate rows to collapse.
+		if qp.SingleIDEquality() {
+			qp.DistinctField = ""
+		}
 		qp.PlanStats = &reads.plan
 		candidates = &reads.candidates
 	}

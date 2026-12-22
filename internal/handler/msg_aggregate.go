@@ -605,10 +605,12 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	// Count documents as they enter the pipeline, including foreign reads.
 	// Blocking stages may consume input before the first cursor batch.
 	var execution *cursor.AggregateStats
+	var keys *cursor.KeyCount
 	var candidates, examined *int64
 	reads := measureProfileRead(connCtx)
 	if reads != nil {
 		execution = new(cursor.AggregateStats)
+		keys = &connCtx.Value(profileReadKey{}).(*profileRead).aggregateKeys
 		candidates = new(int64)
 		examined = &reads.candidates
 	}
@@ -827,6 +829,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		if examined != nil {
 			*examined = *candidates
 			execution.Examined = *examined
+			*keys = execution.KeyTotal()
 			finishAggregateProfile(connCtx, execution)
 		}
 		return h.operationReply(writeCtx, document, must.NotFail(types.NewDocument(
@@ -880,7 +883,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 	cursorID := cursor.ID
 
-	docs, exhausted, err := cursor.ReadBatchMeasured(batchSize, examined)
+	docs, exhausted, err := cursor.ReadBatchMeasured(batchSize, examined, keys)
 	if budget.Expired() {
 		err = context.DeadlineExceeded
 	}

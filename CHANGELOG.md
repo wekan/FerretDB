@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Report `keysExamined` for confirmed single-key `_id` lookups and
+  mixed write batches. Include foreign reads in measured aggregation
+  batches and report cumulative `execStats.totalKeysExamined` at exhaustion.
+
 - Support regular expressions on profiler fields, including dotted paths,
   negation and array membership. Reuse compiled patterns across operations
   and bound matching time and backtracking.

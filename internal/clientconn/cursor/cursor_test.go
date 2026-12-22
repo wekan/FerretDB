@@ -269,24 +269,37 @@ func TestByteLimitedBatchPreservesCheckpoint(t *testing.T) {
 	r := NewRegistry(testutil.Logger(t))
 	t.Cleanup(r.Close)
 	var candidates, examined int64
+	stats := &AggregateStats{Seeks: 2}
+	var keys KeyCount
 	source := iterator.WithCount(iterator.Values(iterator.ForSlice(docs)), &candidates)
-	c := r.NewCursor(testutil.Ctx(t), source, &NewParams{Type: TailableAwait, Candidates: &candidates, Aggregate: new(AggregateStats)})
+	source = iterator.WithCount(source, &stats.Tracked)
+	source = iterator.WithCount(source, &stats.Keys)
+	c := r.NewCursor(testutil.Ctx(t), source, &NewParams{Type: TailableAwait, Candidates: &candidates, Aggregate: stats})
 	t.Cleanup(func() { r.CloseAndRemove(c) })
 
-	first, exhausted, err := c.readBatchMeasured(10, 30, &examined)
+	first, exhausted, err := c.readBatchMeasured(10, 30, &examined, &keys)
 	require.NoError(t, err)
 	require.False(t, exhausted)
 	require.Equal(t, docs[:1], first)
 	require.EqualValues(t, 2, examined)
-	require.Equal(t, AggregateStats{Examined: 2, Returned: 1}, *c.Aggregate)
+	require.Equal(t, KeyCount{Known: true, Value: 2}, keys)
+	require.EqualValues(t, 1, stats.Returned)
 	require.EqualValues(t, 101, c.LastRecordID())
 
-	second, exhausted, err := c.readBatchMeasured(10, 30, &examined)
+	second, exhausted, err := c.readBatchMeasured(10, 30, &examined, &keys)
 	require.NoError(t, err)
 	require.True(t, exhausted)
 	require.Equal(t, docs[1:], second)
 	require.Zero(t, examined)
-	require.Equal(t, AggregateStats{Examined: 2, Returned: 2}, *c.Aggregate)
+	require.Equal(t, KeyCount{Known: true}, keys)
+	require.Equal(t, KeyCount{Known: true, Value: 2}, stats.KeyTotal())
+	require.EqualValues(t, 2, stats.Returned)
+	require.EqualValues(t, 2, stats.Examined)
+	stats.UnknownKeys = true
+	require.False(t, stats.KeyTotal().Known)
+	stats.UnknownKeys = false
+	stats.Examined++
+	require.False(t, stats.KeyTotal().Known)
 	require.EqualValues(t, 102, c.LastRecordID())
 }
 

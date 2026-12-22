@@ -253,22 +253,37 @@ func (c *Cursor) LastRecordID() int64 {
 // exhausted. The BSON array is bounded by the batch size limit, with a single
 // document allowed to exceed the target for an internally generated result.
 func (c *Cursor) ReadBatch(n int64) (docs []*types.Document, exhausted bool, err error) {
-	return c.ReadBatchMeasured(n, nil)
+	return c.ReadBatchMeasured(n, nil, nil)
 }
 
 // ReadBatchMeasured snapshots source reads before another batch can advance
 // the iterator. A pending document is charged to the batch that fetched it.
-func (c *Cursor) ReadBatchMeasured(n int64, examined *int64) ([]*types.Document, bool, error) {
-	return c.readBatchMeasured(n, types.MaxDocumentLen, examined)
+func (c *Cursor) ReadBatchMeasured(n int64, examined *int64, keys *KeyCount) ([]*types.Document, bool, error) {
+	return c.readBatchMeasured(n, types.MaxDocumentLen, examined, keys)
+}
+
+// KeyCount distinguishes measured zero from an unavailable count.
+type KeyCount struct {
+	Known bool
+	Value int64
 }
 
 // AggregateStats accumulates source plans and batch totals until exhaustion.
 type AggregateStats struct {
 	Examined, Returned, Scans int64
+	Tracked, Seeks, Keys      int64
+	UnknownKeys               bool
+	reportedKeys              int64
 	Indexes                   []string
 }
 
-func (c *Cursor) readBatchMeasured(n, maxBytes int64, examined *int64) (docs []*types.Document, exhausted bool, err error) {
+// KeyTotal excludes pipelines with an unmeasured input, including a
+// native vector source that bypasses the document iterator.
+func (a *AggregateStats) KeyTotal() KeyCount {
+	return KeyCount{Known: !a.UnknownKeys && a.Scans+a.Seeks > 0 && a.Tracked == a.Examined, Value: a.Keys}
+}
+
+func (c *Cursor) readBatchMeasured(n, maxBytes int64, examined *int64, keys *KeyCount) (docs []*types.Document, exhausted bool, err error) {
 	c.m.Lock()
 	// A queued reader can arrive after exhaustion. Keep published totals immutable.
 	active := c.iter != nil
@@ -280,6 +295,11 @@ func (c *Cursor) readBatchMeasured(n, maxBytes int64, examined *int64) (docs []*
 			if a := c.Aggregate; active && a != nil {
 				a.Examined += *c.Candidates
 				a.Returned += int64(len(docs))
+				if keys != nil {
+					*keys = a.KeyTotal()
+					keys.Value -= a.reportedKeys
+				}
+				a.reportedKeys = a.Keys
 			}
 			*c.Candidates = 0
 		}

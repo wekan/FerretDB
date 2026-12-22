@@ -291,9 +291,33 @@ SQLite, PostgreSQL and MySQL-family storage use the database query plan.
 Shared SQL storage reports the logical access path when FerretDB can
 identify it, including direct document ID lookups. A missing summary
 means the access path was unavailable for at least one query.
-For a confirmed collection scan, single-source commands such as
-`find` report `keysExamined: 0`. Indexed queries omit the key count
-when the storage engine reports only the index name.
+
+### Keys examined
+
+A confirmed collection scan contributes zero keys. For a confirmed
+single-key `_id` lookup, `keysExamined` counts one logical index entry
+for a hit and zero for a miss. A hit still counts when a later stage
+discards the document. For example, `distinct` can examine one key and
+return no values if the requested field is absent.
+
+These measurements cover direct equality, `$eq` and single-element
+`$in` when the backend identifies an eligible lookup. A write batch
+sums the measured keys of its executed statements. Cursor batches
+charge each key to the batch that fetched it, including when a result
+is held for the next batch to stay within the BSON size limit.
+The last aggregation record also reports `execStats.totalKeysExamined`
+across batches and foreign reads when all sources can be measured.
+
+FerretDB omits unavailable counts. For example, MySQL can optimize
+away a missing ID without reporting the access path. A secondary index
+name alone does not establish how many keys the engine examined.
+
+```javascript
+// Capture operations that examined at least one key.
+reports.runCommand({ profile: 1, filter: { keysExamined: { $gt: 0 } } })
+reports.items.findOne({ _id: "item-42" })
+reports.runCommand({ profile: 0, filter: "unset" })
+```
 
 When `returnKey` or `$meta: "indexKey"` selects separate indexes for
 `$or` branches, the profiler lists the selected indexes in scan order.

@@ -167,6 +167,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		var plan []byte
 		if err := conn.QueryRow(ctx, "EXPLAIN (FORMAT JSON) "+q, args...).Scan(&plan); err == nil {
 			params.PlanStats.IndexesUsed = queryPlanIndexes(plan, meta.Indexes, meta.TableName, params.PlanStats)
+			params.PlanStats.IDSeek = params.PlanStats.IDSeek && params.SingleIDEquality() && bounds == nil
 		}
 		rows, err := conn.Query(ctx, q, args...)
 		if err != nil {

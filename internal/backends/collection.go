@@ -123,11 +123,39 @@ type QueryParams struct {
 
 // QueryPlanStats describes the storage plan used for a query.
 type QueryPlanStats struct {
+	// IDSeek is true only for a confirmed single-key _id lookup with no
+	// additional storage filters. Each candidate consumes one logical key.
+	IDSeek bool
 	// IndexesUsed contains registered index names. Nil means the backend
 	// did not report index information for an executed statement.
 	IndexesUsed []string
 	// Summary describes the source access path without SQL or predicate values.
 	Summary string
+}
+
+// SingleIDEquality excludes ranges, residual predicates and cursor bounds
+// that could discard an index hit before the handler sees the candidate.
+func (p *QueryParams) SingleIDEquality() bool {
+	if p.Filter.Len() != 1 || p.Min.Len() != 0 || p.Max.Len() != 0 || p.StartRecordID != 0 {
+		return false
+	}
+	id, _ := p.Filter.Get("_id")
+	if predicate, ok := id.(*types.Document); ok && predicate.Len() == 1 {
+		if values, _ := predicate.Get("$in"); values != nil {
+			ids, ok := values.(*types.Array)
+			if !ok || ids.Len() != 1 {
+				return false
+			}
+			id, _ = ids.Get(0)
+		} else {
+			id, _ = predicate.Get("$eq")
+		}
+	}
+	switch id.(type) {
+	case string, types.ObjectID, int32, int64, bool:
+		return true
+	}
+	return false
 }
 
 // AddIndex formats a registered index key pattern in storage plan order.

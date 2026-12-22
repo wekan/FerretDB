@@ -114,6 +114,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	execute := func(query selectStatement) (*fsql.Rows, error) {
 		if measurePlan {
 			params.PlanStats.IndexesUsed = readPlanIndexes(ctx, read, query, meta, params.PlanStats)
+			params.PlanStats.IDSeek = params.PlanStats.IDSeek && params.SingleIDEquality() && query.bounds == nil
 		}
 		return read(ctx, query.sql, query.args...)
 	}

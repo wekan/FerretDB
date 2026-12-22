@@ -378,15 +378,20 @@ func profileTailSource(ctx context.Context, c *cursor.Cursor, source types.Docum
 func (h *Handler) makeNextBatch(ctx context.Context, c *cursor.Cursor, batchSize int64) (*types.Array, bool, error) {
 	// One getMore can drain an existing iterator and poll several more.
 	var examined int64
-	docs, exhausted, err := c.ReadBatchMeasured(batchSize, &examined)
+	var keys cursor.KeyCount
+	docs, exhausted, err := c.ReadBatchMeasured(batchSize, &examined, &keys)
 	if r, ok := ctx.Value(profileReadKey{}).(*profileRead); ok && c.Candidates != nil {
 		if r.stats == nil {
 			r.stats = new(explainReadStats)
 		}
+		r.aggregateKeys = keys
 		r.stats.candidates += examined
 		r.stats.plan.Summary = c.PlanSummary
 		r.stats.plan.IndexesUsed = c.PlanIndexes
 		r.findBatch = c.Origin == "find" && c.Type == cursor.Normal
+		if data, ok := c.Data.(*findCursorData); ok && r.findBatch {
+			r.stats.plan.IDSeek = data.idSeek
+		}
 	}
 	if err != nil {
 		return nil, false, indexHintError(err)
