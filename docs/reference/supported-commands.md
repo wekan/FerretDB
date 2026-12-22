@@ -2472,11 +2472,42 @@ alias within one document is allowed. A missing field and explicit null
 reserve the same key in a non-sparse index. Equivalent numeric values
 also conflict across BSON number types, including inside embedded documents.
 
-Existing scalar unique indexes retain their previous behavior. To upgrade,
-back up the collection and stop writes. Check for duplicate array elements
-across documents, missing or null keys, and equivalent numeric values.
-Resolve conflicts before dropping and recreating the index. Use the same
-FerretDB version on all writers.
+#### Upgrading shared SQL scalar unique indexes
+
+Older shared SQL releases stored a single scalar key per document.
+These indexes retain their original comparison rules until upgraded.
+Back up the collection and upgrade all writers first. Use the existing
+index name from `db.accounts.getIndexes()`. For example, to check a
+legacy unique index on tenant and aliases, run the following command.
+
+```javascript
+db.runCommand({
+  collMod: "accounts",
+  index: { name: "tenant_1_aliases_1", unique: true },
+  dryRun: true
+})
+```
+
+This FerretDB migration checks all documents, including missing keys,
+using the stored filter and collation. A dry run leaves the constraint
+unchanged. If error 359 reports conflicting IDs in `violations`, resolve
+the duplicates and repeat the check. Large reports use the same
+[report limit as staged conversion](#convert-an-existing-index-to-unique).
+
+Once the check succeeds, run the command without `dryRun`.
+
+```javascript
+db.runCommand({
+  collMod: "accounts",
+  index: { name: "tenant_1_aliases_1", unique: true }
+})
+```
+
+Both commands hold the collection write lock during their scans. The
+second command repeats the check and replaces the keys in one transaction.
+A conflict leaves the previous constraint in force. The index was already
+unique, so the reply omits `unique_new`. No `prepareUnique` step is needed.
+Repeating the command on an upgraded index leaves it unchanged.
 
 #### Partial uniqueness on SQLite and shared SQL
 
@@ -2499,8 +2530,8 @@ For example, setting `active` to true checks the tenant and email even if
 neither field changed. Both backends support [collated uniqueness](#collated-uniqueness-on-sqlite-and-shared-sql).
 
 Older releases could enforce a partial unique index across the whole
-collection. Upgrade all writers, pause writes, and drop and recreate
-those indexes to apply the filter. Reissuing the same `createIndex`
+collection. On shared SQL, use the [scalar index upgrade](#upgrading-shared-sql-scalar-unique-indexes)
+to apply the filter. On SQLite, pause writes and recreate the index. Reissuing the same `createIndex`
 command alone leaves the old constraint in place.
 
 #### Partial index reads on SQLite and shared SQL
@@ -2678,8 +2709,8 @@ collection write lock. Each index rebuild runs in its own transaction.
 If two keys become equal in a finalized unique index, the rebuild fails
 and rolls back that index. Resolve the conflict with the previous version
 on a backup before retrying. Prepared indexes retain existing conflicts
-for inspection with `collMod`. Older binary-only unique indexes require
-the manual rebuild described above.
+for inspection with `collMod`. For older binary-only unique indexes, use
+the [scalar index upgrade](#upgrading-shared-sql-scalar-unique-indexes).
 
 Use `./build.sh test-sqlstore-local` to run the locale, partial filter
 and upgrade tests on Turso and DuckDB. Other shared SQL dialects still
@@ -2807,7 +2838,7 @@ table of BSON keys for the lifetime of the constraint.
 |                                   |                                | `hidden`                  | ⚠️     | SAP HANA DocStore supports text catalog edits only (live verification pending). Ordinary collections on SQLite, native PostgreSQL, MySQL (tested on MySQL 8.4.13 and MariaDB 13.1.2) and shared SQL (tested on Turso and DuckDB). For example, `db.runCommand({collMod: "items", index: {name: "sku_1", hidden: true}})`. Use `hidden: false` to restore visibility. A change returns `hidden_old` and `hidden_new` and resets that index’s `$indexStats` on SQLite, native PostgreSQL and instrumented MySQL. PostgreSQL uses the last published scan count as its baseline. MySQL uses Performance Schema fetch counts, which can increase more than once per query. Shared SQL does not expose usage counters. Repeating the same visibility alone preserves existing counters and omits both fields. The `_id` index cannot be hidden. |
 |                                   |                                | `prepareUnique`           | ⚠️     | [Stage or cancel uniqueness on SQLite and shared SQL](#convert-an-existing-index-to-unique). |
 |                                   |                                | `unique`                  | ⚠️     | Finalize a prepared SQLite or shared SQL index with `true`. |
-|                                   | `dryRun`                       |                           | ⚠️     | Check a prepared SQLite or shared SQL index for duplicates with `index.unique: true`. |
+|                                   | `dryRun`                       |                           | ⚠️     | Check a prepared SQLite or shared SQL index for duplicates with `index.unique: true`. Also checks [legacy shared SQL unique indexes](#upgrading-shared-sql-scalar-unique-indexes). |
 |                                   | `validator`                    |                           | ⚠️     | Supported query predicates on ordinary collections        |
 |                                   | `validationLevel`              |                           | ⚠️     | strict, moderate or off                                   |
 |                                   | `validationAction`             |                           | ⚠️     | error or warn                                             |

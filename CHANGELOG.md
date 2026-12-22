@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Check legacy shared SQL unique indexes with `collMod` and `dryRun`.
+  Run `collMod` with `index.unique: true` to recheck and upgrade in one
+  transaction. Conflicts report the affected IDs and preserve the old
+  constraint.
+
 - Enforce BSON key uniqueness on new ordinary shared SQL indexes. Direct
   builds now check array elements, missing and null keys, and equivalent
   numeric values while preserving leading-field lookups. Rebuild legacy

@@ -521,6 +521,86 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	t.Run("IndexVisibility", func(t *testing.T) {
 		testIndexVisibility(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "visibility"})
 	})
+	t.Run("ScalarUniqueUpgrade", func(t *testing.T) {
+		for _, mode := range []string{"ordinary", "partial", "collated"} {
+			t.Run(mode, func(t *testing.T) {
+				coll := &collection{db: db, dialect: dialect, database: database, name: "upgrade_" + mode}
+				doc := func(v ...any) *types.Document { return must.NotFail(types.NewDocument(v...)) }
+				idx := backends.IndexInfo{Name: "candidate", Key: []backends.IndexKeyPair{{Field: "value"}}, Unique: true}
+				first, second := any(must.NotFail(types.NewArray(int32(1), int32(2)))), any(float64(2))
+				switch mode {
+				case "partial":
+					idx.PartialFilterExpression = doc("active", true)
+				case "collated":
+					idx.Collation = doc("locale", "en", "strength", int32(2))
+					first, second = "Alice", "alice"
+				}
+				_, err := coll.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{idx}})
+				require.NoError(t, err)
+				// Install the legacy definition before writing any rows. Subsequent
+				// writes use the original scalar constraint and lookup key format.
+				id := must.NotFail(c.collectionID(ctx, database, coll.name))
+				key := sha256.Sum256([]byte(idx.Name))
+				p := dialect.bind
+				_, err = db.ExecContext(ctx, "UPDATE ferret_indexes SET definition="+p(1)+", equality_field="+p(2)+" WHERE collection_id="+p(3)+" AND index_key="+p(4), dialect.binaryValue(must.NotFail(marshalIndex(idx))), plannerField(idx), id, key[:])
+				require.NoError(t, err)
+				add := func(id string, v any, active bool) error {
+					_, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc("_id", id, "value", v, "active", active)}})
+					return err
+				}
+				remove := func(id string) {
+					_, err := coll.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{id}})
+					require.NoError(t, err)
+				}
+				check := func(dry, converted bool, want ...any) {
+					t.Helper()
+					old, err := coll.ModifyUniqueIndex(ctx, backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: idx.Name}, Unique: true, DryRun: dry})
+					require.NoError(t, err)
+					require.False(t, old.Unique)
+					if len(want) == 0 {
+						require.Zero(t, old.Violations.Len())
+					} else {
+						require.Equal(t, 1, old.Violations.Len())
+						group := must.NotFail(old.Violations.Get(0)).(*types.Document)
+						require.Equal(t, must.NotFail(types.NewArray(want...)), must.NotFail(group.Get("ids")))
+					}
+					list, err := coll.ListIndexes(ctx, nil)
+					require.NoError(t, err)
+					require.Equal(t, converted, list.Indexes[1].ConvertedUnique)
+					var n int
+					require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ferret_unique_keys WHERE collection_id="+p(1)+" AND index_key="+p(2), id, key[:]).Scan(&n))
+					if converted {
+						require.Zero(t, n)
+					} else {
+						require.Positive(t, n)
+					}
+				}
+				require.NoError(t, add("a", first, true))
+				check(true, false)
+				require.NoError(t, add("b", second, true))
+				check(true, false, "a", "b")
+				check(false, false, "a", "b")
+				require.Error(t, add("c", first, true))
+				remove("b")
+				if mode == "partial" {
+					require.NoError(t, add("inactive", second, false))
+				}
+				if mode == "ordinary" {
+					_, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc("_id", "missing"), doc("_id", "null", "value", types.Null)}})
+					require.NoError(t, err)
+					check(true, false, "missing", "null")
+					remove("null")
+				}
+				check(true, false)
+				check(false, true)
+				check(false, true)
+				require.Error(t, add("c", second, true))
+				if mode == "partial" {
+					require.NoError(t, add("outside", first, false))
+				}
+			})
+		}
+	})
 	t.Run("CollationUpgrade", func(t *testing.T) {
 		coll := &collection{db: db, dialect: dialect, database: database, name: "collation_upgrade"}
 		doc := func(v ...any) *types.Document { return must.NotFail(types.NewDocument(v...)) }

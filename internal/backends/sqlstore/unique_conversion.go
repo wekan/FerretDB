@@ -38,20 +38,20 @@ func (c *collection) ModifyUniqueIndex(ctx context.Context, change backends.Inde
 }
 
 func (c *collection) modifyUniqueness(ctx context.Context, tx *sql.Tx, id int64, target *backends.IndexInfo, change backends.IndexModification, old *backends.PreviousIndexOptions) error {
-	if target.Unique {
+	if target.Unique && (!change.Unique || target.ConvertedUnique || target.Sparse) {
 		return nil
 	}
 	if slices.ContainsFunc(target.Key, func(k backends.IndexKeyPair) bool { return k.Text || k.Hashed || k.Plane2D || k.Sphere2D }) {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "unique conversion requires a B-tree index")
 	}
-	if target.PartialFilterExpression != nil && change.PrepareUnique != nil && *change.PrepareUnique {
+	if target.PartialFilterExpression != nil && (target.Unique || change.PrepareUnique != nil && *change.PrepareUnique) {
 		if err := common.ValidatePartialFilter(nil, target.PartialFilterExpression); err != nil {
 			return err
 		}
 	}
 	key := sha256.Sum256([]byte(target.Name))
 	if change.Unique {
-		if !target.PrepareUnique {
+		if !target.Unique && !target.PrepareUnique {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Run collMod with prepareUnique=true first.")
 		}
 		idx, err := makeSparseIndex(key[:], *target)
@@ -62,6 +62,9 @@ func (c *collection) modifyUniqueness(ctx context.Context, tx *sql.Tx, id int64,
 			return err
 		}
 		if !change.DryRun && old.Violations.Len() == 0 {
+			if target.Unique {
+				return c.upgradeScalarUnique(ctx, tx, id, key[:], target)
+			}
 			target.PrepareUnique = false
 			target.Unique = true
 			target.ConvertedUnique = true
@@ -104,13 +107,41 @@ func (c *collection) modifyUniqueness(ctx context.Context, tx *sql.Tx, id int64,
 	return c.backfillIndex(ctx, tx, id, indexes)
 }
 
-// Read only potential conflicts. Compare full tuples to resolve digest
-// collisions and preserve record order within each group.
+// Replace the legacy constraint only after the conflict scan succeeds.
+// The caller publishes the new definition in the same writer transaction.
+func (c *collection) upgradeScalarUnique(ctx context.Context, tx *sql.Tx, id int64, key []byte, target *backends.IndexInfo) error {
+	target.ConvertedUnique = true
+	if target.Collation != nil {
+		target.CollationKeyVersion = indexcollation.CollationKeyVersion
+	} else if target.PartialFilterExpression != nil {
+		target.PartialKeys = true
+	}
+	var indexes documentIndexes
+	if err := indexes.addIndexKeys(key, *target); err != nil {
+		return err
+	}
+	p := c.dialect.bind
+	for _, table := range []string{"ferret_unique_keys", "ferret_equality_keys"} {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE collection_id="+p(1)+" AND index_key="+p(2), id, key); err != nil {
+			return err
+		}
+	}
+	return c.backfillIndex(ctx, tx, id, indexes)
+}
+
+// Prepared indexes can narrow the scan to shared fingerprint buckets.
+// Legacy unique indexes need every document, including missing keys.
+// Compare full tuples and preserve record order within each group.
 func (c *collection) uniqueViolations(ctx context.Context, tx *sql.Tx, id int64, index sparseIndex, parts []backends.IndexKeyPair, old *backends.PreviousIndexOptions) error {
 	p := c.dialect.bind
 	q := "SELECT d.document,k.value_key FROM ferret_equality_keys k JOIN ferret_documents d ON d.collection_id=k.collection_id AND d.document_key=k.document_key " +
 		"WHERE k.collection_id=" + p(1) + " AND k.index_key=" + p(2) + " AND EXISTS (SELECT 1 FROM ferret_equality_keys x WHERE x.collection_id=k.collection_id AND x.index_key=k.index_key AND x.value_key=k.value_key AND x.document_key<>k.document_key) ORDER BY d.record_id"
-	rows, err := tx.QueryContext(ctx, q, id, index.key)
+	args := []any{id, index.key}
+	if index.unique {
+		q = "SELECT d.document FROM ferret_documents d WHERE d.collection_id=" + p(1) + " ORDER BY d.record_id"
+		args = args[:1]
+	}
+	rows, err := tx.QueryContext(ctx, q, args...)
 	if err != nil {
 		return err
 	}
@@ -125,7 +156,11 @@ func (c *collection) uniqueViolations(ctx context.Context, tx *sql.Tx, id int64,
 	defer owners.Close()
 	for rows.Next() {
 		var raw, hash []byte
-		if err := rows.Scan(&raw, &hash); err != nil {
+		dest := []any{&raw}
+		if !index.unique {
+			dest = append(dest, &hash)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return err
 		}
 		doc, err := sjson.Unmarshal(raw)
@@ -137,7 +172,7 @@ func (c *collection) uniqueViolations(ctx context.Context, tx *sql.Tx, id int64,
 			return err
 		}
 		for _, k := range keys {
-			if slices.Equal(k.Hash[:], hash) {
+			if index.unique || slices.Equal(k.Hash[:], hash) {
 				if err := owners.Add(ctx, string(directions)+k.Key[len(parts):], must.NotFail(doc.Get("_id"))); err != nil {
 					return err
 				}
@@ -165,7 +200,7 @@ func (c *collection) uniqueViolations(ctx context.Context, tx *sql.Tx, id int64,
 	})
 }
 
-// Older binary indexes lack tuple storage and require an explicit rebuild.
+// Scalar indexes are upgraded explicitly with collMod.
 func needsCollationRebuild(index backends.IndexInfo) bool {
 	return index.Collation != nil && (index.ConvertedUnique || index.PrepareUnique || ordinarySparse(index)) && index.CollationKeyVersion != indexcollation.CollationKeyVersion
 }
