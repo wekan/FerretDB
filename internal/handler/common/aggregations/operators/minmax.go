@@ -146,7 +146,8 @@ func (o *numericSummary) processWithContext(ctx context.Context, doc *types.Docu
 // minMax returns the minimum (for `$min`) or maximum (for `$max`) of values,
 // ignoring null and missing values. It returns Null for an empty result.
 func minMax(ctx context.Context, name string, values []any) (any, error) {
-	var best any
+	locale := aggregations.ReadCollation(ctx)
+	var best, bestKey any
 
 	found := false
 
@@ -158,21 +159,22 @@ func minMax(ctx context.Context, name string, values []any) (any, error) {
 			continue
 		}
 
+		key := locale.Key(v)
 		if !found {
-			best = v
+			best, bestKey = v, key
 			found = true
 
 			continue
 		}
 
-		cmp := types.CompareForAggregation(v, best)
+		cmp := types.CompareForAggregation(key, bestKey)
 
 		if name == "$max" && cmp == types.Greater {
-			best = v
+			best, bestKey = v, key
 		}
 
 		if name == "$min" && cmp == types.Less {
-			best = v
+			best, bestKey = v, key
 		}
 	}
 

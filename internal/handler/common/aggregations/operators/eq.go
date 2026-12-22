@@ -55,7 +55,7 @@ func (o *eq) processWithContext(ctx context.Context, doc *types.Document) (any, 
 		return nil, err
 	}
 
-	return types.CompareForAggregation(first, second) == types.Equal, nil
+	return compareOperands(ctx, first, second) == types.Equal, nil
 }
 
 // check interfaces

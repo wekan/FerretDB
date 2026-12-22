@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
@@ -84,7 +85,7 @@ func (o *comparison) processWithContext(ctx context.Context, doc *types.Document
 		return nil, err
 	}
 
-	_, ok := o.match[types.CompareForAggregation(first, second)]
+	_, ok := o.match[compareOperands(ctx, first, second)]
 
 	return ok, nil
 }
@@ -93,3 +94,9 @@ func (o *comparison) processWithContext(ctx context.Context, doc *types.Document
 var (
 	_ Operator = (*comparison)(nil)
 )
+
+// compareOperands compares evaluated expressions without changing the source document.
+func compareOperands(ctx context.Context, first, second any) types.CompareResult {
+	locale := aggregations.ReadCollation(ctx)
+	return types.CompareForAggregation(locale.Key(first), locale.Key(second))
+}

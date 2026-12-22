@@ -1403,7 +1403,8 @@ func collatableOperand(value any) bool {
 				switch k {
 				case "$literal", "$const":
 					continue
-				case "$sortArray", "$minN", "$maxN", "$firstN", "$lastN", "$top", "$bottom", "$topN", "$bottomN":
+				case "$cmp", "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$indexOfArray", "$min", "$max",
+					"$sortArray", "$minN", "$maxN", "$firstN", "$lastN", "$top", "$bottom", "$topN", "$bottomN":
 				default:
 					return false
 				}

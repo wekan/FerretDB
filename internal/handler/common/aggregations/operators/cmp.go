@@ -58,7 +58,7 @@ func (o *cmp) processWithContext(ctx context.Context, doc *types.Document) (any,
 		return nil, err
 	}
 
-	switch types.CompareForAggregation(first, second) {
+	switch compareOperands(ctx, first, second) {
 	case types.Less:
 		return int32(-1), nil
 	case types.Greater:

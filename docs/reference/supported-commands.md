@@ -196,7 +196,14 @@ is 2. Returned labels keep their original spelling.
 
 Use field references, literal values or structures built from them.
 Locale comparisons apply to `$min`, `$max` and the ranked accumulators.
-Supported expression operators in group inputs and projections include
+Comparison expressions in projections, group inputs and window operands
+support `$cmp`, `$eq`, `$ne`, `$gt`, `$gte`, `$lt` and `$lte`. The same
+locale applies to `$min`, `$max`, `$in` and `$indexOfArray`. For example,
+at English strength 1, `{ $indexOfArray: [["A", "a"], "A", 1] }` returns
+1 because the search starts at the second element. Locale-aware array
+search scans the requested range in input order.
+
+Other supported expression operators include
 `$literal`, `$const`, `$sortArray`, `$minN`, `$maxN`, `$firstN`, `$lastN`,
 `$top`, `$bottom`, `$topN` and `$bottomN`. Other expression operators,
 JavaScript accumulators and other pipeline stages require binary collation.

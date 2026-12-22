@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Compare aggregation expression operands using the requested locale for
+  `$cmp`, `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$min`, `$max`,
+  `$in` and `$indexOfArray`. Preserve original values and array positions.
+
 - Apply aggregation collation to `$setWindowFields` partitions, sort order,
   rank ties and window minima and maxima while preserving original values.
 

@@ -3056,7 +3056,11 @@ func TestGroupLocaleCollation(t *testing.T) {
 	require.Equal(t, bson.A{"Item10"}, rows[0]["high"])
 	require.Equal(t, bson.A{"Item2"}, rows[0]["low"])
 	require.Equal(t, bson.A{"Item10"}, rows[0]["last"])
-	_, err = c.Aggregate(ctx, mongo.Pipeline{{{"$group", bson.M{"_id": bson.M{"$eq": bson.A{"$name", "ecole"}}}}}}, locale)
+	rows = run(bson.M{"$eq": bson.A{"$name", "ecole"}}, locale)
+	require.Len(t, rows, 2)
+	require.Equal(t, true, rows[0]["_id"])
+	require.EqualValues(t, 2, rows[0]["n"])
+	_, err = c.Aggregate(ctx, mongo.Pipeline{{{"$group", bson.M{"_id": bson.M{"$strcasecmp": bson.A{"$name", "ecole"}}}}}}, locale)
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)
 	require.EqualValues(t, 238, failure.Code)
@@ -3099,8 +3103,57 @@ func TestWindowLocaleCollation(t *testing.T) {
 		require.EqualValues(t, 1, row["pos"])
 	}
 	window["partitionBy"] = bson.M{"$eq": bson.A{"$team", "ecole"}}
+	rows = run(locale)
+	require.EqualValues(t, 3, rows[0]["pos"])
+	require.EqualValues(t, 1, rows[3]["pos"])
+	window["partitionBy"] = bson.M{"$strcasecmp": bson.A{"$team", "ecole"}}
 	_, err = c.Aggregate(ctx, pipeline, locale)
 	var failure mongo.CommandError
 	require.ErrorAs(t, err, &failure)
 	require.EqualValues(t, 238, failure.Code)
+}
+
+func TestExpressionLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	items := bson.A{"Item10", "Item2", "ITEM2"}
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1, "items": items, "name": "École", "nested": bson.A{bson.M{"name": "École"}}})
+	require.NoError(t, err)
+	locale := options.Aggregate().SetCollation(&options.Collation{Locale: "en", Strength: 1, NumericOrdering: true})
+	project := bson.M{
+		"items": 1, "nested": 1,
+		"equal":     bson.M{"$eq": bson.A{"$nested", bson.A{bson.M{"name": "ecole"}}}},
+		"different": bson.M{"$ne": bson.A{"$name", "ecole"}},
+		"member":    bson.M{"$in": bson.A{"item2", "$items"}},
+		"index":     bson.M{"$indexOfArray": bson.A{"$items", "item2", 2, 3}},
+		"excluded":  bson.M{"$indexOfArray": bson.A{"$items", "item2", 0, 1}},
+		"low":       bson.M{"$min": "$items"}, "high": bson.M{"$max": "$items"},
+	}
+	for _, op := range []string{"cmp", "gt", "gte", "lt", "lte"} {
+		project[op] = bson.M{"$" + op: bson.A{"Item2", "Item10"}}
+	}
+	run := func(opts ...*options.AggregateOptions) bson.M {
+		t.Helper()
+		cur, err := c.Aggregate(ctx, mongo.Pipeline{{{"$project", project}}}, opts...)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Len(t, rows, 1)
+		return rows[0]
+	}
+	row := run(locale)
+	want := bson.M{
+		"items": items, "nested": bson.A{bson.M{"name": "École"}},
+		"equal": true, "different": false, "member": true,
+		"index": int32(2), "excluded": int32(-1),
+		"low": "Item2", "high": "Item10",
+		"cmp": int32(-1), "gt": false, "gte": false, "lt": true, "lte": true,
+	}
+	for k, v := range want {
+		require.Equal(t, v, row[k], k)
+	}
+	binary := run()
+	require.Equal(t, false, binary["equal"])
+	require.Equal(t, false, binary["member"])
+	require.EqualValues(t, -1, binary["index"])
+	require.EqualValues(t, 1, binary["cmp"])
 }
