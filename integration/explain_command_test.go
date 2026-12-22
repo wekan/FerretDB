@@ -3217,3 +3217,63 @@ func TestSetLocaleCollation(t *testing.T) {
 	require.Equal(t, "different", binary["folded"])
 	require.Len(t, binary["union"], 5)
 }
+
+func TestLookupLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	foreign := c.Database().Collection(c.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "key": "École"},
+		bson.M{"_id": 2, "key": bson.A{"ecole", "BETA", "Beta"}},
+		bson.M{"_id": 3, "key": "other"},
+	})
+	require.NoError(t, err)
+	_, err = foreign.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "name": "ECOLE", "label": "Item10"},
+		bson.M{"_id": 2, "name": "ecole", "label": "Item2"},
+		bson.M{"_id": 3, "name": bson.A{"beta", "Béta"}, "label": "Item3"},
+	})
+	require.NoError(t, err)
+	locale := options.Aggregate().SetCollation(&options.Collation{Locale: "en", Strength: 1, NumericOrdering: true})
+	join := bson.M{"from": foreign.Name(), "as": "joined", "localField": "key", "foreignField": "name"}
+	run := func(id int, opts ...*options.AggregateOptions) bson.A {
+		t.Helper()
+		cur, err := c.Aggregate(ctx, mongo.Pipeline{{{"$match", bson.M{"_id": id}}}, {{"$lookup", join}}}, opts...)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Len(t, rows, 1)
+		return rows[0]["joined"].(bson.A)
+	}
+	require.Empty(t, run(1))
+	require.Len(t, run(1, locale), 2)
+	require.Len(t, run(2, locale), 3)
+	require.Empty(t, run(3, locale))
+	join["pipeline"] = bson.A{bson.M{"$match": bson.M{"name": "Ecole"}}, bson.M{"$sort": bson.M{"label": 1}}}
+	rows := run(2, locale)
+	require.Len(t, rows, 2)
+	require.Equal(t, "ecole", rows[0].(bson.M)["name"])
+	require.Equal(t, "ECOLE", rows[1].(bson.M)["name"])
+	delete(join, "localField")
+	delete(join, "foreignField")
+	join["let"] = bson.M{"wanted": "$key"}
+	join["pipeline"] = bson.A{bson.M{"$match": bson.M{"$expr": bson.M{"$eq": bson.A{"$name", "$$wanted"}}}}}
+	require.Len(t, run(1, locale), 2)
+	require.Empty(t, run(1))
+	cur, err := c.Aggregate(ctx, mongo.Pipeline{
+		{{"$match", bson.M{"$expr": bson.M{"$eq": bson.A{"$key", "ecole"}}}}},
+		{{"$unionWith", bson.M{"coll": foreign.Name(), "pipeline": bson.A{bson.M{"$match": bson.M{"name": "École"}}}}}},
+		{{"$count", "n"}},
+	}, locale)
+	require.NoError(t, err)
+	var counts []bson.M
+	require.NoError(t, cur.All(ctx, &counts))
+	require.Len(t, counts, 1)
+	require.EqualValues(t, 3, counts[0]["n"])
+
+	join["pipeline"] = bson.A{bson.M{"$match": bson.M{"name": bson.M{"$regex": "x"}}}}
+	_, err = c.Aggregate(ctx, mongo.Pipeline{{{"$lookup", join}}}, locale)
+	var failure mongo.CommandError
+	require.ErrorAs(t, err, &failure)
+	require.EqualValues(t, 238, failure.Code)
+}

@@ -36,7 +36,8 @@ func FilterIterator(ctx context.Context, iter types.DocumentsIterator, closer *i
 		iter:   iterator.WithContext(ctx, iter),
 		filter: filter,
 	}
-	if filter.Len() > 0 {
+	// A standalone $expr compares evaluated operands and needs original field paths.
+	if filter.Len() > 0 && !(filter.Len() == 1 && filter.Has("$expr")) {
 		if transform := aggregations.ReadCollation(ctx); transform != nil {
 			res.transform = transform
 			res.filter = transform(filter.DeepCopy()).(*types.Document)

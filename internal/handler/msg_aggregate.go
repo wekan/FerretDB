@@ -636,7 +636,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		bindingStats = stageStats[len(stageStats)-len(collStatsDocuments):]
 	}
 	lookupPushdown := func(field string) bool {
-		return !h.DisablePushdown && (h.NestedPushdownSuperset || !strings.ContainsRune(field, '.'))
+		return !h.DisablePushdown && !common.HasReadCollation(ctx) && (h.NestedPushdownSuperset || !strings.ContainsRune(field, '.'))
 	}
 	if err = stages.BindForeignDocuments(ctx, collStatsDocuments, bindingStats, lookupPushdown, func(ctx context.Context, name string, search *stages.VectorSearch, params *backends.QueryParams) (*backends.QueryResult, error) {
 		if search.HasNativeCandidates() {
@@ -1333,7 +1333,10 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 		return ctx, err
 	}
 	var filters []*types.Document
-	for _, raw := range pipeline {
+	// Inspect foreign pipelines before execution, even when the input is empty.
+	pending := pipeline[:len(pipeline):len(pipeline)]
+	for i := 0; i < len(pending); i++ {
+		raw := pending[i]
 		stage, ok := raw.(*types.Document)
 		if !ok || stage.Len() != 1 {
 			return ctx, unsupported
@@ -1346,7 +1349,33 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 			if !ok {
 				return ctx, unsupported
 			}
+			if filter.Len() == 1 && filter.Has("$expr") {
+				if !collatableOperand(must.NotFail(filter.Get("$expr"))) {
+					return ctx, unsupported
+				}
+				continue
+			}
 			filters = append(filters, filter)
+		case "$lookup", "$unionWith":
+			if _, ok := arg.(string); ok && name == "$unionWith" {
+				continue
+			}
+			spec, ok := arg.(*types.Document)
+			if !ok {
+				return ctx, unsupported
+			}
+			if bindings, err := spec.Get("let"); err == nil && !collatableOperand(bindings) {
+				return ctx, unsupported
+			}
+			if nested, err := spec.Get("pipeline"); err == nil {
+				stages, ok := nested.(*types.Array)
+				if !ok {
+					return ctx, unsupported
+				}
+				for j := range stages.Len() {
+					pending = append(pending, must.NotFail(stages.Get(j)))
+				}
+			}
 		case "$sort", "$skip", "$limit", "$count":
 		case "$project", "$set", "$addFields":
 			if !collatableOperand(arg) {

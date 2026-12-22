@@ -342,9 +342,10 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document, sta
 		return nil, err
 	}
 
-	localValue := lookupJoinValue(doc, l.localField)
+	locale := aggregations.ReadCollation(ctx)
+	localValue := locale.Key(lookupJoinValue(doc, l.localField))
 	matchesEquality := func(foreign *types.Document) bool {
-		return lookupMatches(localValue, foreign, l.foreignField)
+		return lookupMatches(locale, localValue, foreign, l.foreignField)
 	}
 	start := time.Now()
 	var source []*types.Document

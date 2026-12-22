@@ -245,12 +245,13 @@ func (l *Lookup) ProcessWithStats(ctx context.Context, iter types.DocumentsItera
 		}
 		matched := types.MakeArray(0)
 
-		localValue := lookupJoinValue(doc, l.localField)
+		locale := aggregations.ReadCollation(ctx)
+		localValue := locale.Key(lookupJoinValue(doc, l.localField))
 		for _, fromDoc := range foreign {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if lookupMatches(localValue, fromDoc, l.foreignField) {
+			if lookupMatches(locale, localValue, fromDoc, l.foreignField) {
 				matched.Append(fromDoc.DeepCopy())
 			}
 		}
@@ -360,9 +361,9 @@ func lookupJoinValue(doc *types.Document, field string) any {
 }
 
 // lookupMatches compares local keys to each foreign terminal value.
-func lookupMatches(local any, foreign *types.Document, field string) bool {
+func lookupMatches(locale aggregations.Collation, local any, foreign *types.Document, field string) bool {
 	for _, value := range lookupPathValues(foreign, field, true) {
-		if valuesMatch(local, value) {
+		if valuesMatch(local, locale.Key(value)) {
 			return true
 		}
 	}

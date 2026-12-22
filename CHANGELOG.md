@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Apply the aggregation locale to equality and correlated `$lookup` joins,
+  `$unionWith` pipelines and standalone `$expr` predicates in `$match`.
+  Scan foreign documents so binary filters cannot discard equivalent keys.
+
 - Use the aggregation locale for set equality, subset checks, union,
   intersection and difference. Allow comparisons inside conditional,
   logical and array expressions and `$let` bindings.
