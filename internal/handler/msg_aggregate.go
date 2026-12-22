@@ -1388,8 +1388,38 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 					pending = append(pending, must.NotFail(stages.Get(j)))
 				}
 			}
+		case "$facet":
+			branches, ok := arg.(*types.Document)
+			if !ok {
+				return ctx, unsupported
+			}
+			for _, branch := range branches.Values() {
+				stages, ok := branch.(*types.Array)
+				if !ok {
+					return ctx, unsupported
+				}
+				for j := range stages.Len() {
+					pending = append(pending, must.NotFail(stages.Get(j)))
+				}
+			}
+		case "$bucket", "$bucketAuto":
+			spec, ok := arg.(*types.Document)
+			if !ok {
+				return ctx, unsupported
+			}
+			for _, field := range spec.Keys() {
+				value := must.NotFail(spec.Get(field))
+				if field == "output" {
+					output, ok := value.(*types.Document)
+					if !ok || !collatableGroup(output, false) {
+						return ctx, unsupported
+					}
+				} else if !common.CollatableOperand(value) {
+					return ctx, unsupported
+				}
+			}
 		case "$sort", "$skip", "$limit", "$count":
-		case "$project", "$set", "$addFields":
+		case "$project", "$set", "$addFields", "$sortByCount":
 			if !common.CollatableOperand(arg) {
 				return ctx, unsupported
 			}
@@ -1400,7 +1430,7 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 			}
 		case "$group":
 			group, ok := arg.(*types.Document)
-			if !ok || !collatableGroup(group) {
+			if !ok || !collatableGroup(group, true) {
 				return ctx, unsupported
 			}
 		default:
@@ -1411,10 +1441,10 @@ func aggregateReadCollation(ctx context.Context, cmd *types.Document, pipeline [
 }
 
 // collatableGroup only admits accumulators that can preserve locale semantics.
-func collatableGroup(group *types.Document) bool {
+func collatableGroup(group *types.Document, hasGroupKey bool) bool {
 	for _, field := range group.Keys() {
 		value := must.NotFail(group.Get(field))
-		if field != "_id" {
+		if !hasGroupKey || field != "_id" {
 			acc, ok := value.(*types.Document)
 			if !ok || acc.Len() != 1 {
 				return false

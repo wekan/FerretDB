@@ -57,7 +57,7 @@ type bucket struct {
 	groupBy    any
 	defaultVal any
 	output     []groupBy
-	boundaries []any
+	boundaries []bucketBoundary
 	hasDefault bool
 }
 
@@ -110,9 +110,10 @@ func newBucket(ctx context.Context, stage *types.Document) (aggregations.Stage, 
 		return nil, handlererrors.NewCommandErrorMsg(40198, "$bucket requires 'groupBy' and 'boundaries' to be specified")
 	}
 	lower, upper := b.boundaries[0], b.boundaries[len(b.boundaries)-1]
-	if b.hasDefault && sameBucketType(lower, b.defaultVal) &&
-		types.CompareForAggregation(b.defaultVal, lower) != types.Less &&
-		types.CompareForAggregation(b.defaultVal, upper) == types.Less {
+	defaultKey := aggregations.ReadCollation(ctx).Key(b.defaultVal)
+	if b.hasDefault && sameBucketType(lower.value, b.defaultVal) &&
+		types.CompareForAggregation(defaultKey, lower.key) != types.Less &&
+		types.CompareForAggregation(defaultKey, upper.key) == types.Less {
 		return nil, handlererrors.NewCommandErrorMsg(40199, "$bucket default must be below the lowest boundary or at least the highest boundary")
 	}
 	if !hasOutput {
@@ -136,24 +137,28 @@ func validBucketGroupBy(value any) bool {
 	}
 }
 
-func parseBucketBoundaries(ctx context.Context, array *types.Array) ([]any, error) {
-	boundaries := make([]any, array.Len())
+// bucketBoundary retains the user-supplied label separately from its comparison key.
+type bucketBoundary struct{ value, key any }
+
+func parseBucketBoundaries(ctx context.Context, array *types.Array) ([]bucketBoundary, error) {
+	locale := aggregations.ReadCollation(ctx)
+	boundaries := make([]bucketBoundary, array.Len())
 	for i := range boundaries {
 		value, err := bucketConstant(ctx, must.NotFail(array.Get(i)), 40191, "$bucket boundaries must be constant expressions")
 		if err != nil {
 			return nil, err
 		}
-		boundaries[i] = value
+		boundaries[i] = bucketBoundary{value: value, key: locale.Key(value)}
 	}
 	if len(boundaries) < 2 {
 		return nil, handlererrors.NewCommandErrorMsg(40192, "$bucket boundaries must contain at least two values")
 	}
 	for i := 1; i < len(boundaries); i++ {
 		left, right := boundaries[i-1], boundaries[i]
-		if !sameBucketType(left, right) {
+		if !sameBucketType(left.value, right.value) {
 			return nil, handlererrors.NewCommandErrorMsg(40193, "$bucket boundaries must have the same BSON type")
 		}
-		if types.CompareForAggregation(left, right) != types.Less {
+		if types.CompareForAggregation(left.key, right.key) != types.Less {
 			return nil, handlererrors.NewCommandErrorMsg(40194, "$bucket boundaries must be in ascending order")
 		}
 	}
@@ -182,6 +187,7 @@ func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, clos
 		return nil, lazyerrors.Error(err)
 	}
 
+	locale := aggregations.ReadCollation(ctx)
 	buckets := make([][]*types.Document, len(b.boundaries)-1)
 
 	var defaultDocs []*types.Document
@@ -195,7 +201,7 @@ func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, clos
 			return nil, processGroupStageError(err)
 		}
 
-		idx := b.findBucket(v)
+		idx := b.findBucket(locale.Key(v))
 		if idx < 0 {
 			if !b.hasDefault {
 				return nil, handlererrors.NewCommandErrorMsg(7158303, "$bucket could not find a matching branch for an input, and no default was specified")
@@ -216,7 +222,7 @@ func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, clos
 			continue
 		}
 
-		doc, err := buildBucketOutput(ctx, b.boundaries[i], bucketDocs, b.output)
+		doc, err := buildBucketOutput(ctx, b.boundaries[i].value, bucketDocs, b.output)
 		if err != nil {
 			return nil, err
 		}
@@ -247,7 +253,7 @@ func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, clos
 // contains v, or -1 if v is outside all boundaries.
 func (b *bucket) findBucket(v any) int {
 	upper := gosort.Search(len(b.boundaries), func(i int) bool {
-		return types.CompareForAggregation(v, b.boundaries[i]) == types.Less
+		return types.CompareForAggregation(v, b.boundaries[i].key) == types.Less
 	})
 	if upper == 0 || upper == len(b.boundaries) {
 		return -1
@@ -356,6 +362,7 @@ func bucketAutoCount(value any) (int64, error) {
 
 // bucketValue pairs the evaluated groupBy value with its document.
 type bucketValue struct {
+	key   any
 	value any
 	doc   *types.Document
 }
@@ -367,6 +374,7 @@ func (b *bucketAuto) Process(ctx context.Context, iter types.DocumentsIterator, 
 		return nil, lazyerrors.Error(err)
 	}
 
+	locale := aggregations.ReadCollation(ctx)
 	pairs := make([]bucketValue, len(docs))
 
 	for i, doc := range docs {
@@ -383,11 +391,11 @@ func (b *bucketAuto) Process(ctx context.Context, iter types.DocumentsIterator, 
 				return nil, err
 			}
 		}
-		pairs[i] = bucketValue{value: v, doc: doc}
+		pairs[i] = bucketValue{key: locale.Key(v), value: v, doc: doc}
 	}
 
 	gosort.SliceStable(pairs, func(i, j int) bool {
-		return types.CompareForAggregation(pairs[i].value, pairs[j].value) == types.Less
+		return types.CompareForAggregation(pairs[i].key, pairs[j].key) == types.Less
 	})
 
 	var res []*types.Document
@@ -408,7 +416,7 @@ func (b *bucketAuto) Process(ctx context.Context, iter types.DocumentsIterator, 
 
 		// documents with the same groupBy value must stay in the same bucket, so
 		// extend the boundary while the next value equals the last included value.
-		for end < len(pairs) && types.CompareForAggregation(pairs[end].value, pairs[end-1].value) == types.Equal {
+		for end < len(pairs) && types.CompareForAggregation(pairs[end].key, pairs[end-1].key) == types.Equal {
 			end++
 		}
 

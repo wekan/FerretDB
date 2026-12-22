@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Compare `$bucket` boundaries and defaults using the aggregation locale.
+  Keep equivalent values together in `$bucketAuto` and `$sortByCount`,
+  including inside `$facet` branches, and preserve original bucket labels.
+
 - Allow built-in string, conversion, arithmetic and array expressions in
   locale-aware reads. Preserve original text and byte offsets during string
   operations and apply collation when comparing or grouping their results.

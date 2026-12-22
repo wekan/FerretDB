@@ -3599,3 +3599,58 @@ func TestStringLocaleCollation(t *testing.T) {
 	require.EqualValues(t, 238, failure.Code)
 
 }
+
+func TestBucketLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "label": "Item2", "name": "École"},
+		bson.M{"_id": 2, "label": "ITEM2", "name": "ecole"},
+		bson.M{"_id": 3, "label": "item10", "name": "Beta"},
+		bson.M{"_id": 4, "label": "Item20", "name": "Other"},
+	})
+	require.NoError(t, err)
+	locale := options.Aggregate().SetCollation(&options.Collation{Locale: "en", Strength: 1, NumericOrdering: true})
+	fixed := bson.M{"groupBy": "$label", "boundaries": bson.A{"item2", "Item10", "Item20"}, "default": "Other",
+		"output": bson.M{"names": bson.M{"$addToSet": "$name"}, "n": bson.M{"$sum": 1}}}
+	auto := bson.M{"groupBy": "$label", "buckets": 4}
+	facet := bson.M{
+		"fixed":  bson.A{bson.M{"$bucket": fixed}},
+		"auto":   bson.A{bson.M{"$bucketAuto": auto}},
+		"counts": bson.A{bson.M{"$sortByCount": "$name"}},
+	}
+	cur, err := c.Aggregate(ctx, mongo.Pipeline{{{"$sort", bson.D{{"_id", 1}}}}, {{"$facet", facet}}}, locale)
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 1)
+	bins := rows[0]["fixed"].(bson.A)
+	require.Len(t, bins, 3)
+	for i, label := range []string{"item2", "Item10", "Other"} {
+		bin := bins[i].(bson.M)
+		require.Equal(t, label, bin["_id"])
+		require.EqualValues(t, []int{2, 1, 1}[i], bin["n"])
+		require.Equal(t, bson.A{[]string{"École", "Beta", "Other"}[i]}, bin["names"])
+	}
+	bins = rows[0]["auto"].(bson.A)
+	require.Len(t, bins, 3)
+	require.Equal(t, bson.M{"min": "Item2", "max": "item10"}, bins[0].(bson.M)["_id"])
+	require.EqualValues(t, 2, bins[0].(bson.M)["count"])
+	require.Equal(t, bson.M{"min": "Item20", "max": "Item20"}, bins[2].(bson.M)["_id"])
+	counts := rows[0]["counts"].(bson.A)
+	require.Len(t, counts, 3)
+	require.Equal(t, "École", counts[0].(bson.M)["_id"])
+	require.EqualValues(t, 2, counts[0].(bson.M)["count"])
+	invalid := func(stage bson.M, code int, opts ...*options.AggregateOptions) {
+		t.Helper()
+		_, err := c.Aggregate(ctx, mongo.Pipeline{{{"$facet", bson.M{"branch": bson.A{stage}}}}}, opts...)
+		var failure mongo.CommandError
+		require.ErrorAs(t, err, &failure)
+		require.EqualValues(t, code, failure.Code)
+	}
+	invalid(bson.M{"$bucket": fixed}, 40194)
+	fixed["default"] = "ITEM3"
+	invalid(bson.M{"$bucket": fixed}, 40199, locale)
+	fixed["boundaries"] = bson.A{"Ecole", "ÉCOLE"}
+	invalid(bson.M{"$bucket": fixed}, 40194, locale)
+	invalid(bson.M{"$bucketAuto": bson.M{"groupBy": "$label", "buckets": 2, "output": bson.M{"n": bson.M{"$sum": bson.M{"$meta": "textScore"}}}}}, 238, locale)
+}
