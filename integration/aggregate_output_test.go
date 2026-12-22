@@ -2549,6 +2549,19 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 	}}, options.Find())
 	require.Len(t, rows, 2)
 	require.EqualValues(t, 2, rows[0]["keysExamined"], "%v", rows)
+	// 34 choices on each path exceed the product budget. Both groups
+	// can be counted directly as point sets, including overlapping values.
+	groups := bson.A{bson.M{"group": "a"}, bson.M{"group": bson.M{"$eq": "b"}}}
+	choices := append(bson.A{}, values...)
+	for i := range 32 {
+		groups = append(groups, bson.M{"group": fmt.Sprintf("unused%d", i)})
+		choices = append(choices, bson.M{"v": fmt.Sprintf("unused%d", i)})
+	}
+	rows = profile(bson.M{"$and": bson.A{bson.M{"$or": groups}, bson.M{"$or": choices}}}, options.Find())
+	require.Len(t, rows, 3)
+	for i, want := range []int{2, 1, 0} {
+		require.EqualValues(t, want, rows[i]["keysExamined"], "%v", rows)
+	}
 }
 
 // TestProfilerSecondarySources exercises stores that select an ordinary

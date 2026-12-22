@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Count independent groups of scalar equality, `$eq` and `$in` alternatives
+  on a compound index without expanding every combination. Preserve
+  per-batch key counts even when the product exceeds 1,024 combinations.
+
 - Count logical keys across independent `$or` groups and branch-specific
   nested unions on one ordinary index. Deduplicate overlapping array keys
   within each cursor batch. Limit expansion to 1,024 generated combinations

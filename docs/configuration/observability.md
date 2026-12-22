@@ -488,8 +488,16 @@ db.results.find({
 
 A document with tenant `"east"` and scores `[2, 2, 4]` in the `score` field
 contributes two distinct keys. Each batch reports the keys it reads.
+For independent groups like these, the profiler combines scalar equality,
+`$eq` and `$in` alternatives on each field into a single list. For example,
+34 tenant choices and 34 score choices require two lists, so all 1,156
+possible pairs can be measured without generating them individually.
+When a branch constrains both tenant and score, the profiler keeps that
+pair together to avoid counting keys from unrelated tenants.
+
 If any branch requires an unmeasured access path, the profiler omits the
-combined count. To bound planning work, it also omits the count when
+combined count. For groups that still need expansion, such as mixed ranges,
+it also omits the count when
 combining independent groups would generate more than 1,024 combinations
 in total, including intermediate products. This limit applies to profiler
 accounting only. It leaves the query and its results unchanged.

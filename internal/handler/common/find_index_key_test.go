@@ -145,7 +145,42 @@ func TestProfileFindKeysRanges(t *testing.T) {
 	for i := range 33 {
 		values.Append(doc("obj.n", int32(i)))
 	}
-	require.Nil(t, FindKeyCounter(&FindParams{Filter: and(doc("$or", large), doc("$or", values))}, index, nil))
+	large.Append(doc("group", doc("$eq", int32(1))))
+	values.Append(doc("obj.n", doc("$in", must.NotFail(types.NewArray(int32(2), int32(2), int32(40))))))
+	query := and(doc("$or", large), doc("$or", values))
+	budget := 0
+	require.Len(t, profileAlternatives(query, &budget), 1)
+	points := FindKeyCounter(&FindParams{Filter: query}, index, nil)
+	require.NotNil(t, points)
+	for _, tc := range []struct {
+		group int32
+		value any
+		want  int
+	}{
+		{1, arr, 4}, {32, int32(40), 1}, {33, arr, 0}, {0, int32(41), 0},
+	} {
+		hits, err := points(t.Context(), doc("group", tc.group, "obj", doc("n", tc.value)))
+		require.NoError(t, err)
+		require.Equal(t, tc.want, hits)
+	}
+	require.Equal(t, 34, values.Len())
+	// Never turn correlated pairs into the cross product of their fields.
+	pairs := or(doc("group", int32(1), "obj.n", int32(2)), doc("group", int32(2), "obj.n", int32(3)))
+	correlated := FindKeyCounter(&FindParams{Filter: and(pairs, doc("$expr", true))}, index, nil)
+	require.NotNil(t, correlated)
+	miss, err := correlated(t.Context(), doc("group", int32(1), "obj", doc("n", int32(3))))
+	require.NoError(t, err)
+	require.Zero(t, miss)
+	for _, invalid := range []any{
+		types.Regex{Pattern: "x"}, arr, doc("$in", must.NotFail(types.NewArray(arr))), doc("$eq", arr),
+	} {
+		mixed := and(groups, or(doc("obj.n", int32(2)), doc("obj.n", invalid)))
+		require.Nil(t, FindKeyCounter(&FindParams{Filter: mixed}, index, nil))
+	}
+	// Mixed ranges still require expansion and must respect the budget.
+	large.Append(doc("group", doc("$lt", int32(1))))
+	values.Append(doc("obj.n", doc("$gt", int32(4))))
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: query}, index, nil))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: or(groups, doc("$expr", true))}, index, nil))
 	outer.Append(doc("$or", shared))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: wrapped}, index, nil))

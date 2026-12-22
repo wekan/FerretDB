@@ -858,6 +858,52 @@ func ReturnKeyIterator(ctx context.Context, source types.DocumentsIterator, proj
 	}), nil
 }
 
+// profilePoints combines scalar alternatives on one path into a single
+// membership test. Never split a compound branch into independent lists:
+// doing so would lose the correlation between its fields.
+func profilePoints(group []*types.Document) *types.Document {
+	field := group[0].Command()
+	if strings.HasPrefix(field, "$") {
+		return nil
+	}
+	values := types.MakeArray(len(group))
+	for _, branch := range group {
+		if branch.Len() != 1 || branch.Command() != field {
+			return nil
+		}
+		value, _ := branch.Get(field)
+		if expr, ok := value.(*types.Document); ok {
+			if expr.Len() != 1 {
+				return nil
+			}
+			value, _ = expr.Get(expr.Command())
+			switch expr.Command() {
+			case "$eq":
+			case "$in":
+				items, ok := value.(*types.Array)
+				if !ok {
+					return nil
+				}
+				for i := range items.Len() {
+					item := must.NotFail(items.Get(i))
+					if !scalarIndexOperand(item) {
+						return nil
+					}
+					values.Append(item)
+				}
+				continue
+			default:
+				return nil
+			}
+		}
+		if !scalarIndexOperand(value) {
+			return nil
+		}
+		values.Append(value)
+	}
+	return must.NotFail(types.NewDocument(field, must.NotFail(types.NewDocument("$in", values))))
+}
+
 // profileAlternatives distributes conjunctions only in the profiler copy.
 // Charge products of independent unions against a shared budget before
 // allocating them. A flat union needs no expansion.
@@ -909,6 +955,11 @@ func profileAlternatives(filter *types.Document, budget *int) []*types.Document 
 	// Merge common constraints once, including separate range endpoints.
 	var alternatives []*types.Document
 	for _, group := range groups {
+		if len(groups) > 1 && len(group) > 1 {
+			if points := profilePoints(group); points != nil {
+				group = []*types.Document{points}
+			}
+		}
 		if len(group) == 1 {
 			if !collectProfileBounds(group[0], local) {
 				return nil
