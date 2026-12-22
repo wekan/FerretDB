@@ -42,8 +42,18 @@ FerretDB creates a capped `system.profile` collection with a 1 MiB size
 target and a 4096-document limit. Disable profiling before dropping it.
 To customize retention, use the setup account to create the collection
 before first enabling profiling. FerretDB rejects an existing uncapped
-collection. With a positive `max`, each successful profiling write triggers
-a check that trims the oldest records above that count.
+collection.
+
+After each successful profiling write, FerretDB removes the oldest
+records until their combined BSON byte size fits within `size` and the
+record count fits within `max`. Omitting `max` or setting it to zero
+leaves only the byte limit. A single record larger than `size` is skipped
+so existing records survive. Both write-time and periodic cleanup measure
+BSON documents, including field names and metadata. SQL page allocation
+and indexes can make the database file larger than this limit.
+
+For example, the following collection retains up to 10,000 records
+within 4 MiB. Larger records cause earlier eviction.
 
 ```javascript
 reports.createCollection("system.profile", { capped: true, size: 4194304, max: 10000 })

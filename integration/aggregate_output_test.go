@@ -1948,3 +1948,90 @@ func TestProfilerPlans(t *testing.T) {
 	var record bson.M
 	require.NoError(t, logs.FindOne(ctx, bson.M{"execStats.nReturned": 2, "execStats.totalDocsExamined": 2}).Decode(&record))
 }
+
+// TestProfilerRetention measures the wire size to include namespace and command overhead.
+func TestProfilerRetention(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) {
+		t.Skip("requires capped profiler storage")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	logs := db.Collection("system.profile")
+	level := func(t *testing.T, n int) {
+		t.Helper()
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", n}}).Err())
+	}
+	insert := func(t *testing.T, n int) {
+		t.Helper()
+
+		docs := make([]any, n)
+		for i := range docs {
+			docs[i] = bson.M{"v": i}
+		}
+		_, err := c.InsertMany(ctx, docs)
+		require.NoError(t, err)
+	}
+	level(t, 2)
+	insert(t, 1)
+	level(t, 0)
+	raw, err := logs.FindOne(ctx, bson.M{}).Raw()
+	require.NoError(t, err)
+	size := len(raw)
+	for _, tc := range []struct {
+		name             string
+		limit, max, keep int
+	}{
+		{"Exact", size * 2, 0, 2}, {"Short", size*2 - 1, 0, 1}, {"Count", size * 4, 2, 2}, {"Oversized", size - 1, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, logs.Drop(ctx))
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"create", "system.profile"}, {"capped", true}, {"size", tc.limit}, {"max", tc.max}}).Err())
+			level(t, 2)
+			insert(t, 1)
+			insert(t, 2)
+			level(t, 0)
+			level(t, 2)
+			insert(t, 3)
+			insert(t, 4)
+			level(t, 0)
+			cur, err := logs.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Len(t, rows, tc.keep, "%v", rows)
+			for i, row := range rows {
+				require.EqualValues(t, 5-tc.keep+i, row["ninserted"])
+			}
+		})
+	}
+
+	// A larger query profile cannot displace an insert that fits exactly.
+	require.NoError(t, logs.Drop(ctx))
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"create", "system.profile"}, {"capped", true}, {"size", size}}).Err())
+	level(t, 2)
+	insert(t, 1)
+	require.NoError(t, c.FindOne(ctx, bson.M{}).Err())
+	level(t, 0)
+	var kept bson.M
+	require.NoError(t, logs.FindOne(ctx, bson.M{}).Decode(&kept))
+	require.Equal(t, "insert", kept["op"])
+	count, err := logs.CountDocuments(ctx, bson.M{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
+
+	if setup.IsSQLite(t) {
+		// Compact uses the periodic cleanup path. Empty SQL page space must not
+		// cause a percentage of otherwise valid records to be dropped.
+		require.NoError(t, logs.Drop(ctx))
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"create", "system.profile"}, {"capped", true}, {"size", size * 20}}).Err())
+		level(t, 2)
+		for range 20 {
+			insert(t, 1)
+		}
+		level(t, 0)
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"compact", "system.profile"}}).Err())
+		count, err = logs.CountDocuments(ctx, bson.M{})
+		require.NoError(t, err)
+		require.EqualValues(t, 20, count)
+	}
+}

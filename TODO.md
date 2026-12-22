@@ -84,8 +84,8 @@ newest push, and the platforms each test image publishes from its registry.
 
 - Extend `profile` to exact index key counts and additional MongoDB filter
   expressions.
-  Verify size-based retention, document limits on other backends and
-  concurrent profiler changes across server processes.
+  Verify retention on remote shared SQL engines and concurrent profiler
+  changes across server processes, including writes that preserve row counts.
 
 - Improve find key reporting for planner choices among competing indexes,
   including skew beyond the document trial window.

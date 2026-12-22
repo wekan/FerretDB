@@ -41,12 +41,14 @@ const profileCollection = "system.profile"
 
 // Levels belong to individual databases. Sampling settings are server-wide.
 type databaseProfiler struct {
-	enabled atomic.Bool
-	mu      sync.RWMutex
-	levels  map[string]int32
-	filters map[string]*types.Document
-	slow    int32
-	rate    float64
+	// Retention is serialized by the mutation gate, including profile and drop.
+	retention map[string]profileUsage
+	enabled   atomic.Bool
+	mu        sync.RWMutex
+	levels    map[string]int32
+	filters   map[string]*types.Document
+	slow      int32
+	rate      float64
 }
 
 func (p *databaseProfiler) level(db string) int32 {
@@ -58,6 +60,7 @@ func (p *databaseProfiler) level(db string) int32 {
 func (p *databaseProfiler) forget(db string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	delete(p.retention, db)
 	delete(p.levels, db)
 	delete(p.filters, db)
 	p.enabled.Store(len(p.levels) > 0)
@@ -173,6 +176,7 @@ func (h *Handler) MsgProfile(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg,
 	}
 	switch level {
 	case 0:
+		delete(p.retention, name)
 		delete(p.levels, name)
 	case 1, 2:
 		p.levels[name] = level
@@ -520,9 +524,46 @@ func (h *Handler) writeProfiles(ctx context.Context, dbName string, docs []*type
 	if err != nil {
 		return
 	}
-	if _, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: docs}); err == nil {
-		h.trimCappedByCount(ctx, db, profileCollection)
+	list, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: profileCollection})
+	if err != nil || len(list.Collections) != 1 || !list.Collections[0].Capped() {
+		return
 	}
+	info := list.Collections[0]
+	usage := h.profiler.retention[dbName]
+	// A record larger than the cap cannot be kept, even on its own.
+	accepted := docs[:0]
+	for _, doc := range docs {
+		size := bson.DocumentSize(doc)
+		if size <= info.CappedSize {
+			usage.bytes += size
+			usage.count++
+			accepted = append(accepted, doc)
+		}
+	}
+	if len(accepted) == 0 {
+		return
+	}
+	delete(h.profiler.retention, dbName)
+	if _, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: accepted}); err != nil {
+		return
+	}
+	count, err := coll.CountAll(ctx, new(backends.CountAllParams))
+	if err != nil {
+		return
+	}
+	if usage.count != count.Count || usage.uuid != info.UUID {
+		usage, err = measureProfileUsage(ctx, coll, info.UUID)
+		if err != nil {
+			return
+		}
+	}
+	if err := usage.trim(ctx, coll, &info); err != nil {
+		return
+	}
+	if h.profiler.retention == nil {
+		h.profiler.retention = make(map[string]profileUsage)
+	}
+	h.profiler.retention[dbName] = usage
 }
 
 // profileResults copies only server-generated counters. Never retain batch documents or upsert keys.

@@ -814,7 +814,7 @@ func (h *Handler) cleanupCappedCollection(ctx context.Context, db backends.Datab
 	// - If collection size still exceeds the capped size, then drop the documents based on
 	//   CappedCleanupPercentage.
 
-	if count := getDocCleanupCount(cInfo, statsBefore); count > 0 {
+	if count := getDocCleanupCount(cInfo, statsBefore); cInfo.Name != profileCollection && count > 0 {
 		err = deleteFirstNDocuments(ctx, coll, count)
 		if err != nil {
 			return 0, 0, lazyerrors.Error(err)
@@ -839,7 +839,19 @@ func (h *Handler) cleanupCappedCollection(ctx context.Context, db backends.Datab
 		statsBefore = statsAfter
 	}
 
-	if count := getSizeCleanupCount(cInfo, statsBefore, h.CappedCleanupPercentage); count > 0 {
+	if cInfo.Name == profileCollection {
+		// Physical SQL pages include indexes and free space. Only BSON counts
+		// toward the profiler cap, including during background maintenance.
+		usage, err := measureProfileUsage(ctx, coll, cInfo.UUID)
+		if err != nil {
+			return 0, 0, err
+		}
+		before := usage.count
+		if err := usage.trim(ctx, coll, cInfo); err != nil {
+			return 0, 0, err
+		}
+		docsDeleted += int32(before - usage.count)
+	} else if count := getSizeCleanupCount(cInfo, statsBefore, h.CappedCleanupPercentage); count > 0 {
 		err = deleteFirstNDocuments(ctx, coll, count)
 		if err != nil {
 			return 0, 0, lazyerrors.Error(err)

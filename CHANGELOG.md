@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Enforce both BSON byte and document limits on `system.profile`.
+  Evict the oldest records first and skip individual records too large
+  for the cap. Cover SQLite, PostgreSQL, MySQL, MariaDB, DuckDB and Turso.
+
 - Profile collection statements in explicit transactions, including
   cursor continuations. Preserve redacted statement metrics after commit
   or rollback and support filtering by transaction flags and number.
