@@ -53,7 +53,7 @@ func (c *collection) readIndex(indexes metadata.Indexes, hint any, min, max *typ
 	if match == nil {
 		return "", nil, nil, backends.ErrIndexHintNotFound
 	}
-	if match.HasText() || match.PartialFilterExpression != nil ||
+	if match.HasText() || (match.PartialFilterExpression != nil && match.Collation == nil) ||
 		slices.ContainsFunc(match.Key, func(key metadata.IndexKeyPair) bool {
 			return key.Plane2D || key.Sphere2D
 		}) {

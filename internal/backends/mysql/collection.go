@@ -243,7 +243,7 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 		query += w + sort
 		a = append(a, sortArgs...)
 
-		limitPushdown := params.Limit != 0 && (hint == nil || !hint.Sparse)
+		limitPushdown := params.Limit != 0 && (hint == nil || !hint.Sparse && hint.PartialFilterExpression == nil)
 		if limitPushdown {
 			query += ` LIMIT ?`
 			a = append(a, params.Limit)

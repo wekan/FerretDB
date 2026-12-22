@@ -37,7 +37,8 @@ func FilterImplies(query, partial *types.Document) (bool, error) {
 }
 
 type filterImplication struct {
-	err error
+	transform func(any) any
+	err       error
 }
 
 func (check *filterImplication) implies(query, partial *types.Document) bool {
@@ -364,7 +365,7 @@ func (check *filterImplication) fieldFilterImplies(query, partial any) bool {
 				implies, check.err = geoWithinFilterImplies(queryValue, value)
 				return !implies
 			}
-			return !fieldTermImplies(queryOp, queryValue, op, value)
+			return !check.fieldTermImplies(queryOp, queryValue, op, value)
 		})
 	})
 }
@@ -411,7 +412,7 @@ func geoWithinFilterImplies(query, partial any) (bool, error) {
 	return true, nil
 }
 
-func fieldTermImplies(queryOp string, query any, op string, value any) bool {
+func (check *filterImplication) fieldTermImplies(queryOp string, query any, op string, value any) bool {
 	if queryOp == op && op != "$regex" && sameFilterValue(query, value) {
 		return true
 	}
@@ -426,7 +427,7 @@ func fieldTermImplies(queryOp string, query any, op string, value any) bool {
 		}
 		for i := 0; i < items.Len(); i++ {
 			item := must.NotFail(items.Get(i))
-			if _, regex := item.(types.Regex); regex || !fieldTermImplies("$eq", item, op, value) {
+			if _, regex := item.(types.Regex); regex || !check.fieldTermImplies("$eq", item, op, value) {
 				return false
 			}
 		}
@@ -439,7 +440,7 @@ func fieldTermImplies(queryOp string, query any, op string, value any) bool {
 		}
 		for i := 0; i < items.Len(); i++ {
 			item := must.NotFail(items.Get(i))
-			if _, regex := item.(types.Regex); !regex && fieldTermImplies("$eq", query, "$eq", item) {
+			if _, regex := item.(types.Regex); !regex && check.fieldTermImplies("$eq", query, "$eq", item) {
 				return true
 			}
 		}
@@ -460,6 +461,15 @@ func fieldTermImplies(queryOp string, query any, op string, value any) bool {
 		return isInclusiveNaNComparison(queryOp) && isInclusiveNaNComparison(op)
 	}
 
+	// Compare only literal string bounds. Operator names, type aliases and
+	// regular expressions must retain their original syntax.
+	if check.transform != nil {
+		_, left := query.(string)
+		_, right := value.(string)
+		if left && right {
+			query, value = check.transform(query), check.transform(value)
+		}
+	}
 	comparison, ok := compareFilterBounds(query, value)
 	if !ok {
 		return false

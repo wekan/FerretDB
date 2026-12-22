@@ -39,6 +39,7 @@ func NewComputed(keys []backends.IndexKeyPair, extract func(*types.Document) ([]
 
 // Bounds is an inclusive lower and exclusive upper interval in BSON index-key order.
 type Bounds struct {
+	member    func(*types.Document) (bool, error)
 	keyFilter func([]any) bool
 	transform func(any) any
 	extract   func(*types.Document) ([]any, error)
@@ -400,6 +401,15 @@ func (it *boundedIndexIterator) nextMatch(firstInOrder bool) (*types.Document, [
 		if err != nil {
 			return nil, nil, err
 		}
+		if it.bounds.member != nil {
+			ok, err := it.bounds.member(doc)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !ok {
+				continue
+			}
+		}
 		var key []any
 		if firstInOrder && it.matches != nil {
 			key, err = it.bounds.preferredKey(doc, false, it.matches)
@@ -705,3 +715,7 @@ func (b *Bounds) SetKeyFilter(matches func([]any) bool) {
 		b.keyFilter = matches
 	}
 }
+
+// SetMembership checks the partial predicate before expanding index keys
+// when the storage engine returns a superset of the index entries.
+func (b *Bounds) SetMembership(member func(*types.Document) (bool, error)) { b.member = member }

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Extend automatic collated index selection to dotted paths, including
+  sibling array predicates and shared `$elemMatch` conditions. Select
+  sparse and partial indexes when the query proves membership. Check
+  partial string bounds using the index locale and numeric ordering.
+
 - Automatically select matching collated B-tree indexes for unhinted
   finds with top-level string predicates or compatible sorts. Filter
   compound and multikey entries before candidate accounting and report

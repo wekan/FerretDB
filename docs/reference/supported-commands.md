@@ -44,7 +44,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `filter`                   | ✅     | Dotted null equality matches missing document branches, including queries through explicit array positions. A terminal position that selects an array compares it as a whole value. Empty intermediate arrays contribute no match. The same traversal applies to explicit equality, null-inclusive bounds, membership, and field-level `$not` containing any of those null comparisons. Dotted scalar, array, and embedded-document equality, membership, ranges, regex, and `$exists` use canonical array positions and literal numeric field names. [Proximity queries](../aggregation-operations/aggregation-stages.md#proximity-queries-with-find) support `$near`, `$nearSphere`, and the legacy `$geoNear` alias. FerretDB checks geospatial index eligibility and computes distances in the query handler. MySQL and MariaDB evaluate code-with-scope equality, inequality, and membership using the BSON matcher. |
 |                 | `sort`                     | ✅     | `$natural: 1` and `$natural: -1` use storage order on SQLite document collections, PostgreSQL heap collections, MySQL and MariaDB collections with record IDs, shared SQL backends, and supported capped collections. Legacy MySQL and MariaDB tables receive record IDs during initialization when the connection can alter the tables. Shared SQL backends use their assigned record IDs. PostgreSQL heap order can change when rows are updated or moved. |
 |                 | `projection`               | ✅     | Fields, dot notation, and the `$`, `$slice`, `$elemMatch` and `$meta` operators |
-|                 | `hint`                     | ⚠️     | Supports `$natural` on collections with storage-order scans. SQLite, native PostgreSQL, MySQL, MariaDB, and shared SQL storage honor names and ordered key patterns for visible regular B-tree indexes with default collation. Without an explicit `sort`, ordinary hinted cursors return documents in BSON index-key order. Large sorts use temporary storage. SQLite and shared SQL support [partial B-tree hints](#partial-index-reads-on-sqlite-and-shared-sql). SQLite, MySQL, MariaDB, and native PostgreSQL also accept visible hashed-index hints by name or key pattern for find. PostgreSQL chooses the physical access plan for the resulting SQL predicates. Hashed fields in explicit bounds take raw hash keys, such as the BSON long returned by `$toHashedIndexKey`. Numeric hash endpoints can use a physical range seek when their exact ceiling fits in a signed 64-bit integer and both endpoints fix any preceding fields to the same values. Native PostgreSQL also restricts reads to the indexed documents when a hint names a sparse B-tree or supplies its ordered key pattern. MySQL, MariaDB and shared SQL storage apply the same sparse membership test to hinted scans. Shared SQL storage applies ordinary, sparse and partial bounds to candidate documents before skip and limit. Backends without named and key-pattern hint support ignore those hints. Proximity queries validate explicit index names and key patterns against eligible geospatial indexes. They reject `$natural` hints. |
+|                 | `hint`                     | ⚠️     | Supports `$natural` on collections with storage-order scans. SQLite, native PostgreSQL, MySQL, MariaDB, and shared SQL storage honor names and ordered key patterns for visible regular B-tree indexes with binary or [locale-aware comparisons](#index-hints-with-collation). Without an explicit `sort`, ordinary hinted cursors return documents in BSON index-key order. Large sorts use temporary storage. SQLite and shared SQL support [partial B-tree hints](#partial-index-reads-on-sqlite-and-shared-sql). SQLite, MySQL, MariaDB, and native PostgreSQL also accept visible hashed-index hints by name or key pattern for find. PostgreSQL chooses the physical access plan for the resulting SQL predicates. Hashed fields in explicit bounds take raw hash keys, such as the BSON long returned by `$toHashedIndexKey`. Numeric hash endpoints can use a physical range seek when their exact ceiling fits in a signed 64-bit integer and both endpoints fix any preceding fields to the same values. Native PostgreSQL also restricts reads to the indexed documents when a hint names a sparse B-tree or supplies its ordered key pattern. MySQL, MariaDB and shared SQL storage apply the same sparse membership test to hinted scans. Shared SQL storage applies ordinary, sparse and partial bounds to candidate documents before skip and limit. Backends without named and key-pattern hint support ignore those hints. Proximity queries validate explicit index names and key patterns against eligible geospatial indexes. They reject `$natural` hints. |
 |                 | `skip`                     | ⚠️     |                                                           |
 |                 | `limit`                    | ✅     |                                                           |
 |                 | `batchSize`                | ✅     |                                                           |
@@ -178,8 +178,8 @@ db.schools.find({ name: "ecole", label: { $gte: "item2" } })
 Look for `queryPlanner.collatedIndex` to see which index FerretDB selected.
 The planner favors longer equality prefixes, compatible sorts, more
 constrained fields, then shorter indexes and catalog order. It considers
-top-level string equality, `$eq`, string-only `$in`, range comparisons
-and matching sorts. A sort can start after equality fields.
+string equality, `$eq`, string-only `$in`, range comparisons and matching
+sorts on top-level fields and dotted paths. A sort can start after equality fields.
 
 FerretDB checks expanded index keys before counting candidates and
 rechecks the full filter on the original documents. Different elements
@@ -188,10 +188,35 @@ the index scan. `executionStats.nCandidatesRead` counts documents passed
 to the handler. The SQL engine can still scan additional rows, and the
 handler applies explicit sorts.
 
-Explicit hints take precedence. Automatic selection skips hidden, sparse,
-partial and specialized indexes, natural-order scans, capped collections
-and time series. A query with no eligible index retains its locale-aware
-comparisons.
+For a compound index on `items.name` and `items.city`, predicates on the
+two paths can match different array elements. FerretDB narrows the scan
+using the first path and checks both on the document. Use
+`{ items: { $elemMatch: { name: "ecole", city: "paris" } } }` to require
+one item to match both conditions and allow both index keys to narrow
+the scan.
+
+A sparse index is eligible when the query requires an indexed field to
+exist. A partial index is eligible when every match must satisfy the
+partial filter. For example, with numeric ordering and strength 1,
+`OPEN10` meets the following index condition and `OPEN2` does not.
+
+```javascript
+const order = { locale: "en", strength: 1, numericOrdering: true };
+db.schools.createIndex({ label: 1 }, {
+  name: "active",
+  collation: order,
+  partialFilterExpression: { state: { $gte: "open10" } }
+});
+db.schools.find({ label: "a", state: "OPEN10" }).collation(order)
+  .explain("executionStats")
+```
+
+Omitting `state` or using `{ $in: ["OPEN2", "OPEN10"] }` prevents
+automatic selection of this partial index. An explicit hint restricts
+the scan to index members even if the query could match other documents.
+Automatic selection skips hidden and specialized indexes, natural-order
+scans, capped collections and time series. A query with no eligible index
+retains its locale-aware comparisons.
 
 ### Index hints with collation
 

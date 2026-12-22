@@ -189,7 +189,7 @@ func compareFilterOrder(ctx context.Context, left, right any, order types.SortTy
 	return types.CompareOrderForOperator(left, right, order)
 }
 
-// SelectCollatedIndex ranks complete B-tree indexes by the usable equality
+// SelectCollatedIndex ranks eligible B-tree indexes by the usable equality
 // prefix, sort coverage, range and width. Incomplete indexes need a proof
 // of membership before they can safely replace a collection scan.
 func (p *FindParams) SelectCollatedIndex(qp *backends.QueryParams, indexes []backends.IndexInfo, compatible func(*types.Document) bool) {
@@ -197,21 +197,46 @@ func (p *FindParams) SelectCollatedIndex(qp *backends.QueryParams, indexes []bac
 	var bestRank projectionRank
 	for i := range indexes {
 		idx := &indexes[i]
-		if idx.Hidden || idx.Sparse || idx.PartialFilterExpression != nil || idx.Collation == nil || len(idx.Key) == 0 || !compatible(idx.Collation) {
+		if idx.Hidden || idx.Collation == nil || len(idx.Key) == 0 || !compatible(idx.Collation) {
 			continue
+		}
+		if idx.Sparse {
+			fields := make([]string, len(idx.Key))
+			for j, k := range idx.Key {
+				fields[j] = k.Field
+			}
+			if !backends.SparseFilterImpliesMembership(p.Filter, fields) {
+				continue
+			}
+		}
+		if idx.PartialFilterExpression != nil {
+			proof := filterImplication{transform: p.comparisonKey}
+			if !proof.implies(p.Filter, idx.PartialFilterExpression) || proof.err != nil {
+				continue
+			}
 		}
 		var rank projectionRank
 		eligible := true
 		var predicates []func(string) bool
+		type pathScope struct{ field, scope string }
+		roots := map[string]pathScope{}
 		for j, key := range idx.Key {
 			if key.Hashed || key.Text || key.Sphere2D || key.Plane2D {
 				eligible = false
 				break
 			}
-			if j != rank.equal || strings.Contains(key.Field, ".") {
+			if j != rank.equal {
 				continue
 			}
-			check, equal := p.localeIndexCondition(indexCondition(p.Filter, key.Field))
+			// Sibling paths may match different array elements. A common
+			// $elemMatch at their immediate parent guarantees correlation.
+			root, _, _ := strings.Cut(key.Field, ".")
+			value, scope := keyCondition(p.Filter, key.Field)
+			if prior, ok := roots[root]; ok && (scope == "" || prior.scope != scope || !sharesBoundPath(key.Field, prior.field, scope)) {
+				continue
+			}
+			roots[root] = pathScope{key.Field, scope}
+			check, equal := p.localeIndexCondition(value)
 			if check == nil {
 				continue
 			}

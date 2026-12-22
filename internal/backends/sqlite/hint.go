@@ -61,6 +61,9 @@ func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types
 	if err != nil {
 		return "", "", nil, err
 	}
+	// The SQL predicate below already enforces membership, even when
+	// projection decoding omits fields referenced by the partial filter.
+	info.PartialFilterExpression = nil
 	bounds, err := indexcollation.Bounds(info, min, max, ordered)
 	if err != nil {
 		return "", "", nil, err

@@ -158,7 +158,8 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}
 	}
 	source := &documentRows{ctx: ctx, rows: rows, onlyIDs: onlyIDs}
-	if !storedMembership(index) {
+	// Collated partial membership is checked on expanded scans by indexcollation.Bounds.
+	if !storedMembership(index) && index.Collation == nil {
 		source.predicate = index.PartialFilterExpression
 	}
 	if prefix != nil {

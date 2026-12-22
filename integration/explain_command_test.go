@@ -3995,7 +3995,7 @@ func TestAutoLocaleCollation(t *testing.T) {
 		require.EqualValues(t, candidates, stats["nCandidatesRead"])
 		require.EqualValues(t, returned, stats["nReturned"])
 	}
-	explain(q, "", 4, 3)
+	explain(q, "incomplete", 3, 3)
 	create("names", bson.D{{"name", 1}}, options.Index().SetCollation(loc))
 	create("by_label", bson.D{{"name", 1}, {"label", 1}}, options.Index().SetCollation(loc))
 	explain(q, "names", 3, 3)
@@ -4012,4 +4012,61 @@ func TestAutoLocaleCollation(t *testing.T) {
 	_, err = c.InsertOne(ctx, bson.M{"_id": 5, "name": "école", "label": bson.A{"Item1", "Item11"}})
 	require.NoError(t, err)
 	explain(bson.M{"name": "ecole", "label": bson.M{"$gt": "Item10", "$lt": "Item2"}}, "by_label", 2, 1)
+}
+
+func TestMembershipLocaleCollation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "items": bson.A{bson.M{"name": "École", "city": "Oslo"}, bson.M{"name": "Other", "city": "Paris"}}, "label": "A", "state": "OPEN2"},
+		bson.M{"_id": 2, "items": bson.A{bson.M{"name": "ecole", "city": "PARIS"}}, "label": "a", "state": "Open10"},
+		bson.M{"_id": 3, "items": bson.A{bson.M{"name": "Shop", "city": "Rome"}}, "label": "A", "state": "open11"},
+		bson.M{"_id": 4, "label": "B", "state": "Open1"},
+	})
+	require.NoError(t, err)
+	locale := &options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}
+	create := func(name string, key bson.D, opts *options.IndexOptions) {
+		t.Helper()
+		_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key, Options: opts.SetName(name).SetCollation(locale)})
+		require.NoError(t, err)
+	}
+	check := func(filter bson.M, index string, candidates int, ids ...int32) {
+		t.Helper()
+		cmd := bson.D{{"find", c.Name()}, {"filter", filter}, {"collation", bson.M{"locale": "en", "strength": 1, "numericOrdering": true}}}
+		var reply bson.M
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&reply))
+		plan := reply["queryPlanner"].(bson.M)
+		if index == "" {
+			require.NotContains(t, plan, "collatedIndex")
+		} else {
+			require.Equal(t, index, plan["collatedIndex"])
+		}
+		stats := reply["executionStats"].(bson.M)
+		require.EqualValues(t, candidates, stats["nCandidatesRead"])
+		require.EqualValues(t, len(ids), stats["nReturned"])
+		cur, err := c.Find(ctx, filter, options.Find().SetCollation(locale).SetProjection(bson.M{"_id": 1}))
+		require.NoError(t, err)
+		var docs []bson.M
+		require.NoError(t, cur.All(ctx, &docs))
+		var got []int32
+		for _, d := range docs {
+			got = append(got, d["_id"].(int32))
+		}
+		require.ElementsMatch(t, ids, got)
+	}
+	create("items", bson.D{{"items.name", 1}, {"items.city", 1}}, options.Index())
+	check(bson.M{"items.name": "ecole", "items.city": "paris"}, "items", 3, 1, 2)
+	check(bson.M{"items": bson.M{"$elemMatch": bson.M{"name": "ecole", "city": "paris"}}}, "items", 2, 2)
+	create("cities", bson.D{{"items.city", 1}}, options.Index().SetSparse(true))
+	check(bson.M{"items.city": "paris"}, "cities", 2, 1, 2)
+	check(bson.M{"items.city": nil}, "", 4, 4)
+	create("active", bson.D{{"label", 1}}, options.Index().SetPartialFilterExpression(bson.M{"state": bson.M{"$gte": "open10"}}))
+	check(bson.M{"label": "a", "state": "OPEN10"}, "active", 2, 2)
+	check(bson.M{"label": "a", "state": "OPEN2"}, "", 4, 1)
+	check(bson.M{"label": "a", "state": bson.M{"$in": bson.A{"OPEN10", "open2"}}}, "", 4, 1, 2)
+	check(bson.M{"label": "a"}, "", 4, 1, 2, 3)
+	cur, err := c.Find(ctx, bson.M{}, options.Find().SetHint("active").SetCollation(locale).SetSort(bson.D{{"label", 1}}).SetProjection(bson.M{"_id": 1}))
+	require.NoError(t, err)
+	var docs []bson.M
+	require.NoError(t, cur.All(ctx, &docs))
+	require.Len(t, docs, 2)
 }
