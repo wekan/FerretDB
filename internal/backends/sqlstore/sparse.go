@@ -145,7 +145,13 @@ func (c *collection) checkSparseBucket(ctx context.Context, tx *sql.Tx, id int64
 	return rows.Err()
 }
 
-func (c *collection) sparseCandidates(query string, args []any, index backends.IndexInfo) (string, []any) {
+// Partial indexes created before tuple storage need a predicate scan until
+// rebuilt. Earlier staged and converted indexes already have complete keys.
+func storedMembership(index backends.IndexInfo) bool {
+	return ordinarySparse(index) || index.PartialFilterExpression != nil && (index.PartialKeys || index.PrepareUnique || index.ConvertedUnique)
+}
+
+func (c *collection) membershipCandidates(query string, args []any, index backends.IndexInfo) (string, []any) {
 	key := sha256.Sum256([]byte(index.Name))
 	query += " AND EXISTS (SELECT 1 FROM ferret_equality_keys k WHERE k.collection_id=d.collection_id AND k.document_key=d.document_key AND k.index_key=" + c.dialect.bind(len(args)+1) + ")"
 	return query, append(args, key[:])

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support explicit partial B-tree hints on shared SQL with simple collation.
+  Apply membership before bounds, skip and limit. Older indexes without
+  stored keys evaluate the filter during the scan.
+
 - Enforce partial unique B-tree indexes on shared SQL with simple collation.
   Direct builds, staged conversion and updates check only matching records.
   Rebuild older partial unique indexes to replace collection-wide constraints.

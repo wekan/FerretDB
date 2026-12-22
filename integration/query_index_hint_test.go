@@ -208,7 +208,7 @@ func TestFindIndexHintOrder(t *testing.T) {
 
 func TestFindPartialIndexHint(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires partial index hints")
 	}
 	ctx, c := setup.Setup(t)
@@ -258,6 +258,26 @@ func TestFindPartialIndexHint(t *testing.T) {
 			}
 		}
 	}
+	mod := func(option string, value bool) error {
+		return c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "qualified", option: value}}}).Err()
+	}
+	hinted := options.Find().SetHint("qualified")
+	require.NoError(t, mod("prepareUnique", true))
+	_, err = c.UpdateByID(ctx, 1, bson.M{"$set": bson.M{"score": 7}})
+	require.NoError(t, err)
+	check(bson.M{}, hinted, 1, 3, 2)
+	require.NoError(t, mod("prepareUnique", false))
+	_, err = c.UpdateByID(ctx, 3, bson.M{"$unset": bson.M{"score": ""}})
+	require.NoError(t, err)
+	check(bson.M{}, hinted, 1, 2)
+	require.NoError(t, mod("prepareUnique", true))
+	require.NoError(t, mod("unique", true))
+	check(bson.M{}, hinted, 1, 2)
+	require.NoError(t, mod("hidden", true))
+	_, err = c.Find(ctx, bson.M{}, hinted)
+	require.Error(t, err)
+	require.NoError(t, mod("hidden", false))
+	check(bson.M{}, hinted, 1, 2)
 	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"bad", 1}}, Options: options.Index().SetPartialFilterExpression(bson.M{"score": bson.M{"$exists": false}})})
 	require.Error(t, err)
 }

@@ -158,12 +158,12 @@ func (c *collection) readIndex(ctx context.Context, hint any, filter, min, max *
 		return match, bounds, nil
 	}
 	if !slices.ContainsFunc(match.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
-		if match.TextOptions != nil || match.Collation.Len() != 0 || match.PartialFilterExpression.Len() != 0 ||
+		if match.TextOptions != nil || match.Collation.Len() != 0 ||
 			slices.ContainsFunc(match.Key, func(key backends.IndexKeyPair) bool { return key.Text || key.Plane2D || key.Sphere2D }) {
 			return backends.IndexInfo{}, nil, backends.ErrIndexHintUnsupported
 		}
 	}
-	bounds, err := indexbounds.New(match.Key, min, max, ordered)
+	bounds, err := indexbounds.New(match.Key, min, max, ordered || match.PartialFilterExpression != nil)
 	return match, bounds, err
 }
 

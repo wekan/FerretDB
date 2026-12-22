@@ -205,7 +205,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	}
 	indexed := len(exactDocumentIDs(params.Filter)) != 0
 	fields := []any{"stage", "COLLSCAN"}
-	if ordinarySparse(index) {
+	if storedMembership(index) {
 		indexed = true
 		fields = []any{"stage", "IXSCAN", "indexName", index.Name}
 	} else if indexed {

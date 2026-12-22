@@ -327,7 +327,7 @@ func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int
 			result.validation = append(result.validation, paths)
 		}
 
-		if ordinarySparse(index) || index.PrepareUnique || index.ConvertedUnique {
+		if ordinarySparse(index) || index.PartialKeys || index.PrepareUnique || index.ConvertedUnique {
 			result.sparse = append(result.sparse, makeSparseIndex(key, index))
 			continue
 		}

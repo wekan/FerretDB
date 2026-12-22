@@ -24,6 +24,7 @@ import (
 	"sync"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -68,8 +69,8 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 	var ordinaryRange bool
 	_, hashed := hashedEqualityIndex(nil, index)
-	if ordinarySparse(index) && params.IndexHint != nil {
-		query, args = c.sparseCandidates(query, args, index)
+	if storedMembership(index) && params.IndexHint != nil {
+		query, args = c.membershipCandidates(query, args, index)
 	} else if ids := exactDocumentIDs(params.Filter); len(ids) != 0 {
 		markers := make([]string, 0, len(ids))
 		for _, id := range ids {
@@ -114,12 +115,16 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 	if params.PlanStats != nil {
 		params.PlanStats.IndexesUsed = nil
-		if ordinarySparse(index) || ordinaryRange {
+		if storedMembership(index) || ordinaryRange {
 			params.PlanStats.IndexesUsed = []string{index.Name}
 		}
 	}
+	source := &documentRows{ctx: ctx, rows: rows, onlyIDs: onlyIDs}
+	if !storedMembership(index) {
+		source.partial = index.PartialFilterExpression
+	}
 	return &backends.QueryResult{
-		Iter:              bounds.Wrap(ctx, &documentRows{ctx: ctx, rows: rows, onlyIDs: onlyIDs}, params.OrderByIndex),
+		Iter:              bounds.Wrap(ctx, source, params.OrderByIndex),
 		CollectionScanned: params.MeasureCollectionScan,
 	}, nil
 }
@@ -151,12 +156,30 @@ type documentRows struct {
 	mu      sync.Mutex
 	rows    *sql.Rows
 	onlyIDs bool
+	partial *types.Document
 }
 
 func (it *documentRows) Next() (struct{}, *types.Document, error) {
 	it.mu.Lock()
 	defer it.mu.Unlock()
 
+	for {
+		key, doc, err := it.next()
+		if err != nil || it.partial == nil {
+			return key, doc, err
+		}
+		matched, err := common.FilterDocument(doc, it.partial)
+		if err != nil {
+			it.close()
+			return key, nil, err
+		}
+		if matched {
+			return key, doc, nil
+		}
+	}
+}
+
+func (it *documentRows) next() (struct{}, *types.Document, error) {
 	var key struct{}
 	if it.rows == nil {
 		return key, nil, iterator.ErrIteratorDone

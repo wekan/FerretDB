@@ -187,6 +187,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 				}
 				stored.GeoPrefixMultikey = false
 				stored.ConvertedUnique = false
+				stored.PartialKeys = false
 				stored.CatalogOrder = 0
 				existing, decodeErr = marshalIndex(stored)
 				if decodeErr != nil {
@@ -206,6 +207,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 				if err := common.ValidatePartialFilter(nil, index.PartialFilterExpression); err != nil {
 					return err
 				}
+				index.PartialKeys = index.Collation == nil
 				if index.Unique {
 					if index.Collation != nil {
 						return handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Partial unique indexes require simple collation")
@@ -225,7 +227,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			if err := indexes.addGeoHistory(index); err != nil {
 				return err
 			}
-			if ordinarySparse(index) || index.ConvertedUnique {
+			if ordinarySparse(index) || index.PartialKeys || index.ConvertedUnique {
 				indexes.sparse = []sparseIndex{makeSparseIndex(key[:], index)}
 			} else if hashed, ok := hashedEqualityIndex(key[:], index); ok {
 				indexes.equality = []equalityIndex{hashed}

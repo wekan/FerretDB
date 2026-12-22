@@ -532,6 +532,7 @@ type IndexInfo struct {
 	Unique             bool
 	PrepareUnique      bool
 	ConvertedUnique    bool `json:",omitempty"`
+	PartialKeys        bool `json:",omitempty"` // Shared SQL stores complete tuples for this partial index.
 	Sparse             bool
 	// TextOptions, when non-nil, marks this as a text index and carries its options.
 	TextOptions *TextIndexOptions

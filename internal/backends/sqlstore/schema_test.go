@@ -482,6 +482,39 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	require.Empty(t, databases)
 
 	testDocuments(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "documents"})
+	t.Run("PartialMembership", func(t *testing.T) {
+		coll := &collection{db: db, dialect: dialect, database: database, name: "partial_membership"}
+		index := backends.IndexInfo{Name: "active", Key: []backends.IndexKeyPair{{Field: "rank"}}, PartialFilterExpression: must.NotFail(types.NewDocument("active", true))}
+		_, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
+			must.NotFail(types.NewDocument("_id", "outside", "rank", int32(1))),
+			must.NotFail(types.NewDocument("_id", "inside", "rank", int32(2), "active", true)),
+		}})
+		require.NoError(t, err)
+		_, err = coll.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
+		require.NoError(t, err)
+		check := func(stage string) {
+			t.Helper()
+			plan, err := coll.Explain(ctx, &backends.ExplainParams{IndexHint: index.Name})
+			require.NoError(t, err)
+			require.Equal(t, stage, must.NotFail(plan.QueryPlanner.Get("stage")))
+			response, err := coll.Query(ctx, &backends.QueryParams{IndexHint: index.Name, Limit: 1, OrderByIndex: true})
+			require.NoError(t, err)
+			docs, err := iterator.ConsumeValues(response.Iter)
+			require.NoError(t, err)
+			require.Len(t, docs, 1)
+			require.Equal(t, "inside", must.NotFail(docs[0].Get("_id")))
+		}
+		check("IXSCAN")
+		// Reproduce a legacy catalog with a predicate but no membership tuples.
+		id := must.NotFail(c.collectionID(ctx, database, coll.name))
+		key := sha256.Sum256([]byte(index.Name))
+		p := dialect.bind
+		_, err = db.ExecContext(ctx, "DELETE FROM ferret_equality_keys WHERE collection_id="+p(1)+" AND index_key="+p(2), id, key[:])
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, "UPDATE ferret_indexes SET definition="+p(1)+" WHERE collection_id="+p(2)+" AND index_key="+p(3), dialect.binaryValue(must.NotFail(marshalIndex(index))), id, key[:])
+		require.NoError(t, err)
+		check("COLLSCAN")
+	})
 	t.Run("TTL", func(t *testing.T) {
 		testTTL(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "ttl_documents"})
 	})

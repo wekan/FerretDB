@@ -70,9 +70,9 @@ func (c *collection) modifyUniqueness(ctx context.Context, tx *sql.Tx, id int64,
 	previous := target.PrepareUnique
 	old.PrepareUnique = &previous
 	target.PrepareUnique = *change.PrepareUnique
-	// Sparse indexes already have complete tuple buckets. Replace scalar
+	// Sparse and materialized partial indexes already have tuple buckets. Replace scalar
 	// candidates on preparation and restore them when preparation is canceled.
-	if target.Sparse {
+	if target.Sparse || target.PartialKeys {
 		return nil
 	}
 	p := c.dialect.bind
