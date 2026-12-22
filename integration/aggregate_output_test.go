@@ -2678,6 +2678,21 @@ func TestProfilerSecondaryKeys(t *testing.T) {
 		Keys: bson.D{{"group", 1}, {"v", 1}, {"rank", -1}}, Options: options.Index().SetName(hint),
 	})
 	require.NoError(t, err)
+	// The skipped v still expands to two distinct keys for group a.
+	// Use both a small predicate and a product beyond the expansion budget.
+	ranks := bson.A{bson.M{"rank": bson.M{"$gte": 1}}}
+	for i := range 32 {
+		ranks = append(ranks, bson.M{"rank": i + 1})
+	}
+	for _, filter := range []bson.M{
+		{"group": "a", "rank": 1},
+		{"$and": bson.A{bson.M{"$or": groups}, bson.M{"$or": ranks}}},
+	} {
+		rows = profile(filter, options.Find())
+		require.Len(t, rows, 2)
+		require.EqualValues(t, 2, rows[0]["keysExamined"], "%v", rows)
+		require.EqualValues(t, 0, rows[1]["keysExamined"], "%v", rows)
+	}
 	prefixes := bson.A{bson.M{"v": "e"}, bson.M{"v": "d", "rank": 2}}
 	prefixes = append(prefixes, choices[len(values):len(choices)-1]...)
 	rows = profile(bson.M{"$and": bson.A{bson.M{"$or": groups}, bson.M{"$or": prefixes}}}, options.Find())

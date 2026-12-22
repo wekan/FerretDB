@@ -450,8 +450,8 @@ skip and limit. A blocking sort can consume all candidates in the first
 batch even if it returns just one document.
 
 Supported scans include an unfiltered index traversal, explicit `min`
-and `max` bounds with or without a filter, and a leading sequence of scalar
-equalities, `$in` lists or ranges on distinct top-level paths. A range
+and `max` bounds with or without a filter, and scalar equalities,
+`$in` lists or ranges on distinct top-level paths of a confirmed index. A range
 can include a lower bound (`$gt` or `$gte`), an upper bound (`$lt` or
 `$lte`) or both. The endpoints can appear in separate `$and` clauses.
 
@@ -498,9 +498,9 @@ pair together to avoid counting keys from unrelated tenants.
 For mixed ranges and compound alternatives, the profiler generates at
 most 1,024 combinations per expansion pass, including intermediate
 products. Above that limit, it can test independent groups directly on
-each compound key. Groups must use separate top-level paths. Every
-combination of branches must cover a leading sequence of index fields.
-Branches in one group can omit trailing fields if that leaves no gaps.
+each compound key. Groups must use separate top-level paths. Each branch
+can constrain different positions, including fields after an omitted
+leading or middle field.
 
 For example, consider an index on `{ tenant: 1, group: 1, score: 1 }`.
 One group lists 35 allowed tenant and group pairs. Another lists 35
@@ -530,8 +530,21 @@ against the nested conditions before counting it.
 For the same index, one group can select tenants while another accepts
 either `{ group: "a" }` or `{ group: "b", score: 2 }`. The first branch
 accepts every score for group a. The second counts only score 2 for
-group b. If the index instead orders the fields as tenant, score, group,
-the first branch skips score and the profiler cannot use this shortcut.
+group b. If the index orders the fields as tenant, score, group,
+the first branch skips score and still checks group.
+
+For example, consider this query on that reordered index.
+
+```javascript
+db.results.find({ tenant: "east", group: "a" })
+  .hint({ tenant: 1, score: 1, group: 1 })
+```
+
+A matching document with `score: [2, 2, 4]` contributes two keys.
+The omitted score has no predicate, but it still distinguishes entries
+in the full index. A document in group b contributes zero. The same
+rule applies if only group is specified. The logical count does not
+indicate whether the storage engine can seek past the omitted fields.
 
 If a branch needs an unmeasured access path or the groups cannot be
 checked independently above the limit, the profiler omits the combined

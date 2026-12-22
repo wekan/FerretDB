@@ -1039,11 +1039,11 @@ func profileFactors(filter, common *types.Document, groups *[]*types.Array) bool
 }
 
 // profileFactor represents either a leaf, a union, or a conjunction.
-// Each alternative covers a prefix of positions, at least required long.
+// A leaf selects its constrained positions. A group tracks all positions
+// used by any child, so independent groups cannot bind the same path.
 // Positions are relative to the full index even inside a nested union.
 type profileFactor struct {
 	positions []int
-	required  int
 	children  []*profileFactor
 	union     bool
 	leaf      *profileKeyBranch
@@ -1066,8 +1066,7 @@ func compileProfileFactor(filter *types.Document, index *backends.IndexInfo, lea
 				f.positions = append(f.positions, j)
 			}
 		}
-		f.required = len(f.positions)
-		if f.required != common.Len() {
+		if len(f.positions) != common.Len() {
 			return nil
 		}
 		f.leaf = compileProfileBranch(&FindParams{Filter: common}, &sub, nil)
@@ -1078,7 +1077,8 @@ func compileProfileFactor(filter *types.Document, index *backends.IndexInfo, lea
 		children = append(children, f)
 	}
 	for _, group := range groups {
-		u := &profileFactor{union: true, required: len(index.Key)}
+		u := &profileFactor{union: true}
+		used := make([]bool, len(index.Key))
 		for i := range group.Len() {
 			child, ok := must.NotFail(group.Get(i)).(*types.Document)
 			if !ok {
@@ -1088,16 +1088,12 @@ func compileProfileFactor(filter *types.Document, index *backends.IndexInfo, lea
 			if part == nil {
 				return nil
 			}
-			// All choices must have the same field order up to the shorter end.
-			short, long := part.positions, u.positions
-			if len(short) > len(long) {
-				short, long = long, short
+			for _, pos := range part.positions {
+				if !used[pos] {
+					used[pos] = true
+					u.positions = append(u.positions, pos)
+				}
 			}
-			if !slices.Equal(short, long[:len(short)]) {
-				return nil
-			}
-			u.positions = long
-			u.required = min(u.required, part.required)
 			u.children = append(u.children, part)
 		}
 		children = append(children, u)
@@ -1110,7 +1106,6 @@ func compileProfileFactor(filter *types.Document, index *backends.IndexInfo, lea
 	}
 	result := &profileFactor{children: children}
 	roots := make(map[string]bool)
-	optional := -1
 	for _, part := range children {
 		for _, pos := range part.positions {
 			root, _, _ := strings.Cut(index.Key[pos].Field, ".")
@@ -1119,20 +1114,7 @@ func compileProfileFactor(filter *types.Document, index *backends.IndexInfo, lea
 			}
 			roots[root] = true
 		}
-		// An optional field cannot precede a field in another independent
-		// group. Choosing the shorter branch would leave a hole in the key.
-		if part.required < len(part.positions) {
-			if optional >= 0 {
-				return nil
-			}
-			optional = part.positions[part.required]
-		}
-		result.required += part.required
 		result.positions = append(result.positions, part.positions...)
-	}
-	slices.Sort(result.positions)
-	if optional >= 0 && result.positions[result.required] != optional {
-		return nil
 	}
 	return result
 }
@@ -1156,7 +1138,8 @@ func (f *profileFactor) matches(values, tmp []any, active []bool) bool {
 }
 
 // Evaluate the logical tree directly when distributing unions would
-// exceed the expansion budget. Deduplicate only at the full-key level.
+// exceed the expansion budget or a branch skips index fields. Skipped
+// positions still participate in full-key expansion and deduplication.
 func factoredKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) func(context.Context, *types.Document) (int, error) {
 	if p.Min.Len() != 0 || p.Max.Len() != 0 {
 		return nil
@@ -1171,11 +1154,6 @@ func factoredKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []stri
 	root := compileProfileFactor(p.Filter, index, &leaves)
 	if root == nil {
 		return nil
-	}
-	for i, pos := range root.positions {
-		if pos != i {
-			return nil
-		}
 	}
 	return func(ctx context.Context, doc *types.Document) (int, error) {
 		if predicate := index.PartialFilterExpression; predicate != nil {
@@ -1223,6 +1201,15 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 		branchParams.Filter = filter
 		branches[i] = compileProfileBranch(&branchParams, index, decoded)
 		if branches[i] == nil {
+			// A prefix predicate stops at the first missing field. Use
+			// the same positional checks as large unions for gaps.
+			if filter.Len() <= len(index.Key) {
+				for _, key := range index.Key[:filter.Len()] {
+					if !filter.Has(key.Field) {
+						return factoredKeyCounter(p, index, decoded)
+					}
+				}
+			}
 			return nil
 		}
 	}

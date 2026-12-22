@@ -29,13 +29,17 @@ func TestProfileFindKeys(t *testing.T) {
 	require.Nil(t, FindKeyCounter(p, index, []string{"tenant"}))
 	require.Nil(t, FindKeyCounter(p, nil, nil))
 	for _, filter := range []*types.Document{
-		must.NotFail(types.NewDocument("tags", "a")),
 		must.NotFail(types.NewDocument("tenant", "west", "active", true)),
 		must.NotFail(types.NewDocument("tenant", tags)),
 		must.NotFail(types.NewDocument("tenant", must.NotFail(types.NewDocument("$ne", "west")))),
 	} {
 		require.Nil(t, FindKeyCounter(&FindParams{Filter: filter}, index, nil))
 	}
+	suffix := FindKeyCounter(&FindParams{Filter: must.NotFail(types.NewDocument("tags", "a"))}, index, nil)
+	require.NotNil(t, suffix)
+	n, err := suffix(t.Context(), must.NotFail(types.NewDocument("tenant", "west", "tags", tags)))
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
 	index.Sparse = true
 	count = FindKeyCounter(&FindParams{}, index, nil)
 	require.NotNil(t, count)
@@ -229,13 +233,24 @@ func TestProfileFindKeysRanges(t *testing.T) {
 		require.Equal(t, want, hits)
 	}
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: or(query, doc("$expr", true))}, index, nil))
-	require.Nil(t, FindKeyCounter(&FindParams{Filter: or(query, doc("obj.n", int32(2)))}, index, nil))
+	alternate := FindKeyCounter(&FindParams{Filter: or(query, doc("obj.n", int32(2)))}, index, nil)
+	require.NotNil(t, alternate)
+	for group, want := range map[int32]int{1: 4, 33: 1} {
+		hits, err := alternate(t.Context(), doc("group", group, "obj", doc("n", arr)))
+		require.NoError(t, err)
+		require.Equal(t, want, hits)
+	}
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: nested}, index, []string{"group"}))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: query}, index, []string{"group"}))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: and(query, doc("group", int32(1)))}, index, nil))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: and(query, doc("missing", true))}, index, nil))
 	wider := &backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "tenant"}, {Field: "group"}, {Field: "obj.n"}}}
-	require.Nil(t, FindKeyCounter(&FindParams{Filter: query}, wider, nil))
+	skipped := FindKeyCounter(&FindParams{Filter: query}, wider, nil)
+	require.NotNil(t, skipped)
+	hits, err := skipped(t.Context(), doc("tenant", arr, "group", int32(1), "obj", doc("n", int32(2))))
+	require.NoError(t, err)
+	require.Equal(t, 4, hits)
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: query}, wider, []string{"group", "obj"}))
 	tenantCount := FindKeyCounter(&FindParams{Filter: and(doc("tenant", int32(7)), nested)}, wider, nil)
 	require.NotNil(t, tenantCount)
 	for tenant, want := range map[int32]int{7: 1, 8: 0} {
@@ -260,8 +275,16 @@ func TestProfileFindKeysRanges(t *testing.T) {
 	_, err = countPairs(ctx, doc("tenant", int32(1), "group", int32(2), "obj", doc("n", arr)))
 	require.ErrorIs(t, err, context.Canceled)
 	paired.Append(doc("tenant", int32(50)))
-	// An optional middle field would leave a hole before obj.n.
-	require.Nil(t, FindKeyCounter(&FindParams{Filter: combined}, wider, nil))
+	// Omitting the middle field still checks the trailing value.
+	middle := FindKeyCounter(&FindParams{Filter: combined}, wider, nil)
+	require.NotNil(t, middle)
+	for _, tc := range []struct{ tenant, group, value, want int32 }{
+		{50, 90, 2, 1}, {50, 90, -1, 0}, {1, 90, 2, 0}, {1, 2, 2, 1},
+	} {
+		got, err := middle(t.Context(), doc("tenant", tc.tenant, "group", tc.group, "obj", doc("n", tc.value)))
+		require.NoError(t, err)
+		require.EqualValues(t, tc.want, got)
+	}
 	trailing := &backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "tenant"}, {Field: "obj.n"}, {Field: "group"}}}
 	prefixes := FindKeyCounter(&FindParams{Filter: combined}, trailing, nil)
 	require.NotNil(t, prefixes)
@@ -273,7 +296,11 @@ func TestProfileFindKeysRanges(t *testing.T) {
 		require.EqualValues(t, tc.want, hits)
 	}
 	paired.Append(doc("group", int32(2)))
-	require.Nil(t, FindKeyCounter(&FindParams{Filter: combined}, trailing, nil))
+	mixedPositions := FindKeyCounter(&FindParams{Filter: combined}, trailing, nil)
+	require.NotNil(t, mixedPositions)
+	hits, err = mixedPositions(t.Context(), doc("tenant", int32(99), "group", int32(2), "obj", doc("n", arr)))
+	require.NoError(t, err)
+	require.Equal(t, 4, hits)
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: or(groups, doc("$expr", true))}, index, nil))
 	outer.Append(doc("$or", shared))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: wrapped}, index, nil))

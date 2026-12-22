@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Count logical keys for ordinary compound index scans when filters
+  skip leading or middle fields. Check each union branch at its own
+  index positions and include unconstrained fields when distinguishing
+  array entries.
+
 - Report profiler `keysExamined` for nested `$and` and `$or` products
   above the 1,024-combination expansion limit. Check independent groups
   against the same compound key and count overlapping hits once.
