@@ -233,7 +233,7 @@ func (h *Handler) profileCommand(name string, inner func(context.Context, *wire.
 			return inner(ctx, msg)
 		}
 		switch name {
-		case "find", "getMore", "count", "distinct":
+		case "find", "getMore", "aggregate", "count", "distinct":
 			ctx = context.WithValue(ctx, profileReadKey{}, new(profileRead))
 		case "findAndModify", "findandmodify":
 			ctx = context.WithValue(ctx, profileModifyKey{}, new(profileModify))

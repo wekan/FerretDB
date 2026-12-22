@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Profile aggregation input documents per batch, including foreign reads
+  and native pgvector HNSW candidates rejected by filters. Support
+  `docsExamined` filters on aggregation records.
+
 - Profile documents examined by ordinary find batches, count and distinct.
   Report index names when the storage backend supplies them. A batch that
   reads ahead at its byte limit counts the document once.

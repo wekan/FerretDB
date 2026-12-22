@@ -578,6 +578,7 @@ func TestAggregateVectorSearchHNSW(t *testing.T) {
 		require.Len(t, hits, 1)
 		return hits[0]["_id"].(string), nil
 	}
+	require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{"profile", 2}}).Err())
 	got, err := find(false, nil)
 	require.NoError(t, err)
 	require.Equal(t, "larger", got)
@@ -594,6 +595,16 @@ func TestAggregateVectorSearchHNSW(t *testing.T) {
 	got, err = find(false, activeTenant)
 	require.NoError(t, err)
 	require.Equal(t, "nearest", got)
+	require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	samples, err := coll.Database().Collection("system.profile").Find(ctx, bson.M{"command.aggregate": coll.Name()}, options.Find().SetSort(bson.D{{"$natural", 1}}))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, samples.All(ctx, &rows))
+	require.Len(t, rows, 3)
+	for i, row := range rows {
+		require.EqualValues(t, 1, row["nreturned"])
+		require.EqualValues(t, i+1, row["docsExamined"])
+	}
 	got, err = find(true, activeTenant)
 	require.NoError(t, err)
 	require.Equal(t, "float64-only", got)

@@ -445,7 +445,7 @@ func listSearchIndexes(ctx context.Context, db backends.Database, name string, s
 	return results, nil
 }
 
-func bindVectorSearch(ctx context.Context, db backends.Database, name string, search *stages.VectorSearch) error {
+func bindVectorSearch(ctx context.Context, db backends.Database, name string, search *stages.VectorSearch, candidates *int64) error {
 	if search.Index() == "" {
 		return nil
 	}
@@ -479,10 +479,18 @@ func bindVectorSearch(ctx context.Context, db backends.Database, name string, se
 		var filter backends.VectorCandidateFilter
 		if predicate := search.Filter(); predicate.Len() != 0 {
 			filter = func(doc *types.Document) (bool, error) {
+				if candidates != nil {
+					(*candidates)++
+				}
 				return common.FilterDocument(doc, predicate)
 			}
 		}
 		search.UseNativeCandidates(func(ctx context.Context, query []float64, count int, visit func(*types.Document) error) error {
+			// Filtered candidates were already counted before applying the predicate.
+			if candidates != nil && filter == nil {
+				next := visit
+				visit = func(doc *types.Document) error { (*candidates)++; return next(doc) }
+			}
 			return catalog.native.VectorCandidates(ctx, spec, query, count, filter, visit)
 		})
 	}

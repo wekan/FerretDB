@@ -773,7 +773,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 				return err
 			}
 		}
-		if err := stages.ValidateGeoNearPlan(ctx, pipeline, params.Collection, geoHint, vars, aggregateIndexLister(db), aggregateSource(db)); err != nil {
+		if err := stages.ValidateGeoNearPlan(ctx, pipeline, params.Collection, geoHint, vars, aggregateIndexLister(db), aggregateSource(db, nil)); err != nil {
 			return err
 		}
 		if err := setUnmeasuredUnionPlans(ctx, reply, params, vars); err != nil {

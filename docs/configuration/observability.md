@@ -98,7 +98,8 @@ the batch. The profiler omits document contents and generated upsert IDs.
 | `findAndModify` | `ndeleted` for removal, otherwise `nMatched`, `nModified` and `nUpserted` |
 | `find`, `aggregate`, `getMore` | `nreturned` counts documents in this batch, including zero for an empty batch |
 
-For ordinary `find`, `getMore` on those cursors, `count` and `distinct`,
+For ordinary `find`, collection-level `aggregate`, `getMore` on those
+cursors, `count` and `distinct`,
 `docsExamined` counts candidate documents consumed by FerretDB before
 it applies its own filters and skips. This matches `nCandidatesRead` in
 FerretDB's execution statistics. A storage engine may filter rows internally
@@ -107,8 +108,22 @@ before returning candidates. A fast count that needs no documents reports zero.
 Each cursor batch reports its own work. A sort can consume all documents
 in the first batch. A document read ahead at the BSON size limit counts
 toward the batch that fetched it, even if the next batch returns it.
-The profiler omits this measurement for tailable cursors and cursors
-opened while profiling was off.
+The profiler omits this measurement for tailable cursors, change streams
+and cursors opened while profiling was off.
+
+Aggregation counts input documents, including repeated reads and foreign
+collections. For example, a pipeline that uses `$unionWith` to read the
+same five documents twice and then runs `$count` examines ten documents
+and returns one. A pipeline ending in `$out` can examine documents while
+returning an empty batch. Writes to the destination do not add to the
+input count.
+
+For native pgvector HNSW searches, the count includes candidates examined
+by the tenant filter, even when the filter rejects them. It excludes
+internal graph traversal. To run the HNSW integration checks, enable the
+`vector` extension in the PostgreSQL test database, set
+`TEST_POSTGRESQL_URL` and `TEST_POSTGRESQL_VECTOR=1`, then run
+`bash build.sh test`.
 
 When available, `indexesUsed` lists the registered indexes reported by the
 backend for the initial query. Plan collection can add work, including a

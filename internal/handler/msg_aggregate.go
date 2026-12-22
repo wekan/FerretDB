@@ -602,14 +602,22 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		initial = iterator.Values(iterator.ForSlice(records))
 		closer.Add(initial)
 	}
+	// Count documents as they enter the pipeline, including foreign reads.
+	// Blocking stages may consume input before the first cursor batch.
+	var candidates, examined *int64
+	reads := measureProfileRead(connCtx)
+	if reads != nil {
+		candidates = new(int64)
+		examined = &reads.candidates
+	}
 	if err := stages.BindSearchIndexes(stagesDocuments, cName, func(name string, search *stages.VectorSearch) error {
-		return bindVectorSearch(ctx, db, name, search)
+		return bindVectorSearch(ctx, db, name, search, candidates)
 	}, func(name, index string) (*types.Document, error) { return textIndexDefinition(ctx, db, name, index) }); err != nil {
 		closer.Close()
 		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 	}
 
-	stages.BindAggregationSources(collStatsDocuments, allowDiskUse, aggregateSource(db))
+	stages.BindAggregationSources(collStatsDocuments, allowDiskUse, aggregateSource(db, candidates))
 
 	// Load the foreign input of lookup and union stages before execution.
 	var bindingStats []aggregations.StageExecutionStats
@@ -636,7 +644,11 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		if err != nil {
 			return nil, err
 		}
-		return coll.Query(ctx, params)
+		result, err := coll.Query(ctx, params)
+		if err == nil {
+			result.Iter = iterator.WithCount(result.Iter, candidates)
+		}
+		return result, err
 	}); err != nil {
 		closer.Close()
 		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
@@ -669,6 +681,9 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			}
 		}
 		qp := &backends.QueryParams{Operation: "aggregate", IndexHint: hint}
+		if reads != nil {
+			qp.PlanStats = &reads.plan
+		}
 
 		// A counting pipeline ($match ... then $count, or $group {_id: const,
 		// n: {$sum: 1}}) reads only its $match filters; decode just those.
@@ -744,7 +759,8 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 		iter, err = processStagesDocuments(ctx, closer, &stagesDocumentsParams{
 			c: c, qp: qp, stages: stagesDocuments, initial: initial, stats: stageStats,
-			countAll: hint == nil && !h.DisablePushdown && countPipelineMatchesAll(aggregationStages),
+			candidates: candidates,
+			countAll:   hint == nil && !h.DisablePushdown && countPipelineMatchesAll(aggregationStages),
 		})
 	} else {
 		// TODO https://github.com/FerretDB/FerretDB/issues/2423
@@ -802,6 +818,9 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			}
 			return nil, err
 		}
+		if examined != nil {
+			*examined = *candidates
+		}
 		return h.operationReply(writeCtx, document, must.NotFail(types.NewDocument(
 			"cursor", must.NotFail(types.NewDocument(
 				"firstBatch", types.MakeArray(0),
@@ -834,6 +853,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		Data:       listingData,
 		Owner:      owner,
 		Origin:     "aggregate",
+		Candidates: candidates,
 		Budget:     budget,
 		Cancel:     cancelCursor,
 		DB:         dbName,
@@ -846,7 +866,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 	cursorID := cursor.ID
 
-	docs, exhausted, err := cursor.ReadBatch(batchSize)
+	docs, exhausted, err := cursor.ReadBatchMeasured(batchSize, examined)
 	if budget.Expired() {
 		err = context.DeadlineExceeded
 	}
@@ -1018,9 +1038,11 @@ func aggregateBatchSize(document *types.Document) (int64, error) {
 
 // stagesDocumentsParams contains the parameters for processStagesDocuments.
 type stagesDocumentsParams struct {
-	c      backends.Collection
-	qp     *backends.QueryParams
-	stages []aggregations.Stage
+	c          backends.Collection
+	qp         *backends.QueryParams
+	stages     []aggregations.Stage
+	candidates *int64
+
 	// countAll: the pipeline only counts the whole collection (count_all.go).
 	countAll bool
 	initial  types.DocumentsIterator
@@ -1055,7 +1077,7 @@ func processStagesDocuments(ctx context.Context, closer *iterator.MultiCloser, p
 			return nil, lazyerrors.Error(indexHintError(err))
 		}
 
-		iter = queryRes.Iter
+		iter = iterator.WithCount(queryRes.Iter, p.candidates)
 	}
 
 	closer.Add(iter)
@@ -1210,7 +1232,7 @@ func readGeoNearHint(value any) (any, error) {
 }
 
 // aggregateSource opens a collection for pipeline reads and multikey checks.
-func aggregateSource(db backends.Database) func(context.Context, string) (types.DocumentsIterator, error) {
+func aggregateSource(db backends.Database, candidates *int64) func(context.Context, string) (types.DocumentsIterator, error) {
 	return func(ctx context.Context, name string) (types.DocumentsIterator, error) {
 		foreign, err := db.Collection(name)
 		if err != nil {
@@ -1220,7 +1242,7 @@ func aggregateSource(db backends.Database) func(context.Context, string) (types.
 		if err != nil {
 			return nil, err
 		}
-		return res.Iter, nil
+		return iterator.WithCount(res.Iter, candidates), nil
 	}
 }
 
