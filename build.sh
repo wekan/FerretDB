@@ -5,6 +5,7 @@
 # Usage:
 #   ./build.sh              # interactive menu
 #   ./build.sh <command>    # run one action non-interactively, e.g.:
+#   ./build.sh setup | git-pull | git-push
 #   ./build.sh deps | build | run | goenv | unit | lint | docker | clean
 #   ./build.sh build-enterprise-sql    # build with Oracle and SQL Server handlers
 #   ./build.sh build-turso            # build the optional Turso Database handler
@@ -1040,12 +1041,54 @@ EOF
   done
 }
 
+git_action() (
+  cd "$ROOT" || exit 1
+  [ -e .git ] || { echo 'Run from a Git checkout.' >&2; exit 1; }
+  branch=$(git symbolic-ref --quiet --short HEAD) || {
+    echo 'Check out a branch before syncing with origin.' >&2
+    exit 1
+  }
+  for state in MERGE_HEAD REBASE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
+    if [ -e "$(git rev-parse --git-path "$state")" ]; then
+      echo 'Finish the pending Git operation first.' >&2
+      exit 1
+    fi
+  done
+
+  # Preserve local commit IDs and retry once only if origin advanced.
+  for attempt in 1 2; do
+    git fetch origin "refs/heads/$branch" || exit 1
+    remote=$(git rev-parse FETCH_HEAD) || exit 1
+    if [ "$attempt" = 2 ] && git merge-base --is-ancestor "$remote" HEAD; then
+      exit 1
+    fi
+    git merge --ff --no-edit --autostash "$remote" || exit 1
+    git diff --quiet --diff-filter=U || exit 1
+    [ "$1" = git-push ] || exit 0
+    git push origin "HEAD:refs/heads/$branch" && exit 0
+  done
+  exit 1
+)
+
+setup_menu() {
+  printf '1) git pull (git-pull)\n2) git push (git-push)\n0) Cancel\nSelection: '
+  local selection
+  read -r selection || return 1
+  case "$selection" in
+    1) git_action git-pull ;;
+    2) git_action git-push ;;
+    0) return 0 ;;
+    *) echo 'Invalid selection' >&2; return 2 ;;
+  esac
+}
+
 # ---- menu ----------------------------------------------------------------
 menu() {
   while true; do
     printf "\n${B}FerretDB v1 (SQLite) — build.sh${N}\n"
     cat <<EOF
-  1) Install dependencies         (go mod download: root + integration + tools)
+  1) Setup (git pull / git push)
+ 23) Install dependencies         (go mod download: root + integration + tools)
   2) Build FerretDB               (-> bin/ferretdb, portable handlers)
  18) Build FerretDB SQLite-only   (-> bin/ferretdb-sqlite, sqlite handler only)
   3) Run FerretDB                 (SQLite backend on $LISTEN_ADDR)
@@ -1069,7 +1112,8 @@ EOF
     printf "Select: "
     read -r choice || return 0
     case "$choice" in
-      1) act_deps ;;
+      1) setup_menu ;;
+      23) act_deps ;;
       2) act_build ;;
       18) act_build_sqlite ;;
       3) act_run ;;
@@ -1101,6 +1145,8 @@ case "${1:-}" in
                 err "Run '$0 --help' for usage."
                 exit 2
               fi ;;
+  setup) setup_menu ;;
+  git-pull|git-push) git_action "$1" ;;
   deps)       act_deps ;;
   telemetry-check) act_telemetry_check ;;
   build)      act_build ;;
@@ -1142,6 +1188,6 @@ case "${1:-}" in
   clean)      act_clean ;;
   goenv)      act_goenv ;;
   -h|--help|help)
-    sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) err "Unknown command: $1"; err "Run '$0 --help' for usage."; exit 2 ;;
 esac
