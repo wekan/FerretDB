@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate each numeric window input once per output and partition for
+  `$sum`, `$avg`, `$stdDevPop` and `$stdDevSamp`. Growing frames reuse
+  the running result and retain earlier `$rand` samples. Whole partitions
+  and rows sharing a range boundary now return consistent results.
+
 - Evaluate each contributing row once per output and partition for
   overlapping `$setWindowFields` selection, array and set frames. This
   keeps `$rand` values stable as rows move through the window. Rows

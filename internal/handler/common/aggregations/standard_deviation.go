@@ -15,7 +15,6 @@
 package aggregations
 
 import (
-	"context"
 	"math"
 	"strconv"
 
@@ -70,32 +69,6 @@ func (s *StandardDeviation) Result(sample bool) any {
 		return types.Null
 	}
 	return math.Sqrt(s.squaredDeviation / float64(divisor))
-}
-
-// WindowStandardDeviation scans the current frame. Left-unbounded frames use
-// the group accumulator's arithmetic. Other frames use the removable-window
-// update formula, whose first value initializes the sum without affecting
-// the squared deviations.
-func WindowStandardDeviation(ctx context.Context, values []any, sample, removesRows bool) (any, error) {
-	if !removesRows {
-		var deviation StandardDeviation
-		for _, value := range values {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			deviation.Add(value)
-		}
-		return deviation.Result(sample), nil
-	}
-
-	var deviation SlidingDeviation
-	for _, value := range values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		deviation.Add(value)
-	}
-	return deviation.Result(sample), nil
 }
 
 // SlidingDeviation tracks the sum and second central moment of finite

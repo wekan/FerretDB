@@ -3740,3 +3740,92 @@ func TestWindowSelectionInputs(t *testing.T) {
 		require.Equal(t, bson.A{}, rows[5]["result"])
 	}
 }
+
+// TestWindowNumericInputs checks that growing frames reuse earlier operands.
+// Only the first two rows contribute numbers, so the result must stabilize.
+func TestWindowNumericInputs(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	var docs []any
+	for i := 0; i < 8; i++ {
+		docs = append(docs, bson.M{"_id": i, "part": i / 4, "k": i % 4 / 2})
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	for _, op := range []string{"$sum", "$avg", "$stdDevPop", "$stdDevSamp"} {
+		t.Run(op, func(t *testing.T) {
+			input := bson.M{"$cond": bson.A{bson.M{"$eq": bson.A{"$k", 0}}, bson.M{"$rand": bson.M{}}, nil}}
+			out := bson.M{
+				"whole":   bson.M{op: input},
+				"growing": bson.M{op: input, "window": bson.M{"documents": bson.A{"unbounded", "current"}}},
+				"peers":   bson.M{op: input, "window": bson.M{"range": bson.A{"unbounded", 0}}},
+			}
+			stage := bson.M{"partitionBy": "$part", "sortBy": bson.M{"k": 1}, "output": out}
+			cur, err := c.Aggregate(ctx, bson.A{bson.M{"$setWindowFields": stage}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Len(t, rows, 8)
+			for start := 0; start < len(rows); start += 4 {
+				for _, name := range []string{"whole", "growing", "peers"} {
+					first := start
+					if name == "growing" {
+						first++
+					}
+					require.IsType(t, float64(0), rows[first][name])
+					for j := first + 1; j < start+4; j++ {
+						require.Equal(t, rows[first][name], rows[j][name], "%s frame row %d", name, j)
+					}
+				}
+			}
+		})
+	}
+	t.Run("MixedTypes", func(t *testing.T) {
+		decimal := func(s string) primitive.Decimal128 {
+			d, err := primitive.ParseDecimal128(s)
+			require.NoError(t, err)
+			return d
+		}
+		input := bson.A{nil, int32(1), int64(2), decimal("3.00"), 0.5, nil, decimal("1.00")}
+		var rowsIn bson.A
+		for i, v := range input {
+			rowsIn = append(rowsIn, bson.M{"i": i, "v": v})
+		}
+		field := func(op string) bson.M {
+			return bson.M{op: "$v", "window": bson.M{"documents": bson.A{"unbounded", "current"}}}
+		}
+		stage := bson.M{"sortBy": bson.M{"i": 1}, "output": bson.M{"s": field("$sum"), "a": field("$avg")}}
+		cur, err := c.Database().Aggregate(ctx, bson.A{bson.M{"$documents": rowsIn}, bson.M{"$setWindowFields": stage}})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Len(t, rows, len(input))
+		sums := bson.A{int32(0), int32(1), int64(3), decimal("6.00"), decimal("6.50"), decimal("6.50"), decimal("7.50")}
+		averages := bson.A{nil, 1.0, 1.5, decimal("2.00"), decimal("1.625"), decimal("1.625"), decimal("1.50")}
+		for i, row := range rows {
+			require.Equal(t, sums[i], row["s"], "sum at row %d", i)
+			require.Equal(t, averages[i], row["a"], "average at row %d", i)
+		}
+	})
+	// A negative upper offset leaves the last input outside every frame.
+	for _, end := range []int{-1, 0} {
+		divide := bson.M{"$divide": bson.A{1, bson.M{"$subtract": bson.A{7, "$_id"}}}}
+		field := bson.M{"$sum": divide, "window": bson.M{"documents": bson.A{"unbounded", end}}}
+		stage := bson.M{"sortBy": bson.M{"_id": 1}, "output": bson.M{"total": field}}
+		cur, err := c.Aggregate(ctx, bson.A{bson.M{"$setWindowFields": stage}})
+		var rows []bson.M
+		if err == nil {
+			err = cur.All(ctx, &rows)
+		}
+		if end == 0 {
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce)
+			require.EqualValues(t, 2, ce.Code)
+			continue
+		}
+		require.NoError(t, err)
+		require.Len(t, rows, 8)
+		require.Equal(t, int32(0), rows[0]["total"])
+		require.Equal(t, 1.0/7, rows[1]["total"])
+	}
+}

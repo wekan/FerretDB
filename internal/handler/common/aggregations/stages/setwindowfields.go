@@ -1128,13 +1128,19 @@ func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs 
 	if err != nil {
 		return err
 	}
-	if out.window.removesRows() {
-		switch out.op {
-		case "$sum", "$avg":
-			return computeSlidingNumeric(ctx, part, outputs, out, sortValues, &aggregations.SlidingTotal{}, out.op == "$avg")
-		case "$stdDevPop", "$stdDevSamp":
-			return computeSlidingNumeric(ctx, part, outputs, out, sortValues, &aggregations.SlidingDeviation{}, out.op == "$stdDevSamp")
+	switch out.op {
+	case "$sum", "$avg":
+		var total numericWindow = &aggregations.NumericTotal{}
+		if out.window.removesRows() {
+			total = &aggregations.SlidingTotal{}
 		}
+		return computeNumericWindow(ctx, part, outputs, out, sortValues, total, out.op == "$avg")
+	case "$stdDevPop", "$stdDevSamp":
+		var total numericWindow = &aggregations.StandardDeviation{}
+		if out.window.removesRows() {
+			total = &aggregations.SlidingDeviation{}
+		}
+		return computeNumericWindow(ctx, part, outputs, out, sortValues, total, out.op == "$stdDevSamp")
 	}
 	var frame accumulators.WindowFrame
 	if out.window != nil && (out.selection != nil || out.op == "$push") {
@@ -1166,7 +1172,7 @@ func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs 
 			it := iterator.Values(iterator.ForSlice(windowDocs))
 			value, err = accumulators.AccumulateGroup(ctx, out.selection, it, nil)
 		default:
-			value, err = computeWindowValue(ctx, out.op, out.input, windowDocs, out.window)
+			value, err = computeWindowValue(ctx, out.op, out.input, windowDocs)
 		}
 		if err != nil {
 			return err
@@ -1180,16 +1186,20 @@ func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs 
 	return nil
 }
 
-type slidingNumeric interface {
+type numericWindow interface {
 	Add(any)
-	Remove(any)
 	Result(bool) any
 }
 
-// computeSlidingNumeric evaluates each entering operand once and removes the
-// same value when it expires. Both bounds advance in partition order.
-func computeSlidingNumeric(ctx context.Context, part, outputs []*types.Document, out windowOutput, sortValues []any, total slidingNumeric, variant bool) error {
-	values := make([]any, len(part))
+// computeNumericWindow evaluates each entering operand once. Growing
+// frames keep only the accumulator. Sliding frames also retain operands
+// to remove the exact values that entered, including volatile expressions.
+func computeNumericWindow(ctx context.Context, part, outputs []*types.Document, out windowOutput, sortValues []any, total numericWindow, variant bool) error {
+	removable, sliding := total.(interface{ Remove(any) })
+	var values []any
+	if sliding {
+		values = make([]any, len(part))
+	}
 	first, next := 0, 0
 	for i := range part {
 		if err := ctx.Err(); err != nil {
@@ -1212,16 +1222,18 @@ func computeSlidingNumeric(ctx context.Context, part, outputs []*types.Document,
 					return err
 				}
 				if found {
-					values[next] = v
+					if sliding {
+						values[next] = v
+					}
 					total.Add(v)
 				}
 			}
 		}
-		for first < next && (first < lo || lo > hi) {
+		for sliding && first < next && (first < lo || lo > hi) {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			total.Remove(values[first])
+			removable.Remove(values[first])
 			values[first] = nil
 			first++
 		}
@@ -1285,7 +1297,7 @@ func (w *windowSpec) removesRows() bool {
 }
 
 // computeWindowValue applies a window accumulator over the documents in the window.
-func computeWindowValue(ctx context.Context, op string, input any, windowDocs []*types.Document, frame *windowSpec) (any, error) {
+func computeWindowValue(ctx context.Context, op string, input any, windowDocs []*types.Document) (any, error) {
 	switch op {
 	case "$count":
 		return int32(len(windowDocs)), nil
@@ -1339,54 +1351,7 @@ func computeWindowValue(ctx context.Context, op string, input any, windowDocs []
 		return arr, nil
 	}
 
-	values, err := collectOperandValues(ctx, input, windowDocs)
-	if err != nil {
-		return nil, err
-	}
-
-	switch op {
-	case "$sum", "$avg":
-		var total aggregations.NumericTotal
-		for _, value := range values {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			total.Add(value)
-		}
-		if op == "$avg" {
-			return total.Average(), nil
-		}
-		return total.Sum(), nil
-
-	case "$stdDevPop":
-		return aggregations.WindowStandardDeviation(ctx, values, false, frame.removesRows())
-
-	case "$stdDevSamp":
-		return aggregations.WindowStandardDeviation(ctx, values, true, frame.removesRows())
-	}
-
 	return types.Null, nil
-}
-
-// collectOperandValues evaluates the input expression for each document in the window,
-// skipping documents where the value does not exist.
-func collectOperandValues(ctx context.Context, input any, windowDocs []*types.Document) ([]any, error) {
-	values := make([]any, 0, len(windowDocs))
-
-	for _, doc := range windowDocs {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		v, found, err := evaluateOperand(ctx, input, doc)
-		if err != nil {
-			return nil, err
-		}
-		if found {
-			values = append(values, v)
-		}
-	}
-
-	return values, nil
 }
 
 // computeWindowExtremum keeps candidates in best-first order. A newer

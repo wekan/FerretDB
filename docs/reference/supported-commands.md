@@ -3806,6 +3806,33 @@ the first in `$setWindowFields`. FerretDB follows that distinction.
 A client that constructs a JavaScript object can discard repeated keys
 before sending the command.
 
+For `$sum`, `$avg`, `$stdDevPop` and `$stdDevSamp` in
+`$setWindowFields`, each output evaluates its input once per contributing
+row in each partition. Frames that start at `"unbounded"` keep a running
+total or deviation. For example, the following query draws a sample
+only for an active reading. An inactive reading leaves the previous
+total unchanged. A new sensor starts a fresh total.
+
+```javascript
+db.readings.aggregate([
+  { $setWindowFields: {
+    partitionBy: "$sensor",
+    sortBy: { _id: 1 },
+    output: {
+      running: {
+        $sum: { $cond: ["$active", { $rand: {} }, null] },
+        window: { documents: ["unbounded", "current"] }
+      }
+    }
+  } }
+])
+```
+
+With no explicit frame, every row sees the same partition result.
+A frame ending one row before the current row starts empty and never
+evaluates the last input. An empty numeric frame returns zero for
+`$sum` and null for the other three operators.
+
 In `$setWindowFields`, the selection operators `$firstN`, `$lastN`,
 `$minN`, `$maxN`, `$top`, `$bottom`, `$topN` and `$bottomN` reuse each
 row's evaluated input or output across overlapping frames. The same

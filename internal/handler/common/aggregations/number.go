@@ -161,6 +161,14 @@ func (t *NumericTotal) decimalSum() *apd.Decimal {
 	return nonDecimal
 }
 
+// Result reads a growing window without changing its running total.
+func (t *NumericTotal) Result(average bool) any {
+	if average {
+		return t.Average()
+	}
+	return t.Sum()
+}
+
 // Sum returns the sum in the narrowest BSON type allowed by its numeric inputs.
 func (t *NumericTotal) Sum() any {
 	if t.decimal != nil {

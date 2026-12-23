@@ -47,24 +47,24 @@ func TestWindowCancellationWithinFrame(t *testing.T) {
 		must.NotFail(types.NewDocument("value", int32(2))),
 		must.NotFail(types.NewDocument("value", int32(3))),
 	}
-	for _, op := range []string{"$sum", "$push"} {
-		t.Run(op, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			_, err := computeWindowValue(&cancelAfterChecks{Context: ctx, cancel: cancel, checks: 2}, op, "$value", docs, nil)
-			require.ErrorIs(t, err, context.Canceled)
-		})
-	}
+	t.Run("$push", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		_, err := computeWindowValue(&cancelAfterChecks{Context: ctx, cancel: cancel, checks: 2}, "$push", "$value", docs)
+		require.ErrorIs(t, err, context.Canceled)
+	})
 
 	for _, op := range []string{"$sum", "$avg", "$stdDevPop", "$stdDevSamp"} {
 		t.Run(op+" reduction", func(t *testing.T) {
-			for _, frame := range []*windowSpec{nil, {}} {
+			for _, frame := range []*windowSpec{nil, {upper: windowBound{unbounded: true}}} {
 				ctx, cancel := context.WithCancel(context.Background())
-				// Let operand collection and the first reduction step complete.
-				checkCtx := &cancelAfterChecks{Context: ctx, cancel: cancel, checks: 2*len(docs) + 2}
-				_, err := computeWindowValue(checkCtx, op, "$value", docs, frame)
+				outputs := []*types.Document{types.MakeDocument(1), types.MakeDocument(1), types.MakeDocument(1)}
+				out := windowOutput{op: op, field: "result", input: "$value", window: frame}
+				// Cancel during the first frame, before its result is emitted.
+				err := (&setWindowFields{}).computeAccumulator(&cancelAfterChecks{Context: ctx, cancel: cancel, checks: 4}, docs, outputs, out)
 				cancel()
 				require.ErrorIs(t, err, context.Canceled)
+				require.False(t, outputs[0].Has("result"))
 			}
 		})
 	}
@@ -150,8 +150,11 @@ func TestWindowCancellationNestedInput(t *testing.T) {
 					return computeCovariance(ctx, docs, outputs, out)
 				case "movingAverage":
 					return computeExpMovingAvg(ctx, docs, outputs, out)
+				case "$sum":
+					out.op, out.input = name, input
+					return stage.computeAccumulator(ctx, docs, outputs, out)
 				default:
-					_, err := computeWindowValue(ctx, name, input, docs, nil)
+					_, err := computeWindowValue(ctx, name, input, docs)
 					return err
 				}
 			}
@@ -167,17 +170,17 @@ func TestWindowOperandResults(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	docs := []*types.Document{types.MakeDocument(0), must.NotFail(types.NewDocument("v", types.Null)), must.NotFail(types.NewDocument("v", int32(8)))}
-	pushed, err := computeWindowValue(ctx, "$push", "$v", docs, nil)
+	pushed, err := computeWindowValue(ctx, "$push", "$v", docs)
 	require.NoError(t, err)
 	values := pushed.(*types.Array)
 	require.Equal(t, 2, values.Len())
 	require.Equal(t, types.Null, must.NotFail(values.Get(0)))
 	require.Equal(t, int32(8), must.NotFail(values.Get(1)))
 	expr := must.NotFail(types.NewDocument("nested", "$v"))
-	first, err := computeWindowValue(ctx, "$first", expr, docs[2:], nil)
+	first, err := computeWindowValue(ctx, "$first", expr, docs[2:])
 	require.NoError(t, err)
 	require.Equal(t, int32(8), must.NotFail(first.(*types.Document).Get("nested")))
 	invalid := must.NotFail(types.NewDocument("$size", "$v"))
-	_, err = computeWindowValue(ctx, "$first", invalid, docs[2:], nil)
+	_, err = computeWindowValue(ctx, "$first", invalid, docs[2:])
 	require.Error(t, err)
 }
