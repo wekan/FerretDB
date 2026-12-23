@@ -232,6 +232,12 @@ For `phones: [{ number: "123", extension: "4" }, null, [7]]`, this leaves
 `{}`. A change stream update description reports the created parent in
 `updatedFields`. Repeating the same update leaves the document unchanged.
 
+For a nonempty array, the pipeline evaluates the expression separately for
+each destination element. For example, `{ $set: { "phones.sample": { $rand: {} } } }`
+draws a new value for each phone. A reference such as `$phones.number`
+still reads the original document. Empty arrays retain their shape and
+skip document-dependent expressions.
+
 ## Current user roles
 
 Local connections expose the [`$$USER_ROLES` system variable](https://www.mongodb.com/docs/manual/reference/aggregation-variables/)

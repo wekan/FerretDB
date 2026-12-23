@@ -412,3 +412,48 @@ func TestUpdatePipelineMissingParents(t *testing.T) {
 		})
 	}
 }
+
+// TestUpdatePipelineArrayDestinations checks per-element expression evaluation
+// while field references continue to read the original document.
+func TestUpdatePipelineArrayDestinations(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	for _, stage := range []string{"$set", "$addFields", "$project"} {
+		for _, nested := range []bool{false, true} {
+			name := stage + "/dotted"
+			if nested {
+				name = stage + "/nested"
+			}
+			t.Run(name, func(t *testing.T) {
+				filter := bson.M{"_id": name}
+				_, err := c.InsertOne(ctx, bson.M{"_id": name, "rows": bson.A{bson.M{"v": 1}, bson.M{"v": 2}, bson.A{3}}, "empty": bson.A{bson.A{}, bson.A{}}, "zero": 0})
+				require.NoError(t, err)
+				sample := bson.M{"$rand": bson.M{}}
+				divide := bson.M{"$divide": bson.A{1, "$zero"}}
+				fields := bson.M{"rows.sample": sample, "rows.values": "$rows.v", "empty.x": divide}
+				if nested {
+					fields = bson.M{"rows": bson.M{"sample": sample, "values": "$rows.v"}, "empty": bson.M{"x": divide}}
+				}
+				if stage == "$project" {
+					fields["zero"] = 1
+				}
+				var result bson.M
+				err = c.FindOneAndUpdate(ctx, filter, mongo.Pipeline{{{stage, fields}}}, options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&result)
+				require.NoError(t, err)
+				require.Equal(t, bson.A{bson.A{}, bson.A{}}, result["empty"])
+				rows := result["rows"].(bson.A)
+				samples := make(map[float64]bool)
+				for _, item := range []any{rows[0], rows[1], rows[2].(bson.A)[0]} {
+					row := item.(bson.M)
+					require.Equal(t, bson.A{int32(1), int32(2)}, row["values"])
+					samples[row["sample"].(float64)] = true
+				}
+				require.Len(t, samples, 3)
+				_, err = c.UpdateOne(ctx, filter, mongo.Pipeline{{{stage, bson.M{"rows.x": divide}}}})
+				var serverErr mongo.ServerError
+				require.ErrorAs(t, err, &serverErr)
+				require.True(t, serverErr.HasErrorCode(2))
+			})
+		}
+	}
+}

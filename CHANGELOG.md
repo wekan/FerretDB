@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate dotted and nested `$set` and `$addFields` expressions at each
+  destination in an array. Each element gets its own `$rand` sample.
+  Empty arrays skip document-dependent expressions.
+
 - Create parent objects for dotted `$set` and `$addFields` assignments
   whose value is missing or `$$REMOVE`, including inside nested arrays.
   Pipeline updates report newly created parents in change streams.

@@ -154,6 +154,7 @@ newest push, and the platforms each test image publishes from its registry.
   names, including under negation. Dotted ranges, equality, and membership use
   the same traversal, including embedded-document operands for equality and
   membership. Dotted regex uses the same traversal, including negation and options.
+  Verify per-element evaluation of computed find projections through nested arrays.
   Verify remaining positional query operators and mixed predicates. Extend compound parallel-array validation beyond ordinary
   SQLite, PostgreSQL, MySQL, MariaDB, and shared SQL indexes. Natural record order is verified on MySQL 8.4 and MariaDB
   12.3. Verify other MySQL-compatible engines and extend natural order to
@@ -240,8 +241,7 @@ newest push, and the platforms each test image publishes from its registry.
   include array selection
   with `$firstN`, `$lastN`, `$minN` and `$maxN`. Command-level `let` and
   per-update `c` are supported. Complete expression and change event parity
-  for pipeline updates. Evaluate dotted and nested assignments once per
-  destination element and skip empty destination arrays. Double identity preserves NaN payloads and signed
+  for pipeline updates. Double identity preserves NaN payloads and signed
   zero for new writes. The local journals use BSON delta sizes to choose
   between nested deltas, complete values, and replacement events.
   Query `$all` supports independent `$elemMatch` members and

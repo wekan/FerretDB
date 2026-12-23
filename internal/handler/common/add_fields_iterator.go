@@ -66,22 +66,42 @@ func (iter *addFieldsIterator) Next() (struct{}, *types.Document, error) {
 	doc = source.DeepCopy()
 	for _, key := range iter.newField.Keys() {
 		expr := must.NotFail(iter.newField.Get(key))
-		value, err := evaluateAddedFieldContext(iter.ctx, expr, source)
+		err := iter.assign(doc, strings.Split(key, "."), expr, source)
 		if err = processAddFieldsError(err); err != nil {
 			return unused, nil, err
 		}
-		path := strings.Split(key, ".")
-		// A dotted missing assignment still constructs its parents. Treat
-		// "a.b": "$$REMOVE" like "a": {"b": "$$REMOVE"} so only the leaf
-		// is removed, including when traversing arrays of scalars.
-		if last := len(path) - 1; last > 0 && value == nil {
-			value = addedObject{{name: path[last]}}
-			path = path[:last]
-		}
-		setAddedField(doc, path, value)
 	}
 
 	return unused, doc, nil
+}
+
+// assign evaluates expressions at each destination, including each array
+// element. All field references read the same unmodified source document.
+func (iter *addFieldsIterator) assign(doc *types.Document, path []string, expr any, source *types.Document) error {
+	if err := iter.ctx.Err(); err != nil {
+		return err
+	}
+	if len(path) > 1 {
+		return applyAddedChildren(doc, path[0], false, func(child *types.Document) error {
+			return iter.assign(child, path[1:], expr, source)
+		})
+	}
+	if obj, ok := expr.(*types.Document); ok && obj.Len() != 0 && !operators.IsOperator(obj) {
+		return applyAddedChildren(doc, path[0], false, func(child *types.Document) error {
+			for _, key := range obj.Keys() {
+				if err := iter.assign(child, []string{key}, must.NotFail(obj.Get(key)), source); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	value, err := evaluateAddedFieldContext(iter.ctx, expr, source)
+	if err != nil {
+		return err
+	}
+	setAddedField(doc, path, value)
+	return nil
 }
 
 type addedField struct {
@@ -145,7 +165,7 @@ func setAddedField(doc *types.Document, path []string, value any) {
 		}
 		return
 	}
-	apply := func(child *types.Document) {
+	apply := func(child *types.Document) error {
 		if len(path) == 1 {
 			for _, member := range object {
 				setAddedField(child, []string{member.name}, member.value)
@@ -153,37 +173,50 @@ func setAddedField(doc *types.Document, path []string, value any) {
 		} else {
 			setAddedField(child, path[1:], value)
 		}
+		return nil
 	}
+	must.NoError(applyAddedChildren(doc, field, value == nil, apply))
+}
+
+// applyAddedChildren traverses a parent path. Removal of an already
+// evaluated window value leaves missing parents and scalar elements alone.
+func applyAddedChildren(doc *types.Document, field string, remove bool, apply func(*types.Document) error) error {
 	child, _ := doc.Get(field)
 	switch v := child.(type) {
 	case *types.Document:
-		apply(v)
+		return apply(v)
 	case *types.Array:
-		applyAddedArray(v, apply, value == nil)
+		return applyAddedArray(v, apply, remove)
 	default:
-		if value != nil {
-			nested := types.MakeDocument(1)
-			apply(nested)
-			doc.Set(field, nested)
+		if remove {
+			return nil
 		}
+		nested := types.MakeDocument(1)
+		doc.Set(field, nested)
+		return apply(nested)
 	}
 }
 
-func applyAddedArray(a *types.Array, apply func(*types.Document), remove bool) {
+func applyAddedArray(a *types.Array, apply func(*types.Document) error, remove bool) error {
 	for i := range a.Len() {
+		var err error
 		switch child := must.NotFail(a.Get(i)).(type) {
 		case *types.Array:
-			applyAddedArray(child, apply, remove)
+			err = applyAddedArray(child, apply, remove)
 		case *types.Document:
-			apply(child)
+			err = apply(child)
 		default:
 			if !remove {
 				nested := types.MakeDocument(1)
 				must.NoError(a.Set(i, nested))
-				apply(nested)
+				err = apply(nested)
 			}
 		}
+		if err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // Close implements iterator.Interface. See AddFieldsIterator for details.

@@ -810,6 +810,10 @@ empty `profile` object if the parent is missing, null or scalar. Existing
 objects keep their other fields. Use the update modifier
 `{ $unset: { "profile.nickname": "" } }` to leave a missing parent absent.
 
+When a destination path crosses an array, pipeline `$set` and `$addFields`
+evaluate the expression for each destination element. Both dotted and
+nested specifications read field references from the original stage input.
+
 ### Query documents with `$jsonSchema`
 
 Use the same predicate in `find` or an aggregation `$match` stage. This
