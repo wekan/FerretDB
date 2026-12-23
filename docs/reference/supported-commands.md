@@ -3966,7 +3966,7 @@ numeric readings.
 | `$accumulator` | ⚠️ | Supports string JavaScript function bodies in `$group`, `$bucket`, and `$bucketAuto`. `$bucketAuto` requires constant `initArgs`. Each group runs locally in the embedded JavaScript engine. The executor uses one state per complete group. It requires a `merge` field but never compiles or calls that callback locally. |
 | `$acos`                   | ✅     | Computes arccosine for inputs from -1 through 1. Decimal128 inputs return Decimal128. See [Decimal128 rounding](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-inverse-trigonometric-functions). |
 | `$acosh`                  | ✅     | Computes the inverse hyperbolic cosine for inputs of at least 1. See [Decimal128 rounding](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-inverse-hyperbolic-rounding). |
-| `$add` (arithmetic)       | ✅     | Adds numeric operands in order, promoting the running total to double when it encounters a double or overflows int64. A Decimal128 operand promotes the running total to Decimal128. |
+| `$add` (arithmetic)       | ✅     | Folds leading constants. Adds numeric operands in order, promoting the running total to double when it encounters a double or overflows int64. A Decimal128 operand promotes the running total to Decimal128. |
 | `$add` (date)             | ✅     | Adds numeric millisecond offsets to one date. Fractional offsets round in evaluation order. Decimal128 offsets round ties to even. Duplicate dates or a date overflow raise an error. |
 | `$addToSet` | ✅ | Collects unique values in `$group` and `$setWindowFields`. Output order is unspecified. |
 | `$allElementsTrue`        | ✅     | Requires an array (error 17040). An undefined element counts as false. Nested arrays count as true. |
@@ -3983,10 +3983,10 @@ numeric readings.
 | `$binarySize`             | ✅     | Returns null for null, missing, or BSON undefined inputs. Other inputs must be strings or binary data (error 51276). |
 | `$bottom` | ✅ | Returns the last array element in sort order. Defaults to ascending whole-value comparison. |
 | `$bottomN` | ✅ | Returns the last N array elements in sort order. Supports integral Decimal128 counts. |
-| `$bitAnd`                  | ✅     | BSON int and long operands |
+| `$bitAnd`                  | ✅     | Combines constant BSON int and long operands. Evaluates field references in order before the constant group. |
 | `$bitNot`                  | ✅     | BSON int and long operands |
-| `$bitOr`                   | ✅     | BSON int and long operands |
-| `$bitXor`                  | ✅     | BSON int and long operands |
+| `$bitOr`                   | ✅     | Combines constant BSON int and long operands. Evaluates field references in order before the constant group. |
+| `$bitXor`                  | ✅     | Combines constant BSON int and long operands. Evaluates field references in order before the constant group. |
 | `$bsonSize`               | ✅     | Returns null for null, missing, or BSON undefined inputs. |
 | `$ceil`                   | ✅     | Rounds up. Integer inputs retain their original value and BSON type. Supports Decimal128 and rounds to an integral value toward positive infinity. |
 | `$cmp`                    | ✅     | Compares whole BSON values in type order. Arrays compare element by element. |
@@ -4069,7 +4069,7 @@ numeric readings.
 | `$minute`                 | ✅     | Supported |
 | `$mod`                    | ✅     | Returns the remainder using the widest input numeric type. A zero divisor or nonnumeric operand raises an error. Returns Decimal128 when either operand is Decimal128. |
 | `$month`                  | ✅     | Supported |
-| `$multiply`               | ✅     | Multiplies numeric operands, promoting to Decimal128 when encountered. An empty operand list returns one. Integer overflow promotes the result to double. |
+| `$multiply`               | ✅     | Folds leading constants. Multiplies numeric operands, promoting to Decimal128 when encountered. An empty operand list returns one. Integer overflow promotes the result to double. |
 | `$ne`                     | ✅     | Added in FerretDB v1 |
 | `$not`                    | ✅     | Constant operands fold before reading documents. |
 | `$objectToArray`          | ✅     | Returns null for null, missing, or BSON undefined inputs. Preserves undefined values inside objects. Other non-object inputs raise error 40390. |

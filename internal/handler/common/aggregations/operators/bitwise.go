@@ -48,25 +48,15 @@ func (o *bitwise) Process(doc *types.Document) (any, error) {
 }
 
 func (o *bitwise) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
-	return o.evaluate(ctx, doc, false)
-}
-
-// Constant evaluation stops at the first null operand. Runtime evaluation
-// still checks the remaining operand types, as MongoDB's slot-based path does.
-func (o *bitwise) evaluate(ctx context.Context, doc *types.Document, folding bool) (any, error) {
 	result := o.initial
-	var long, null bool
+	var long bool
 	for _, operand := range o.args {
 		value, err := EvaluateExpressionContext(ctx, operand, doc)
 		if err != nil {
 			return nil, err
 		}
 		if isNullValue(value) {
-			if folding {
-				return types.Null, nil
-			}
-			null = true
-			continue
+			return types.Null, nil
 		}
 
 		switch v := value.(type) {
@@ -79,9 +69,6 @@ func (o *bitwise) evaluate(ctx context.Context, doc *types.Document, folding boo
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
 				o.name+" only supports int and long operands.", o.name)
 		}
-	}
-	if null {
-		return types.Null, nil
 	}
 	if long {
 		return result, nil

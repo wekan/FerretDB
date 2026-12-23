@@ -37,6 +37,25 @@ position and take the last value. Keys must be strings without embedded
 null bytes. Dots and leading dollar signs are literal parts of the key.
 An empty array produces `{}`. A null or missing input returns null.
 
+## Arithmetic and bitwise operands
+
+In a mixed expression, `$add` and `$multiply` combine two or more leading
+constants before reading documents. They preserve the order of the remaining
+operands because regrouping can change rounding or overflow. Each nested
+arithmetic expression has its own leading group.
+
+For example, `{ $add: [1, "bad", "$price"] }` raises error 14 even when
+no documents match. In `{ $add: ["$price", 1, "bad"] }` the invalid string
+is reached only when a document supplies a non-null numeric or date value.
+
+The bitwise expressions `$bitAnd`, `$bitOr` and `$bitXor` combine constants
+even when field references separate them. Nested calls to the same operator
+participate in that grouping. For example, `{ $bitOr: [1, "$flags", 4] }`
+evaluates like `{ $bitOr: ["$flags", 5] }`. Field references keep their
+relative order and precede the constant group. Each group stops at the
+first null or missing value. A single constant in a mixed expression is
+checked at runtime.
+
 ## String and array concatenation
 
 The `$concat` and `$concatArrays` expressions combine adjacent constants

@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Fold leading constants in `$add` and `$multiply` before reading documents.
+  Keep later operands in order for floating-point arithmetic and date offsets.
+- Combine constants across nested calls to the same `$bitAnd`, `$bitOr` or
+  `$bitXor` operator. Evaluate field references in order before the constant
+  group and return null at the first null or missing operand.
+
 - Fold adjacent constants in `$concat` and `$concatArrays`, including nested
   calls, while preserving operand order and null handling. Defer isolated
   invalid operands in mixed expressions until a document reaches them.

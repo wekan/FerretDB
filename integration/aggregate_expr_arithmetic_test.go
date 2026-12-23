@@ -714,3 +714,93 @@ func TestAggregateExprSigmoid(t *testing.T) {
 	require.NoError(t, collection.FindOne(ctx, bson.D{{"_id", id}}).Decode(&stored))
 	require.Equal(t, row["field"], stored["scaled"])
 }
+
+// TestAggregateNumericOperandFolding checks error timing and left-to-right evaluation.
+func TestAggregateNumericOperandFolding(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"v": 3, "n": nil, "s": "bad"})
+	require.NoError(t, err)
+	type testCase struct {
+		name        string
+		args        bson.A
+		want        any
+		early, late int
+	}
+	for _, op := range []string{"$add", "$multiply", "$bitAnd", "$bitOr", "$bitXor"} {
+		nested := func(args ...any) bson.M { return bson.M{op: args} }
+		var cases []testCase
+		if op == "$add" || op == "$multiply" {
+			dateCode := 16612
+			ordered := bson.A{"$v", 1e20, -1e20}
+			result := 0.0
+			total := int32(9)
+			if op == "$multiply" {
+				dateCode = 14
+				ordered = bson.A{"$v", 1e308, 1e-308}
+				result = math.Inf(1)
+				total = 18
+			}
+			cases = []testCase{
+				{"Leading", bson.A{1, 2, 3, "$v"}, total, 0, 0},
+				{"InvalidFirst", bson.A{"bad", 1, "$v"}, nil, 14, 14},
+				{"InvalidThird", bson.A{1, 1, "bad", "$v"}, nil, 14, 14},
+				{"Single", bson.A{"bad", "$v"}, nil, 0, 14},
+				{"Trailing", bson.A{1, 1, "$v", 1, "bad"}, nil, 0, 14},
+				{"NullPrefix", bson.A{nil, 1, "bad", "$v"}, nil, 0, 0},
+				{"NullField", bson.A{"$n", "bad", 1}, nil, 0, 0},
+				{"NestedPrefix", bson.A{"$n", nested(1, "bad", "$v")}, nil, 14, 14},
+				{"NestedBoundary", bson.A{1, nested("bad", "$v")}, nil, 0, 14},
+				{"ChildFirst", bson.A{1, "bad", "$v", bson.M{"$divide": bson.A{1, 0}}}, nil, 2, 2},
+				{"Dates", bson.A{primitive.DateTime(0), primitive.DateTime(1), "$v"}, nil, dateCode, dateCode},
+				{"Order", ordered, result, 0, 0},
+			}
+		} else {
+			result := map[string]int64{"$bitAnd": 0, "$bitOr": 7, "$bitXor": 0}[op]
+			cases = []testCase{
+				{"Long", bson.A{int64(5), "$v", 6}, result, 0, 0},
+				{"Single", bson.A{"bad", "$v"}, nil, 0, 14},
+				{"Separated", bson.A{1, "$v", "bad"}, nil, 14, 14},
+				{"Trailing", bson.A{"$v", 1, "bad"}, nil, 14, 14},
+				{"NullConstant", bson.A{nil, "$v", "bad"}, nil, 0, 0},
+				{"InvalidFirst", bson.A{"bad", "$v", nil}, nil, 14, 14},
+				{"NullDynamic", bson.A{"bad", "$n"}, nil, 0, 0},
+				{"FieldOrder", bson.A{"$n", "$s"}, nil, 0, 0},
+				{"ReverseOrder", bson.A{"$s", "$n"}, nil, 0, 14},
+				{"Nested", bson.A{1, nested("bad", "$v")}, nil, 14, 14},
+				{"NestedNull", bson.A{nil, nested("bad", "$v")}, nil, 0, 0},
+				{"ChildFirst", bson.A{1, "bad", "$v", bson.M{"$divide": bson.A{1, 0}}}, nil, 2, 2},
+			}
+		}
+		for _, tc := range cases {
+			t.Run(op+"/"+tc.name, func(t *testing.T) {
+				for _, empty := range []bool{true, false} {
+					pipeline := bson.A{}
+					code := tc.late
+					if empty {
+						pipeline = append(pipeline, bson.M{"$match": bson.M{"v": 0}})
+						code = tc.early
+					}
+					pipeline = append(pipeline, bson.M{"$project": bson.M{"_id": 0, "answer": bson.M{op: tc.args}}})
+					cur, err := c.Aggregate(ctx, pipeline)
+					var rows []bson.M
+					if err == nil {
+						err = cur.All(ctx, &rows)
+					}
+					if code != 0 {
+						var ce mongo.ServerError
+						require.ErrorAs(t, err, &ce, "empty=%v", empty)
+						require.True(t, ce.HasErrorCode(code), "%v", err)
+						continue
+					}
+					require.NoError(t, err)
+					if empty {
+						require.Empty(t, rows)
+					} else {
+						require.Equal(t, []bson.M{{"answer": tc.want}}, rows)
+					}
+				}
+			})
+		}
+	}
+}

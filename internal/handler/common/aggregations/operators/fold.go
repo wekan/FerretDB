@@ -322,10 +322,12 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 			return foldLogicalOperands(ctx, name, conjunction.args)
 		}
 		return foldLogicalOperands(ctx, name, op.(*or).args)
+	case "$add", "$multiply":
+		return foldArithmeticPrefix(ctx, name, value)
 	case "$concat", "$concatArrays":
 		return foldConcat(ctx, name, value)
-	case "$setUnion", "$setIntersection":
-		return foldAssociativeSet(ctx, name, value)
+	case "$setUnion", "$setIntersection", "$bitAnd", "$bitOr", "$bitXor":
+		return foldCommutativeOperands(ctx, name, value)
 	case "$setEquals":
 		op, err := newOperatorContext(ctx, value)
 		if err != nil {
@@ -429,19 +431,7 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 	// Restrict evaluation to deterministic operators whose operands have no
 	// document dependencies. Other operators still have their operands visited.
 	switch name {
-	case "$bitAnd", "$bitOr", "$bitXor":
-		if constant {
-			op, err := newOperatorContext(ctx, folded)
-			if err != nil {
-				return nil, false, err
-			}
-			result, err := op.(*bitwise).evaluate(ctx, types.MakeDocument(0), true)
-			if err != nil {
-				return nil, false, err
-			}
-			return constantReference(result), true, nil
-		}
-	case "$abs", "$add", "$divide", "$mod", "$multiply", "$subtract",
+	case "$abs", "$divide", "$mod", "$subtract",
 		"$ceil", "$exp", "$sigmoid", "$floor", "$ln", "$log", "$log10", "$pow", "$round", "$sqrt", "$trunc",
 		"$acos", "$acosh", "$asin", "$asinh", "$atan", "$atan2", "$atanh",
 		"$cos", "$cosh", "$degreesToRadians", "$radiansToDegrees", "$sin", "$sinh", "$tan", "$tanh",
@@ -468,6 +458,55 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 		}
 	}
 	return folded, false, nil
+}
+
+// foldArithmeticPrefix preserves rounding and numeric promotion by combining
+// only the leading constants. Nested calls retain their own evaluation order.
+func foldArithmeticPrefix(ctx context.Context, name string, expr *types.Document) (any, bool, error) {
+	op, err := newOperatorContext(ctx, expr)
+	if err != nil {
+		return nil, false, err
+	}
+	var args []any
+	switch op := op.(type) {
+	case *add:
+		args = op.args
+	case *multiply:
+		args = op.args
+	}
+	// Optimize every child before evaluating the prefix, even after a null.
+	folded := make([]any, len(args))
+	prefix := 0
+	for i, arg := range args {
+		value, constant, err := foldConstantValue(ctx, arg)
+		if err != nil {
+			return nil, false, err
+		}
+		folded[i] = value
+		if constant && i == prefix {
+			prefix++
+		}
+	}
+	if prefix == len(args) || prefix >= 2 {
+		var group Operator
+		if name == "$add" {
+			group = &add{args: folded[:prefix]}
+		} else {
+			group = &multiply{args: folded[:prefix]}
+		}
+		result, err := ProcessPreservingMissingContext(ctx, group, types.MakeDocument(0))
+		if err != nil {
+			return nil, false, err
+		}
+		if prefix == len(args) {
+			return constantReference(result), true, nil
+		}
+		folded = folded[prefix-1:]
+		folded[0] = constantReference(result)
+	}
+	operands := types.MakeArray(len(folded))
+	operands.Append(folded...)
+	return must.NotFail(types.NewDocument(name, operands)), false, nil
 }
 
 // foldConcat combines adjacent constants without reordering field reads.
@@ -551,10 +590,10 @@ func foldConcat(ctx context.Context, name string, expr *types.Document) (any, bo
 	return expression(parts), false, nil
 }
 
-// foldAssociativeSet flattens nested calls to the same set operator.
+// foldCommutativeOperands flattens nested calls to the same set or bitwise operator.
 // Dynamic operands keep their relative order and precede the constant
 // group. A lone constant in a mixed expression is checked only at runtime.
-func foldAssociativeSet(ctx context.Context, name string, expr *types.Document) (any, bool, error) {
+func foldCommutativeOperands(ctx context.Context, name string, expr *types.Document) (any, bool, error) {
 	dynamic := types.MakeArray(0)
 	var collect func(*types.Document) ([]any, error)
 	collect = func(node *types.Document) ([]any, error) {
@@ -564,6 +603,8 @@ func foldAssociativeSet(ctx context.Context, name string, expr *types.Document) 
 		}
 		var args []any
 		switch op := op.(type) {
+		case *bitwise:
+			args = op.args
 		case *setUnion:
 			args = op.args
 		case *setIntersection:
@@ -593,7 +634,13 @@ func foldAssociativeSet(ctx context.Context, name string, expr *types.Document) 
 		if dynamic.Len() != start && len(constants) < 2 {
 			return constants, nil
 		}
-		result, err := evalSets(ctx, name, constants, types.MakeDocument(0))
+		var result any
+		if bits, ok := op.(*bitwise); ok {
+			bits.args = constants
+			result, err = bits.processWithContext(ctx, types.MakeDocument(0))
+		} else {
+			result, err = evalSets(ctx, name, constants, types.MakeDocument(0))
+		}
 		if err != nil {
 			return nil, err
 		}
