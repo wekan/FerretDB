@@ -321,12 +321,24 @@ func TestQuotedDiagnostics(t *testing.T) {
 	_, err = NewOperator(doc)
 	require.ErrorContains(t, err, "Unrecognized expression '$"+quoted[1:])
 	for _, convert := range []func(any) (any, error){
-		toIntValueConv, toLongValueConv, toDoubleValueConv, toObjectIDValueConv, toDateValueConv,
+		toIntValueConv, toLongValueConv, toDoubleValueConv, toObjectIDValueConv, toDateValueConv, toDecimalValueConv,
 	} {
 		_, err := convert(value)
 		require.ErrorContains(t, err, quoted)
 		assert.NotContains(t, err.Error(), "\n")
 	}
+}
+
+func TestConversionDiagnosticEscaping(t *testing.T) {
+	t.Parallel()
+	for _, convert := range []func(any) (any, error){toIntValueConv, toLongValueConv, toDoubleValueConv, toDecimalValueConv} {
+		_, err := convert("0x12\n34")
+		require.ErrorContains(t, err, `0x12\n34`)
+		assert.NotContains(t, err.Error(), "\n")
+	}
+	_, err := toObjectIDValueConv("0123456789abcdef0123456\n")
+	require.ErrorContains(t, err, `Invalid character found in hex string: \n`)
+	assert.NotContains(t, err.Error(), "\n")
 }
 
 func TestSetFieldQuotedDiagnostic(t *testing.T) {

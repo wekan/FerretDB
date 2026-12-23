@@ -1026,6 +1026,32 @@ Modulo by zero returns `Location16610` (16610) for integers and
 domain errors include the offending value. For example, a base of
 Decimal128 `1.00` produces `Location28759` even if the argument is NaN.
 
+For string inputs, integer conversion distinguishes missing digits,
+trailing characters and overflow. Decimal conversion also reports
+underflow. ObjectId conversion checks for 24 bytes before reporting the
+first invalid hexadecimal digit. FerretDB escapes quotes, backslashes
+and control characters in these diagnostics. For invalid doubles it
+uses MongoDB 8.0 wording. MongoDB 9.0 reports `Invalid number` where 8.0
+reports `Did not consume any digits`.
+
+Place `onError` on the conversion that can fail. The following validator
+rejects an invalid quantity by returning false.
+
+```javascript
+{
+  $expr: {
+    $gt: [
+      { $convert: { input: "$qty", to: "int", onError: 0, onNull: 0 } },
+      0
+    ]
+  }
+}
+```
+
+If `input` itself contains `{ $toInt: "$qty" }`, an invalid quantity
+throws before the outer conversion runs. The write then reports the
+nested conversion failure even if the outer `$convert` has `onError`.
+
 Validators evaluate field references against the document being written.
 For example, with `{ $expr: { $size: "$items" } }`, an array containing
 one item passes. An empty array yields an `expressionResult` of zero.

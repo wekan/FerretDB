@@ -82,6 +82,40 @@ func toStringValueConv(v any) (any, error) {
 	}
 }
 
+// Preserve diagnostic escaping even where MongoDB omits the enclosing quotes.
+func unquotedDiagnostic(input string) string {
+	quoted := quoteDiagnostic(input)
+	return quoted[1 : len(quoted)-1]
+}
+
+func numberParseError(input, reason string) error {
+	if strings.HasPrefix(input, "0x") {
+		return convertError("Illegal hexadecimal input in $convert with no onError value: " + unquotedDiagnostic(input))
+	}
+	return convertError(fmt.Sprintf("Failed to parse number %s in $convert with no onError value: %s", quoteDiagnostic(input), reason))
+}
+
+// MongoDB parses the unsigned magnitude before checking the target
+// width. A trailing character can therefore precede an int32 overflow.
+func parseIntegerString(input string, bits int) (int64, error) {
+	n, err := strconv.ParseInt(input, 10, bits)
+	if err == nil {
+		return n, nil
+	}
+	digits := input
+	if len(digits) > 0 && (digits[0] == '+' || digits[0] == '-') {
+		digits = digits[1:]
+	}
+	if digits == "" {
+		return 0, numberParseError(input, "No digits")
+	}
+	_, err = strconv.ParseUint(digits, 10, 64)
+	if err == nil || errors.Is(err, strconv.ErrRange) {
+		return 0, numberParseError(input, "Overflow")
+	}
+	return 0, numberParseError(input, "Did not consume whole string.")
+}
+
 // toIntValueConv converts a BSON value to a 32-bit integer.
 func toIntValueConv(v any) (any, error) {
 	switch v := v.(type) {
@@ -120,11 +154,10 @@ func toIntValueConv(v any) (any, error) {
 
 		return int32(0), nil
 	case string:
-		n, err := strconv.ParseInt(v, 10, 32)
+		n, err := parseIntegerString(v, 32)
 		if err != nil {
-			return nil, convertError(fmt.Sprintf("Failed to parse number %s in $convert with no onError value: %v", quoteDiagnostic(v), err))
+			return nil, err
 		}
-
 		return int32(n), nil
 	default:
 		return nil, convertError(fmt.Sprintf("Unsupported conversion from %s to int", handlerparams.AliasFromType(v)))
@@ -168,11 +201,10 @@ func toLongValueConv(v any) (any, error) {
 	case time.Time:
 		return v.UnixMilli(), nil
 	case string:
-		n, err := strconv.ParseInt(v, 10, 64)
+		n, err := parseIntegerString(v, 64)
 		if err != nil {
-			return nil, convertError(fmt.Sprintf("Failed to parse number %s in $convert with no onError value: %v", quoteDiagnostic(v), err))
+			return nil, err
 		}
-
 		return n, nil
 	default:
 		return nil, convertError(fmt.Sprintf("Unsupported conversion from %s to long", handlerparams.AliasFromType(v)))
@@ -236,6 +268,30 @@ func parseDoubleString(text string) (float64, error) {
 	return f, nil
 }
 
+// MongoDB 8 distinguishes a missing numeric prefix from trailing bytes.
+var doublePrefix = regexp.MustCompile(`(?i)^[+-]?(?:inf|nan|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[+-]?[0-9]+)?)`)
+
+func doubleParseError(input string, err error) error {
+	switch {
+	case input == "":
+		return numberParseError(input, "Empty string")
+	case strings.ContainsRune(" \t\r\n\v\f", rune(input[0])):
+		return numberParseError(input, "Leading whitespace")
+	case errors.Is(err, strconv.ErrRange):
+		return numberParseError(input, "Out of range")
+	}
+	prefix := doublePrefix.FindString(input)
+	if prefix == "" {
+		return numberParseError(input, "Did not consume any digits")
+	}
+	if len(prefix) < len(input) {
+		if _, err := parseDoubleString(prefix); errors.Is(err, strconv.ErrRange) {
+			return numberParseError(input, "Out of range")
+		}
+	}
+	return numberParseError(input, "Did not consume whole string.")
+}
+
 // toDoubleValueConv converts a BSON value to a double.
 func toDoubleValueConv(v any) (any, error) {
 	switch v := v.(type) {
@@ -258,7 +314,7 @@ func toDoubleValueConv(v any) (any, error) {
 	case string:
 		f, err := parseDoubleString(v)
 		if err != nil {
-			return nil, convertError(fmt.Sprintf("Failed to parse number %s in $convert with no onError value: %v", quoteDiagnostic(v), err))
+			return nil, doubleParseError(v, err)
 		}
 
 		return f, nil
@@ -292,17 +348,14 @@ func toObjectIDValueConv(v any) (any, error) {
 	case types.ObjectID:
 		return v, nil
 	case string:
-		b, err := hex.DecodeString(v)
-		if err != nil || len(b) != types.ObjectIDLen {
-			return nil, convertError(fmt.Sprintf(
-				"Failed to parse objectId %s in $convert with no onError value: "+
-					"Invalid string length for parsing to ObjectId, expected 24 but found %d", quoteDiagnostic(v), len(v),
-			))
-		}
-
 		var oid types.ObjectID
-		copy(oid[:], b)
-
+		const prefix = "Failed to parse objectId %s in $convert with no onError value: "
+		if len(v) != 2*len(oid) {
+			return nil, convertError(fmt.Sprintf(prefix+"Invalid string length for parsing to OID, expected 24 but found %d", quoteDiagnostic(v), len(v)))
+		}
+		if _, err := hex.Decode(oid[:], []byte(v)); err != nil {
+			return nil, convertError(fmt.Sprintf(prefix+"Invalid character found in hex string: %s", quoteDiagnostic(v), unquotedDiagnostic(string(err.(hex.InvalidByteError)))))
+		}
 		return oid, nil
 	default:
 		return nil, convertError(fmt.Sprintf("Unsupported conversion from %s to objectId", handlerparams.AliasFromType(v)))

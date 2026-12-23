@@ -1131,6 +1131,70 @@ func conversionValidator(t *testing.T, ctx context.Context, c *mongo.Collection)
 	}
 }
 
+// TestExpressionConversionFailures checks errors propagated from nested
+// expressions through collection validation, including fallback scope.
+func TestExpressionConversionFailures(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	check := conversionValidator(t, ctx, c)
+	invalid, partial := "Did not consume any digits", "Did not consume whole string."
+	if setup.IsMongoDB(t) {
+		var build struct{ Version string }
+		require.NoError(t, c.Database().RunCommand(ctx, bson.M{"buildInfo": 1}).Decode(&build))
+		if strings.HasPrefix(build.Version, "9.") {
+			invalid, partial = "Invalid number", "Did not consume whole string"
+		}
+	}
+	const trailing = "Did not consume whole string."
+	for _, tc := range []struct{ op, input, reason string }{
+		{"$toInt", "", "No digits"},
+		{"$toInt", "+", "No digits"},
+		{"$toInt", "2147483648", "Overflow"},
+		{"$toInt", "-2147483649", "Overflow"},
+		{"$toInt", "2147483648z", trailing},
+		{"$toInt", "9999999999999999999999z", "Overflow"},
+		{"$toInt", " 1", trailing},
+		{"$toLong", "-", "No digits"},
+		{"$toLong", "9223372036854775808", "Overflow"},
+		{"$toLong", "-9223372036854775809", "Overflow"},
+		{"$toLong", "1.5", trailing},
+		{"$toLong", "-0x10", trailing},
+		{"$toDouble", "", "Empty string"},
+		{"$toDouble", " 1", "Leading whitespace"},
+		{"$toDouble", "-x", invalid},
+		{"$toDouble", "1e", partial},
+		{"$toDouble", "1_2", partial},
+		{"$toDouble", "1e999z", "Out of range"},
+		{"$toDouble", "1e-500", "Out of range"},
+		{"$toDecimal", "", "Empty string"},
+		{"$toDecimal", "1x", "Failed to parse string to decimal"},
+		{"$toDecimal", "1e9999", "Conversion from string to decimal would overflow"},
+		{"$toDecimal", "1e-9999", "Conversion from string to decimal would underflow"},
+		{"$toObjectId", "bad", "Invalid string length for parsing to OID, expected 24 but found 3"},
+		{"$toObjectId", "0123456789abcdef0123456g", "Invalid character found in hex string: g"},
+		{"$toObjectId", "G1234567890123456789012z", "Invalid character found in hex string: G"},
+	} {
+		kind := "number"
+		if tc.op == "$toObjectId" {
+			kind = "objectId"
+		}
+		msg := fmt.Sprintf("Failed to parse %s '%s' in $convert with no onError value: %s", kind, tc.input, tc.reason)
+		input := bson.M{"$concat": bson.A{"$s", ""}}
+		check(bson.M{"$eq": bson.A{bson.M{tc.op: input}, nil}}, tc.input, msg)
+	}
+	for _, target := range []string{"int", "long", "decimal", "double"} {
+		check(bson.M{"$convert": bson.M{"to": target, "input": "$s"}}, "0x10", "Illegal hexadecimal input in $convert with no onError value: 0x10")
+	}
+	outer := bson.M{"$convert": bson.M{"to": "string", "onError": true, "input": bson.M{"$toInt": "$s"}}}
+	check(outer, "bad", "Failed to parse number 'bad' in $convert with no onError value: "+trailing)
+	for _, target := range []string{"int", "long", "double", "decimal", "objectId"} {
+		expr := bson.M{"$convert": bson.M{"input": "$s", "to": target, "onError": bson.M{"$eq": bson.A{"$s", "bad"}}}}
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", bson.M{"$expr": expr}}}).Err())
+		_, err := c.InsertOne(ctx, bson.M{"s": "bad"})
+		require.NoError(t, err, target)
+	}
+}
+
 func TestExpressionCalendarFailures(t *testing.T) {
 	t.Parallel()
 	ctx, c := setup.Setup(t)

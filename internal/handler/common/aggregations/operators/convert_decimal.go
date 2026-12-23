@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -28,6 +29,11 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
+)
+
+var (
+	errDecimalUnderflow = errors.New("decimal underflow")
+	errDecimalOverflow  = errors.New("decimal overflow")
 )
 
 var decimalNumberLiteral = regexp.MustCompile(`^([+-]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$`)
@@ -60,16 +66,16 @@ func parseDecimalConversion(text string) (types.Decimal128, error) {
 
 	drop := max(0, len(digits)-34, primitive.MinDecimal128Exp-exponent)
 	if drop >= len(digits) {
-		return types.Decimal128{}, fmt.Errorf("decimal underflow")
+		return types.Decimal128{}, errDecimalUnderflow
 	}
 	keep := len(digits) - drop
 	if exponent < primitive.MinDecimal128Exp && strings.Trim(digits[keep:], "0") != "" {
-		return types.Decimal128{}, fmt.Errorf("decimal underflow")
+		return types.Decimal128{}, errDecimalUnderflow
 	}
 	coefficient, _ := new(big.Int).SetString(m[1]+digits[:keep], 10)
 	result, ok := primitive.ParseDecimal128FromBigInt(coefficient, exponent+drop)
 	if !ok {
-		return types.Decimal128{}, fmt.Errorf("decimal overflow")
+		return types.Decimal128{}, errDecimalOverflow
 	}
 	return result, nil
 }
@@ -108,7 +114,16 @@ func toDecimalValueConv(value any) (any, error) {
 	}
 	result, err := parseDecimalConversion(text)
 	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsg(conversionFailure, "Failed to parse value as Decimal128")
+		switch {
+		case text == "":
+			return nil, numberParseError(text, "Empty string")
+		case errors.Is(err, errDecimalOverflow):
+			return nil, numberParseError(text, "Conversion from string to decimal would overflow")
+		case errors.Is(err, errDecimalUnderflow):
+			return nil, numberParseError(text, "Conversion from string to decimal would underflow")
+		default:
+			return nil, numberParseError(text, "Failed to parse string to decimal")
+		}
 	}
 	return result, nil
 }

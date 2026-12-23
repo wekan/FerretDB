@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Report missing digits, trailing characters and range errors for
+  string conversions to int, long, double and decimal. Distinguish invalid
+  ObjectId lengths from invalid hex digits. Check nested validator errors
+  and `$convert` fallback scope while preserving escaped diagnostics.
+
 - Accept single-digit hours, minutes and seconds in automatic date
   conversions. Report malformed clock fields and unexpected time zone
   identifiers at their original byte offsets in validation errors.
