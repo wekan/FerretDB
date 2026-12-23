@@ -691,6 +691,7 @@ type UnionRangeBound struct {
 	Value    any
 	SQL      string
 	Endpoint float64
+	Text     []byte
 	Date     bool
 }
 
@@ -720,6 +721,18 @@ func OrdinaryUnionRange(index IndexInfo, branch *types.Document) (string, []Unio
 				var n float64
 				var date bool
 				switch v := value.(type) {
+				case string, types.Symbol, types.ObjectID:
+					var text string
+					switch x := value.(type) {
+					case string:
+						text = x
+					case types.Symbol:
+						text = string(x)
+					case types.ObjectID:
+						text = primitive.ObjectID(x).Hex()
+					}
+					bounds = append(bounds, UnionRangeBound{Operator: op, Value: value, SQL: sql, Text: []byte(text)})
+					continue
 				case int32:
 					n = float64(v)
 				case int64:
@@ -764,4 +777,21 @@ func OrdinaryUnionRange(index IndexInfo, branch *types.Document) (string, []Unio
 		return "", nil
 	}
 	return field, bounds
+}
+
+// UnionTextRange compares decoded strings and hexadecimal ObjectIDs in
+// byte order. Arrays remain candidates even if different elements satisfy
+// the endpoints. A scalar matching a text bound must be text-like, so
+// other comparisons can be left to the BSON matcher.
+func UnionTextRange(bounds []UnionRangeBound, decoded string, marker func() string) (string, []any) {
+	var checks []string
+	var args []any
+	for _, bound := range bounds {
+		if bound.Text == nil {
+			continue
+		}
+		checks = append(checks, decoded+" "+bound.SQL+" "+marker())
+		args = append(args, bound.Text)
+	}
+	return strings.Join(checks, " AND "), args
 }

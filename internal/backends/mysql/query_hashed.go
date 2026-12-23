@@ -172,6 +172,11 @@ func hashedColumnCondition(column string, count int, marker string) string {
 // Quoted payloads can represent Decimal128 or nonfinite doubles.
 func unionRangeCondition(field string, bounds []backends.UnionRangeBound) (string, []any) {
 	expr := metadata.QuoteIdent(metadata.SafeColumnName(field))
+	decoded := "CAST(JSON_UNQUOTE(" + expr + ") AS BINARY)"
+	if checks, args := backends.UnionTextRange(bounds, decoded, func() string { return "?" }); checks != "" {
+		text := "(" + expr + " LIKE '\"%' AND " + checks + ")"
+		return backends.UnionPathCondition(field, expr, "("+text+" OR "+expr+" LIKE '[%')"), args
+	}
 	var checks []string
 	var args []any
 	var numeric bool

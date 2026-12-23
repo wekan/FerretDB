@@ -3218,7 +3218,7 @@ also matches Decimal128 NaN and positive infinity. NaN shares a hash
 bucket with zero. The BSON comparison excludes zero, negative infinity
 and the strings `"NaN"` and `"Infinity"` from this example.
 
-An ordinary secondary index can also supply a numeric or date range
+An ordinary secondary index can also supply a numeric, date, string or ObjectID range
 using `$gt`, `$gte`, `$lt` or `$lte`. For example, with indexes on
 `{ email: "hashed" }` and `{ score: 1 }`, the following query returns
 each matching user once.
@@ -3235,6 +3235,20 @@ can satisfy the two comparisons. Use `$elemMatch` to require both bounds
 on one element. SQL includes endpoint candidates for the exact BSON
 comparison. Nonfinite bounds and bounds that cannot be widened to a
 finite double stay in the BSON filter.
+
+For example, with `{ email: "hashed" }` and `{ handle: 1 }`, the following
+query combines a hashed lookup with a half-open string range.
+
+```javascript
+db.users.find({
+  $or: [{ email: "alex@example.org" }, { handle: { $gte: "alex", $lt: "alf" } }]
+})
+```
+
+String bounds use binary ordering. For ObjectID ranges, pass BSON
+ObjectIDs as bounds. A string containing the same hexadecimal digits
+does not match an ObjectID comparison. The BSON matcher checks the
+full value even when shared SQL stores only a prefix of a long string.
 
 SQLite, PostgreSQL and MySQL can combine up to 32 branches within 512
 predicate parameters. Shared SQL allows up to 10 branches within

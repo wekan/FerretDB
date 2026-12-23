@@ -219,6 +219,14 @@ func hashEqualityCondition(field string, values []any, ordinary bool) (string, [
 // Quoted payloads can represent Decimal128 or nonfinite doubles.
 func unionRangeCondition(field string, bounds []backends.UnionRangeBound) (string, []any) {
 	expr := jsonPathExpr(field)
+	// Retain embedded NULs even on SQLite versions that truncate
+	// decoded JSON strings at the first zero byte.
+	decoded := "CAST(json_extract(" + expr + ", '$') AS BLOB)"
+	if checks, args := backends.UnionTextRange(bounds, decoded, func() string { return "?" }); checks != "" {
+		text := "(" + expr + " >= '\"' AND " + expr + " < '#' AND (instr(" + expr + ", '\\u0000') > 0 OR (" + checks + ")))"
+		array := "(" + expr + " >= '[' AND " + expr + " < '\\')"
+		return backends.UnionPathCondition(field, expr, "("+text+" OR "+array+")"), args
+	}
 	var checks []string
 	var args []any
 	var numeric bool

@@ -121,6 +121,12 @@ func TestMySQLHashedIndexKeys(t *testing.T) {
 		require.Contains(t, ranged.sql, "+ 0e0) >= ?")
 		require.Contains(t, ranged.sql, "+ 0e0) <= ?")
 		require.Contains(t, ranged.sql, "LIKE '[%'")
+		limit.Set("$gte", "abc")
+		limit.Set("$lt", "xyz")
+		textRange := selectMixed()
+		require.Len(t, textRange.unionIndexes, 2)
+		require.Contains(t, textRange.sql, "AS BINARY) >= ?")
+		require.Contains(t, textRange.sql, "AS BINARY) <= ?")
 		_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{"other_lookup"}})
 		require.NoError(t, err)
 		_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{

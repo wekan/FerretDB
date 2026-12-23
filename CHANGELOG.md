@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Combine hashed equality with string and ObjectID ranges in `$or` queries.
+  Compare string bytes independently of SQL collation and JSON escaping.
+  Recheck BSON types and full values for shared prefixes and array matches.
+
 - Combine hashed equality with numeric and date ranges on ordinary
   secondary indexes in bounded `$or` queries. Preserve matches where
   separate array elements satisfy the lower and upper bounds.

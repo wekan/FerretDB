@@ -265,6 +265,12 @@ func (c *collection) prepareIndexedRead(p *metadata.Placeholder, meta *metadata.
 // Quoted payloads can represent Decimal128 or nonfinite doubles.
 func unionRangeCondition(p *metadata.Placeholder, field string, bounds []backends.UnionRangeBound) (string, []any) {
 	expr := metadata.IndexFieldExpr(field)
+	decoded := "convert_to((" + expr + ") #>> '{}', 'UTF8')"
+	if checks, args := backends.UnionTextRange(bounds, decoded, p.Next); checks != "" {
+		text := "(" + expr + " >= '\"\"'::jsonb AND " + expr + " < '0'::jsonb AND " + checks + ")"
+		array := "(" + expr + " >= '[null]'::jsonb AND " + expr + " < '{}'::jsonb)"
+		return backends.UnionPathCondition(field, expr, "("+text+" OR "+array+")"), args
+	}
 	var checks []string
 	var args []any
 	var numeric bool
