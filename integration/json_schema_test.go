@@ -1874,6 +1874,11 @@ func TestExpressionRangeBounds(t *testing.T) {
 		{"Zero", bson.A{"$lo", 5, 0}, nil, 34449, false},
 		{"StepType", bson.A{1, "$hi", "bad"}, nil, 34447, false},
 		{"Fraction", bson.A{"$lo", fraction}, nil, 34446, false},
+		{"EndBeforeStartType", bson.A{"$bad", bson.M{"$divide": bson.A{1, "$zero"}}}, nil, 2, false},
+		{"EndBeforeStartFraction", bson.A{fraction, bson.M{"$divide": bson.A{1, "$zero"}}}, nil, 2, false},
+		{"StartExpressionFirst", bson.A{bson.M{"$size": "$bad"}, bson.M{"$divide": bson.A{1, "$zero"}}}, nil, 17124, false},
+		{"StartTypeBeforeEndType", bson.A{"$bad", "$missing"}, nil, 34443, false},
+		{"EndTypeBeforeStep", bson.A{"$lo", "$bad", bson.M{"$divide": bson.A{1, "$zero"}}}, nil, 34445, false},
 		{"StartFirst", bson.A{"$bad", 2, bson.M{"$divide": bson.A{1, "$zero"}}}, nil, 34443, false},
 		{"ConstantChild", bson.A{"$lo", 1, bson.M{"$divide": bson.A{1, 0}}}, nil, 2, true},
 		{"ConstantZero", bson.A{1, 2, 0}, nil, 34449, true},
@@ -1905,6 +1910,13 @@ func TestExpressionRangeBounds(t *testing.T) {
 			}
 		})
 	}
+	t.Run("Validator/EndpointOrder", func(t *testing.T) {
+		divide := bson.M{"$divide": bson.A{1, "$s"}}
+		expr := bson.M{"$eq": bson.A{bson.M{"$range": bson.A{"$missing", divide}}, 0}}
+		checkConversionFailure(t, ctx, c, expr, 0, 2, "can't $divide by zero")
+		expr = bson.M{"$eq": bson.A{bson.M{"$range": bson.A{0, "$missing", divide}}, 0}}
+		checkConversionFailure(t, ctx, c, expr, 0, 34445, "$range requires a numeric ending value, found value of type: missing")
+	})
 	for _, tc := range []struct {
 		name           string
 		input          any

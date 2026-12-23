@@ -1319,6 +1319,13 @@ set, string and arithmetic operators. For example, `$arrayElemAt`
 reports a nonnumeric index as 28690 and an index outside the signed
 32-bit integer domain as 28691. For `$range`, codes 34443 through 34448
 identify the invalid start, end or step. A zero step returns 34449.
+At execution time, `$range` evaluates the start and end expressions from
+left to right before validating either value. For example, with `zero: 0`,
+`{ $range: ["bad", { $divide: [1, "$zero"] }] }` reports division by zero.
+If the division is the step instead, the invalid start takes precedence.
+Constant subexpressions can still fail during optimization before any
+documents reach the operator.
+
 `$range` reports invalid long and Decimal128 operands at their original
 precision. The `$arrayElemAt` and `$slice` expressions display invalid
 numeric bounds as doubles with up to six significant digits.

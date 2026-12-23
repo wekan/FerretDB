@@ -525,12 +525,22 @@ func (o *rangeOp) Process(doc *types.Document) (any, error) {
 }
 
 func (o *rangeOp) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
-	start, err := o.intArg(ctx, 0, doc)
+	// Evaluate both endpoints before checking either value. The optional
+	// step is evaluated only after both endpoints have passed validation.
+	startValue, err := EvaluateExpressionPreservingMissingContext(ctx, o.args[0], doc)
+	if err != nil {
+		return nil, err
+	}
+	endValue, err := EvaluateExpressionPreservingMissingContext(ctx, o.args[1], doc)
+	if err != nil {
+		return nil, err
+	}
+	start, err := rangeInteger(startValue, 0)
 	if err != nil {
 		return nil, err
 	}
 
-	end, err := o.intArg(ctx, 1, doc)
+	end, err := rangeInteger(endValue, 1)
 	if err != nil {
 		return nil, err
 	}
@@ -538,7 +548,11 @@ func (o *rangeOp) processWithContext(ctx context.Context, doc *types.Document) (
 	step := int64(1)
 
 	if len(o.args) == 3 {
-		step, err = o.intArg(ctx, 2, doc)
+		stepValue, err := EvaluateExpressionPreservingMissingContext(ctx, o.args[2], doc)
+		if err != nil {
+			return nil, err
+		}
+		step, err = rangeInteger(stepValue, 2)
 		if err != nil {
 			return nil, err
 		}
@@ -591,12 +605,7 @@ func checkedInt32(v int64) (int32, error) {
 	return int32(v), nil
 }
 
-// intArg validates each operand in order before computing the allocation size.
-func (o *rangeOp) intArg(ctx context.Context, pos int, doc *types.Document) (int64, error) {
-	v, err := EvaluateExpressionPreservingMissingContext(ctx, o.args[pos], doc)
-	if err != nil {
-		return 0, err
-	}
+func rangeInteger(v any, pos int) (int64, error) {
 	n, integral, ok := types.NumericInt64Ceiling(v)
 	if ok && integral && n >= math.MinInt32 && n <= math.MaxInt32 {
 		return n, nil

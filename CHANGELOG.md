@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB’s `$range` error order in projections and collection
+  validators. Evaluate both endpoints before checking their types and
+  validate both before evaluating a dynamic step. Thanks to xet7.
 - Add logical `$indexStats` counters for equality and membership probes
   on visible SAP HANA DocStore hash indexes. Include local tests and live
   lifecycle and aggregation checks in `build.sh`. Live verification is

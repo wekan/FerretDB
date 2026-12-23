@@ -68,7 +68,7 @@ newest push, and the platforms each test image publishes from its registry.
   mixed numeric and sliding-window `$sum` and `$avg` cases,
   indexed queries and mixed numeric comparisons across storage backends.
   Verify MinKey and MaxKey storage on remote SQL backends.
-  Array search, range, endpoint selection, set operations, object/array conversions, and minimum and maximum
+  Array search, endpoint selection, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. Set expressions compare whole array elements.
   `$indexOfArray` also validates constant array operands with document-dependent
   searches and bounds. `$sortArray` parses its literal sort pattern before
@@ -88,7 +88,7 @@ newest push, and the platforms each test image publishes from its registry.
   Extend error 121 exception coverage to nested operands beyond
   TestExpressionBSONFailures, TestExpressionEncodingFailures,
   TestExpressionOptionFailures, TestExpressionValueFailures, TestExpressionIndexBounds,
-  TestExpressionRangeBounds,
+  TestExpressionRangeBounds (including endpoint and step error ordering),
   TestExpressionBinaryFailures,
   TestExpressionConversionFailures,
   TestExpressionCalendarFailures,
