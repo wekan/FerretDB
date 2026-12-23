@@ -655,6 +655,22 @@ For a JavaScript `$accumulator` in `$group`, use a document key such as
 reads the group key. The `accumulateArgs` expressions read each input
 document. Both sets of expressions use the command collation.
 
+### Array and string search bounds
+
+`$indexOfArray`, `$indexOfBytes` and `$indexOfCP` accept nonnegative whole
+numbers through 2147483647 for both start and end. Decimal128 bounds
+are checked exactly. For example, in mongosh,
+`{ $indexOfArray: [["a", "a"], "a", NumberDecimal("1.00")] }` returns 1.
+A start of `NumberDecimal("1.00000000000000000001")` fails even though
+converting that value to a double would round it to 1.
+
+FerretDB follows MongoDB 8 error codes. An invalid type, fractional
+bound or value outside the signed 32-bit range raises 40096. A negative
+integer within that range raises 40097. MongoDB 9.0.9 reported 9711600
+for fractional `$indexOfArray` bounds in a validator. For a failed
+`$expr` validator, inspect the nested exception in error 121. FerretDB
+redacts binary subtype 8 even inside arrays and documents.
+
 ### String expressions and collation
 
 String functions operate on the original text. For example, `École` has
@@ -4034,9 +4050,9 @@ numeric readings.
 | `$hour`                   | ✅     | Supported |
 | `$ifNull`                 | ✅     | Accepts two or more operands. Returns the first input that is present and neither null nor undefined, or the final fallback if none qualifies. The optimizer skips constant null and undefined inputs and discards operands after a fixed fallback. Syntax and constant evaluation errors in discarded operands still surface before reading documents. |
 | `$in`                     | ✅     | Supported |
-| `$indexOfArray`           | ✅     | Returns the first matching position within the requested bounds, or -1. Constant arrays in find and aggregation projections are indexed once for document-dependent searches. |
-| `$indexOfBytes`           | ✅     | Returns the first byte offset. The full match must fit in the requested byte range. Bounds must be nonnegative integral 32-bit values. |
-| `$indexOfCP`              | ✅     | Returns the first code-point offset. The exclusive end bound limits where a match may start. Bounds must be nonnegative integral 32-bit values. Returns error 40095 for a continuation byte at an input code-point boundary. |
+| `$indexOfArray`           | ✅     | Returns the first matching position within the requested bounds, or -1. Accepts integral Decimal128 bounds. Constant arrays in find and aggregation projections are indexed once for document-dependent searches. |
+| `$indexOfBytes`           | ✅     | Returns the first byte offset. The full match must fit in the requested byte range. Bounds must be nonnegative integral 32-bit values, including exact Decimal128 equivalents. |
+| `$indexOfCP`              | ✅     | Returns the first code-point offset. The exclusive end bound limits where a match may start. Bounds must be nonnegative integral 32-bit values, including exact Decimal128 equivalents. Returns error 40095 for a continuation byte at an input code-point boundary. |
 | `$integral`               | ✅️     | In `$setWindowFields`. Accepts Decimal128 sort keys and input values, returning Decimal128 while the frame contains a decimal trapezoid. With mixed inputs, each trapezoid uses BSON numeric promotion and the window total accumulates double and Decimal128 contributions separately. |
 | `$isArray`                | ✅     | Supported |
 | `$isNumber`               | ✅     | Recognizes BSON Decimal128 as numeric. |

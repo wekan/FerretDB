@@ -1775,3 +1775,73 @@ func TestExpressionOptionFailures(t *testing.T) {
 		})
 	}
 }
+
+// TestExpressionIndexBounds checks exact bounds in projections and the
+// exception embedded in a document validation failure.
+func TestExpressionIndexBounds(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	decimal := func(s string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1, "start": decimal("1.00"), "end": decimal("2.0")})
+	require.NoError(t, err)
+	for _, op := range []string{"$indexOfArray", "$indexOfBytes", "$indexOfCP"} {
+		var input any = "aa"
+		if op == "$indexOfArray" {
+			input = bson.A{"a", "a"}
+		}
+		t.Run(op+"/Decimal", func(t *testing.T) {
+			projection := bson.M{
+				"_id":       0,
+				"dynamic":   bson.M{op: bson.A{input, "a", "$start", "$end"}},
+				"zero":      bson.M{op: bson.A{input, "a", decimal("-0.00")}},
+				"max":       bson.M{op: bson.A{input, "a", decimal("2147483647")}},
+				"exclusive": bson.M{op: bson.A{input, "a", "$start", decimal("1.00")}},
+			}
+			cur, err := c.Aggregate(ctx, bson.A{bson.M{"$project": projection}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Equal(t, []bson.M{{"dynamic": int32(1), "zero": int32(0), "max": int32(-1), "exclusive": int32(-1)}}, rows)
+		})
+		for _, bound := range []string{"starting", "ending"} {
+			for _, tc := range []struct {
+				name          string
+				value         any
+				kind, display string
+			}{
+				{"Fraction", decimal("1.00000000000000000001"), "decimal", "1.00000000000000000001"},
+				{"Wide", decimal("2147483648"), "decimal", "2147483648"},
+				{"Negative", decimal("-1.0"), "decimal", "-1.0"},
+				{"String", "abc", "string", `"abc"`},
+				{"Nested", bson.D{{"k", bson.A{"abc", 1.23456789}}}, "object", `{k: ["abc", 1.23457]}`},
+				{"Redacted", bson.A{primitive.Binary{Subtype: 8, Data: []byte{1, 2}}}, "array", "[BinData(8, <redacted>)]"},
+				{"Null", nil, "null", "null"},
+				{"Missing", nil, "missing", "MISSING"},
+			} {
+				t.Run(op+"/"+bound+"/"+tc.name, func(t *testing.T) {
+					args := bson.A{input, "a"}
+					if bound == "ending" {
+						args = append(args, 0)
+					}
+					path := "$s"
+					if tc.kind == "missing" {
+						path = "$absent"
+					}
+					args = append(args, path)
+					expr := bson.M{"$eq": bson.A{bson.M{op: args}, 1}}
+					code := int32(40096)
+					msg := fmt.Sprintf("%srequires an integral %s index, found a value of type: %s, with value: %s", op, bound, tc.kind, tc.display)
+					if tc.name == "Negative" {
+						code = 40097
+						msg = fmt.Sprintf("%s requires a nonnegative %s index, found: %s", op, bound, tc.display)
+					}
+					checkConversionFailure(t, ctx, c, expr, tc.value, code, msg)
+				})
+			}
+		}
+	}
+}

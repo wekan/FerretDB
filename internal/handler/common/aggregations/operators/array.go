@@ -702,19 +702,20 @@ func indexOfBound(ctx context.Context, arg any, doc *types.Document, operator, n
 		return 0, err
 	}
 
-	n, err := handlerparams.GetWholeNumberParam(v)
-	if err != nil || n < math.MinInt32 || n > math.MaxInt32 {
+	n, ok := exactConvertInt32(v)
+	if !ok {
+		// MongoDB 8 omits the space before "requires" in error 40096.
 		alias := "missing"
 		if v != nil {
 			alias = handlerparams.AliasFromType(v)
 		}
 		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOfArrayIntegralBound,
-			fmt.Sprintf("%s requires an integral %s, found a value of type: %s, with value: %v", operator, name, alias, v),
+			fmt.Sprintf("%srequires an integral %s, found a value of type: %s, with value: %s", operator, name, alias, expressionDiagnostic(v)),
 			operator)
 	}
 	if n < 0 {
 		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOfArrayNegativeBound,
-			fmt.Sprintf("%s requires a nonnegative %s, found: %d", operator, name, n), operator)
+			fmt.Sprintf("%s requires a nonnegative %s, found: %s", operator, name, expressionDiagnostic(v)), operator)
 	}
 	return int(n), nil
 }

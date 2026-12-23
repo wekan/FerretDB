@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Accept exact whole Decimal128 start and end bounds in `$indexOfArray`,
+  `$indexOfBytes` and `$indexOfCP`. Preserve fractional precision when
+  rejecting invalid bounds and format nested validation errors like
+  MongoDB 8 while redacting sensitive binary values.
+
 - Group constants after field references in multi-operand `$min`, `$max`
   and `$sum` expressions. Flatten nested multi-operand calls to the same
   operator while keeping single-operand array traversal. This fixes BSON
