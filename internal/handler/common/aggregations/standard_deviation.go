@@ -88,37 +88,67 @@ func WindowStandardDeviation(ctx context.Context, values []any, sample, removesR
 		return deviation.Result(sample), nil
 	}
 
-	var total, squared NumericTotal
-	var count int64
+	var deviation SlidingDeviation
 	for _, value := range values {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		number, numeric, nonFinite := deviationNumber(value)
-		if !numeric {
-			continue
-		}
-		if nonFinite {
-			return types.Null, nil
-		}
-
-		if count != 0 {
-			delta := float64(count)*number - total.doubleSum()
-			squared.addDouble(delta * delta / (float64(count) * float64(count+1)))
-		}
-		total.addDouble(number)
-		count++
+		deviation.Add(value)
 	}
-	divisor := count
+	return deviation.Result(sample), nil
+}
+
+// SlidingDeviation tracks the sum and second central moment of finite
+// operands separately from the non-finite rows currently in the window.
+type SlidingDeviation struct {
+	total, squared   NumericTotal
+	count, nonFinite int64
+}
+
+// Add includes an entering row.
+func (s *SlidingDeviation) Add(value any) { s.update(value, 1) }
+
+// Remove reverses the contribution of an expiring row.
+func (s *SlidingDeviation) Remove(value any) { s.update(value, -1) }
+
+func (s *SlidingDeviation) update(value any, change int64) {
+	number, numeric, nonFinite := deviationNumber(value)
+	if !numeric {
+		return
+	}
+	if nonFinite {
+		s.nonFinite += change
+		return
+	}
+	next := s.count + change
+	if next == 0 {
+		s.total, s.squared = NumericTotal{}, NumericTotal{}
+	} else {
+		if s.count != 0 {
+			// The same squared distance supplies the correction in either
+			// direction, with the old and new counts in the denominator.
+			// Round the product before subtraction even on CPUs with FMA.
+			delta := float64(float64(s.count)*number) - s.total.doubleSum()
+			s.squared.addDouble(float64(change) * delta * delta / (float64(s.count) * float64(next)))
+		}
+		s.total.addDouble(float64(change) * number)
+	}
+	s.count = next
+}
+
+// Result returns the sample or population deviation of the current frame.
+func (s *SlidingDeviation) Result(sample bool) any {
+	divisor := s.count
 	if sample {
 		divisor--
 	}
-	if divisor <= 0 {
-		return types.Null, nil
+	if divisor <= 0 || s.nonFinite > 0 {
+		return types.Null
 	}
-	m2 := squared.doubleSum()
-	if m2 < 0 || !sample && count == 1 {
-		return int32(0), nil
+	m2 := s.squared.doubleSum()
+	if m2 < 0 || !sample && s.count == 1 {
+		s.squared = NumericTotal{}
+		return int32(0)
 	}
-	return math.Sqrt(m2 / float64(divisor)), nil
+	return math.Sqrt(m2 / float64(divisor))
 }

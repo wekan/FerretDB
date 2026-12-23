@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Track `$stdDevPop` and `$stdDevSamp` incrementally in sliding document
+  and range windows. Match MongoDB rounding and BSON zero types as rows
+  expire. Include standard deviation tests in the backend suites.
+
 - Update sliding `$sum` and `$avg` as rows enter and leave document and
   range windows. Preserve Decimal128 scale, narrow integer sums and
   recover finite results when NaN or infinity leaves the frame.

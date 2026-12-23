@@ -281,3 +281,41 @@ func TestWindowStdDevUnboundedNonFinite(t *testing.T) {
 	require.Contains(t, docs[0], "bounded")
 	require.Nil(t, docs[0]["bounded"])
 }
+
+// TestWindowStdDevRolling checks the second moment after each removal,
+// including a negative rounding residue followed by an exact zero.
+func TestWindowStdDevRolling(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	for i, n := range []int{1, 2, 3, 3, 3, 3} {
+		_, err := c.InsertOne(ctx, bson.M{"_id": i, "n": n})
+		require.NoError(t, err)
+	}
+	for _, kind := range []string{"documents", "range"} {
+		t.Run(kind, func(t *testing.T) {
+			frame := bson.M{kind: bson.A{-2, 0}}
+			cursor, err := c.Aggregate(ctx, bson.A{
+				bson.M{"$setWindowFields": bson.M{
+					"sortBy": bson.M{"_id": 1},
+					"output": bson.M{
+						"population": bson.M{"$stdDevPop": "$n", "window": frame},
+						"sample":     bson.M{"$stdDevSamp": "$n", "window": frame},
+					},
+				}},
+				bson.M{"$sort": bson.M{"_id": 1}},
+				bson.M{"$project": bson.M{"_id": 0, "population": 1, "sample": 1}},
+			})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Equal(t, []bson.M{
+				{"population": int32(0), "sample": nil},
+				{"population": 0.5, "sample": 0.7071067811865476},
+				{"population": 0.816496580927726, "sample": 1.0},
+				{"population": 0.4714045207910316, "sample": 0.5773502691896257},
+				{"population": int32(0), "sample": int32(0)},
+				{"population": 0.0, "sample": 0.0},
+			}, rows)
+		})
+	}
+}

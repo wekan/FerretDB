@@ -89,3 +89,26 @@ func TestSlidingTotalRemoval(t *testing.T) {
 		t.Fatalf("after infinities expired: %v", got)
 	}
 }
+
+func TestSlidingDeviationRounding(t *testing.T) {
+	for _, tc := range []struct {
+		values []float64
+		width  int
+		want   []any
+	}{
+		{[]float64{1, 2, 3, 3, 3, 3}, 3, []any{int32(0), 0.5, 0.816496580927726, 0.4714045207910316, int32(0), 0.0}},
+		{[]float64{1.1, 2.2, 3.3, 4.4, 5.5}, 2, []any{int32(0), 0.55, 0.55, 0.5500000000000004, 0.55}},
+		{[]float64{0, 2, 3, 4, 6, 9, 10}, 2, []any{int32(0), 1.0, 0.5, 0.4999999999999998, 1.0, 1.5, 0.5}},
+	} {
+		var s SlidingDeviation
+		for i, v := range tc.values {
+			s.Add(v)
+			if i >= tc.width {
+				s.Remove(tc.values[i-tc.width])
+			}
+			if got := s.Result(false); got != tc.want[i] {
+				t.Errorf("%v row %d got %T %v want %T %v", tc.values, i, got, got, tc.want[i], tc.want[i])
+			}
+		}
+	}
+}

@@ -1128,8 +1128,13 @@ func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs 
 	if err != nil {
 		return err
 	}
-	if out.window.removesRows() && (out.op == "$sum" || out.op == "$avg") {
-		return computeSlidingTotal(ctx, part, outputs, out, sortValues)
+	if out.window.removesRows() {
+		switch out.op {
+		case "$sum", "$avg":
+			return computeSlidingNumeric(ctx, part, outputs, out, sortValues, &aggregations.SlidingTotal{}, out.op == "$avg")
+		case "$stdDevPop", "$stdDevSamp":
+			return computeSlidingNumeric(ctx, part, outputs, out, sortValues, &aggregations.SlidingDeviation{}, out.op == "$stdDevSamp")
+		}
 	}
 	var fullPartition any
 	for i := range part {
@@ -1173,10 +1178,15 @@ func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs 
 	return nil
 }
 
-// computeSlidingTotal evaluates each entering operand once and removes the
+type slidingNumeric interface {
+	Add(any)
+	Remove(any)
+	Result(bool) any
+}
+
+// computeSlidingNumeric evaluates each entering operand once and removes the
 // same value when it expires. Both bounds advance in partition order.
-func computeSlidingTotal(ctx context.Context, part, outputs []*types.Document, out windowOutput, sortValues []any) error {
-	var total aggregations.SlidingTotal
+func computeSlidingNumeric(ctx context.Context, part, outputs []*types.Document, out windowOutput, sortValues []any, total slidingNumeric, variant bool) error {
 	values := make([]any, len(part))
 	first, next := 0, 0
 	for i := range part {
@@ -1187,18 +1197,10 @@ func computeSlidingTotal(ctx context.Context, part, outputs []*types.Document, o
 		if err != nil {
 			return err
 		}
-		for first < next && (first < lo || lo > hi) {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			total.Remove(values[first])
-			values[first] = nil
-			first++
-		}
+		// MongoDB adds entering rows before removing expired ones.
+		// The order affects rounding of the second central moment.
 		if lo <= hi {
-			if next < lo {
-				first, next = lo, lo
-			}
+			next = max(next, lo)
 			for ; next <= hi; next++ {
 				if err := ctx.Err(); err != nil {
 					return err
@@ -1213,7 +1215,15 @@ func computeSlidingTotal(ctx context.Context, part, outputs []*types.Document, o
 				}
 			}
 		}
-		outputs[i].Set(out.field, total.Result(out.op == "$avg"))
+		for first < next && (first < lo || lo > hi) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			total.Remove(values[first])
+			values[first] = nil
+			first++
+		}
+		outputs[i].Set(out.field, total.Result(variant))
 	}
 	return nil
 }

@@ -49,7 +49,8 @@ newest push, and the platforms each test image publishes from its registry.
   percentile, set, array and object window input binding,
   derivative, integral, moving-average and covariance input binding,
   Decimal128 scaling and bound validation for `$minMaxScaler`,
-  date-valued derivative endpoints, covariance rounding
+  date-valued derivative endpoints, sliding standard deviation rounding
+  and recovery after non-finite rows expire, covariance rounding
   for growing and sliding frames, ranked selection
   operand ordering and tied rows in groups and windows,
   `$shift` option validation, folding and missing defaults,

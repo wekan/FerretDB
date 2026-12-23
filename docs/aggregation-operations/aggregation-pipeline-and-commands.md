@@ -802,6 +802,20 @@ result type, while earlier decimal arithmetic can affect the scale.
 NaN and infinities stop affecting the result once they leave the frame.
 With no numeric inputs the sum is zero and the average is null.
 
+Sliding `$stdDevPop` and `$stdDevSamp` maintain the sum and squared
+deviations per partition. They include entering rows before removing
+expired rows, so rounding can differ from recalculating each frame.
+For example, with `documents: [-2, 0]` and inputs `1, 2, 3, 3, 3, 3`,
+the last two frames both contain three threes. The first returns Int32
+zero after a small negative variance is clamped to zero. The next
+returns double zero.
+
+Both operators ignore nonnumeric values. A sliding frame containing NaN
+or infinity returns null. When those rows expire, FerretDB follows
+MongoDB 9.0.9 and resumes using the finite values. MongoDB 8.0.40 can
+return a different result after those rows leave. A single finite value
+gives Int32 zero for population deviation and null for sample deviation.
+
 Use `["unbounded", "current"]` for a running total. At the extreme
 lower offset `-2147483648`, MongoDB 8.0.40 and 9.0.9 discard preceding
 rows for sliding accumulators including `$sum`, `$integral`, covariance,
