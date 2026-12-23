@@ -32,18 +32,20 @@ import (
 // textSearch scans string fields using local analyzers. Match data
 // belongs to each execution, including repeated invocations in a lookup.
 type textSearch struct {
-	open     func(context.Context, string) (types.DocumentsIterator, error)
-	synonyms map[string]synonymSource
-	mapping  *searchMapping
-	operator string
-	argument any
-	index    string
-	match    searchPredicate
-	fuzzy    []*textClause
-	clauses  []*textClause
-	metaOnly bool
-	count    string
-	disk     fusionDiskPolicy
+	wildcards  []string
+	discovered []string
+	open       func(context.Context, string) (types.DocumentsIterator, error)
+	synonyms   map[string]synonymSource
+	mapping    *searchMapping
+	operator   string
+	argument   any
+	index      string
+	match      searchPredicate
+	fuzzy      []*textClause
+	clauses    []*textClause
+	metaOnly   bool
+	count      string
+	disk       fusionDiskPolicy
 }
 
 func searchError(message string) error {
@@ -72,10 +74,41 @@ type searchPath struct {
 	multi string
 }
 
-func parseTextPaths(raw any) ([]searchPath, error) {
+func (stage *textSearch) parseTextPaths(raw any) ([]searchPath, error) {
 	var paths []searchPath
 	seen := map[[2]string]bool{}
+	add := func(field, multi string) error {
+		path, err := types.NewPathFromString(field)
+		if err != nil || field == "" || strings.HasPrefix(field, "$") {
+			return searchError("Invalid text search path")
+		}
+		key := [2]string{field, multi}
+		if !seen[key] {
+			paths = append(paths, searchPath{parts: path.Slice(), multi: multi})
+			seen[key] = true
+		}
+		return nil
+	}
 	err := searchValues(raw, func(value any) error {
+		if spec, ok := value.(*types.Document); ok && spec.Has("wildcard") {
+			v, _ := spec.Get("wildcard")
+			pattern, _ := v.(string)
+			if spec.Len() != 1 || pattern == "" || strings.Contains(pattern, "**") || strings.HasPrefix(pattern, "$") || strings.ContainsRune(pattern, 0) {
+				return searchError("Expected a wildcard path without consecutive asterisks or other options")
+			}
+			if stage.discovered == nil {
+				stage.wildcards = append(stage.wildcards, pattern)
+				return nil
+			}
+			for _, field := range stage.discovered {
+				if matchesSearchPath(pattern, field) {
+					if err := add(field, ""); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		}
 		field, _ := value.(string)
 		multi := ""
 		if spec, ok := value.(*types.Document); ok {
@@ -87,16 +120,7 @@ func parseTextPaths(raw any) ([]searchPath, error) {
 				return searchError("Expected a value and a named multi analyzer")
 			}
 		}
-		path, err := types.NewPathFromString(field)
-		if err != nil || field == "" || strings.HasPrefix(field, "$") {
-			return searchError("Invalid text search path")
-		}
-		key := [2]string{field, multi}
-		if !seen[key] {
-			paths = append(paths, searchPath{parts: path.Slice(), multi: multi})
-			seen[key] = true
-		}
-		return nil
+		return add(field, multi)
 	})
 	return paths, err
 }
@@ -291,7 +315,7 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 		return nil, searchError("Local synonym phrases require zero slop")
 	}
 	rawPaths, _ := text.Get("path")
-	paths, err := parseTextPaths(rawPaths)
+	paths, err := stage.parseTextPaths(rawPaths)
 	if err != nil {
 		return nil, err
 	}
@@ -411,8 +435,8 @@ func (s *textSearch) collectBM25(ctx context.Context, input types.DocumentsItera
 		if err != nil {
 			return nil, err
 		}
-		// Fuzzy expansion already retained every document for replay.
-		if len(s.fuzzy) == 0 {
+		// Wildcard discovery or fuzzy expansion may already have retained every document for replay.
+		if len(s.fuzzy) == 0 && s.discovered == nil {
 			if _, err = source.add(ctx, doc); err != nil {
 				return nil, err
 			}
@@ -483,6 +507,15 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 	payloads := &fusionPayloads{policy: s.disk, stats: stats}
 	order := &fusionSorter{policy: s.disk, stats: stats, byScore: true}
 	closer.Add(payloads, order)
+	if len(s.wildcards) > 0 {
+		bound, err := s.expandSearchPaths(ctx, input, payloads)
+		if err != nil {
+			return nil, err
+		}
+		s = bound
+		input = payloads.iterator(ctx)
+		closer.Add(input)
+	}
 	var matches int64
 	sourceIndex := -1
 	freq := &searchState{counts: searchMatches{ctx: ctx, policy: s.disk, stats: stats}}
@@ -541,7 +574,7 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 		}
 		// Ranked text searches already retained the input for field statistics.
 		index := sourceIndex
-		if len(s.clauses) == 0 {
+		if len(s.clauses) == 0 && s.discovered == nil {
 			index, err = payloads.add(ctx, doc)
 			if err != nil {
 				return nil, err

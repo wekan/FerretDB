@@ -230,8 +230,10 @@ func (s *textSearch) expandFuzzy(ctx context.Context, input types.DocumentsItera
 		if err != nil {
 			return nil, err
 		}
-		if _, err = source.add(ctx, doc); err != nil {
-			return nil, err
+		if s.discovered == nil {
+			if _, err = source.add(ctx, doc); err != nil {
+				return nil, err
+			}
 		}
 		for clause, group := range terms {
 			for _, path := range clause.paths {

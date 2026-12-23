@@ -389,7 +389,8 @@ newest push, and the platforms each test image publishes from its registry.
   collation, pipeline bindings, index write validation, and backend failure
   behavior. Check individual destination actions for custom roles and collection grants.
 - **Search:** implement physical inverted indexes. Extend `phrase` to
-  wildcard paths and nonzero slop with synonyms. Verify stopword gaps,
+  nonzero slop with synonyms. Verify wildcard path scores and mixed
+  analyzer groups against Atlas. Verify stopword gaps,
   ambiguous Ukrainian dictionary entries and BM25 scoring against Atlas.
   Extend position-aware alternatives to fuzzy and synonym expansion.
   Verify overlapping

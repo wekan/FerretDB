@@ -6,6 +6,35 @@ Omitting `index` selects `"default"`. If no default definition exists,
 FerretDB uses its built-in standard analyzer. Proxy connections
 depend on the upstream server's own search capabilities.
 
+## Wildcard field paths
+
+Use a [wildcard path](https://www.mongodb.com/docs/search/query/path-construction/)
+to select string fields by name in a `text` or `phrase` query. For example,
+the following query searches `title` and every indexed string under
+`translations`, including nested documents and documents in arrays.
+
+```javascript
+db.articles.aggregate([{ $search: {
+  index: "words",
+  phrase: {
+    path: ["title", { wildcard: "translations.*" }],
+    query: "green pear"
+  }
+} }])
+```
+
+A star matches zero or more characters, including dots, in a case-sensitive
+field path. Use `{ wildcard: "*" }` for all indexed string fields. Consecutive
+stars are invalid. The same field and analyzer are counted once even when
+several patterns select them. A wildcard selects each field's primary
+mapping. To include a named analyzer, add a separate
+`{ value: "title", multi: "words" }` entry to the path array.
+
+FerretDB discovers matching fields in the current input before scoring
+or counting. It keeps field names in memory and reuses the same document
+buffer for discovery, fuzzy expansion and scoring. This buffer can spill
+to disk when `allowDiskUse` is enabled. Explicit paths avoid discovery.
+
 ## Phrase search
 
 Use `phrase` in `$search`, `$searchMeta` or a `compound` clause. Each phrase
@@ -38,7 +67,7 @@ The English analyzer preserves a gap for removed stopwords. The Ukrainian
 analyzer treats alternative dictionary forms as one position. Ordinary
 Ukrainian `text` queries with `matchCriteria: "all"` also accept any lemma
 of each word. Local synonym phrases require zero slop and use the synonym
-matcher described below. Wildcard paths, `fuzzy` and `matchCriteria` are
+matcher described below. `fuzzy` and `matchCriteria` are
 unavailable on local `phrase` queries.
 
 ## Collation and search scores
@@ -649,7 +678,7 @@ same term counts only once toward `matchCriteria: "all"` across fields.
 With `allowDiskUse: false`, exceeding the limit returns a memory-limit
 error. Query terms, field totals and phrase positions stay in memory.
 
-Exact `$searchMeta` queries skip input buffering and ranking. An
+Exact `$searchMeta` queries with explicit paths skip input buffering and ranking. An
 all-term count can still spill match counters. An any-term count only
 needs to track whether a term matched.
 

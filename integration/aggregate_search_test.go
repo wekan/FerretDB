@@ -915,3 +915,73 @@ func TestAggregateSearchPhrase(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+func TestAggregateSearchWildcardPaths(t *testing.T) {
+	t.Parallel()
+	if setup.IsMongoDB(t) {
+		t.Skip("requires a search index")
+	}
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "title": "Red apple", "secret": "pear"},
+		bson.M{"_id": 2, "info": bson.M{"longTitle": "Red apple"}},
+		bson.M{"_id": 3, "info": bson.A{bson.M{"sub": bson.M{"shortTitle": "red apple"}}}},
+		bson.M{"_id": 4, "secret": "red apple", "code": "red apple"},
+		bson.M{"_id": 5, "info": bson.M{"a": "red", "b": "apple"}},
+		bson.M{"_id": 6, "exact": "red apple"},
+	})
+	require.NoError(t, err)
+	fields := bson.M{"title": bson.M{"type": "string"}, "info": bson.M{"type": "document", "dynamic": true}, "code": bson.M{"type": "token"}, "exact": bson.M{"type": "string", "analyzer": "lucene.keyword", "multi": bson.M{"words": bson.M{"type": "string", "analyzer": "lucene.standard"}}}}
+	def := bson.M{"mappings": bson.M{"fields": fields}}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"createSearchIndexes", c.Name()}, {"indexes", bson.A{bson.M{"name": "words", "definition": def}}}}).Err())
+	wild := func(pattern string) bson.M { return bson.M{"wildcard": pattern} }
+	run := func(stage string, spec bson.M) []bson.M {
+		t.Helper()
+		spec["index"] = "words"
+		pipeline := bson.A{bson.M{stage: spec}}
+		if stage == "$search" {
+			pipeline = append(pipeline, bson.M{"$project": bson.M{"score": bson.M{"$meta": "searchScore"}}}, bson.M{"$sort": bson.M{"_id": 1}})
+		}
+		cur, err := c.Aggregate(ctx, pipeline, options.Aggregate().SetBatchSize(1))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		return rows
+	}
+	for _, tc := range []struct {
+		op   string
+		args bson.M
+		ids  []int32
+	}{
+		{"phrase", bson.M{"path": wild("info.*Title"), "query": "red apple"}, []int32{2, 3}},
+		{"phrase", bson.M{"path": wild("info.*"), "query": "red apple"}, []int32{2, 3}},
+		{"text", bson.M{"path": wild("*"), "query": "apple"}, []int32{1, 2, 3, 5}},
+		{"text", bson.M{"path": wild("i*.*T*le"), "query": "applf", "fuzzy": bson.M{"maxEdits": 1}}, []int32{2, 3}},
+		{"text", bson.M{"path": bson.A{wild("t*"), bson.M{"value": "exact", "multi": "words"}}, "query": "apple"}, []int32{1, 6}},
+		{"text", bson.M{"path": wild("info.*"), "query": "red apple", "matchCriteria": "all"}, []int32{2, 3, 5}},
+		{"text", bson.M{"path": wild("no.*"), "query": "apple"}, nil},
+		{"text", bson.M{"path": wild("*"), "query": "pear"}, nil},
+	} {
+		spec := bson.M{tc.op: tc.args}
+		var ids []int32
+		for _, row := range run("$search", spec) {
+			ids = append(ids, row["_id"].(int32))
+		}
+		require.Equal(t, tc.ids, ids, tc)
+		meta := run("$searchMeta", spec)
+		require.Len(t, meta, 1)
+		require.EqualValues(t, len(tc.ids), meta[0]["count"].(bson.M)["lowerBound"])
+	}
+	query := func(path any) bson.M { return bson.M{"text": bson.M{"path": path, "query": "apple"}} }
+	require.Equal(t, run("$search", query("title")), run("$search", query(bson.A{"title", wild("t*"), wild("*title")})))
+	// An empty wildcard expansion still replays the right document
+	// when an independent compound clause matches.
+	mixed := bson.M{"compound": bson.M{"should": bson.A{query(wild("missing.*")), bson.M{"equals": bson.M{"path": "code", "value": "red apple"}}}}}
+	rows := run("$search", mixed)
+	require.Len(t, rows, 1)
+	require.Equal(t, int32(4), rows[0]["_id"])
+	for _, path := range []any{wild(""), wild("a**b"), bson.M{"wildcard": 1}, bson.M{"wildcard": "*", "multi": "words"}, bson.M{"wildcard": "*", "value": "title"}} {
+		_, err := c.Aggregate(ctx, bson.A{bson.M{"$search": query(path)}})
+		require.Error(t, err)
+	}
+}

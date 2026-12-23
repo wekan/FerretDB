@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support wildcard field paths in local `text` and `phrase` queries for
+  `$search` and `$searchMeta`. Resolve nested strings through arrays,
+  respect index mappings and avoid counting overlapping paths twice.
+
 - Support `phrase` in local `$search`, `$searchMeta` and compound clauses.
   Match exact phrases, alternative queries, repeated words, slop and
   zero-slop synonyms. Keep Ukrainian lemmas at the same position in

@@ -223,6 +223,7 @@ func (s *textSearch) bindTextIndex(def *types.Document) error {
 		return nil
 	}
 	s.mapping = mapping
+	s.wildcards = nil
 	s.clauses = nil
 	s.fuzzy = nil
 	s.match, err = s.parseSearchPredicate(s.operator, s.argument)
