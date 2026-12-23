@@ -1951,3 +1951,66 @@ func TestAggregateSetDifferenceOperands(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateSetOperandFolding(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"a": bson.A{1}, "s": 1, "n": nil, "z": 0})
+	require.NoError(t, err)
+	bad := bson.M{"$divide": bson.A{1, "$z"}}
+	for _, op := range []string{"$setIntersection", "$setUnion"} {
+		invalid := 17047
+		if op == "$setUnion" {
+			invalid = 17043
+		}
+		nested := func(v any) bson.M { return bson.M{op: bson.A{"$a", v}} }
+		for _, tc := range []struct {
+			name  string
+			args  bson.A
+			want  any
+			code  int
+			early bool
+		}{
+			{"DynamicNull", bson.A{1, "$n"}, nil, 0, false},
+			{"DynamicScalar", bson.A{nil, "$s"}, nil, invalid, false},
+			{"ExpressionFirst", bson.A{nil, bad}, nil, 2, false},
+			{"DynamicOrder", bson.A{"$n", bad}, nil, 0, false},
+			{"InvalidConstants", bson.A{1, "$a", bson.A{}}, nil, invalid, true},
+			{"ConstantsBeforeNull", bson.A{1, "$n", nil}, nil, invalid, true},
+			{"NullBeforeInvalid", bson.A{nil, "$a", 1}, nil, 0, false},
+			{"NestedNull", bson.A{nested(nil), bad}, nil, 2, false},
+			{"NestedScalar", bson.A{nested(1), "$n"}, nil, 0, false},
+			{"NestedConstants", bson.A{"$n", nested(1), bson.A{}}, nil, invalid, true},
+			{"DynamicNumericType", bson.A{bson.A{int64(1)}, "$a"}, bson.A{int32(1)}, 0, false},
+			{"AllConstant", bson.A{bson.A{int64(1)}, bson.A{1}}, bson.A{int64(1)}, 0, false},
+			{"Empty", bson.A{}, bson.A{}, 0, false},
+		} {
+			t.Run(op+"/"+tc.name, func(t *testing.T) {
+				for _, empty := range []bool{true, false} {
+					pipeline := bson.A{}
+					if empty {
+						pipeline = append(pipeline, bson.M{"$match": bson.M{"s": 2}})
+					}
+					pipeline = append(pipeline, bson.M{"$project": bson.M{"_id": 0, "v": bson.M{op: tc.args}}})
+					cur, err := c.Aggregate(ctx, pipeline)
+					var rows []bson.M
+					if err == nil {
+						err = cur.All(ctx, &rows)
+					}
+					if tc.code != 0 && (!empty || tc.early) {
+						var ce mongo.ServerError
+						require.ErrorAs(t, err, &ce, "empty=%v", empty)
+						require.True(t, ce.HasErrorCode(tc.code), "%v", err)
+						continue
+					}
+					require.NoError(t, err, "empty=%v", empty)
+					if empty {
+						require.Empty(t, rows)
+					} else {
+						require.Equal(t, []bson.M{{"v": tc.want}}, rows)
+					}
+				}
+			})
+		}
+	}
+}

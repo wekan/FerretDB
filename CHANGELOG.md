@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Fold constant operands together in `$setUnion` and `$setIntersection`,
+  including nested calls to the same operator. Evaluate field-dependent
+  operands in their original order before the combined constant. This
+  affects null results, error timing and the BSON type retained on ties.
+
 - Evaluate both `$setDifference` operands before null and type checks.
   Keep the first occurrence of each surviving value in left-array order,
   including its original BSON type and spelling under collation.

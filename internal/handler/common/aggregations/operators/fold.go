@@ -322,6 +322,8 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 			return foldLogicalOperands(ctx, name, conjunction.args)
 		}
 		return foldLogicalOperands(ctx, name, op.(*or).args)
+	case "$setUnion", "$setIntersection":
+		return foldAssociativeSet(ctx, name, value)
 	case "$setEquals":
 		op, err := newOperatorContext(ctx, value)
 		if err != nil {
@@ -445,7 +447,7 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 		"$binarySize", "$bsonSize", "$subtype", "$isArray", "$isNumber", "$size", "$type",
 		"$bitNot",
 		"$allElementsTrue", "$anyElementTrue", "$arrayElemAt", "$concatArrays", "$first", "$last", "$in", "$indexOfArray",
-		"$range", "$reverseArray", "$setDifference", "$setIntersection", "$setIsSubset", "$setUnion", "$slice",
+		"$range", "$reverseArray", "$setDifference", "$setIsSubset", "$slice",
 		"$arrayToObject", "$mergeObjects", "$objectToArray", "$min", "$max",
 		"$convert", "$toBool", "$toDate", "$toDecimal", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString", "$toUUID",
 		"$concat", "$indexOfBytes", "$indexOfCP", "$ltrim", "$rtrim", "$split", "$strcasecmp",
@@ -464,6 +466,65 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 		}
 	}
 	return folded, false, nil
+}
+
+// foldAssociativeSet flattens nested calls to the same set operator.
+// Dynamic operands keep their relative order and precede the constant
+// group. A lone constant in a mixed expression is checked only at runtime.
+func foldAssociativeSet(ctx context.Context, name string, expr *types.Document) (any, bool, error) {
+	dynamic := types.MakeArray(0)
+	var collect func(*types.Document) ([]any, error)
+	collect = func(node *types.Document) ([]any, error) {
+		op, err := newOperatorContext(ctx, node)
+		if err != nil {
+			return nil, err
+		}
+		var args []any
+		switch op := op.(type) {
+		case *setUnion:
+			args = op.args
+		case *setIntersection:
+			args = op.args
+		}
+		start := dynamic.Len()
+		var constants []any
+		for _, arg := range args {
+			if child, ok := arg.(*types.Document); ok && child.Len() == 1 && child.Command() == name {
+				group, err := collect(child)
+				if err != nil {
+					return nil, err
+				}
+				constants = append(constants, group...)
+				continue
+			}
+			folded, constant, err := foldConstantValue(ctx, arg)
+			if err != nil {
+				return nil, err
+			}
+			if constant {
+				constants = append(constants, folded)
+			} else {
+				dynamic.Append(folded)
+			}
+		}
+		if dynamic.Len() != start && len(constants) < 2 {
+			return constants, nil
+		}
+		result, err := evalSets(ctx, name, constants, types.MakeDocument(0))
+		if err != nil {
+			return nil, err
+		}
+		return []any{constantReference(result)}, nil
+	}
+	constants, err := collect(expr)
+	if err != nil {
+		return nil, false, err
+	}
+	if dynamic.Len() == 0 {
+		return constants[0], true, nil
+	}
+	dynamic.Append(constants...)
+	return must.NotFail(types.NewDocument(name, dynamic)), false, nil
 }
 
 // foldCond optimizes both branches in semantic order regardless of the

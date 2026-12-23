@@ -4095,7 +4095,7 @@ numeric readings.
 | `$setDifference`          | ✅     | [Set difference](../aggregation-operations/aggregation-pipeline-and-commands.md#set-difference) compares whole elements using the active collation and removes duplicates. |
 | `$setEquals`              | ✅     | Constant operands are validated before execution and the first constant set is reused. Missing and null operands raise errors when evaluated. |
 | `$setField`               | ✅     | Requires a constant field name. Missing values and `$$REMOVE` remove the key. A null or missing input returns null before evaluating the value expression. |
-| `$setIntersection`        | ✅     | Supported |
+| `$setIntersection`        | ✅     | [Combines constant operands](../aggregation-operations/aggregation-pipeline-and-commands.md#set-union-and-intersection) before scanning documents, as does `$setUnion`. |
 | `$setIsSubset`            | ✅     | Validates and prepares a constant right-hand set before execution. Missing and null operands raise errors when evaluated. |
 | `$setUnion`               | ✅     | Deduplicates whole BSON values. Nested arrays are individual elements, including in the other set expressions. |
 | `$shift` | ✅ | In `$setWindowFields`, use an integer `by` offset and an optional constant `default`. Missing fields and out-of-partition offsets use the default. Explicit null values stay null. FerretDB validates repeated BSON options in order and optimizes only the final `output` expression. |

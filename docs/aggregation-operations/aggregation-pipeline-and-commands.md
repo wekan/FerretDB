@@ -37,6 +37,26 @@ position and take the last value. Keys must be strings without embedded
 null bytes. Dots and leading dollar signs are literal parts of the key.
 An empty array produces `{}`. A null or missing input returns null.
 
+## Set union and intersection
+
+In a projection, FerretDB flattens nested calls to the same set operator
+and combines constant operands before reading documents. Field-dependent
+operands keep their relative order and run before the combined constant.
+
+```javascript
+db.orders.aggregate([
+  { $project: {
+    tags: { $setUnion: [["new"], "$tags", ["priority"]] },
+    shared: { $setIntersection: ["$tags", "$allowed", ["priority"]] }
+  } }
+])
+```
+
+The first expression combines the two constant arrays once. If `tags`
+is null, the result is null. A single invalid constant operand in a mixed
+expression can be skipped when a field is null. Two constants evaluated
+together can raise a type error even when no documents match.
+
 ## Set difference
 
 `$setDifference` returns the distinct elements of the first array that
