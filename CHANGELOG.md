@@ -2,7 +2,7 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Upcoming FerretDB release
+## [v1.139.0](https://github.com/wekan/FerretDB/releases/tag/v1.139.0) (2026-12-23)
 
 - Narrow correlated `$lookup` reads for finite doubles on SQLite,
   PostgreSQL, MySQL and MariaDB. Use BSON type order to exclude
