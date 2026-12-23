@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Improve Decimal128 `$sin`, `$cos` and `$tan` rounding for tiny angles,
+  large angles and inputs close to multiples of π/2. Check 90 exact
+  reference results and require matching last digits in backend tests.
+
 - Improve Decimal128 rounding for `$asin`, `$acos`, `$atan` and `$atan2`
   near the endpoints and for small ratios. Check 113 exact results
   against MongoDB 8 and 9.

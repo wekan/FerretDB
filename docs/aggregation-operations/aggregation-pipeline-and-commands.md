@@ -441,6 +441,32 @@ db.collection.aggregate([
 ])
 ```
 
+### Decimal128 angles
+
+`$sin`, `$cos` and `$tan` take radians. Decimal128 inputs return
+Decimal128 results. Near a pole of the tangent function, changing
+the last digit of the input can change the sign of the result.
+Pass the angle as a string to `Decimal128()` to preserve those digits.
+
+```javascript
+db.points.aggregate([
+  { $project: {
+    below: { $tan: Decimal128("1.570796326794896619231321691639751") },
+    above: { $tan: Decimal128("1.570796326794896619231321691639752") }
+  } }
+])
+```
+
+The two inputs straddle π/2. The first returns
+`2261938930836633226244288822199802` and the second returns
+`-1792431373312990339055441025239162`.
+
+FerretDB reduces large angles to a quadrant and a small remainder
+before rounding the trigonometric calculation at binary128 precision.
+The regression suite checks 90 results against MongoDB 8.0.40 and
+9.0.9, including the largest finite Decimal128 input. Other inputs
+may still differ in the last digit.
+
 ### Decimal128 inverse trigonometric functions
 
 `$asin`, `$acos`, `$atan` and `$atan2` return angles in radians.

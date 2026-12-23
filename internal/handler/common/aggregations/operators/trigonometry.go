@@ -103,8 +103,8 @@ func roundBinary128Significand(x *apd.Decimal) error {
 	if err != nil {
 		return err
 	}
-	if q.Cmp(big.NewFloat(1)) == 0 {
-		x.SetInt64(1)
+	if q.Cmp(big.NewFloat(1)) == 0 || q.Cmp(big.NewFloat(-1)) == 0 {
+		x.SetInt64(int64(q.Sign()))
 		return nil
 	}
 	_, _, err = x.SetString(q.Text('e', 100))

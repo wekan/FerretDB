@@ -58,13 +58,9 @@ func fixedReciprocalAtan(scale *big.Int, base int64) *big.Int {
 	return &sum
 }
 
-// reduceDecimalAngle returns the nearest quadrant and its signed remainder.
-func reduceDecimalAngle(x *apd.Decimal) int {
-	// This interval is inside the nearest quadrant around zero.
-	abs := new(apd.Decimal).Abs(x)
-	if abs.Cmp(apd.New(78, -2)) <= 0 {
-		return 0
-	}
+// reduceDecimalAngle selects the nearest quadrant and replaces x with
+// its signed remainder, rounded as in the BID trigonometric functions.
+func reduceDecimalAngle(x *apd.Decimal) (int, error) {
 	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(trigScale+int64(x.Exponent)), nil)
 	var scaled, quadrant, remainder, twice big.Int
 	scaled.Mul(x.Coeff.MathBigInt(), scale)
@@ -79,8 +75,18 @@ func reduceDecimalAngle(x *apd.Decimal) int {
 		remainder.Neg(&remainder)
 		k = (4 - k) & 3
 	}
-	x.Set(apd.NewWithBigInt(new(apd.BigInt).SetMathBigInt(&remainder), -trigScale))
-	return k
+	// Divide the exact fixed-point integers before converting back to
+	// radians. The fraction is truncated, but the product rounds to nearest.
+	q := new(big.Float).SetPrec(113).SetMode(big.ToZero)
+	q.Quo(new(big.Float).SetInt(&remainder), new(big.Float).SetInt(halfPi))
+	pi, _, err := big.ParseFloat(decimalWorkingPi.String(), 10, 113, big.ToNearestEven)
+	if err != nil {
+		return 0, err
+	}
+	pi.SetMantExp(pi, -1)
+	q.SetMode(big.ToNearestEven).Mul(q, pi)
+	_, _, err = x.SetString(q.Text('e', 90))
+	return k, err
 }
 
 func decimalCircular(name string, value types.Decimal128) (types.Decimal128, error) {
@@ -95,18 +101,33 @@ func decimalCircular(name string, value types.Decimal128) (types.Decimal128, err
 	if err != nil {
 		return types.Decimal128{}, err
 	}
-	if new(apd.Decimal).Abs(x).Cmp(apd.New(1, -18)) <= 0 {
+	// The BID implementation dispatches on the encoded decimal exponent.
+	if x.IsZero() || x.Exponent < -52 {
 		switch {
 		case name == "$cos":
 			return primitive.ParseDecimal128("1.000000000000000000000000000000000")
-		case name == "$tan" && x.IsZero():
-			x.Exponent = max(primitive.MinDecimal128Exp, x.Exponent-40)
-			return primitive.ParseDecimal128(x.String())
+		case x.IsZero():
+			if name == "$tan" {
+				x.Exponent = max(primitive.MinDecimal128Exp, x.Exponent-40)
+			}
 		default:
-			return value, nil
+			if err := fullDecimalMagnitude(x); err != nil {
+				return types.Decimal128{}, err
+			}
+		}
+		return primitive.ParseDecimal128(x.String())
+	}
+	quadrant := 0
+	if x.Exponent < -35 {
+		if err := roundBinary128Significand(x); err != nil {
+			return types.Decimal128{}, err
+		}
+	} else {
+		quadrant, err = reduceDecimalAngle(x)
+		if err != nil {
+			return types.Decimal128{}, err
 		}
 	}
-	quadrant := reduceDecimalAngle(x)
 	ctx := decimalContext.WithPrecision(64)
 	ops := apd.MakeErrDecimal(ctx)
 	ops.Round(x, x)
@@ -140,9 +161,21 @@ func decimalCircular(name string, value types.Decimal128) (types.Decimal128, err
 	case "$cos":
 		x.Set(c)
 	case "$tan":
-		ops.Quo(x, s, c)
+		if quadrant&1 == 0 {
+			ops.Quo(x, s, c)
+		} else {
+			// Odd quadrants take the reciprocal after rounding the tangent.
+			ops.Quo(x, c, s)
+			if err := roundBinary128Significand(x); err != nil {
+				return types.Decimal128{}, err
+			}
+			ops.Quo(x, apd.New(1, 0), x)
+		}
 	}
 	if err := ops.Err(); err != nil {
+		return types.Decimal128{}, err
+	}
+	if err := roundBinary128Significand(x); err != nil {
 		return types.Decimal128{}, err
 	}
 	if _, err := decimalContext.Round(x, x); err != nil {
