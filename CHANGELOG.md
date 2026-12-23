@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Resolve command variables in document and range window bounds inside
+  `$lookup`, `$facet` and `$unionWith` during execution and explain.
+  A shadowing `$lookup.let` variable makes the bound nonconstant (error 9).
+
 - Support command-level `let` variables inside constant expressions for
   `$setWindowFields` document and range bounds. Validate variable references
   and apply the same bound checks during execution and query planning.

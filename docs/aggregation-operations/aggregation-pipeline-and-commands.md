@@ -566,6 +566,12 @@ db.readings.aggregate([
 ], { let: { limits: { before: 3 } } })
 ```
 
+The same window stage can run inside a `$facet` branch or a
+`$unionWith` or `$lookup` pipeline. Keep `limits` in the aggregate
+command's `let` option. If the enclosing `$lookup` also declares
+`limits`, the local name hides the command variable. The bound then
+fails with error 9 even if the local declaration contains a literal.
+
 A bare variable string such as `"$$lower"` is invalid as a bound.
 Use `{ $add: ["$$lower", 0] }` for a signed offset. Document fields,
 correlated lookup variables and runtime values such as `$$NOW` cannot

@@ -3429,6 +3429,45 @@ func TestWindowBoundVariables(t *testing.T) {
 				}
 			})
 		}
+		for _, name := range []string{"lookup", "shadow", "facet", "union"} {
+			t.Run(kind+name, func(t *testing.T) {
+				child := bson.A{stage(bson.A{bson.M{"$subtract": bson.A{0, "$$limits.before"}}, "current"})}
+				lookup := bson.M{"from": c.Name(), "as": "results", "pipeline": child}
+				pipeline := bson.A{bson.M{"$limit": 1}, bson.M{"$lookup": lookup}}
+				switch name {
+				case "shadow":
+					lookup["let"] = bson.M{"limits": bson.M{"before": 1}}
+				case "facet":
+					pipeline = bson.A{bson.M{"$facet": bson.M{"results": child}}}
+				case "union":
+					pipeline = bson.A{bson.M{"$match": bson.M{"_id": 0}}, bson.M{"$unionWith": bson.M{"coll": c.Name(), "pipeline": child}}}
+				}
+				explain := bson.D{{"aggregate", c.Name()}, {"pipeline", pipeline}, {"let", vars}, {"cursor", bson.M{}}}
+				planErr := c.Database().RunCommand(ctx, bson.D{{"explain", explain}, {"verbosity", "queryPlanner"}}).Err()
+				cur, err := c.Aggregate(ctx, pipeline, options.Aggregate().SetLet(vars))
+				if name == "shadow" {
+					for _, e := range []error{err, planErr} {
+						var ce mongo.CommandError
+						require.ErrorAs(t, e, &ce)
+						require.Equal(t, int32(9), ce.Code)
+					}
+					return
+				}
+				require.NoError(t, planErr)
+				require.NoError(t, err)
+				type row struct{ Total int32 }
+				var rows []row
+				if name == "union" {
+					require.NoError(t, cur.All(ctx, &rows))
+				} else {
+					var outer []struct{ Results []row }
+					require.NoError(t, cur.All(ctx, &outer))
+					require.Len(t, outer, 1)
+					rows = outer[0].Results
+				}
+				require.Equal(t, []row{{1}, {3}, {5}}, rows)
+			})
+		}
 		_, err := c.Aggregate(ctx, bson.A{bson.M{"$lookup": bson.M{"from": c.Name(), "as": "results", "let": bson.M{"local": -1}, "pipeline": bson.A{stage(bson.A{bson.M{"$add": bson.A{"$$local", 0}}, 0})}}}})
 		var ce mongo.CommandError
 		require.ErrorAs(t, err, &ce)

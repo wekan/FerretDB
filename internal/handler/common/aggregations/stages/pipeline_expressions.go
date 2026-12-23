@@ -240,7 +240,7 @@ func BindPipelineConstants(ctx context.Context, pipeline []any, vars *types.Docu
 	}
 	return bindPipelineExpressions(ctx, pipeline, func(value any) (any, error) {
 		return operators.BindLookupExpressionContext(ctx, value, vars)
-	}, pipelineBindOptions{windowBound: func(value any) (any, error) { return operators.BindWindowBound(ctx, value, vars) }})
+	}, pipelineBindOptions{commandVars: vars, windowBound: func(value any) (any, error) { return operators.BindWindowBound(ctx, value, vars, nil) }})
 }
 
 // FoldPipelineConstants prepares deterministic expressions in aggregate
@@ -249,7 +249,24 @@ func FoldPipelineConstants(ctx context.Context, pipeline []any) error {
 	return pipelineOptimizationError(bindPipelineExpressions(ctx, pipeline, func(value any) (any, error) { return operators.FoldPipelineExpressionContext(ctx, value) }, pipelineBindOptions{foldConstants: true}))
 }
 
+// BindWindowConstants prepares window stages for planning without evaluating
+// other stages or changing the pipeline rendered by explain.
+func BindWindowConstants(ctx context.Context, stage *types.Document, vars *types.Document) (*types.Document, error) {
+	if vars.Len() == 0 {
+		return stage, nil
+	}
+	bind := func(v any) (any, error) { return operators.BindWindowBound(ctx, v, vars, nil) }
+	result, err := bindPipelineStage(ctx, stage, bind, pipelineBindOptions{commandVars: vars, windowOnly: true, windowBound: bind})
+	if err != nil {
+		return nil, err
+	}
+	return result.(*types.Document), nil
+}
+
 type pipelineBindOptions struct {
+	commandVars      *types.Document
+	windowOnly       bool
+	locals           map[string]bool
 	windowBound      expressionBinder
 	bindGeoNearQuery bool
 	bindLookup       bool
@@ -278,6 +295,13 @@ func bindPipelineStage(ctx context.Context, value any, bind expressionBinder, op
 	}
 
 	name := stage.Command()
+	if options.windowOnly {
+		switch name {
+		case "$lookup", "$unionWith", "$facet", "$setWindowFields":
+		default:
+			return stage, nil
+		}
+	}
 	spec := must.NotFail(stage.Get(name))
 	switch name {
 	case "$documents":
@@ -292,13 +316,27 @@ func bindPipelineStage(ctx context.Context, value any, bind expressionBinder, op
 			return stage, nil
 		}
 		if name == "$lookup" && !options.bindLookup {
-			// The foreign pipeline is prepared after local variables are bound.
-			return stage, nil
+			// Window bounds are parsed before the first outer row. Keep
+			// local references unresolved, including shadowed command names.
+			if options.commandVars == nil {
+				return stage, nil
+			}
+			options.windowOnly = true
+			raw, _ := fields.Get("let")
+			bindings, _ := raw.(*types.Document)
+			locals := make(map[string]bool)
+			maps.Copy(locals, options.locals)
+			for _, key := range bindings.Keys() {
+				locals[key] = true
+			}
+			options.locals = locals
+			bind = func(v any) (any, error) { return operators.BindWindowBound(ctx, v, options.commandVars, locals) }
+			options.windowBound = bind
 		}
 		fields = fields.DeepCopy()
 		switch name {
 		case "$lookup", "$unionWith":
-			if name == "$lookup" {
+			if name == "$lookup" && !options.windowOnly {
 				if err := bindExpressionFields(fields, bind, "let"); err != nil {
 					return nil, err
 				}
