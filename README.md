@@ -121,7 +121,8 @@ Authorization coverage is partial.
 The setup account can create [custom diagnostic roles](docs/reference/supported-commands.md#custom-diagnostic-roles)
 to grant operation or session visibility separately. Custom roles on `admin`
 can also [inherit database roles](docs/reference/supported-commands.md#inheriting-diagnostic-and-database-roles)
-for access to selected databases.
+for access to selected databases. Use [database-scoped custom roles](docs/reference/supported-commands.md#database-scoped-custom-roles)
+to group existing roles within one application database.
 
 You can also [restrict new SCRAM logins by IP address](docs/reference/supported-commands.md#local-scram-address-restrictions).
 Do not rely on this experimental mode for tenant isolation.

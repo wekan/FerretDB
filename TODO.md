@@ -91,9 +91,8 @@ newest push, and the platforms each test image publishes from its registry.
   Check remaining query predicates.
   Verify validator races at remote SQL isolation levels and on
   backend-specific write paths outside local insert/update transactions.
-  Extend local database grants to remaining built-ins, custom database and collection roles,
+  Extend local database grants to remaining built-ins, direct database and collection privileges on custom roles,
   remaining `dbAdmin` privileges such as plan cache management, `dbAdminAnyDatabase` support for `applyOps`,
-  inheritance of custom roles defined outside `admin`,
   collection privileges, remaining `clusterAdmin` actions,
   collection-scoped `killAnyCursor` grants,
   remaining command authorization, and concurrent

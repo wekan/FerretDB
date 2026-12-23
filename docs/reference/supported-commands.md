@@ -1701,7 +1701,7 @@ The setup account's implicit access is outside the grant list.
 Built-in roles have no inherited authentication restrictions.
 
 Coverage is partial. Administrative operations and system namespaces have
-additional restrictions. Custom roles outside `admin`, collection-specific grants
+additional restrictions. Direct database and collection privileges on custom roles
 and complete command and cursor authorization remain unsupported.
 Do not use these checks as a tenant security boundary.
 
@@ -2014,8 +2014,40 @@ db.getSiblingDB("reports").runCommand({
 Removing `readWrite@reports` from `reportEditor` leaves read access through
 `reportReader`. Check `rolesInfo` with `showPrivileges: true` for the
 combined permissions. A database role retains its original scope through
-each level of inheritance. Custom role definitions still require `admin`.
-Direct privileges on database and collection resources remain unsupported.
+each level of inheritance. Direct privileges on database and collection
+resources remain unsupported.
+
+#### Database-scoped custom roles
+
+The setup account can create roles on an application database using
+`privileges: []` and a list of existing roles on that same database.
+String names resolve on the database where you issue the command.
+
+```javascript
+const reports = db.getSiblingDB("reports")
+reports.runCommand({
+  createRole: "reviewer",
+  roles: ["read"],
+  privileges: []
+})
+reports.runCommand({
+  createRole: "leadReviewer",
+  roles: ["reviewer", "dbAdmin"],
+  privileges: []
+})
+reports.runCommand({ grantRolesToUser: "analyst", roles: ["reviewer"] })
+reports.runCommand({ rolesInfo: "leadReviewer", showPrivileges: true })
+```
+
+To assign the same role to a user authenticated on another database,
+run `grantRolesToUser` there and pass `{ role: "reviewer", db: "reports" }`
+in the roles array. A role called `reviewer` on another database is
+independent. Updating or dropping one leaves the other intact.
+
+Only roles defined on `admin` may inherit across databases or receive
+cluster privileges. Other databases reject those grants with error 49.
+FerretDB rejects role definitions on `local` and `$external`. The same
+address restrictions and inheritance checks apply to application roles.
 
 #### Restricting diagnostic roles by address
 
@@ -2054,7 +2086,7 @@ The user's rules and other roles' rules still apply.
 Only the local SCRAM setup account can run `dropAllRolesFromDatabase`.
 The target is the database that defines the roles. The command removes
 assignments from users across **all** authentication databases and removes
-matching parent links from custom roles on `admin`.
+matching parent links from other custom roles.
 
 For example, `db.getSiblingDB("reports").runCommand({ dropAllRolesFromDatabase: 1 })`
 revokes assignments such as `read@reports` and `readWrite@reports`.
@@ -2063,7 +2095,7 @@ grants defined elsewhere. A user with `readAnyDatabase@admin` may still
 have access to reports.
 
 **Review grants before running this command on admin.** It also deletes
-all local custom roles, including their parent links and
+all custom roles defined on `admin`, including their parent links and
 address restrictions. Removing a restriction may allow new logins.
 The reply field `n` counts deleted custom definitions only. A zero count
 can still mean that users lost built-in role assignments. Assignment
@@ -2073,9 +2105,9 @@ cleanup and definition deletion are separate writes.
 
 | Command                    | Argument                     | Status | Comments                                                  |
 | -------------------------- | ---------------------------- | ------ | --------------------------------------------------------- |
-| `createRole`               |                              | ⚠️     | Create a custom role on admin |
+| `createRole`               |                              | ⚠️     | Create a local SCRAM role |
 |                            | `privileges`                 | ⚠️     | Direct cluster actions only |
-|                            | `roles`                      | ⚠️     | Supported built-ins and custom admin roles |
+|                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
@@ -2089,8 +2121,8 @@ cleanup and definition deletion are separate writes.
 |                            | `privileges`                 | ⚠️     | Direct cluster actions only |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `grantRolesToRole`         |                              | ⚠️     | Custom roles on admin |
-|                            | `roles`                      | ⚠️     | Supported built-ins and custom admin roles |
+| `grantRolesToRole`         |                              | ⚠️     | Local SCRAM roles |
+|                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `invalidateUserCache`      |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1533) |
@@ -2098,18 +2130,18 @@ cleanup and definition deletion are separate writes.
 |                            | `privileges`                 | ⚠️     | Direct cluster actions only |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `revokeRolesFromRole`      |                              | ⚠️     | Custom roles on admin |
-|                            | `roles`                      | ⚠️     | Supported built-ins and custom admin roles |
+| `revokeRolesFromRole`      |                              | ⚠️     | Local SCRAM roles |
+|                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `rolesInfo`                |                              | ⚠️     | Data roles and custom diagnostic roles                       |
+| `rolesInfo`                |                              | ⚠️     | Built-in and custom roles                       |
 |                            | `showPrivileges`             | ⚠️     | Boolean or asUserFragment for local roles                 |
 |                            | `showAuthenticationRestrictions` | ⚠️  | Direct and inherited address rules                               |
 |                            | `showBuiltinRoles`           | ✅     | Lists supported built-ins for rolesInfo: 1                |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `updateRole`               |                              | ⚠️     | Replace a diagnostic role's privileges |
+| `updateRole`               |                              | ⚠️     | Replace parents, cluster privileges or address rules |
 |                            | `privileges`                 | ⚠️     | Direct cluster actions only |
-|                            | `roles`                      | ⚠️     | Supported built-ins and custom admin roles |
+|                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |

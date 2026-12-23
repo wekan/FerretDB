@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Define custom SCRAM roles on application databases and inherit local
+  built-in or custom roles. Preserve database scope for grants, address
+  restrictions, reporting and deletion. Only roles defined on `admin`
+  can inherit across databases or grant cluster actions.
+
 - Let custom roles on `admin` inherit supported built-in database roles
   across databases. Preserve grants with the same name on different
   databases and remove matching parent links on `dropAllRolesFromDatabase`.

@@ -417,15 +417,15 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrIllegalOperation, "Cannot get user fragment for all roles in a database")
 		}
 		refs = types.MakeArray(2)
-		if db == "admin" {
-			var names []string
-			for name := range common.DiagnosticRoles(ctx) {
-				names = append(names, name)
+		var names []string
+		for key := range common.CustomRoles(ctx) {
+			if key.DB == db {
+				names = append(names, key.Name)
 			}
-			slices.Sort(names)
-			for _, name := range names {
-				refs.Append(name)
-			}
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			refs.Append(name)
 		}
 		if show {
 			refs.Append("read")
@@ -448,6 +448,7 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			result.Append(must.NotFail(types.NewDocument("role", name, "db", scope)))
 			continue
 		}
+		key := common.RoleReference{DB: scope, Name: name}
 		_, builtin := common.LookupDatabaseRole(scope, name)
 		grant, ok := common.ResolveRole(ctx, scope, name)
 		if !ok {
@@ -455,10 +456,10 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 		}
 		role := must.NotFail(types.NewDocument("db", scope, "role", name, "roles", types.MakeArray(0), "inheritedRoles", types.MakeArray(0), "isBuiltin", builtin))
 		if !builtin {
-			direct := common.RoleReferences(common.DiagnosticRoles(ctx)[name].Parents)
-			role.Set("_id", "admin."+name)
+			direct := common.RoleReferences(common.CustomRoles(ctx)[key].Parents)
+			role.Set("_id", scope+"."+name)
 			role.Set("roles", direct)
-			role.Set("inheritedRoles", common.ExpandDiagnosticRoles(ctx, direct))
+			role.Set("inheritedRoles", common.ExpandCustomRoles(ctx, direct))
 		}
 		if grant.Global && grant.Write {
 			parent := must.NotFail(types.NewArray(must.NotFail(types.NewDocument("role", "readAnyDatabase", "db", "admin"))))
@@ -483,7 +484,7 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			role.Set("privileges", actions)
 			inherited := actions.DeepCopy()
 			if !builtin {
-				refs := common.ExpandDiagnosticRoles(ctx, common.DiagnosticReferences([]string{name}))
+				refs := common.ExpandCustomRoles(ctx, common.RoleReferences([]common.RoleReference{key}))
 				inherited = databasePrivileges(ctx, refs)
 			}
 			if grant.Global && grant.Write {
@@ -494,10 +495,10 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 		if restrictions {
 			refs := types.MakeArray(0)
 			if !builtin {
-				refs = common.DiagnosticReferences([]string{name})
+				refs = common.RoleReferences([]common.RoleReference{key})
 			}
-			role.Set("authenticationRestrictions", roleRestrictionGroups(ctx, refs, name))
-			role.Set("inheritedAuthenticationRestrictions", roleRestrictionGroups(ctx, common.ExpandDiagnosticRoles(ctx, refs), name))
+			role.Set("authenticationRestrictions", roleRestrictionGroups(ctx, refs, key))
+			role.Set("inheritedAuthenticationRestrictions", roleRestrictionGroups(ctx, common.ExpandCustomRoles(ctx, refs), key))
 		}
 		result.Append(role)
 	}
@@ -519,11 +520,11 @@ func addInheritedDetails(ctx context.Context, user *types.Document, roles *types
 			break
 		}
 	}
-	inherited := common.ExpandDiagnosticRoles(ctx, common.ChangeUserRoles(parents, roles, true))
+	inherited := common.ExpandCustomRoles(ctx, common.ChangeUserRoles(parents, roles, true))
 	user.Set("inheritedRoles", inherited)
 	user.Set("inheritedPrivileges", databasePrivileges(ctx, inherited))
 	if restrictions {
-		user.Set("inheritedAuthenticationRestrictions", roleRestrictionGroups(ctx, inherited, ""))
+		user.Set("inheritedAuthenticationRestrictions", roleRestrictionGroups(ctx, inherited, common.RoleReference{}))
 	}
 }
 

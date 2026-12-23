@@ -98,14 +98,11 @@ func (h *Handler) roleLoginAllowed(ctx context.Context, user *types.Document, db
 	if err != nil {
 		return false
 	}
-	roles = common.ExpandDiagnosticRoles(ctx, roles)
+	roles = common.ExpandCustomRoles(ctx, roles)
 	for i := range roles.Len() {
 		ref := must.NotFail(roles.Get(i)).(*types.Document)
-		if must.NotFail(ref.Get("db")) != "admin" {
-			continue
-		}
-		name := must.NotFail(ref.Get("role")).(string)
-		rules := common.DiagnosticRoles(ctx)[name].Restrictions
+		key := common.RoleReference{DB: must.NotFail(ref.Get("db")).(string), Name: must.NotFail(ref.Get("role")).(string)}
+		rules := common.CustomRoles(ctx)[key].Restrictions
 		if rules.Len() == 0 {
 			continue
 		}
@@ -118,20 +115,17 @@ func (h *Handler) roleLoginAllowed(ctx context.Context, user *types.Document, db
 }
 
 // MongoDB preserves direct role rules and renders inherited hosts as CIDRs.
-func roleRestrictionGroups(ctx context.Context, roles *types.Array, direct string) *types.Array {
+func roleRestrictionGroups(ctx context.Context, roles *types.Array, direct common.RoleReference) *types.Array {
 	result := types.MakeArray(roles.Len())
 	for i := range roles.Len() {
 		ref := must.NotFail(roles.Get(i)).(*types.Document)
-		if must.NotFail(ref.Get("db")) != "admin" {
-			continue
-		}
-		name := must.NotFail(ref.Get("role")).(string)
-		rules := common.DiagnosticRoles(ctx)[name].Restrictions
+		key := common.RoleReference{DB: must.NotFail(ref.Get("db")).(string), Name: must.NotFail(ref.Get("role")).(string)}
+		rules := common.CustomRoles(ctx)[key].Restrictions
 		if rules.Len() == 0 {
 			continue
 		}
 		group := rules.DeepCopy()
-		if name != direct {
+		if key != direct {
 			normalizeRoleHosts(group)
 		}
 		result.Append(group)

@@ -328,13 +328,13 @@ func TestDropAllRolesFromDatabase(t *testing.T) {
 	roles, err := admin.Collection("system.roles")
 	require.NoError(t, err)
 	_, err = roles.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
-		diagnosticDocument("monitor", common.DiagnosticRole{Actions: []string{"inprog"}}),
-		diagnosticDocument("child", common.DiagnosticRole{Parents: []common.RoleReference{{DB: "admin", Name: "monitor"}}}),
+		customRoleDocument(common.RoleReference{DB: "admin", Name: "monitor"}, common.CustomRole{Actions: []string{"inprog"}}),
+		customRoleDocument(common.RoleReference{DB: "admin", Name: "child"}, common.CustomRole{Parents: []common.RoleReference{{DB: "admin", Name: "monitor"}}}),
 	}})
 	require.NoError(t, err)
 	users, err := admin.Collection("system.users")
 	require.NoError(t, err)
-	grants := common.DiagnosticReferences([]string{"child", "clusterMonitor"})
+	grants := common.RoleReferences([]common.RoleReference{{DB: "admin", Name: "child"}, {DB: "admin", Name: "clusterMonitor"}})
 	read := must.NotFail(types.NewDocument("role", "read", "db", "reports"))
 	grants.Append(read)
 	_, err = users.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{must.NotFail(types.NewDocument("_id", "accounts.alice", "user", "alice", "db", "accounts", "roles", grants))}})
@@ -346,7 +346,7 @@ func TestDropAllRolesFromDatabase(t *testing.T) {
 		require.Equal(t, want, must.NotFail(must.NotFail(opMsgDocument(reply)).Get("n")))
 		catalog, err := h.roleCatalog(ctx)
 		require.NoError(t, err)
-		require.Empty(t, common.DiagnosticRoles(catalog))
+		require.Empty(t, common.CustomRoles(catalog))
 		user, err := h.localUser(ctx, "accounts", "alice")
 		require.NoError(t, err)
 		require.Equal(t, must.NotFail(types.NewArray(read)), must.NotFail(user.Get("roles")))

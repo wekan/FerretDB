@@ -767,6 +767,74 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, query())
 		require.NoError(t, db.RunCommand(ctx, bson.D{{"revokeRolesFromUser", user}, {"roles", bson.A{grant}}}).Err())
 	})
+	t.Run("ScopedDefinitions", func(t *testing.T) {
+		target := "role_scope_" + primitive.NewObjectID().Hex()
+		other := db.Client().Database(target)
+		localRef := bson.M{"role": name, "db": db.Name()}
+		otherRef := bson.M{"role": name, "db": target}
+		localCreate := bson.D{{"createRole", name}, {"roles", bson.A{"read"}}, {"privileges", bson.A{}}}
+		require.NoError(t, db.RunCommand(ctx, localCreate).Err())
+		defer func() { require.NoError(t, db.RunCommand(ctx, drop).Err()) }()
+		require.NoError(t, other.RunCommand(ctx, localCreate).Err())
+		require.NoError(t, other.RunCommand(ctx, bson.D{{"createRole", "nested"}, {"roles", bson.A{name}}, {"privileges", bson.A{}}}).Err())
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"grantRolesToRole", name}, {"roles", bson.A{localRef, bson.M{"role": "nested", "db": target}}}}).Err())
+		query := func(scope string) error {
+			return client.Database(scope).RunCommand(ctx, bson.D{{"find", "reports"}, {"filter", bson.M{}}}).Err()
+		}
+		require.NoError(t, query(target))
+		require.NoError(t, query(db.Name()))
+		denied(client.Database(db.Name()).RunCommand(ctx, drop).Err())
+		for _, cmd := range []bson.D{
+			{{"grantRolesToRole", name}, {"roles", bson.A{otherRef}}},
+			{{"updateRole", name}, {"roles", bson.A{ref}}},
+			{{"grantPrivilegesToRole", name}, {"privileges", create[1].Value}},
+			{{"updateRole", name}, {"roles", bson.A{name}}},
+		} {
+			var ce mongo.CommandError
+			require.ErrorAs(t, db.RunCommand(ctx, cmd).Err(), &ce)
+			require.EqualValues(t, 49, ce.Code)
+		}
+		var details struct{ Roles []bson.M }
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"rolesInfo", 1}}).Decode(&details))
+		require.Len(t, details.Roles, 1)
+		require.Equal(t, db.Name()+"."+name, details.Roles[0]["_id"])
+		require.Equal(t, bson.A{bson.M{"role": "read", "db": db.Name()}}, details.Roles[0]["roles"])
+		restrict := bson.A{bson.M{"clientSource": bson.A{"192.0.2.1"}}}
+		require.NoError(t, other.RunCommand(ctx, bson.D{{"updateRole", name}, {"authenticationRestrictions", restrict}}).Err())
+		login := func() error {
+			c, err := mongo.Connect(ctx, options.Client().ApplyURI(s.MongoDBURI).SetAuth(options.Credential{AuthSource: db.Name(), Username: user, Password: "test-pass", AuthMechanism: "SCRAM-SHA-256"}))
+			require.NoError(t, err)
+			defer c.Disconnect(ctx)
+			return c.Ping(ctx, nil)
+		}
+		require.ErrorContains(t, login(), "AuthenticationFailed")
+		var response bson.M
+		require.NoError(t, other.RunCommand(ctx, bson.D{{"dropAllRolesFromDatabase", 1}}).Decode(&response))
+		require.Equal(t, int32(2), response["n"])
+		require.NoError(t, login())
+		denied(query(target))
+		require.NoError(t, query(db.Name()))
+		require.NoError(t, current())
+		require.NoError(t, db.RunCommand(ctx, drop).Err())
+		require.NoError(t, db.RunCommand(ctx, localCreate).Err())
+		denied(query(db.Name()))
+		require.NoError(t, current())
+	})
+	t.Run("LocalName", func(t *testing.T) {
+		const alias = "clusterMonitor"
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"createRole", alias}, {"roles", bson.A{"read"}}, {"privileges", bson.A{}}}).Err())
+		defer func() { require.NoError(t, db.RunCommand(ctx, bson.D{{"dropRole", alias}}).Err()) }()
+		query := func() error {
+			return client.Database(db.Name()).RunCommand(ctx, bson.D{{"find", "reports"}, {"filter", bson.M{}}}).Err()
+		}
+		denied(query())
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"grantRolesToUser", user}, {"roles", bson.A{alias}}}).Err())
+		require.NoError(t, query())
+		denied(sessions())
+		denied(observer.RunCommand(ctx, bson.D{{"serverStatus", 1}}).Err())
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"updateRole", alias}, {"roles", bson.A{}}}).Err())
+		denied(query())
+	})
 	t.Run("DatabaseParents", func(t *testing.T) {
 		const parent = "reportingAccess"
 		target := "role_scope_" + primitive.NewObjectID().Hex()

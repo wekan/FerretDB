@@ -75,7 +75,7 @@ func diagnosticActions(doc *types.Document) ([]string, error) {
 // Built-in grants alone require no catalog lookup.
 func (h *Handler) resolveUserRoles(ctx context.Context, db string, raw any) (context.Context, *types.Array, error) {
 	roles, err := common.ParseUserRoles(ctx, db, raw)
-	if err == nil || common.DiagnosticRoles(ctx) != nil {
+	if err == nil || common.CustomRoles(ctx) != nil {
 		return ctx, roles, err
 	}
 	ctx, err = h.roleCatalog(ctx)
@@ -101,7 +101,7 @@ func (h *Handler) roleCatalog(ctx context.Context) (context.Context, error) {
 		return nil, err
 	}
 	defer qr.Iter.Close()
-	roles := map[string]common.DiagnosticRole{}
+	roles := map[common.RoleReference]common.CustomRole{}
 	for {
 		_, doc, err := qr.Iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
@@ -114,16 +114,16 @@ func (h *Handler) roleCatalog(ctx context.Context) (context.Context, error) {
 		if err != nil {
 			return nil, err
 		}
-		scope, _ := doc.Get("db")
+		scope, _ := common.GetRequiredParam[string](doc, "db")
 		id, _ := doc.Get("_id")
-		if scope != "admin" || id != "admin."+name || name == "" {
+		if !validRoleDatabase(scope) || id != scope+"."+name || name == "" {
 			return nil, roleError("Invalid role record")
 		}
 		actions, err := diagnosticActions(doc)
 		if err != nil {
 			return nil, err
 		}
-		parents, err := diagnosticParents(doc)
+		parents, err := customRoleParents(doc, scope)
 		if err != nil {
 			return nil, err
 		}
@@ -131,9 +131,12 @@ func (h *Handler) roleCatalog(ctx context.Context) (context.Context, error) {
 		if err != nil {
 			return nil, err
 		}
-		roles[name] = common.DiagnosticRole{Actions: actions, Parents: parents, Restrictions: rules}
+		if scope != "admin" && len(actions) > 0 {
+			return nil, roleError("Invalid cluster grant")
+		}
+		roles[common.RoleReference{DB: scope, Name: name}] = common.CustomRole{Actions: actions, Parents: parents, Restrictions: rules}
 	}
-	ctx = common.WithDiagnosticRoles(ctx, roles)
+	ctx = common.WithCustomRoles(ctx, roles)
 	for _, role := range roles {
 		for _, parent := range role.Parents {
 			if _, ok := common.ResolveRole(ctx, parent.DB, parent.Name); !ok {
@@ -144,7 +147,11 @@ func (h *Handler) roleCatalog(ctx context.Context) (context.Context, error) {
 	return ctx, nil
 }
 
-// MsgRole manages local admin roles under the same mutation gate as user grants.
+func validRoleDatabase(db string) bool {
+	return db != "" && db != "local" && db != "$external" && !strings.ContainsAny(db, ".\x00")
+}
+
+// MsgRole manages local roles under the same mutation gate as user grants.
 func (h *Handler) MsgRole(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
 	doc, err := opMsgDocument(msg)
 	if err != nil {
@@ -154,9 +161,9 @@ func (h *Handler) MsgRole(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, er
 	if err != nil {
 		return nil, err
 	}
-	scope, _ := doc.Get("$db")
-	if scope != "admin" {
-		return nil, roleError("Cluster roles must be defined on admin")
+	scope, _ := common.GetRequiredParam[string](doc, "$db")
+	if !validRoleDatabase(scope) {
+		return nil, roleError("Invalid role database")
 	}
 	cmd := doc.Command()
 	name, err := common.GetRequiredParam[string](doc, cmd)
@@ -164,10 +171,14 @@ func (h *Handler) MsgRole(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, er
 		return nil, err
 	}
 	switch name {
-	case "root", "userAdmin", "userAdminAnyDatabase", "dbOwner", "backup", "restore", "enableSharding", "directShardOperations":
+	case "root", "userAdminAnyDatabase", "backup", "restore", "enableSharding", "directShardOperations":
+		if scope == "admin" {
+			return nil, roleError("Reserved role name")
+		}
+	case "dbOwner", "userAdmin":
 		return nil, roleError("Reserved role name")
 	}
-	if _, builtin := common.LookupDatabaseRole("admin", name); builtin || name == "" || strings.ContainsRune(name, 0) || strings.HasPrefix(name, "__") {
+	if _, builtin := common.LookupDatabaseRole(scope, name); builtin || name == "" || strings.ContainsRune(name, 0) || strings.HasPrefix(name, "__") {
 		return nil, roleError("Invalid or reserved role name")
 	}
 	if _, dup := doc.DuplicateKey(); dup || doc.Has("authenticationRestrictions") && cmd != "createRole" && cmd != "updateRole" {
@@ -177,7 +188,8 @@ func (h *Handler) MsgRole(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, er
 	if err != nil {
 		return nil, err
 	}
-	current, exists := common.DiagnosticRoles(ctx)[name]
+	key := common.RoleReference{DB: scope, Name: name}
+	current, exists := common.CustomRoles(ctx)[key]
 	if cmd == "createRole" && exists {
 		return nil, handlererrors.NewCommandErrorMsg(51002, "Role already exists")
 	}
@@ -192,18 +204,18 @@ func (h *Handler) MsgRole(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, er
 	if err != nil {
 		return nil, err
 	}
-	id := "admin." + name
+	id := scope + "." + name
 	if cmd == "dropRole" {
-		if err = h.removeRoleGrants(ctx, "admin", name); err != nil {
+		if err = h.removeRoleGrants(ctx, scope, name); err != nil {
 			return nil, err
 		}
 		_, err = coll.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{id}})
 	} else {
-		updated, errUpdate := changeDiagnosticRole(ctx, doc, name, current)
+		updated, errUpdate := changeCustomRole(ctx, doc, key, current)
 		if errUpdate != nil {
 			return nil, errUpdate
 		}
-		saved := diagnosticDocument(name, updated)
+		saved := customRoleDocument(key, updated)
 		if cmd == "createRole" {
 			_, err = coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{saved}})
 		} else {
@@ -242,8 +254,13 @@ func (h *Handler) MsgDropAllRolesFromDatabase(ctx context.Context, msg *wire.OpM
 		return nil, err
 	}
 	var deleted int32
-	// All supported custom definitions live on admin.
-	if scope == "admin" && len(common.DiagnosticRoles(ctx)) > 0 {
+	var ids []any
+	for ref := range common.CustomRoles(ctx) {
+		if ref.DB == scope {
+			ids = append(ids, scope+"."+ref.Name)
+		}
+	}
+	if len(ids) > 0 {
 		db, err := h.b.Database("admin")
 		if err != nil {
 			return nil, err
@@ -251,10 +268,6 @@ func (h *Handler) MsgDropAllRolesFromDatabase(ctx context.Context, msg *wire.OpM
 		roles, err := db.Collection("system.roles")
 		if err != nil {
 			return nil, err
-		}
-		ids := make([]any, 0, len(common.DiagnosticRoles(ctx)))
-		for name := range common.DiagnosticRoles(ctx) {
-			ids = append(ids, "admin."+name)
 		}
 		result, err := roles.DeleteAll(ctx, &backends.DeleteAllParams{IDs: ids})
 		if err != nil {
@@ -272,16 +285,16 @@ func (h *Handler) removeRoleGrants(ctx context.Context, database, name string) e
 		return err
 	}
 	// Remove inherited grants as well as direct user grants. When dropping
-	// all admin roles the definitions themselves will be deleted together.
+	// all admin roles, no surviving role may reference that database.
 	if database != "admin" || name != "" {
 		var updates []*types.Document
-		for child, role := range common.DiagnosticRoles(ctx) {
+		for child, role := range common.CustomRoles(ctx) {
 			parents := slices.DeleteFunc(slices.Clone(role.Parents), func(ref common.RoleReference) bool {
 				return ref.DB == database && (name == "" || ref.Name == name)
 			})
 			if len(parents) != len(role.Parents) {
 				role.Parents = parents
-				updates = append(updates, diagnosticDocument(child, role))
+				updates = append(updates, customRoleDocument(child, role))
 			}
 		}
 		if len(updates) > 0 {
@@ -345,28 +358,31 @@ func (h *Handler) removeRoleGrants(ctx context.Context, database, name string) e
 	return err
 }
 
-func diagnosticDocument(name string, role common.DiagnosticRole) *types.Document {
+func customRoleDocument(key common.RoleReference, role common.CustomRole) *types.Document {
 	privileges := types.MakeArray(1)
 	if len(role.Actions) > 0 {
 		appendDiagnosticPrivileges(privileges, role.Actions)
 	}
-	doc := must.NotFail(types.NewDocument("_id", "admin."+name, "role", name, "db", "admin", "roles", common.RoleReferences(role.Parents), "privileges", privileges))
+	doc := must.NotFail(types.NewDocument("_id", key.DB+"."+key.Name, "role", key.Name, "db", key.DB, "roles", common.RoleReferences(role.Parents), "privileges", privileges))
 	if role.Restrictions.Len() > 0 {
 		doc.Set("authenticationRestrictions", role.Restrictions.DeepCopy())
 	}
 	return doc
 }
 
-func diagnosticParents(doc *types.Document) ([]common.RoleReference, error) {
+func customRoleParents(doc *types.Document, db string) ([]common.RoleReference, error) {
 	refs, err := common.GetRequiredParam[*types.Array](doc, "roles")
 	if err != nil {
 		return nil, err
 	}
 	parents := make([]common.RoleReference, 0, refs.Len())
 	for i := range refs.Len() {
-		name, scope, err := common.ParseRoleReference("admin", must.NotFail(refs.Get(i)))
+		name, scope, err := common.ParseRoleReference(db, must.NotFail(refs.Get(i)))
 		if err != nil {
 			return nil, err
+		}
+		if db != "admin" && scope != db {
+			return nil, handlererrors.NewCommandErrorMsg(49, "Only admin roles may inherit across databases")
 		}
 		parents = append(parents, common.RoleReference{DB: scope, Name: name})
 	}
@@ -383,7 +399,7 @@ func uniqueParents(parents []common.RoleReference) []common.RoleReference {
 	return slices.Compact(parents)
 }
 
-func changeDiagnosticRole(ctx context.Context, doc *types.Document, name string, role common.DiagnosticRole) (common.DiagnosticRole, error) {
+func changeCustomRole(ctx context.Context, doc *types.Document, key common.RoleReference, role common.CustomRole) (common.CustomRole, error) {
 	cmd := doc.Command()
 	editParents := cmd == "grantRolesToRole" || cmd == "revokeRolesFromRole"
 	editActions := cmd == "grantPrivilegesToRole" || cmd == "revokePrivilegesFromRole"
@@ -398,7 +414,7 @@ func changeDiagnosticRole(ctx context.Context, doc *types.Document, name string,
 		role.Restrictions = rules
 	}
 	if cmd == "createRole" || editParents || doc.Has("roles") {
-		parents, err := diagnosticParents(doc)
+		parents, err := customRoleParents(doc, key.DB)
 		if err != nil {
 			return role, err
 		}
@@ -408,12 +424,12 @@ func changeDiagnosticRole(ctx context.Context, doc *types.Document, name string,
 		case "revokeRolesFromRole":
 			parents = slices.DeleteFunc(slices.Clone(role.Parents), func(n common.RoleReference) bool { return slices.Contains(parents, n) })
 		}
-		inherited := common.ExpandDiagnosticRoles(ctx, common.RoleReferences(parents))
+		inherited := common.ExpandCustomRoles(ctx, common.RoleReferences(parents))
 		for i := range inherited.Len() {
 			ref := must.NotFail(inherited.Get(i)).(*types.Document)
 			parent := must.NotFail(ref.Get("role")).(string)
 			scope := must.NotFail(ref.Get("db")).(string)
-			if scope == "admin" && parent == name {
+			if scope == key.DB && parent == key.Name {
 				return role, handlererrors.NewCommandErrorMsg(49, "Role inheritance would introduce a cycle")
 			}
 			if _, ok := common.ResolveRole(ctx, scope, parent); !ok {
@@ -426,6 +442,9 @@ func changeDiagnosticRole(ctx context.Context, doc *types.Document, name string,
 		actions, err := diagnosticActions(doc)
 		if err != nil {
 			return role, err
+		}
+		if key.DB != "admin" && len(actions) > 0 {
+			return role, handlererrors.NewCommandErrorMsg(49, "Only admin roles may grant cluster actions")
 		}
 		switch cmd {
 		case "grantPrivilegesToRole":

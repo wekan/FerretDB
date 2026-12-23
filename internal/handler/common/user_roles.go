@@ -91,7 +91,7 @@ func ParseUserRoles(ctx context.Context, db string, raw any) (*types.Array, erro
 
 // WithUserRoles sets the authenticated user's grants for one command.
 func WithUserRoles(ctx context.Context, roles *types.Array) context.Context {
-	return context.WithValue(ctx, roleKey{}, ExpandDiagnosticRoles(ctx, roles))
+	return context.WithValue(ctx, roleKey{}, ExpandCustomRoles(ctx, roles))
 }
 
 // AuthenticatedUserRoles returns role and db pairs for connectionStatus.
@@ -255,16 +255,16 @@ func HasClusterAction(ctx context.Context, action string) bool {
 	return false
 }
 
-type diagnosticRoleKey struct{}
+type customRoleKey struct{}
 
 // SupportedClusterAction limits local grants to actions enforced by built-in roles.
 func SupportedClusterAction(action string) bool {
 	return slices.Contains(clusterActions["clusterAdmin"], action)
 }
 
-// DiagnosticRole stores direct grants only. Resolve parent links from the
+// CustomRole stores direct grants only. Resolve parent links from the
 // current command's catalog so revocations reach existing connections.
-type DiagnosticRole struct {
+type CustomRole struct {
 	Restrictions *types.Array
 	Actions      []string
 	Parents      []RoleReference
@@ -288,31 +288,22 @@ func RoleReferences(refs []RoleReference) *types.Array {
 	return result
 }
 
-// DiagnosticReferences qualifies local admin role names.
-func DiagnosticReferences(names []string) *types.Array {
-	result := types.MakeArray(len(names))
-	for _, name := range names {
-		result.Append(RoleReference{DB: "admin", Name: name}.document())
-	}
-	return result
-}
-
-// ExpandDiagnosticRoles follows each edge at most once, even with shared ancestors.
-func ExpandDiagnosticRoles(ctx context.Context, roles *types.Array) *types.Array {
-	catalog := DiagnosticRoles(ctx)
+// ExpandCustomRoles follows each edge at most once, even with shared ancestors.
+func ExpandCustomRoles(ctx context.Context, roles *types.Array) *types.Array {
+	catalog := CustomRoles(ctx)
 	if len(catalog) == 0 {
 		return roles
 	}
 	result := roles.DeepCopy()
 	seen := map[RoleReference]bool{}
-	var queue []string
+	var queue []RoleReference
 	add := func(ref RoleReference) bool {
 		if seen[ref] {
 			return false
 		}
 		seen[ref] = true
-		if ref.DB == "admin" {
-			queue = append(queue, ref.Name)
+		if _, ok := catalog[ref]; ok {
+			queue = append(queue, ref)
 		}
 		return true
 	}
@@ -330,22 +321,22 @@ func ExpandDiagnosticRoles(ctx context.Context, roles *types.Array) *types.Array
 	return result
 }
 
-// WithDiagnosticRoles attaches the current admin catalog to a command.
-func WithDiagnosticRoles(ctx context.Context, roles map[string]DiagnosticRole) context.Context {
-	return context.WithValue(ctx, diagnosticRoleKey{}, roles)
+// WithCustomRoles attaches the current role catalog to a command.
+func WithCustomRoles(ctx context.Context, roles map[RoleReference]CustomRole) context.Context {
+	return context.WithValue(ctx, customRoleKey{}, roles)
 }
 
-// DiagnosticRoles returns the read-only custom role catalog.
-func DiagnosticRoles(ctx context.Context) map[string]DiagnosticRole {
-	roles, _ := ctx.Value(diagnosticRoleKey{}).(map[string]DiagnosticRole)
+// CustomRoles returns the read-only custom role catalog.
+func CustomRoles(ctx context.Context) map[RoleReference]CustomRole {
+	roles, _ := ctx.Value(customRoleKey{}).(map[RoleReference]CustomRole)
 	return roles
 }
 
-// ResolveRole looks up a built-in or custom diagnostic role.
+// ResolveRole looks up a built-in or custom role.
 func ResolveRole(ctx context.Context, db, name string) (DatabaseRole, bool) {
-	if grant, ok := LookupDatabaseRole(db, name); ok || db != "admin" {
+	if grant, ok := LookupDatabaseRole(db, name); ok {
 		return grant, ok
 	}
-	role, ok := DiagnosticRoles(ctx)[name]
+	role, ok := CustomRoles(ctx)[RoleReference{DB: db, Name: name}]
 	return DatabaseRole{ClusterActions: role.Actions}, ok
 }
