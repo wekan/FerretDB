@@ -115,6 +115,12 @@ func evaluateAddedFieldContext(ctx context.Context, expr any, source *types.Docu
 	return operators.EvaluateExpressionPreservingMissingContext(ctx, expr, source)
 }
 
+// SetAggregationField writes an evaluated value through an aggregation
+// output path. Array elements receive independent copies of composite values.
+func SetAggregationField(doc *types.Document, path []string, value any) {
+	setAddedField(doc, path, value)
+}
+
 func setAddedField(doc *types.Document, path []string, value any) {
 	field := path[0]
 	object, isObject := value.(addedObject)
@@ -145,23 +151,29 @@ func setAddedField(doc *types.Document, path []string, value any) {
 	case *types.Document:
 		apply(v)
 	case *types.Array:
-		for i := 0; i < v.Len(); i++ {
-			element := must.NotFail(v.Get(i))
-			nested, ok := element.(*types.Document)
-			if !ok {
-				if value == nil {
-					continue
-				}
-				nested = types.MakeDocument(1)
-				must.NoError(v.Set(i, nested))
-			}
-			apply(nested)
-		}
+		applyAddedArray(v, apply, value == nil)
 	default:
 		if value != nil {
 			nested := types.MakeDocument(1)
 			apply(nested)
 			doc.Set(field, nested)
+		}
+	}
+}
+
+func applyAddedArray(a *types.Array, apply func(*types.Document), remove bool) {
+	for i := range a.Len() {
+		switch child := must.NotFail(a.Get(i)).(type) {
+		case *types.Array:
+			applyAddedArray(child, apply, remove)
+		case *types.Document:
+			apply(child)
+		default:
+			if !remove {
+				nested := types.MakeDocument(1)
+				must.NoError(a.Set(i, nested))
+				apply(nested)
+			}
 		}
 	}
 }

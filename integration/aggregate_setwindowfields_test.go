@@ -2767,3 +2767,84 @@ func TestWindowRangeBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowOutputPaths(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	original := bson.M{"b": int32(1), "q": int32(2)}
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "a": original}, bson.M{"_id": 2, "a": bson.A{bson.M{"b": 5}, 6, nil, bson.A{bson.M{"q": 3}}}},
+		bson.M{"_id": 3, "a": 4}, bson.M{"_id": 4}, bson.M{"_id": 5, "a": bson.A{}},
+	})
+	require.NoError(t, err)
+	run := func(output bson.D) ([]bson.M, error) {
+		w := bson.M{"sortBy": bson.D{{"_id", 1}}, "output": output}
+		cur, err := c.Aggregate(ctx, mongo.Pipeline{bson.D{{"$setWindowFields", w}}}, options.Aggregate().SetBatchSize(1))
+		if err != nil {
+			return nil, err
+		}
+		var rows []bson.M
+		err = cur.All(ctx, &rows)
+		return rows, err
+	}
+	sum := bson.M{"$sum": 1}
+	rows, err := run(bson.D{{"a.b", sum}, {"a.c", bson.M{"$rank": bson.M{}}}, {"copy", bson.M{"$first": "$a"}}})
+	require.NoError(t, err)
+	require.Len(t, rows, 5)
+	pair := func(rank int32) bson.M { return bson.M{"b": int32(5), "c": rank} }
+	for i, row := range rows {
+		require.NotContains(t, row, "a.b")
+		require.Equal(t, original, row["copy"])
+		require.Equal(t, []any{
+			bson.M{"b": int32(5), "q": int32(2), "c": int32(1)},
+			bson.A{pair(2), pair(2), pair(2), bson.A{bson.M{"q": int32(3), "b": int32(5), "c": int32(2)}}},
+			pair(3), pair(4), bson.A{},
+		}[i], row["a"])
+	}
+	rows, err = run(bson.D{{"a.0.x", sum}})
+	require.NoError(t, err)
+	require.Equal(t, bson.M{"0": bson.M{"x": int32(5)}}, rows[1]["a"].(bson.A)[1])
+	for _, stage := range []string{"$set", "$addFields", "$project"} {
+		t.Run(stage, func(t *testing.T) {
+			cur, err := c.Aggregate(ctx, mongo.Pipeline{
+				bson.D{{"$match", bson.M{"_id": 2}}},
+				bson.D{{stage, bson.M{"a.b": bson.M{"$literal": 5}}}},
+			})
+			require.NoError(t, err)
+			var got []bson.M
+			require.NoError(t, cur.All(ctx, &got))
+			require.Len(t, got, 1)
+			member := bson.M{"b": int32(5)}
+			nested := bson.M{"b": int32(5)}
+			if stage != "$project" {
+				nested["q"] = int32(3)
+			}
+			require.Equal(t, bson.A{member, member, member, bson.A{nested}}, got[0]["a"])
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		fields []string
+		code   int32
+	}{
+		{"Parent", []string{"a", "a.b"}, 6307900},
+		{"Child", []string{"a.b", "a"}, 6307900},
+		{"Nested", []string{"a.b", "a.b.c"}, 6307900},
+		{"Empty", []string{""}, 40352},
+		{"Trailing", []string{"a."}, 40353},
+		{"Leading", []string{".a"}, 15998},
+		{"Middle", []string{"a..b"}, 15998},
+		{"Dollar", []string{"a.$b"}, 16410},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var output bson.D
+			for _, key := range tc.fields {
+				output = append(output, bson.E{Key: key, Value: sum})
+			}
+			_, err := run(output)
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce)
+			require.Equal(t, tc.code, ce.Code)
+		})
+	}
+}

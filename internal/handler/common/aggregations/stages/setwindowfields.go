@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -57,6 +58,7 @@ type setWindowFields struct {
 
 // windowOutput represents a single field computed by a window operator.
 type windowOutput struct {
+	path       []string
 	field      string
 	op         string
 	input      any // operand expression for accumulators
@@ -153,6 +155,7 @@ func newSetWindowFields(ctx context.Context, stage *types.Document) (aggregation
 		)
 	}
 
+	paths := addedFieldValidator{spec: output, leaves: make(map[string]struct{}), descendants: make(map[string]string)}
 	outIter := output.Iterator()
 	defer outIter.Close()
 
@@ -166,6 +169,12 @@ func newSetWindowFields(ctx context.Context, stage *types.Document) (aggregation
 			return nil, lazyerrors.Error(err)
 		}
 
+		if code, msg := aggregations.FieldPathError(field); msg != "" {
+			return nil, handlererrors.NewCommandErrorMsg(code, msg)
+		}
+		if _, msg := paths.addLeaf(field); msg != "" {
+			return nil, handlererrors.NewCommandErrorMsg(6307900, "$setWindowFields 'output' specification contains two conflicting paths")
+		}
 		out, err := parseWindowOutput(ctx, field, v)
 		if err != nil {
 			return nil, err
@@ -288,6 +297,7 @@ func parseWindowOutput(ctx context.Context, field string, v any) (*windowOutput,
 	}
 
 	out := &windowOutput{
+		path:  strings.Split(field, "."),
 		field: field,
 		op:    opName,
 	}
@@ -645,7 +655,7 @@ func (s *setWindowFields) Process(ctx context.Context, iter types.DocumentsItera
 			return nil, lazyerrors.Error(err)
 		}
 
-		docs = append(docs, doc.DeepCopy())
+		docs = append(docs, doc)
 	}
 
 	partitions, err := partitionWindowRows(ctx, docs, keyFor)
@@ -859,10 +869,21 @@ func (s *setWindowFields) computePartition(ctx context.Context, part []*types.Do
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		for _, field := range outputs[i].Keys() {
-			value, _ := outputs[i].Get(field)
-			doc.Set(field, value)
+		// An output may refer to a nested object in any input row. Copy only
+		// after computing all results so dotted assignments cannot mutate it.
+		result := doc.DeepCopy()
+		for _, out := range s.output {
+			value, err := outputs[i].Get(out.field)
+			if err != nil {
+				continue
+			}
+			if len(out.path) == 1 {
+				result.Set(out.field, value)
+			} else {
+				common.SetAggregationField(result, out.path, value)
+			}
 		}
+		part[i] = result
 	}
 	return nil
 }

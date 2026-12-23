@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Write dotted `$setWindowFields` outputs into nested objects and arrays,
+  preserve original input values for sibling outputs, and reject
+  conflicting paths. Preserve nested arrays in computed assignments
+  through `$set`, `$addFields` and `$project`.
+
 - Support Decimal128 sort keys and fractional offsets in numeric range
   windows. Fold constant bounds for numeric and date ranges, validate
   exact signed 32-bit time offsets, and match MongoDB error codes for

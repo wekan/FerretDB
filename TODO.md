@@ -42,8 +42,8 @@ newest push, and the platforms each test image publishes from its registry.
   MongoDB 8.0 string conversions to double, and
   `$convert` fallback results and operand ordering.
   Verify additional accumulator merge and window edge cases beyond
-  ranked selection operand ordering, window partition keys and `$shift`
-  offset and default validation. Document and range bounds cover constant
+  ranked selection operand ordering, window partition keys, dotted output
+  paths and `$shift` offset and default validation. Document and range bounds cover constant
   expressions, Decimal128 inputs and sort requirements.
   Verify collated compound multikey
   sorts on remote SQL services beyond the six local backends.

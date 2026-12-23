@@ -471,6 +471,30 @@ MongoDB 9.0.9 accepted constant Decimal128 `1.49` as one but rejected
 The slot-based engine rejected both fractions for `$minN`, `$maxN` and
 all six operators with counts read from a group key.
 
+### Nested window outputs
+
+Use dotted output names in `$setWindowFields` to store several results
+in the same object. Each expression reads the original input rows.
+
+```javascript
+db.readings.aggregate([
+  { $setWindowFields: {
+    partitionBy: "$station",
+    sortBy: { time: 1 },
+    output: {
+      "stats.position": { $rank: {} },
+      "stats.peak": { $max: "$temperature" }
+    }
+  } }
+])
+```
+
+Other fields in `stats` survive. A missing or scalar parent becomes an
+object. If the parent is an array, the assignment applies to each element
+and preserves nested arrays. A numeric path component is a field name.
+Specifying both `stats` and `stats.peak` in one output fails with error
+6307900 in either order.
+
 ### Window partition keys
 
 In `$setWindowFields`, a missing `partitionBy` field and an explicit
