@@ -805,6 +805,11 @@ and `$$CURRENT`. Use command-level `let` for constant expressions and the
 Reference a variable as `$$name` in the pipeline or inside a selector's
 `$expr`.
 
+In a pipeline, `{ $set: { "profile.nickname": "$$REMOVE" } }` creates an
+empty `profile` object if the parent is missing, null or scalar. Existing
+objects keep their other fields. Use the update modifier
+`{ $unset: { "profile.nickname": "" } }` to leave a missing parent absent.
+
 ### Query documents with `$jsonSchema`
 
 Use the same predicate in `find` or an aggregation `$match` stage. This

@@ -214,6 +214,24 @@ Without a default, all constant false cases cause error 40069 even on an
 empty collection. If matching depends on document fields, error 40066
 occurs only when a document reaches the end without a match.
 
+## Removing a nested field with `$set` or `$addFields`
+
+A dotted assignment creates its parent objects even when the expression
+returns a missing field or `$$REMOVE`. Only the leaf is removed. An explicit
+`null` stores a BSON null at the leaf.
+
+```js
+db.contacts.updateOne(
+  { _id: 1 },
+  [{ $set: { "phones.extension": "$$REMOVE" } }]
+)
+```
+
+For `phones: [{ number: "123", extension: "4" }, null, [7]]`, this leaves
+`phones: [{ number: "123" }, {}, [{}]]`. If `phones` was absent, it becomes
+`{}`. A change stream update description reports the created parent in
+`updatedFields`. Repeating the same update leaves the document unchanged.
+
 ## Current user roles
 
 Local connections expose the [`$$USER_ROLES` system variable](https://www.mongodb.com/docs/manual/reference/aggregation-variables/)

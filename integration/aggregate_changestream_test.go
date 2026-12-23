@@ -1300,6 +1300,16 @@ func TestAggregateChangeStreamPipelineDocumentDescription(t *testing.T) {
 		require.NoError(t, err)
 		return result.ModifiedCount
 	}
+	require.EqualValues(t, 1, update(bson.D{{"createdParent.inner.x", "$$REMOVE"}}))
+	require.True(t, stream.Next(ctx), "%v", stream.Err())
+	var created bson.M
+	require.NoError(t, stream.Decode(&created))
+	require.Equal(t, "update", created["operationType"])
+	change := created["updateDescription"].(bson.M)
+	require.Equal(t, bson.M{"createdParent": bson.M{"inner": bson.M{}}}, change["updatedFields"])
+	require.Empty(t, change["removedFields"])
+	require.Zero(t, update(bson.D{{"createdParent.inner.x", "$$REMOVE"}}))
+
 	require.Zero(t, update(bson.D{{"data", bson.D{{"b", 2}, {"a", 1}}}}))
 	require.EqualValues(t, 1, update(bson.D{{"data", bson.D{
 		{"a", 9}, {"originalA", "$data.a"}, {"b", "$$REMOVE"},

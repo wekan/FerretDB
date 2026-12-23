@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Create parent objects for dotted `$set` and `$addFields` assignments
+  whose value is missing or `$$REMOVE`, including inside nested arrays.
+  Pipeline updates report newly created parents in change streams.
+
 - Check `$derivative` sort keys at frame endpoints and evaluate `$integral`
   observations as they enter the frame. Invalid sort keys outside all
   document frames no longer fail the pipeline. Empty frames return null.

@@ -240,7 +240,8 @@ newest push, and the platforms each test image publishes from its registry.
   include array selection
   with `$firstN`, `$lastN`, `$minN` and `$maxN`. Command-level `let` and
   per-update `c` are supported. Complete expression and change event parity
-  for pipeline updates. Double identity preserves NaN payloads and signed
+  for pipeline updates. Evaluate dotted and nested assignments once per
+  destination element and skip empty destination arrays. Double identity preserves NaN payloads and signed
   zero for new writes. The local journals use BSON delta sizes to choose
   between nested deltas, complete values, and replacement events.
   Query `$all` supports independent `$elemMatch` members and

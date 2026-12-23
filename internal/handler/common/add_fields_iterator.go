@@ -70,7 +70,15 @@ func (iter *addFieldsIterator) Next() (struct{}, *types.Document, error) {
 		if err = processAddFieldsError(err); err != nil {
 			return unused, nil, err
 		}
-		setAddedField(doc, strings.Split(key, "."), value)
+		path := strings.Split(key, ".")
+		// A dotted missing assignment still constructs its parents. Treat
+		// "a.b": "$$REMOVE" like "a": {"b": "$$REMOVE"} so only the leaf
+		// is removed, including when traversing arrays of scalars.
+		if last := len(path) - 1; last > 0 && value == nil {
+			value = addedObject{{name: path[last]}}
+			path = path[:last]
+		}
+		setAddedField(doc, path, value)
 	}
 
 	return unused, doc, nil

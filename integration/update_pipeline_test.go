@@ -383,3 +383,32 @@ func TestUpdateSystemNow(t *testing.T) {
 	require.Equal(t, 1, deleted.Count)
 	require.ErrorIs(t, collection.FindOne(ctx, bson.M{"_id": 3}).Err(), mongo.ErrNoDocuments)
 }
+
+// TestUpdatePipelineMissingParents checks dotted assignments that remove only the leaf.
+func TestUpdatePipelineMissingParents(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	for _, stage := range []string{"$set", "$addFields"} {
+		t.Run(stage, func(t *testing.T) {
+			filter := bson.M{"_id": stage}
+			_, err := c.InsertOne(ctx, bson.M{"_id": stage, "scalar": 1, "null": nil, "rows": bson.A{1, nil, bson.A{false}, bson.M{"x": 1, "keep": true}}, "gone": 1})
+			require.NoError(t, err)
+			fields := bson.M{
+				"absent.inner.x": "$$REMOVE",
+				"scalar.x":       "$missing",
+				"null.x":         bson.M{"$cond": bson.A{true, "$$REMOVE", 1}},
+				"rows.x":         "$$REMOVE",
+				"gone":           "$$REMOVE",
+				"explicit.x":     nil,
+			}
+			pipeline := mongo.Pipeline{{{stage, fields}}}
+			var after bson.M
+			err = c.FindOneAndUpdate(ctx, filter, pipeline, options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&after)
+			require.NoError(t, err)
+			require.Equal(t, bson.M{"_id": stage, "absent": bson.M{"inner": bson.M{}}, "scalar": bson.M{}, "null": bson.M{}, "rows": bson.A{bson.M{}, bson.M{}, bson.A{bson.M{}}, bson.M{"keep": true}}, "explicit": bson.M{"x": nil}}, after)
+			result, err := c.UpdateOne(ctx, filter, pipeline)
+			require.NoError(t, err)
+			require.Zero(t, result.ModifiedCount)
+		})
+	}
+}
