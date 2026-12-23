@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Narrow integer candidates for correlated `$lookup` comparisons on SQLite,
+  PostgreSQL, MySQL and MariaDB. Reuse reads for equivalent integer bounds
+  while evaluating each outer document’s original `$expr` against all
+  remaining BSON types.
+
 - Make the signed 64-bit bounds explicit when converting doubles to longs
   or dates (CodeQL alert #79). Test both limits and rejection of infinities
   and NaN values carrying an unsigned 64-bit payload.

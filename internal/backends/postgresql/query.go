@@ -148,6 +148,9 @@ func prepareSelectClause(params *selectParams) string {
 
 // prepareWhereClause adds WHERE clause with given filters to the query and returns the query and arguments.
 func prepareWhereClause(p *metadata.Placeholder, sqlFilters *types.Document) (string, []any, error) {
+	if r, ok := backends.IntegerExpressionRange(sqlFilters); ok {
+		return fmt.Sprintf(` WHERE CASE WHEN %[1]s->'$s'->'p'->%[2]s->>'t' IN ('int','long') THEN (%[1]s->>%[2]s)::numeric %[3]s %[4]s ELSE TRUE END`, metadata.DefaultColumn, quoteLiteral(r.Field), r.Operator, p.Next()), []any{r.Bound}, nil
+	}
 	var filters []string
 	var args []any
 

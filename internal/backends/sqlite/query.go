@@ -158,6 +158,9 @@ func pushdownSafeLiteralSubstring(s string) bool {
 // expr < '\' selects exactly the arrays, and the Go filter decides which of
 // them actually match. _id can never be an array, so it uses plain equality.
 func prepareWhereClause(filter *types.Document) (string, []any) {
+	if r, ok := backends.IntegerExpressionRange(filter); ok {
+		return fmt.Sprintf(` WHERE CASE WHEN %[1]s->'$."$s".p'->%[2]s->>'t' IN ('int','long') THEN %[1]s->>%[2]s %[3]s ? ELSE TRUE END`, metadata.DefaultColumn, quoteJSONLabel(r.Field), r.Operator), []any{r.Bound}
+	}
 	if filter == nil || filter.Len() == 0 {
 		return "", nil
 	}

@@ -295,6 +295,9 @@ type whereOptions struct {
 
 // prepareWhereClauseWith is prepareWhereClause for a server of the given kind.
 func prepareWhereClauseWith(sqlFilters *types.Document, opts whereOptions) (string, []any, error) {
+	if r, ok := backends.IntegerExpressionRange(sqlFilters); ok {
+		return fmt.Sprintf(` WHERE CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) IN ('int','long') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS DECIMAL(20,0)) %[2]s CAST(? AS DECIMAL(20,0)) ELSE TRUE END`, metadata.DefaultColumn, r.Operator), []any{schemaTypePath(r.Field), jsonPath(r.Field), r.Bound}, nil
+	}
 	var filters []string
 	var args []any
 

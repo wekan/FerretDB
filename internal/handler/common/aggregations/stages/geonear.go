@@ -892,6 +892,12 @@ func (l *Lookup) bindLookupDocuments(ctx context.Context, open foreignCollection
 				// A literal leading $in or range reuses one immutable predicate across inputs.
 				_, predicate := key.value.(*types.Document)
 				cacheable = isLookupScalarKey(key.value) || predicate && !l.equality
+				if r, ok := backends.IntegerExpressionRange(filter); ok {
+					// Equal integer bounds select the same superset. The original
+					// expression still runs separately for each outer document.
+					key.value = r
+					cacheable = true
+				}
 			}
 			if cacheable {
 				if docs, found := cached[key]; found {

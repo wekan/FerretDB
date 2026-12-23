@@ -1318,3 +1318,66 @@ func TestAggregateLookupNumberBatch(t *testing.T) {
 		}
 	}
 }
+
+// TestAggregateLookupExprRange checks BSON ordering and reuse of integer candidates.
+func TestAggregateLookupExprRange(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection(local.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	var docs []any
+	for i, v := range []any{1, int64(2), 3, 4, "a", nil, bson.A{1}, nil, 2.5} {
+		doc := bson.D{{"_id", i}}
+		if i != 7 {
+			doc = append(doc, bson.E{Key: "v", Value: v})
+		}
+		docs = append(docs, doc)
+	}
+	_, err := foreign.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	_, err = local.InsertMany(ctx, []any{bson.D{{"_id", 0}, {"n", 2.25}}, bson.D{{"_id", 1}, {"n", 2.75}}, bson.D{{"_id", 2}, {"n", 2.25}}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		op      string
+		args    bson.A
+		greater bool
+	}{
+		{"$gt", bson.A{"$v", "$$n"}, true},
+		{"$lte", bson.A{"$v", "$$n"}, false},
+		{"$lt", bson.A{"$$n", "$v"}, true},
+		{"$gte", bson.A{"$$n", "$v"}, false},
+	} {
+		match := bson.D{{"$match", bson.D{{"$expr", bson.D{{tc.op, tc.args}}}}}}
+		pipeline := bson.A{bson.D{{"$lookup", bson.D{{"from", foreign.Name()}, {"let", bson.D{{"n", "$n"}}}, {"pipeline", bson.A{match}}, {"as", "joined"}}}}}
+		cursor, err := local.Aggregate(ctx, pipeline)
+		require.NoError(t, err)
+		var rows []struct {
+			N      float64
+			Joined []bson.M
+		}
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 3)
+		for _, row := range rows {
+			want := []int32{0, 1, 5, 7}
+			if tc.greater {
+				want = []int32{2, 3, 4, 6}
+			}
+			if tc.greater == (row.N < 2.5) {
+				want = append(want, 8)
+			}
+			var got []int32
+			for _, doc := range row.Joined {
+				got = append(got, doc["_id"].(int32))
+			}
+			require.ElementsMatch(t, want, got, tc.op, row.N)
+		}
+		if setup.PushdownDisabled() || !(setup.IsSQLite(t) || setup.IsPostgreSQL(t) || setup.IsMySQL(t)) {
+			continue
+		}
+		cmd := bson.D{{"aggregate", local.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+		var plan struct{ Stages []bson.M }
+		require.NoError(t, local.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&plan))
+		require.Len(t, plan.Stages, 1)
+		require.EqualValues(t, 7, plan.Stages[0]["nCandidatesRead"], tc.op)
+	}
+}

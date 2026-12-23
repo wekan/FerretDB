@@ -147,6 +147,63 @@ type QueryPlanStats struct {
 	Summary string
 }
 
+// ExpressionRange describes the integer part of a BSON expression comparison.
+// Other BSON types must remain candidates, including missing fields.
+type ExpressionRange struct {
+	Field    string
+	Operator string
+	Bound    int64
+}
+
+// IntegerExpressionRange recognizes a single field-to-number expression.
+// Convert fractional bounds exactly, without rounding large integers to doubles.
+func IntegerExpressionRange(filter *types.Document) (ExpressionRange, bool) {
+	var r ExpressionRange
+	if filter.Len() != 1 || !filter.Has("$expr") {
+		return r, false
+	}
+	raw, _ := filter.Get("$expr")
+	expr, ok := raw.(*types.Document)
+	if !ok || expr.Len() != 1 {
+		return r, false
+	}
+	op := expr.Command()
+	raw, _ = expr.Get(op)
+	args, ok := raw.(*types.Array)
+	if !ok || args.Len() != 2 {
+		return r, false
+	}
+	ref, ok := must.NotFail(args.Get(0)).(string)
+	if !ok || !strings.HasPrefix(ref, "$") || len(ref) < 2 || strings.ContainsAny(ref[1:], ".$\x00") {
+		return r, false
+	}
+	bound, integral, ok := types.NumericInt64Ceiling(must.NotFail(args.Get(1)))
+	if !ok {
+		return r, false
+	}
+	r.Field = ref[1:]
+	r.Bound = bound
+	switch op {
+	case "$gt":
+		r.Operator = ">"
+		if !integral {
+			r.Operator = ">="
+		}
+	case "$gte":
+		r.Operator = ">="
+	case "$lt":
+		r.Operator = "<"
+	case "$lte":
+		r.Operator = "<="
+		if !integral {
+			r.Operator = "<"
+		}
+	default:
+		return ExpressionRange{}, false
+	}
+	return r, true
+}
+
 // ProfileKeyFilter removes top-level conditions evaluated only by the
 // handler, after the SQL candidate iterator. Never change the actual filter
 // or remove a field condition that could narrow the storage read.

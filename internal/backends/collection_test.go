@@ -956,3 +956,35 @@ func TestHashUnion(t *testing.T) {
 	require.Nil(t, args)
 	require.Nil(t, keys)
 }
+
+func TestIntegerExpressionRange(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		field, op string
+		value     any
+		sql       string
+		bound     int64
+	}{
+		{"$v", "$gt", int64(math.MaxInt64), ">", math.MaxInt64},
+		{"$v", "$gte", int32(-2), ">=", -2},
+		{"$v", "$lt", int64(math.MinInt64), "<", math.MinInt64},
+		{"$v", "$lte", 2.0, "<=", 2},
+		{"$v", "$gt", -2.5, ">=", -2},
+		{"$v", "$lte", must.NotFail(primitive.ParseDecimal128("9007199254740993.1")), "<", 9007199254740994},
+		{"$v", "$gte", math.Inf(1), "", 0},
+		{"$v", "$lt", math.NaN(), "", 0},
+		{"$v", "$gte", float64(math.MaxInt64), "", 0},
+		{"$v", "$eq", int32(1), "", 0},
+		{"$v.part", "$gt", int32(1), "", 0},
+		{"$$var", "$gt", int32(1), "", 0},
+		{"$v", "$lt", "$$unbound", "", 0},
+	} {
+		expr := must.NotFail(types.NewDocument(tc.op, must.NotFail(types.NewArray(tc.field, tc.value))))
+		filter := must.NotFail(types.NewDocument("$expr", expr))
+		got, ok := backends.IntegerExpressionRange(filter)
+		require.Equal(t, tc.sql != "", ok, "%v", tc)
+		if ok {
+			require.Equal(t, backends.ExpressionRange{Field: "v", Operator: tc.sql, Bound: tc.bound}, got)
+		}
+	}
+}

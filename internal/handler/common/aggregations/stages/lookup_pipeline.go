@@ -183,7 +183,13 @@ func lookupLeadingFilter(pipeline []any) (string, func(*types.Document) *types.D
 	if !ok || expr.Len() != 1 {
 		return "", nil
 	}
-	raw, _ = expr.Get("$eq")
+	op := expr.Command()
+	switch op {
+	case "$eq", "$gt", "$gte", "$lt", "$lte":
+	default:
+		return "", nil
+	}
+	raw, _ = expr.Get(op)
 	args, ok := raw.(*types.Array)
 	if !ok || args.Len() != 2 {
 		return "", nil
@@ -193,9 +199,36 @@ func lookupLeadingFilter(pipeline []any) (string, func(*types.Document) *types.D
 	if field == "" {
 		field = lookupFieldReference(right)
 		right = left
+		switch op {
+		case "$gt":
+			op = "$lt"
+		case "$gte":
+			op = "$lte"
+		case "$lt":
+			op = "$gt"
+		case "$lte":
+			op = "$gte"
+		}
 	}
 	if field == "" {
 		return "", nil
+	}
+	if op != "$eq" {
+		ref, ok := right.(string)
+		if !ok || !strings.HasPrefix(ref, "$$") || strings.Contains(field, ".") {
+			return "", nil
+		}
+		return field, func(vars *types.Document) *types.Document {
+			value, err := operators.EvaluateWithoutInput(ref, vars)
+			if err != nil || value == nil {
+				return nil
+			}
+			if _, _, ok := types.NumericInt64Ceiling(value); !ok {
+				return nil
+			}
+			args := must.NotFail(types.NewArray("$"+field, value))
+			return must.NotFail(types.NewDocument("$expr", must.NotFail(types.NewDocument(op, args))))
+		}
 	}
 	if ref, ok := right.(string); ok && strings.HasPrefix(ref, "$$") {
 		return field, func(vars *types.Document) *types.Document {
