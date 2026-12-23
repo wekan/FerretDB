@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support Decimal128 inputs and bounds in `$minMaxScaler` windows.
+  Preserve the lower bound's BSON type for equal readings. Bind command
+  and lookup variables, validate window bounds and report invalid
+  expressions on empty pipelines.
+
 - Match MongoDB 8 slope rounding, overflow and sort-key errors in
   `$fill` and `$linearFill`. Bind command and correlated lookup variables
   in `$linearFill` and `$locf` expressions and validate constant inputs

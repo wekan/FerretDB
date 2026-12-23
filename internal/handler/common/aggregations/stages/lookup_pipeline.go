@@ -789,6 +789,16 @@ func bindPartitionedStage(ctx context.Context, fields *types.Document, bind expr
 					}
 				}
 
+			case operator == "$minMaxScaler" && !foldConstants:
+				config, _ := spec.Get(operator)
+				if scaler, ok := config.(*types.Document); ok {
+					if _, duplicate := scaler.DuplicateKey(); duplicate {
+						continue
+					}
+					if err := bindExpressionFields(scaler, bind, "input", "min", "max"); err != nil {
+						return nil, err
+					}
+				}
 			case (operator == "$derivative" || operator == "$integral") && !foldConstants:
 				config, _ := spec.Get(operator)
 				if calc, ok := config.(*types.Document); ok {

@@ -1357,6 +1357,107 @@ func TestAggregateMinMaxScaler(t *testing.T) {
 			}
 		})
 	}
+	run := func(spec bson.D, empty bool) ([]bson.M, error) {
+		filter := bson.M{}
+		if empty {
+			filter["_id"] = 0
+		}
+		cur, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$match": filter},
+			bson.M{"$setWindowFields": bson.M{"sortBy": bson.M{"_id": 1}, "output": bson.M{"v": bson.M{"$minMaxScaler": spec}}}},
+		}, options.Aggregate().SetLet(bson.M{"factor": -1, "lower": 2}))
+		if err != nil {
+			return nil, err
+		}
+		var rows []bson.M
+		err = cur.All(ctx, &rows)
+		return rows, err
+	}
+	decimal := func(v string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(v)
+		require.NoError(t, err)
+		return d
+	}
+	for _, tc := range []struct {
+		name string
+		spec bson.D
+		want bson.A
+	}{
+		{"Variables", bson.D{{"input", bson.M{"$multiply": bson.A{"$x", "$$factor"}}}, {"min", "$$lower"}, {"max", 6}}, bson.A{6., 4., 2., 5.}},
+		{"EqualLong", bson.D{{"input", 7}, {"min", int64(2)}, {"max", 5}}, bson.A{int64(2), int64(2), int64(2), int64(2)}},
+		{"EqualDefault", bson.D{{"input", decimal("3")}}, bson.A{int32(0), int32(0), int32(0), int32(0)}},
+		{"DecimalInput", bson.D{{"input", bson.M{"$toDecimal": "$x"}}}, bson.A{"0", "0.5", "1", "0.25"}},
+		{"DecimalBounds", bson.D{{"input", "$x"}, {"min", decimal("0.5")}, {"max", decimal("1.5")}}, bson.A{"0.5", "1", "1.5", "0.75"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := run(tc.spec, false)
+			require.NoError(t, err)
+			require.Len(t, rows, len(tc.want))
+			for i, want := range tc.want {
+				if text, ok := want.(string); ok {
+					d, ok := rows[i]["v"].(primitive.Decimal128)
+					require.True(t, ok, "%v", rows[i])
+					got, ok := new(big.Rat).SetString(d.String())
+					require.True(t, ok)
+					expected, _ := new(big.Rat).SetString(text)
+					require.Zero(t, got.Cmp(expected))
+				} else {
+					require.Equal(t, want, rows[i]["v"])
+				}
+			}
+		})
+	}
+	divide := bson.M{"$divide": bson.A{1, 0}}
+	for _, tc := range []struct {
+		spec bson.D
+		code int32
+	}{
+		{bson.D{}, 40414},
+		{bson.D{{"extra", 1}}, 40415},
+		{bson.D{{"input", 1}, {"input", 2}}, 40413},
+		{bson.D{{"input", bson.M{"$unknown": 1}}}, 168},
+		{bson.D{{"input", divide}}, 2},
+		{bson.D{{"input", 1}, {"min", divide}, {"max", 3}}, 2},
+		{bson.D{{"input", 1}, {"min", "$x"}, {"max", 3}}, 9},
+		{bson.D{{"input", 1}, {"min", bson.M{"$rand": bson.M{}}}, {"max", 3}}, 9},
+	} {
+		_, err := run(tc.spec, true)
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce, "%v", tc.spec)
+		require.Equal(t, tc.code, ce.Code, "%v: %v", tc.spec, err)
+	}
+
+	for _, bounds := range []bson.A{{decimal("0.5"), 2}, {-2, decimal("-0.5")}} {
+		_, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$match": bson.M{"_id": 0}},
+			bson.M{"$setWindowFields": bson.M{"sortBy": bson.M{"_id": 1}, "output": bson.M{
+				"v": bson.M{"$minMaxScaler": bson.M{"input": "$x"}, "window": bson.M{"range": bounds}},
+			}}},
+		})
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.Equal(t, int32(9), ce.Code)
+	}
+	cursor, err := collection.Aggregate(ctx, bson.A{
+		bson.M{"$lookup": bson.M{
+			"from": collection.Name(), "as": "results", "let": bson.M{"weight": "$_id"},
+			"pipeline": bson.A{
+				bson.M{"$setWindowFields": bson.M{"output": bson.M{
+					"v": bson.M{"$minMaxScaler": bson.M{"input": bson.M{"$multiply": bson.A{"$x", "$$weight"}}}},
+				}}},
+				bson.M{"$match": bson.M{"_id": 2}},
+			},
+		}},
+	})
+	require.NoError(t, err)
+	var joined []struct{ Results []bson.M }
+	require.NoError(t, cursor.All(ctx, &joined))
+	require.Len(t, joined, 4)
+	for _, row := range joined {
+		require.Len(t, row.Results, 1)
+		require.Equal(t, 0.5, row.Results[0]["v"])
+	}
+
 }
 
 func TestAggregateNonFiniteCalculus(t *testing.T) {

@@ -345,7 +345,7 @@ func parseWindowOutput(ctx context.Context, field string, v any, sortFields int)
 			return nil, err
 		}
 		out.window = window
-		out.scaler, err = parseWindowScaler(opValue, window)
+		out.scaler, err = parseWindowScaler(ctx, opValue, window)
 		if err != nil {
 			return nil, err
 		}

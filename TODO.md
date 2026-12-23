@@ -44,6 +44,7 @@ newest push, and the platforms each test image publishes from its registry.
   `$convert` fallback results and operand ordering.
   Verify additional accumulator merge and window edge cases beyond
   derivative, integral, moving-average and covariance input binding,
+  Decimal128 scaling and bound validation for `$minMaxScaler`,
   date-valued derivative endpoints, covariance rounding
   for growing and sliding frames, ranked selection
   operand ordering, `$shift` option validation and folding,

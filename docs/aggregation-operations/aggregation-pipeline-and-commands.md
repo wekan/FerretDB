@@ -834,7 +834,27 @@ Use `$minMaxScaler` in `$setWindowFields` to map the smallest and largest
 input values in a window to 0 and 1. To choose another output range, supply
 both `min` and `max` as constant numeric expressions, with `max` greater
 than `min`. If all values in a window are equal, the result is the lower
-output bound. Missing and non-numeric inputs fail the aggregation.
+output bound with its original BSON type. Missing and non-numeric inputs
+fail the aggregation. Decimal128 readings and bounds participate in BSON
+arithmetic at each step. For decimal precision throughout the calculation,
+convert the input to Decimal128 before scaling.
+
+Command `let` variables can supply constant bounds. The input can also use
+variables from a correlated `$lookup`. For example, this command maps each
+account's scores to a Decimal128 range from 0 to 100.
+
+```javascript
+db.readings.aggregate([
+  { $setWindowFields: {
+    partitionBy: "$accountId",
+    output: {
+      scaled: { $minMaxScaler: {
+        input: { $toDecimal: "$score" }, min: "$$lower", max: "$$upper"
+      } }
+    }
+  } }
+], { let: { lower: NumberDecimal("0"), upper: NumberDecimal("100") } })
+```
 
 Use the object form with an `input` expression, as accepted by MongoDB 8.3.
 A document or range window must include the current row. Without an explicit

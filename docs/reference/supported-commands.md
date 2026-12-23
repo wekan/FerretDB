@@ -3064,6 +3064,7 @@ numeric readings.
 | `$meta`                   | ⚠️     | Supports `vectorSearchScore`, `score`, and `scoreDetails` in aggregation. |
 | `$millisecond`            | ✅     | Supported |
 | `$min`                    | ✅     | Supported |
+| `$minMaxScaler` | ✅ | Scales numeric inputs within a window containing the current row. Supports Decimal128 and constant bounds. Equal readings return the lower bound with its BSON type. [Examples](../aggregation-operations/aggregation-pipeline-and-commands.md#normalize-values-with-minmaxscaler) |
 | `$minN`                   | ✅     | Returns the smallest values in BSON order and skips nulls. Emits retained ties in input order. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |
 | `$minute`                 | ✅     | Supported |
 | `$mod`                    | ✅     | Returns the remainder using the widest input numeric type. A zero divisor or nonnumeric operand raises an error. Returns Decimal128 when either operand is Decimal128. |

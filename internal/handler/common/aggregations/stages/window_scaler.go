@@ -16,7 +16,6 @@ package stages
 
 import (
 	"context"
-	"math"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -29,37 +28,43 @@ type windowScaler struct {
 	max   any
 }
 
-func parseWindowScaler(value any, window *windowSpec) (*windowScaler, error) {
+func parseWindowScaler(ctx context.Context, value any, window *windowSpec) (*windowScaler, error) {
 	doc, ok := value.(*types.Document)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrTypeMismatch, "$minMaxScaler requires an object", "$minMaxScaler")
 	}
-	input, err := doc.Get("input")
-	if err != nil {
-		return nil, windowScalerError("$minMaxScaler requires an 'input' expression")
+	if key, duplicate := doc.DuplicateKey(); duplicate {
+		return nil, handlererrors.NewCommandErrorMsg(40413, "duplicate $minMaxScaler field: "+key)
 	}
 	for _, key := range doc.Keys() {
 		switch key {
 		case "input", "min", "max":
 		default:
-			return nil, windowScalerError("unknown $minMaxScaler field: " + key)
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParseInput, "unknown $minMaxScaler field: "+key)
 		}
 	}
-	scaler := &windowScaler{input: input, min: int32(0), max: int32(1)}
+	input, err := doc.Get("input")
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrMissingField, "$minMaxScaler requires an 'input' expression")
+	}
+	if err := operators.ValidateExpressionSyntax(ctx, input); err != nil {
+		return nil, err
+	}
+	scaler := &windowScaler{min: int32(0), max: int32(1)}
 	if doc.Has("min") || doc.Has("max") {
 		if !doc.Has("min") || !doc.Has("max") {
 			return nil, windowScalerError("$minMaxScaler requires both 'min' and 'max' when specifying an output range")
 		}
-		scaler.min, err = scalerBound(doc, "min")
+		scaler.min, err = scalerBound(ctx, doc, "min")
 		if err != nil {
 			return nil, err
 		}
-		scaler.max, err = scalerBound(doc, "max")
+		scaler.max, err = scalerBound(ctx, doc, "max")
 		if err != nil {
 			return nil, err
 		}
-		if types.CompareForAggregation(scaler.min, scaler.max) != types.Less {
+		if compareScalerNumbers(scaler.min, scaler.max) != types.Less {
 			return nil, windowScalerError("$minMaxScaler 'max' must be greater than 'min'")
 		}
 	}
@@ -67,24 +72,35 @@ func parseWindowScaler(value any, window *windowSpec) (*windowScaler, error) {
 	if window != nil {
 		containsCurrent := window.lower.offset <= 0 && window.upper.offset >= 0
 		if frame := window.rangeFrame; frame != nil {
-			lower, _ := toFloat64(frame.lower)
-			upper, _ := toFloat64(frame.upper)
+			lower, _ := operators.PercentileNumericValue(frame.lower)
+			upper, _ := operators.PercentileNumericValue(frame.upper)
 			containsCurrent = lower <= 0 && upper >= 0
 		}
 		if !containsCurrent {
 			return nil, windowScalerError("$minMaxScaler window must include the current document")
 		}
 	}
+	scaler.input, err = operators.FoldPipelineExpressionContext(ctx, input)
+	if err != nil {
+		return nil, pipelineOptimizationError(err)
+	}
 	return scaler, nil
 }
 
-func scalerBound(doc *types.Document, key string) (any, error) {
+func scalerBound(ctx context.Context, doc *types.Document, key string) (any, error) {
 	operand, _ := doc.Get(key)
-	value, err := operators.EvaluateConstant(operand, types.MakeDocument(0))
+	folded, constant, err := operators.ParseConstantExpression(ctx, operand)
 	if err != nil {
+		return nil, err
+	}
+	if !constant {
 		return nil, windowScalerError("$minMaxScaler '" + key + "' must be a constant numeric expression")
 	}
-	if number, ok := toFloat64(value); !ok || math.IsNaN(number) {
+	value, err := operators.EvaluateExpressionContext(ctx, folded, types.MakeDocument(0))
+	if err != nil {
+		return nil, err
+	}
+	if !windowStatisticsNumeric(value) {
 		return nil, windowScalerError("$minMaxScaler '" + key + "' must be numeric")
 	}
 	return value, nil
@@ -108,7 +124,7 @@ func computeWindowScaler(ctx context.Context, part, outputs []*types.Document, o
 		if err != nil {
 			return err
 		}
-		if _, ok := toFloat64(value); !ok {
+		if !windowStatisticsNumeric(value) {
 			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(10487001),
 				"$minMaxScaler 'input' must evaluate to a number", "$minMaxScaler")
 		}
@@ -149,7 +165,11 @@ func computeWindowScaler(ctx context.Context, part, outputs []*types.Document, o
 			}
 			maximum = maximum[1:]
 		}
-		outputs[i].Set(out.field, out.scaler.scale(values[i], values[minimum[0]], values[maximum[0]]))
+		scaled, err := out.scaler.scaleWindow(values[i], values[minimum[0]], values[maximum[0]])
+		if err != nil {
+			return err
+		}
+		outputs[i].Set(out.field, scaled)
 	}
 	return nil
 }
@@ -163,20 +183,49 @@ func appendScalerExtremum(queue []int, values []any, next int, direction types.C
 
 // MongoDB orders NaN before all other numeric values.
 func compareScalerNumbers(left, right any) types.CompareResult {
-	a, _ := toFloat64(left)
-	b, _ := toFloat64(right)
+	a, b := integralInputNaN(left), integralInputNaN(right)
 	switch {
-	case math.IsNaN(a) && math.IsNaN(b):
+	case a && b:
 		return types.Equal
-	case math.IsNaN(a):
+	case a:
 		return types.Less
-	case math.IsNaN(b):
+	case b:
 		return types.Greater
 	default:
 		return types.CompareForAggregation(left, right)
 	}
 }
 
+// Window scaling preserves the type of the lower bound for a constant
+// frame and promotes each arithmetic step independently for mixed inputs.
+func (s *windowScaler) scaleWindow(value, low, high any) (any, error) {
+	if compareScalerNumbers(low, high) == types.Equal {
+		return s.min, nil
+	}
+	delta, err := windowArithmetic("$subtract", value, low)
+	if err != nil {
+		return nil, err
+	}
+	span, err := windowArithmetic("$subtract", high, low)
+	if err != nil {
+		return nil, err
+	}
+	ratio, err := windowArithmetic("$divide", delta, span)
+	if err != nil {
+		return nil, err
+	}
+	width, err := windowArithmetic("$subtract", s.max, s.min)
+	if err != nil {
+		return nil, err
+	}
+	scaled, err := windowArithmetic("$multiply", ratio, width)
+	if err != nil {
+		return nil, err
+	}
+	return windowArithmetic("$add", scaled, s.min)
+}
+
+// Score normalization always returns a double.
 func (s *windowScaler) scale(value, low, high any) float64 {
 	min, _ := toFloat64(s.min)
 	if compareScalerNumbers(low, high) == types.Equal {
