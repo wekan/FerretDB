@@ -813,6 +813,67 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{privilege}}}).Err())
 	}
 	const grantCatalog, revokeCatalog = "grantPrivilegesToRole", "revokePrivilegesFromRole"
+	t.Run("BuiltinAccountRoles", func(t *testing.T) {
+		local := client.Database(db.Name())
+		change := func(cmd string, role any) error {
+			return db.RunCommand(ctx, bson.D{{cmd, user}, {"roles", bson.A{role}}}).Err()
+		}
+		const grant, revoke = "grantRolesToUser", "revokeRolesFromUser"
+		list := bson.D{{"usersInfo", 1}}
+		all := bson.D{{"usersInfo", bson.M{"forAllDBs": true}}, {"filter", bson.M{"user": user}}}
+		data := bson.D{{"find", "owner_data"}}
+		stats := bson.D{{"dbStats", 1}}
+		other := client.Database("other")
+		require.NoError(t, change(grant, "userAdmin"))
+		require.NoError(t, local.RunCommand(ctx, list).Err())
+		require.NoError(t, local.RunCommand(ctx, bson.D{{"listCollections", 1}, {"nameOnly", true}, {"authorizedCollections", true}}).Err())
+		denied(local.RunCommand(ctx, bson.D{{"listCollections", 1}}).Err())
+		denied(observer.RunCommand(ctx, all).Err())
+		denied(other.RunCommand(ctx, list).Err())
+		denied(local.RunCommand(ctx, data).Err())
+		denied(local.RunCommand(ctx, stats).Err())
+		create := bson.D{{"createRole", "accountHelper"}, {"roles", bson.A{"read"}}, {"privileges", bson.A{}}}
+		require.NoError(t, local.RunCommand(ctx, create).Err())
+		defer db.RunCommand(ctx, bson.D{{"dropRole", "accountHelper"}})
+		replace := bson.D{{"updateRole", "accountHelper"}, {"roles", bson.A{}}}
+		denied(local.RunCommand(ctx, replace).Err())
+		var result struct {
+			Roles []struct{ Privileges []struct{ Actions []string } }
+		}
+		require.NoError(t, local.RunCommand(ctx, bson.D{{"rolesInfo", "userAdmin"}, {"showPrivileges", true}}).Decode(&result))
+		require.Len(t, result.Roles, 1)
+		require.Len(t, result.Roles[0].Privileges, 1)
+		require.Contains(t, result.Roles[0].Privileges[0].Actions, "createUser")
+		require.NotContains(t, result.Roles[0].Privileges[0].Actions, "find")
+		require.NoError(t, change(revoke, "userAdmin"))
+		denied(local.RunCommand(ctx, list).Err())
+		require.NoError(t, change(grant, "dbOwner"))
+		require.NoError(t, local.RunCommand(ctx, list).Err())
+		require.NoError(t, local.RunCommand(ctx, stats).Err())
+		_, err := local.Collection("owner_data").InsertOne(ctx, bson.M{"v": 1})
+		require.NoError(t, err)
+		defer db.Collection("owner_data").Drop(ctx)
+		require.NoError(t, local.RunCommand(ctx, data).Err())
+		denied(other.RunCommand(ctx, data).Err())
+		require.NoError(t, change(revoke, "dbOwner"))
+		require.Error(t, change(grant, "userAdminAnyDatabase"))
+		global := bson.M{"role": "userAdminAnyDatabase", "db": "admin"}
+		require.NoError(t, change(grant, global))
+		require.NoError(t, local.RunCommand(ctx, replace).Err())
+		require.NoError(t, other.RunCommand(ctx, list).Err())
+		var accounts struct{ Users []bson.M }
+		require.NoError(t, observer.RunCommand(ctx, all).Decode(&accounts))
+		require.Len(t, accounts.Users, 1)
+		require.Equal(t, db.Name(), accounts.Users[0]["db"])
+		denied(local.RunCommand(ctx, data).Err())
+		denied(local.RunCommand(ctx, stats).Err())
+		require.NoError(t, change(revoke, global))
+		denied(observer.RunCommand(ctx, all).Err())
+		require.NoError(t, admin.RunCommand(ctx, define(grantCatalog, "viewUser")[:2]).Err())
+		require.NoError(t, observer.RunCommand(ctx, all).Err())
+		denied(local.RunCommand(ctx, list).Err())
+		require.NoError(t, admin.RunCommand(ctx, define(revokeCatalog, "viewUser")[:2]).Err())
+	})
 	t.Run("DelegateRoles", func(t *testing.T) {
 		local := client.Database(db.Name())
 		run := func(cmd bson.D) error { return local.RunCommand(ctx, cmd).Err() }

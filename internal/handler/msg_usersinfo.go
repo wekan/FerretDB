@@ -149,10 +149,10 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		// the caller's filter. A self-only request uses the authenticated record.
 		username, _ := self.Get("user")
 		scope, _ := self.Get("db")
-		if allDBs || singleDB && !common.HasCollectionAction(connCtx, dbName, "", "viewUser") {
+		if allDBs && !common.HasClusterAction(connCtx, "viewUser") || singleDB && !common.HasCollectionAction(connCtx, dbName, "", "viewUser") {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to list users")
 		}
-		selfOnly := !singleDB
+		selfOnly := !singleDB && !allDBs
 		for _, u := range users {
 			if u.username == username && u.db == scope {
 				continue
@@ -441,9 +441,9 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 		}
 		if show {
 			refs.Append("read")
-			refs.Append("readWrite", "dbAdmin")
+			refs.Append("readWrite", "dbAdmin", "userAdmin", "dbOwner")
 			if db == "admin" {
-				refs.Append("dbAdminAnyDatabase", "readAnyDatabase", "readWriteAnyDatabase", "clusterMonitor", "hostManager", "clusterManager", "clusterAdmin")
+				refs.Append("userAdminAnyDatabase", "dbAdminAnyDatabase", "readAnyDatabase", "readWriteAnyDatabase", "clusterMonitor", "hostManager", "clusterManager", "clusterAdmin")
 			}
 		}
 	}
@@ -480,21 +480,26 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 		}
 		if privileges {
 			actions := types.MakeArray(2)
-			if grant.Global {
-				scope = ""
-			}
-			if !builtin || len(grant.ClusterActions) > 0 {
-				if len(grant.ClusterActions) > 0 {
-					appendDiagnosticPrivileges(actions, grant.ClusterActions)
-				}
+			if grant.UserAdmin {
+				actions = databasePrivileges(ctx, common.RoleReferences([]common.RoleReference{key}))
 			} else {
-				appendDatabasePrivileges(actions, scope, !grant.Admin, grant.Write, grant.Admin)
-			}
-			if grant.Global && !grant.Write {
-				appendListDatabases(actions)
-			}
-			if !builtin {
-				appendCollectionPrivileges(actions, common.CustomRoles(ctx)[key].Collections)
+				if grant.Global {
+					scope = ""
+				}
+				if !builtin || len(grant.ClusterActions) > 0 {
+					if len(grant.ClusterActions) > 0 {
+						appendDiagnosticPrivileges(actions, grant.ClusterActions)
+					}
+				} else {
+					appendDatabasePrivileges(actions, scope, !grant.Admin, grant.Write, grant.Admin)
+				}
+				if grant.Global && !grant.Write {
+					appendListDatabases(actions)
+				}
+				if !builtin {
+					appendCollectionPrivileges(actions, common.CustomRoles(ctx)[key].Collections)
+				}
+
 			}
 			role.Set("privileges", actions)
 			inherited := actions.DeepCopy()
@@ -556,6 +561,20 @@ func databasePrivileges(ctx context.Context, roles *types.Array) *types.Array {
 		if !ok {
 			continue
 		}
+		if grant.UserAdmin {
+			scopes := []string{db}
+			if grant.Global {
+				scopes = []string{"", "local", "config"}
+			}
+			for _, scope := range scopes {
+				resource := common.CollectionResource{DB: scope}
+				scoped[resource] = append(scoped[resource], common.UserAdminActions()...)
+			}
+			if !grant.Write {
+				cluster = append(cluster, grant.ClusterActions...)
+				continue
+			}
+		}
 		if _, builtin := common.LookupDatabaseRole(db, name); !builtin || len(grant.ClusterActions) > 0 {
 			for resource, actions := range common.CustomRoles(ctx)[common.RoleReference{DB: db, Name: name}].Collections {
 				scoped[resource] = append(scoped[resource], actions...)
@@ -570,7 +589,7 @@ func databasePrivileges(ctx context.Context, roles *types.Array) *types.Array {
 			databases = append(databases, db)
 		}
 		g := grants[db]
-		g.read = g.read || !grant.Admin
+		g.read = g.read || !grant.Admin || grant.Write
 		g.write = g.write || grant.Write
 		g.admin = g.admin || grant.Admin
 		grants[db] = g

@@ -215,12 +215,10 @@ func (h *Handler) MsgRole(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, er
 		return nil, err
 	}
 	switch name {
-	case "root", "userAdminAnyDatabase", "backup", "restore", "enableSharding", "directShardOperations":
+	case "root", "backup", "restore", "enableSharding", "directShardOperations":
 		if scope == "admin" {
 			return nil, roleError("Reserved role name")
 		}
-	case "dbOwner", "userAdmin":
-		return nil, roleError("Reserved role name")
 	}
 	if _, builtin := common.LookupDatabaseRole(scope, name); builtin || name == "" || strings.ContainsRune(name, 0) || strings.HasPrefix(name, "__") {
 		return nil, roleError("Invalid or reserved role name")

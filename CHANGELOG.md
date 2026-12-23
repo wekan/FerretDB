@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support local SCRAM `userAdmin`, `userAdminAnyDatabase` and `dbOwner`
+  grants and report their account privileges. Allow all-database
+  `usersInfo` listings with the cluster-level `viewUser` action.
+
 - Support delegated creation and deletion of local SCRAM roles,
   incremental privilege and parent changes, and full role replacement
   with `updateRole` and `updateUser`. Check each grant's scope and

@@ -29,8 +29,8 @@ type roleKey struct{}
 // DatabaseRole describes a supported data grant. Global grants are defined
 // only on admin, even when assigned to a user from another database.
 type DatabaseRole struct {
-	Global, Write, Admin bool
-	ClusterActions       []string
+	Global, Write, Admin, UserAdmin bool
+	ClusterActions                  []string
 }
 
 // Keep the advertised privileges and command checks on the same action list.
@@ -52,6 +52,12 @@ func LookupDatabaseRole(db, name string) (DatabaseRole, bool) {
 		return DatabaseRole{ClusterActions: actions}, db == "admin"
 	}
 	switch name {
+	case "dbOwner":
+		return DatabaseRole{Write: true, Admin: true, UserAdmin: true}, true
+	case "userAdmin":
+		return DatabaseRole{UserAdmin: true}, true
+	case "userAdminAnyDatabase":
+		return DatabaseRole{Global: true, UserAdmin: true, ClusterActions: []string{"listDatabases", "viewUser"}}, db == "admin"
 	case "dbAdmin", "dbAdminAnyDatabase":
 		global := name == "dbAdminAnyDatabase"
 		return DatabaseRole{Global: global, Admin: true}, !global || db == "admin"
@@ -130,7 +136,7 @@ func HasDatabaseRole(ctx context.Context, db string, write bool) bool {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
 		scope := must.NotFail(role.Get("db")).(string)
 		grant, ok := LookupDatabaseRole(scope, must.NotFail(role.Get("role")).(string))
-		if !ok || grant.Admin || len(grant.ClusterActions) > 0 || write && !grant.Write {
+		if !ok || len(grant.ClusterActions) > 0 || !grant.Write && (write || grant.Admin || grant.UserAdmin) {
 			continue
 		}
 		if grant.Global {
@@ -258,9 +264,14 @@ func HasClusterAction(ctx context.Context, action string) bool {
 
 type customRoleKey struct{}
 
+// UserAdminActions lists the database privileges shared by userAdmin and dbOwner.
+func UserAdminActions() []string {
+	return []string{"changeCustomData", "changePassword", "createRole", "createUser", "dropRole", "dropUser", "grantRole", "revokeRole", "setAuthenticationRestriction", "viewRole", "viewUser"}
+}
+
 // SupportedClusterAction limits local grants to actions enforced by built-in roles.
 func SupportedClusterAction(action string) bool {
-	return slices.Contains(clusterActions["clusterAdmin"], action)
+	return action == "viewUser" || slices.Contains(clusterActions["clusterAdmin"], action)
 }
 
 // CollectionResource matches a named collection, or ordinary collections
@@ -310,6 +321,14 @@ func hasNamespaceGrant(ctx context.Context, db, collection, action string) bool 
 	for i := range roles.Len() {
 		ref := must.NotFail(roles.Get(i)).(*types.Document)
 		key := RoleReference{DB: must.NotFail(ref.Get("db")).(string), Name: must.NotFail(ref.Get("role")).(string)}
+		if grant, ok := LookupDatabaseRole(key.DB, key.Name); ok && grant.UserAdmin && (grant.Global || key.DB == db) {
+			if action == "" && !strings.HasPrefix(collection, "system.") && !strings.HasPrefix(collection, "$") {
+				return true
+			}
+			if collection == "" && slices.Contains(UserAdminActions(), action) {
+				return true
+			}
+		}
 		for resource, actions := range catalog[key].Collections {
 			if action != "" && !slices.Contains(actions, action) {
 				continue

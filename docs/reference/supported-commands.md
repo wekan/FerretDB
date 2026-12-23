@@ -2005,11 +2005,43 @@ Grant `viewUser` for account inspection or `viewRole` for role inspection.
 Each requires a database resource with an empty collection name. Qualified
 selectors use the database named in the selector. A grant on `reports`
 does not authorize inspecting another database's accounts. Inspection grants alone cannot change users or roles.
-Listing users with `forAllDBs: true` requires the setup account.
+Listing users with `forAllDBs: true` requires the setup account or
+`viewUser` on `{ cluster: true }`. A cluster-only grant permits that
+listing but does not authorize individual database selectors.
 
 **Treat `viewUser` as sensitive.** Credentials are hidden by default.
 Explicit `showCredentials: true` returns sensitive SCRAM data for selected
 accounts. Keep that output out of logs.
+
+#### Built-in account administration roles
+
+With local SCRAM, the setup account can assign a built-in role to a
+user in a different authentication database. For example, grant the
+`staff` user `manager` account administration on `reports`.
+
+```javascript
+const staff = db.getSiblingDB("staff")
+const accountAdmin = { role: "userAdmin", db: "reports" }
+staff.runCommand({ grantRolesToUser: "manager", roles: [accountAdmin] })
+```
+
+| Role | Scope and access |
+| --- | --- |
+| `userAdmin` | Manage users and roles in one database. List authorized collection names. No ordinary document reads, writes or database statistics. |
+| `dbOwner` | Combine the supported permissions of `userAdmin`, `readWrite` and `dbAdmin` in one database, including database deletion. |
+| `userAdminAnyDatabase` | Defined on `admin`. Manage accounts across databases, list databases and inspect users with `forAllDBs: true`. No ordinary document reads or writes. |
+
+**These roles can grant additional access to their holders.** Assign
+them only to trusted administrators. For a single task, consider a
+custom role with just the actions described below. To remove the example
+grant, run `staff.runCommand({ revokeRolesFromUser: "manager", roles: [accountAdmin] })`.
+
+Use incremental changes with database-local roles. Replacing a complete
+role list requires cross-database revocation authority, which
+`userAdminAnyDatabase` includes. Setup identity protections still apply.
+FerretDB reports the supported account administration actions. Direct
+access to internal user and role collections, authentication schema
+upgrades and user cache invalidation remain unavailable to these roles.
 
 #### Delegate account changes
 
