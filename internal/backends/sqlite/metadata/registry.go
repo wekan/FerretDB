@@ -1472,7 +1472,10 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 					return err
 				}
 			}
-			if index.Unique && (len(index.PartialFilterExpression) != 0 || len(index.Collation) != 0) && !c.TimeSeries() {
+			// Enforce ordinary secondary uniqueness on BSON keys so
+			// missing values and array elements participate in the constraint.
+			secondary := !index.Sparse && index.Name != backends.DefaultIndexName && !slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Text || k.Plane2D || k.Sphere2D || k.Hashed })
+			if index.Unique && (secondary || len(index.PartialFilterExpression) != 0 || len(index.Collation) != 0) && !c.TimeSeries() {
 				index.ConvertedUnique = true
 				if err := prepareUniqueKeys(ctx, tx, c.TableName, index); err != nil {
 					return err

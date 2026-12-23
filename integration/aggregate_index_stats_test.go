@@ -1336,3 +1336,31 @@ func TestCollModUniquePartialConcurrent(t *testing.T) {
 		require.EqualValues(t, 1, res.ModifiedCount)
 	}
 }
+
+func TestUniqueSecondaryKeys(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite, native PostgreSQL or MongoDB")
+	}
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.M{"_id": 1}, bson.M{"_id": 2, "tags": nil}})
+	require.NoError(t, err)
+	create := func() error {
+		_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tags", 1}}, Options: options.Index().SetUnique(true)})
+		return err
+	}
+	require.True(t, mongo.IsDuplicateKeyError(create()))
+	_, err = c.DeleteOne(ctx, bson.M{"_id": 2})
+	require.NoError(t, err)
+	require.NoError(t, create())
+	_, err = c.InsertOne(ctx, bson.M{"_id": 3, "tags": bson.A{"x", "x", "y"}})
+	require.NoError(t, err)
+	for _, value := range []any{nil, "y", bson.A{"z", "x"}} {
+		_, err = c.InsertOne(ctx, bson.M{"_id": 4, "tags": value})
+		require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+	}
+	_, err = c.UpdateByID(ctx, 3, bson.M{"$set": bson.M{"tags": "z"}})
+	require.NoError(t, err)
+	_, err = c.InsertOne(ctx, bson.M{"_id": 4, "tags": "x"})
+	require.NoError(t, err)
+}

@@ -299,6 +299,8 @@ newest push, and the platforms each test image publishes from its registry.
   SQLite excludes explain and TTL cleanup reads from its counters.
   Unhinted whole-collection fast counts leave counters unchanged, and hinted
   document counts increment them.
+- **Secondary uniqueness:** migrate older SQLite and native PostgreSQL unique
+  expression indexes to BSON key enforcement after checking existing conflicts.
 - **Staged uniqueness:** extend conversion to HANA DocStore.
   Verify staged conversion and locale-aware index rebuilds on hosted
   shared SQL dialects.
@@ -382,7 +384,7 @@ newest push, and the platforms each test image publishes from its registry.
   additional aggregation stages and subpipelines, and result ordering.
 - **Aggregation writes:** extend atomic `$out` replacement with
   destination options and indexes to additional backends, verify the
-  shared SQL path on remote engines and the MySQL path on MariaDB, and
+  shared SQL path on remote engines, and
   verify additional time-series replacement options and concurrent changes.
   Revalidate destination placement and
   indexes against concurrent writers in other server processes. Verify remaining dotted and compound key cases,
@@ -407,7 +409,7 @@ newest push, and the platforms each test image publishes from its registry.
   on SQLite and PostgreSQL. PostgreSQL HNSW coverage includes conjunctions
   with a bounded candidate count and collection-backed union branches.
 - **Collection rename:** extend atomic `dropTarget` replacement to the remaining backends.
-  Verify replacement on MariaDB and remote shared SQL engines.
+  Verify replacement on remote shared SQL engines.
 - **Replica sets and sharding:** implement actual multi-node topology,
   replication, elections and failover, then shard routing and distribution
   with integration tests for node and network failures.

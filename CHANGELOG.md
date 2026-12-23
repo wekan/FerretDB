@@ -4,6 +4,13 @@
 
 ## Upcoming FerretDB release
 
+- Enforce new ordinary secondary unique indexes on SQLite and native
+  PostgreSQL using BSON keys. Missing fields conflict with explicit nulls
+  and overlapping array elements conflict across documents.
+- Fix shared SQL `$out` replacement of indexed collections by comparing
+  matching catalog views. Verify `$out`, `renameCollection` with
+  `dropTarget`, stale index detection and restart cleanup on MariaDB.
+
 - Preserve Ukrainian word positions in synonym rules, queries and fields
   for `$search` and `$searchMeta`. Inflected forms can match the same
   replacement without increasing phrase distance or counting a match twice.

@@ -608,9 +608,10 @@ and `local` are unavailable as `$out` and `$merge` destinations. FerretDB
 creates the destination even when no documents match. It publishes the
 collection after all writes succeed and returns an empty cursor.
 
-On SQLite, PostgreSQL, MySQL, and shared SQL backends, `$out` can also
+On SQLite, PostgreSQL, MySQL, MariaDB and shared SQL backends, `$out` can also
 atomically replace an existing regular collection and preserve secondary
-indexes. Shared SQL replacement was verified on DuckDB and Turso. SQLite
+indexes from the destination. The replacement tests cover unique index failures
+on MariaDB, DuckDB and Turso as well as successful publication. SQLite
 and PostgreSQL also preserve change-stream image settings. Replacement
 leaves the original collection in place if index validation fails or if the
 destination's identity, options, or indexes change during the operation.

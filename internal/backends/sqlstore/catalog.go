@@ -193,7 +193,7 @@ func (c catalog) dropCollectionWithSnapshot(ctx context.Context, database, name 
 			return err
 		}
 		if expected != nil {
-			indexes, err := c.listIndexes(ctx, id, false)
+			indexes, err := c.listIndexes(ctx, id, nil)
 			if err != nil {
 				return err
 			}

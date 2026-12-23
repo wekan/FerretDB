@@ -3228,6 +3228,18 @@ returning results. Older keys remain eligible until the row is rewritten.
 An unbounded hint can still show a collection scan.
 The local suite exercises these plans on Turso and DuckDB.
 
+#### Unique B-tree indexes on SQLite and native PostgreSQL
+
+New ordinary secondary unique indexes use BSON keys for enforcement.
+A missing field and an explicit `null` occupy the same key. An array
+such as `["x", "x", "y"]` reserves both `"x"` and `"y"` for its document.
+A second document containing either value fails with error 11000.
+Updating or deleting the owner releases the keys it no longer uses.
+
+Existing SQL-only unique indexes retain their original constraints.
+Check for conflicting documents before rebuilding those indexes.
+The `_id` index keeps its existing enforcement.
+
 #### Unique B-tree indexes on shared SQL
 
 New ordinary unique indexes use the same BSON comparisons for direct
@@ -3862,7 +3874,7 @@ table of BSON keys for the lifetime of the constraint.
 | `reIndex`                         |                                |                           | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1516) |
 | `renameCollection`                |                                |                           | ✅     |                                                           |
 |                                   | `to`                           |                           | ✅     | [Issue](https://github.com/FerretDB/FerretDB/issues/2563) |
-|                                   | `dropTarget`                   |                           | ⚠️     | SQLite, PostgreSQL, MySQL, and shared SQL backends support atomic namespace replacement within the same database. MySQL cleans up detached tables after commit and retries pending cleanup on restart. |
+|                                   | `dropTarget`                   |                           | ⚠️     | SQLite, PostgreSQL, MySQL, MariaDB and shared SQL backends support atomic namespace replacement within the same database. The source indexes replace the destination indexes. The MySQL backend cleans up detached tables after commit and retries pending cleanup on restart. |
 |                                   | `writeConcern`                 |                           | 🟡     | See [catalog write concern](#catalog-write-concern) |
 |                                   | `comment`                      |                           | ⚠️     | Ignored                                                   |
 | `rotateCertificates`              |                                |                           | ❌     |                                                           |

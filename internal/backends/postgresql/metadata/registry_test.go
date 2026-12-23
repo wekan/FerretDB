@@ -508,9 +508,12 @@ func TestIndexesCreateDrop(t *testing.T) {
 			require.NoError(t, err)
 
 			expected := fmt.Sprintf(
-				`CREATE UNIQUE INDEX %s ON %q.%s USING btree (((_jsonb -> 'foo'::text)))`,
+				`CREATE INDEX %s ON %q.%s USING btree (((_jsonb -> 'foo'::text)))`,
 				tableIndexName, dbName, collection.TableName,
 			)
+			if !r.nativePostgreSQL {
+				expected = "CREATE UNIQUE " + expected[len("CREATE "):]
+			}
 			require.Equal(t, expected, sql)
 		})
 

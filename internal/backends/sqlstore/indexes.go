@@ -95,14 +95,9 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 	if err != nil {
 		return nil, err
 	}
-	indexes, err := catalog.listIndexes(ctx, id, params != nil && params.GeoHistory)
+	indexes, err := catalog.listIndexes(ctx, id, params)
 	if err != nil {
 		return nil, err
-	}
-	if params == nil || !params.CatalogOrder {
-		for i := range indexes {
-			indexes[i].CatalogOrder = 0
-		}
 	}
 	options, err := catalog.optionsByCollectionID(ctx, id)
 	if err != nil {
@@ -111,12 +106,17 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 	return &backends.ListIndexesResult{Indexes: indexes, TextIndexMetadata: true, Validation: options.Validation}, nil
 }
 
-func (c catalog) listIndexes(ctx context.Context, id int64, geoHistory bool) ([]backends.IndexInfo, error) {
+func (c catalog) listIndexes(ctx context.Context, id int64, params *backends.ListIndexesParams) ([]backends.IndexInfo, error) {
 	indexes, err := c.indexDefinitions(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if !geoHistory {
+	if params == nil || !params.CatalogOrder {
+		for i := range indexes {
+			indexes[i].CatalogOrder = 0
+		}
+	}
+	if params == nil || !params.GeoHistory {
 		for i := range indexes {
 			indexes[i].GeoPrefixMultikey = false
 		}

@@ -1418,7 +1418,11 @@ func (r *Registry) indexesCreate(ctx context.Context, p *pgxpool.Pool, dbName, c
 				}
 				sparseFunctionReady = true
 			}
-			if r.nativePostgreSQL && (index.PartialFilterExpression != nil || index.Collation != nil) && index.ordinaryBTree() {
+			// SQL UNIQUE permits repeated missing fields (SQL NULL) and
+			// compares arrays as a whole. Use BSON keys for secondary
+			// uniqueness, including indexes created without options.
+			secondaryUnique := index.Unique && !index.Sparse && index.Name != backends.DefaultIndexName
+			if r.nativePostgreSQL && (secondaryUnique || index.PartialFilterExpression != nil || index.Collation != nil) && index.ordinaryBTree() {
 				if err := index.validatePartialIndex(); err != nil {
 					return err
 				}

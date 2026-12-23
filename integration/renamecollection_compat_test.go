@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 	"github.com/FerretDB/FerretDB/integration/shareddata"
@@ -252,6 +253,11 @@ func TestRenameCollectionDropTarget(t *testing.T) {
 	require.NoError(t, err)
 	_, err = target.InsertOne(ctx, bson.D{{"_id", "target"}})
 	require.NoError(t, err)
+	// A rename carries the source catalog with it, unlike $out.
+	for coll, field := range map[*mongo.Collection]string{source: "newKey", target: "oldKey"} {
+		_, err = coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{field, 1}}, Options: options.Index().SetUnique(true)})
+		require.NoError(t, err)
+	}
 	rename := func(name string) error {
 		return db.Client().Database("admin").RunCommand(ctx, bson.D{
 			{"renameCollection", db.Name() + "." + name},
@@ -269,4 +275,11 @@ func TestRenameCollectionDropTarget(t *testing.T) {
 	require.NoError(t, target.FindOne(ctx, bson.D{{"_id", "source"}}).Err())
 	require.ErrorIs(t, target.FindOne(ctx, bson.D{{"_id", "target"}}).Err(), mongo.ErrNoDocuments)
 	require.ErrorIs(t, source.FindOne(ctx, bson.D{}).Err(), mongo.ErrNoDocuments)
+
+	// The original document lacks both keys. A second missing oldKey is
+	// allowed, while a second missing newKey violates the source index.
+	_, err = target.InsertOne(ctx, bson.D{{"_id", "another"}, {"newKey", 1}})
+	require.NoError(t, err)
+	_, err = target.InsertOne(ctx, bson.D{{"_id", "duplicate"}, {"oldKey", 1}})
+	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
 }

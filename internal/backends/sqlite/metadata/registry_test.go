@@ -1367,7 +1367,7 @@ func TestIndexesCreateDrop(t *testing.T) {
 		require.NoError(t, row.Scan(&sql))
 
 		expected := fmt.Sprintf(
-			`CREATE UNIQUE INDEX "%s" ON "%s" (_ferretdb_sjson->"foo")`,
+			`CREATE INDEX "%s" ON "%s" (_ferretdb_sjson->"foo")`,
 			indexName, collection.TableName,
 		)
 		require.Equal(t, expected, sql)
