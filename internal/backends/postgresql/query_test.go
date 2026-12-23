@@ -183,7 +183,7 @@ func TestPrepareWhereClause(t *testing.T) {
 		"InWithNullPushed": {
 			filter: must.NotFail(types.NewDocument("boardId",
 				must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray("B", types.Null)))))),
-			expected: ` WHERE (_jsonb->'boardId' IN ($1) OR (_jsonb->'boardId' >= '[null]'::jsonb AND _jsonb->'boardId' < '{}'::jsonb AND (_jsonb->'boardId' @> $1)) OR (_jsonb->'boardId' IS NULL OR _jsonb->'boardId' = 'null'::jsonb))`,
+			expected: ` WHERE (_jsonb->'boardId' IN ($1) OR (_jsonb->'boardId' >= '[null]'::jsonb AND _jsonb->'boardId' < '{}'::jsonb AND (_jsonb->'boardId' @> $1)) OR (_jsonb->'boardId' IS NULL OR _jsonb->'boardId' = 'null'::jsonb OR _jsonb->'boardId' @> '[null]'::jsonb))`,
 			args:     []any{`"B"`},
 		},
 		"InNestedElementNotPushed": {

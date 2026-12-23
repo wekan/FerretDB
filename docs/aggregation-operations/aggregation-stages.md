@@ -101,6 +101,25 @@ null and the ranked array operators return empty arrays. With
 `preserveNullAndEmptyArrays: true`, `$unwind` keeps the undefined field
 and sets the requested array index to null.
 
+### Group keys
+
+With `_id: "$v"`, `$group` combines missing and null values into one
+group. BSON undefined and the empty array each form a separate group.
+Constant keys can also be BSON values such as Decimal128, MinKey,
+MaxKey, Symbol or undefined.
+
+Arrays in a group key evaluate field references and expressions for
+each input document, including nested arrays. In this example the
+first element is the value of `v` and the second is the string `"$v"`.
+
+```javascript
+db.items.aggregate([
+  { $group: { _id: ["$v", { $literal: "$v" }], count: { $sum: 1 } } }
+])
+```
+
+Wrap the entire array in `$literal` to keep all its elements unchanged.
+
 ## Fill
 
 Use `$fill` to populate null or missing fields in aggregation results. For

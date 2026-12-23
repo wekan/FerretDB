@@ -4,6 +4,13 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate expressions in array-valued `$group` keys, preserve literal
+  arrays and accept Decimal128 and legacy BSON constants without a panic.
+  Keep BSON undefined distinct from null and missing fields.
+- Include arrays containing null in PostgreSQL, MySQL and MariaDB
+  `$in: [null]` filters on plain and dotted paths. Cover indexed null
+  and undefined queries before and after updates in the backend tests.
+
 - Preserve embedded NUL bytes in PostgreSQL BSON strings, IDs, arrays,
   nested documents and legacy text types. Handle equality, membership,
   bounded scans and hashed keys. Upgrade all PostgreSQL readers before

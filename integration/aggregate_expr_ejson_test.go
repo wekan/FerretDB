@@ -853,3 +853,36 @@ func TestBSONScopeDisplay(t *testing.T) {
 		})
 	}
 }
+
+func TestBSONGroupKeys(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	u := primitive.Undefined{}
+	_, err := c.InsertMany(ctx, []any{bson.M{"_id": 1, "v": u}, bson.M{"_id": 2, "v": nil}, bson.M{"_id": 3}, bson.M{"_id": 4, "v": bson.A{}}})
+	require.NoError(t, err)
+	group := func(t *testing.T, key any, want ...bson.D) {
+		t.Helper()
+		cursor, err := c.Aggregate(ctx, mongo.Pipeline{{{"$group", bson.D{{"_id", key}, {"n", bson.M{"$sum": 1}}}}}})
+		require.NoError(t, err)
+		var rows []bson.D
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.ElementsMatch(t, want, rows)
+	}
+	row := func(key any, n int32) bson.D { return bson.D{{"_id", key}, {"n", n}} }
+	for _, v := range []any{u, primitive.MinKey{}, primitive.MaxKey{}, primitive.NewDecimal128(0x3040000000000000, 123), primitive.Symbol("key"), primitive.JavaScript("v"), primitive.CodeWithScope{Code: "x", Scope: bson.D{{"x", int32(2)}}}, primitive.DBPointer{DB: "test.items"}} {
+		t.Run(fmt.Sprintf("%T", v), func(t *testing.T) { group(t, v, row(v, 4)) })
+	}
+	t.Run("field", func(t *testing.T) { group(t, "$v", row(u, 1), row(nil, 2), row(bson.A{}, 1)) })
+	t.Run("array", func(t *testing.T) {
+		group(t, bson.A{"$v", bson.M{"$literal": "$name"}}, row(bson.A{u, "$name"}, 1), row(bson.A{nil, "$name"}, 2), row(bson.A{bson.A{}, "$name"}, 1))
+	})
+	t.Run("nested", func(t *testing.T) {
+		key := func(v any) bson.D { return bson.D{{"pair", bson.A{v, bson.A{v}}}} }
+		group(t, key("$v"), row(key(u), 1), row(key(nil), 2), row(key(bson.A{}), 1))
+	})
+	t.Run("literal", func(t *testing.T) {
+		group(t, bson.M{"$literal": bson.A{"$v", u}}, row(bson.A{"$v", u}, 4))
+		literal := bson.A{bson.D{{"$notAnOperator", int32(1)}}}
+		group(t, bson.M{"$literal": literal}, row(literal, 4))
+	})
+}

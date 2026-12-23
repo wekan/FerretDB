@@ -12,10 +12,10 @@ newest push, and the platforms each test image publishes from its registry.
 - **BSON compatibility:** verify legacy BSON storage on remote shared SQL engines.
   SQLite, PostgreSQL, MySQL, MariaDB, Turso, and DuckDB are covered.
   Verify Symbol indexing on remote shared SQL engines.
-  Verify remaining legacy BSON undefined
-  behavior in aggregation expressions and backend index paths beyond the
-  covered SQLite B-tree bounds, sparse unique constraints, compound sorts,
-  and hashed index maintenance.
+  Verify legacy BSON undefined in remaining aggregation expressions
+  beyond the documented group, window, fill and unwind cases. Check
+  index bounds, membership, sparse uniqueness, sorting and hashed
+  index maintenance on remote shared SQL engines.
 
 - **Expression parity:** extend constant folding beyond the supported
   arithmetic, trigonometric, comparison, logical, string, type, size and conversion

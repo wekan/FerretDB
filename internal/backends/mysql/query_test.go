@@ -209,7 +209,7 @@ func TestPrepareWhereClause(t *testing.T) {
 				must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray("B", types.Null)))))),
 			expected: ` WHERE (JSON_CONTAINS(JSON_EXTRACT(_ferretdb_sjson, ?), JSON_EXTRACT(?, '$'), '$') ` +
 				`OR (JSON_EXTRACT(_ferretdb_sjson, ?) IS NULL ` +
-				`OR JSON_TYPE(JSON_EXTRACT(_ferretdb_sjson, ?)) = 'NULL'))`,
+				`OR JSON_CONTAINS(JSON_EXTRACT(_ferretdb_sjson, ?), 'null', '$')))`,
 			args: []any{`$."boardId"`, `"B"`, `$."boardId"`, `$."boardId"`},
 		},
 

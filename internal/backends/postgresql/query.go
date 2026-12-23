@@ -656,7 +656,7 @@ func filterInIndexed(p *metadata.Placeholder, field string, arr *types.Array) (s
 	}
 
 	if hasNull {
-		arms = append(arms, fmt.Sprintf(`(%[1]s IS NULL OR %[1]s = 'null'::jsonb)`, expr))
+		arms = append(arms, fmt.Sprintf(`(%[1]s IS NULL OR %[1]s = 'null'::jsonb OR %[1]s @> '[null]'::jsonb)`, expr))
 	}
 
 	if len(arms) == 0 {
@@ -709,7 +709,7 @@ func filterIn(p *metadata.Placeholder, key any, keyOperator string, arr *types.A
 
 	if hasNull {
 		arms = append(arms, fmt.Sprintf(
-			`(%[1]s%[2]s%[3]s IS NULL OR %[1]s%[2]s%[4]s = 'null'::jsonb)`,
+			`(%[1]s%[2]s%[3]s IS NULL OR %[1]s%[2]s%[4]s = 'null'::jsonb OR %[1]s%[2]s%[4]s @> '[null]'::jsonb)`,
 			metadata.DefaultColumn, keyOperator, p.Next(), p.Next()))
 		args = append(args, key, key)
 	}

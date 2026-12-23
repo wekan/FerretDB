@@ -134,6 +134,17 @@ Hashed indexes use the original bytes. String range scans include encoded
 values as candidates and check the bounds in BSON order. Dotted equality
 and membership filters with NUL may require additional reads.
 
+### Null and BSON undefined in indexed queries
+
+`{ v: { $in: [null] } }` matches a missing field, an explicit null, or
+an array containing null. It excludes BSON undefined (type 6), an empty
+array, and an array containing only undefined. The same rule applies to
+a nested field such as `"nested.v"`.
+
+Use `{ v: { $type: "undefined" } }` to find legacy undefined values,
+including array elements. Use `{ v: { $exists: false } }` to find only
+documents where the field is absent.
+
 ### MinKey and MaxKey range predicates
 
 The query operators `$gt`, `$gte`, `$lt` and `$lte` compare across BSON

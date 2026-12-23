@@ -822,3 +822,51 @@ func TestLargeSecondaryKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestIndexUndefinedMembership(t *testing.T) {
+	t.Parallel()
+	requireIndexBoundsBackend(t)
+	ctx, c := setup.Setup(t)
+	u := primitive.Undefined{}
+	_, err := c.InsertMany(ctx, []any{bson.M{"_id": 1, "v": u}, bson.M{"_id": 2, "v": nil}, bson.M{"_id": 3}, bson.M{"_id": 4, "v": bson.A{}}, bson.M{"_id": 5, "v": bson.A{u}}, bson.M{"_id": 6, "v": bson.A{nil}}})
+	require.NoError(t, err)
+	index, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}, {"_id", 1}}})
+	require.NoError(t, err)
+	check := func(filter any, ids ...int) {
+		t.Helper()
+		cursor, err := c.Find(ctx, bson.M{"v": filter}, options.Find().SetHint(index))
+		require.NoError(t, err)
+		var rows []struct {
+			ID int `bson:"_id"`
+		}
+		require.NoError(t, cursor.All(ctx, &rows))
+		var got []int
+		for _, row := range rows {
+			got = append(got, row.ID)
+		}
+		require.ElementsMatch(t, ids, got)
+	}
+	check(nil, 2, 3, 6)
+	check(bson.M{"$type": "undefined"}, 1, 5)
+	check(bson.M{"$type": "null"}, 2, 6)
+	check(bson.M{"$in": bson.A{nil}}, 2, 3, 6)
+	check(bson.M{"$ne": nil}, 1, 4, 5)
+	check(bson.M{"$exists": false}, 3)
+	_, err = c.UpdateOne(ctx, bson.M{"_id": 3}, bson.M{"$set": bson.M{"v": u}})
+	require.NoError(t, err)
+	check(bson.M{"$type": 6}, 1, 3, 5)
+	check(nil, 2, 6)
+
+	_, err = c.InsertMany(ctx, []any{
+		bson.M{"_id": 7, "nested": bson.M{"v": bson.A{nil}}},
+		bson.M{"_id": 8, "nested": bson.M{"v": bson.A{u}}},
+	})
+	require.NoError(t, err)
+	match := bson.M{"nested.v": bson.M{"$in": bson.A{nil}}, "_id": bson.M{"$gte": 7}}
+	cursor, err := c.Find(ctx, match)
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 1)
+	require.Equal(t, int32(7), rows[0]["_id"])
+}

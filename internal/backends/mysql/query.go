@@ -583,7 +583,7 @@ func filterIn(k string, arr *types.Array) (string, []any, bool) {
 
 	if hasNull {
 		arms = append(arms, fmt.Sprintf(
-			`(JSON_EXTRACT(%[1]s, ?) IS NULL OR JSON_TYPE(JSON_EXTRACT(%[1]s, ?)) = 'NULL')`,
+			`(JSON_EXTRACT(%[1]s, ?) IS NULL OR JSON_CONTAINS(JSON_EXTRACT(%[1]s, ?), 'null', '$'))`,
 			metadata.DefaultColumn))
 		args = append(args, jsonPath(k), jsonPath(k))
 	}

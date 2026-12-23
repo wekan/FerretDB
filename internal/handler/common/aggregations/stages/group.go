@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -90,7 +89,7 @@ func parseGroup(ctx context.Context, stage *types.Document, validateKey bool) (a
 
 		if field == "_id" {
 			if validateKey {
-				if err = validateGroupKey(v); err != nil {
+				if err = validateGroupKey(ctx, v); err != nil {
 					return nil, err
 				}
 			}
@@ -177,7 +176,10 @@ func (g *group) Process(ctx context.Context, iter types.DocumentsIterator, close
 
 // validateGroupKey returns error on invalid group key.
 // If group key is a document, it recursively validates operator and expression.
-func validateGroupKey(groupKey any) error {
+func validateGroupKey(ctx context.Context, groupKey any) error {
+	if array, ok := groupKey.(*types.Array); ok {
+		return operators.ValidateExpressionSyntax(ctx, array)
+	}
 	doc, ok := groupKey.(*types.Document)
 	if !ok {
 		return nil
@@ -189,6 +191,9 @@ func validateGroupKey(groupKey any) error {
 			return processGroupStageError(err)
 		}
 
+		if doc.Has("$literal") || doc.Has("$const") {
+			return nil
+		}
 		if !operators.ContainsJavaScriptFunction(doc) {
 			if _, err := op.Process(nil); err != nil {
 				// TODO https://github.com/FerretDB/FerretDB/issues/3129
@@ -222,8 +227,10 @@ func validateGroupKey(groupKey any) error {
 		fields[k] = struct{}{}
 
 		switch v := v.(type) {
-		case *types.Document:
-			return validateGroupKey(v)
+		case *types.Document, *types.Array:
+			if err := validateGroupKey(ctx, v); err != nil {
+				return err
+			}
 		case string:
 			_, err := aggregations.NewExpression(v, nil)
 			var exprErr *aggregations.ExpressionError
@@ -265,9 +272,6 @@ func (g *group) groupDocuments(ctx context.Context, iter types.DocumentsIterator
 			}
 
 			m.addOrAppend(val, doc)
-		case *types.Array, float64, types.Binary, types.ObjectID, bool, time.Time, types.NullType,
-			types.Regex, int32, types.Timestamp, int64:
-			m.addOrAppend(groupKey, doc)
 		case string:
 			expression, err := aggregations.NewExpression(groupKey, nil)
 			if err != nil {
@@ -292,7 +296,13 @@ func (g *group) groupDocuments(ctx context.Context, iter types.DocumentsIterator
 
 			m.addOrAppend(val, doc)
 		default:
-			panic(fmt.Sprintf("unexpected type %[1]T (%#[1]v)", groupKey))
+			// Arrays contain expressions. Other BSON values are constants,
+			// including legacy scalar types and Decimal128.
+			key, err := operators.EvaluateExpressionContext(ctx, groupKey, doc)
+			if err != nil {
+				return nil, processGroupStageError(err)
+			}
+			m.addOrAppend(key, doc)
 		}
 	}
 
@@ -366,7 +376,11 @@ func evaluateDocument(ctx context.Context, expr, doc *types.Document, nestedFiel
 
 			evaluatedDocument.Set(k, v)
 		default:
-			evaluatedDocument.Set(k, exprVal)
+			value, err := operators.EvaluateExpressionContext(ctx, exprVal, doc)
+			if err != nil {
+				return nil, processGroupStageError(err)
+			}
+			evaluatedDocument.Set(k, value)
 		}
 	}
 
