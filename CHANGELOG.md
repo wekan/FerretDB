@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve the BSON type of tied `$min` and `$max` results in document and
+  range windows. Sliding maxima take the last equal value. Reuse candidates
+  as windows advance to avoid repeatedly evaluating overlapping rows.
+
 - Support `default: "$$REMOVE"` in `$shift` to remove top-level and nested
   output fields when the target row or value is missing. Reject runtime
   variables in defaults with error 9 while allowing them in `output`.

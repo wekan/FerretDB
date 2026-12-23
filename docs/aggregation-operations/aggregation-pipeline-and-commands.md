@@ -583,6 +583,13 @@ Use `{ $add: ["$$lower", 0] }` for a signed offset. Document fields,
 correlated lookup variables and runtime values such as `$$NOW` cannot
 supply constant offsets. These rules also apply to `explain`.
 
+Window `$min` and `$max` ignore missing and null inputs and return null
+when no values remain. Ties can affect the BSON type of the result.
+For example, if the last two values are Int32 1 and Int64 1, a
+`documents: [-1, "current"]` window returns the Int32 for `$min` and
+the Int64 for `$max`. Both operators keep the first equal value when
+the lower bound is `"unbounded"`. The same rules apply to range windows.
+
 Use `["unbounded", "current"]` for a running total. At the extreme
 lower offset `-2147483648`, MongoDB 8.0.40 and 9.0.9 discard preceding
 rows for sliding accumulators including `$sum`, `$integral`, covariance,

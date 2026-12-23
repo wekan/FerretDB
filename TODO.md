@@ -43,6 +43,7 @@ newest push, and the platforms each test image publishes from its registry.
   MongoDB 8.0 string conversions to double, and
   `$convert` fallback results and operand ordering.
   Verify additional accumulator merge and window edge cases beyond
+  minimum and maximum ties across numeric types,
   percentile, set, array and object window input binding,
   derivative, integral, moving-average and covariance input binding,
   Decimal128 scaling and bound validation for `$minMaxScaler`,

@@ -886,6 +886,11 @@ func (s *setWindowFields) computePartition(ctx context.Context, part []*types.Do
 				return err
 			}
 
+		case out.op == "$min" || out.op == "$max":
+			if err := computeWindowExtremum(ctx, part, outputs, out); err != nil {
+				return err
+			}
+
 		case out.op == "$mergeObjects":
 			if err := computeWindowMergeObjects(ctx, part, outputs, out); err != nil {
 				return err
@@ -1291,12 +1296,6 @@ func computeWindowValue(ctx context.Context, op string, input any, windowDocs []
 		}
 		return total.Sum(), nil
 
-	case "$min":
-		return minMaxValues(ctx, values, true)
-
-	case "$max":
-		return minMaxValues(ctx, values, false)
-
 	case "$stdDevPop":
 		return aggregations.WindowStandardDeviation(ctx, values, false, frame.removesRows())
 
@@ -1328,36 +1327,76 @@ func collectOperandValues(ctx context.Context, input any, windowDocs []*types.Do
 	return values, nil
 }
 
-// minMaxValues returns the minimum or maximum value, or null if there are none.
-// Null and missing values are ignored, matching MongoDB $min/$max.
-func minMaxValues(ctx context.Context, values []any, min bool) (any, error) {
+// computeWindowExtremum keeps candidates in best-first order. A newer
+// candidate that beats an older one will also expire no earlier.
+func computeWindowExtremum(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
+	sortValues, err := frameSortValues(ctx, part, out.window)
+	if err != nil {
+		return err
+	}
 	locale := aggregations.ReadCollation(ctx)
-	var result, best any
-
-	for _, v := range values {
+	sliding := out.window.removesRows()
+	maximum := out.op == "$max"
+	type candidate struct {
+		index      int
+		value, key any
+	}
+	var queue []candidate
+	previousLo, previousHi := 0, -1
+	for i := range part {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
-		if _, isNull := v.(types.NullType); isNull {
-			continue
+		lo, hi, err := frameBounds(i, len(part), out.window, sortValues)
+		if err != nil {
+			return err
 		}
-
-		key := locale.Key(v)
-		if result == nil {
-			result, best = v, key
-			continue
+		// Calendar offsets and mixed numeric precision can move a range
+		// boundary backwards. Rebuild when expired rows may re-enter.
+		if lo < previousLo || hi < previousHi {
+			clear(queue)
+			queue = queue[:0]
+			previousHi = lo - 1
 		}
-		cmp := types.CompareForAggregation(key, best)
-		if min && cmp == types.Less || !min && cmp == types.Greater {
-			result, best = v, key
+		for len(queue) > 0 && queue[0].index < lo {
+			queue[0] = candidate{}
+			queue = queue[1:]
 		}
+		for j := max(lo, previousHi+1); j <= hi; j++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			v, found, err := evaluateOperand(ctx, out.input, part[j])
+			if err != nil {
+				return err
+			}
+			if _, null := v.(types.NullType); !found || null {
+				continue
+			}
+			key := locale.Key(v)
+			for len(queue) > 0 {
+				last := len(queue) - 1
+				cmp := types.CompareForAggregation(key, queue[last].key)
+				// Sliding maxima take the last equal value. Other extrema
+				// keep the first, preserving its original BSON type.
+				if maximum && cmp == types.Less || !maximum && cmp == types.Greater || cmp == types.Equal && !(maximum && sliding) {
+					break
+				}
+				queue[last] = candidate{}
+				queue = queue[:last]
+			}
+			if sliding || len(queue) == 0 {
+				queue = append(queue, candidate{j, v, key})
+			}
+		}
+		previousLo, previousHi = lo, hi
+		var result any = types.Null
+		if len(queue) > 0 {
+			result = queue[0].value
+		}
+		outputs[i].Set(out.field, result)
 	}
-
-	if result == nil {
-		return types.Null, nil
-	}
-
-	return result, nil
+	return nil
 }
 
 // toFloat64 converts a numeric value to float64.

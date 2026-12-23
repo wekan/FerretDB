@@ -3510,3 +3510,38 @@ func TestWindowBoundVariables(t *testing.T) {
 		require.Equal(t, int32(9), ce.Code)
 	}
 }
+
+func TestWindowExtrema(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	dec, err := primitive.ParseDecimal128("1.0")
+	require.NoError(t, err)
+	a, b := int32(1), int64(1)
+	_, err = c.InsertMany(ctx, []any{bson.M{"_id": 1}, bson.M{"_id": 2, "x": nil}, bson.M{"_id": 3, "x": a}, bson.M{"_id": 4, "x": b}, bson.M{"_id": 5, "x": dec}, bson.M{"_id": 6}, bson.M{"_id": 7, "x": 3}, bson.M{"_id": 8, "x": 0}})
+	require.NoError(t, err)
+	for _, kind := range []string{"documents", "range"} {
+		t.Run(kind, func(t *testing.T) {
+			field := func(op string, start, end any) bson.M {
+				return bson.M{op: "$x", "window": bson.M{kind: bson.A{start, end}}}
+			}
+			output := bson.M{"low": field("$min", -2, 0), "high": field("$max", -2, 0), "running": field("$max", "unbounded", 0), "ahead": field("$max", 1, 2)}
+			cur, err := c.Aggregate(ctx, bson.A{bson.M{"$setWindowFields": bson.M{"sortBy": bson.M{"_id": 1}, "output": output}}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			for key, want := range map[string]bson.A{
+				"low":     {nil, nil, a, a, a, b, dec, int32(0)},
+				"high":    {nil, nil, a, b, dec, dec, int32(3), int32(3)},
+				"running": {nil, nil, a, a, a, a, int32(3), int32(3)},
+				"ahead":   {a, b, dec, dec, int32(3), int32(3), int32(0), nil},
+			} {
+				var got bson.A
+				for _, row := range rows {
+					require.Contains(t, row, key)
+					got = append(got, row[key])
+				}
+				require.Equal(t, want, got, key)
+			}
+		})
+	}
+}

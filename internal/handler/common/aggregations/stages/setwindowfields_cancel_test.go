@@ -56,13 +56,25 @@ func TestWindowCancellationWithinFrame(t *testing.T) {
 		})
 	}
 
-	for _, op := range []string{"$sum", "$avg", "$min", "$max", "$stdDevPop", "$stdDevSamp"} {
+	for _, op := range []string{"$sum", "$avg", "$stdDevPop", "$stdDevSamp"} {
 		t.Run(op+" reduction", func(t *testing.T) {
 			for _, frame := range []*windowSpec{nil, {}} {
 				ctx, cancel := context.WithCancel(context.Background())
 				// Let operand collection and the first reduction step complete.
 				checkCtx := &cancelAfterChecks{Context: ctx, cancel: cancel, checks: 2*len(docs) + 2}
 				_, err := computeWindowValue(checkCtx, op, "$value", docs, frame)
+				cancel()
+				require.ErrorIs(t, err, context.Canceled)
+			}
+		})
+	}
+
+	for _, op := range []string{"$min", "$max"} {
+		t.Run(op+" cancellation", func(t *testing.T) {
+			for _, frame := range []*windowSpec{nil, {upper: windowBound{unbounded: true}}} {
+				ctx, cancel := context.WithCancel(context.Background())
+				outputs := []*types.Document{types.MakeDocument(1), types.MakeDocument(1), types.MakeDocument(1)}
+				err := computeWindowExtremum(&cancelAfterChecks{Context: ctx, cancel: cancel, checks: 4}, docs, outputs, windowOutput{op: op, input: "$value", field: "v", window: frame})
 				cancel()
 				require.ErrorIs(t, err, context.Canceled)
 			}
