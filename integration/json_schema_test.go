@@ -1115,19 +1115,105 @@ func conversionValidator(t *testing.T, ctx context.Context, c *mongo.Collection)
 	require.NoError(t, err)
 	return func(expr bson.M, input, message string) {
 		t.Helper()
-		filter := bson.M{"$expr": expr}
-		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", filter}}).Err())
-		_, err := c.InsertOne(ctx, bson.M{"s": input})
-		var write mongo.WriteException
-		require.ErrorAs(t, err, &write)
-		require.Len(t, write.WriteErrors, 1)
-		failure := write.WriteErrors[0]
-		require.Equal(t, 121, failure.Code)
-		d := failure.Details.Lookup("details", "details")
-		require.Equal(t, bson.TypeEmbeddedDocument, d.Type, failure.Details.String())
-		require.EqualValues(t, 241, d.Document().Lookup("code").Int32())
-		require.Equal(t, "ConversionFailure", d.Document().Lookup("codeName").StringValue())
-		require.Equal(t, message, d.Document().Lookup("errmsg").StringValue())
+		checkConversionFailure(t, ctx, c, expr, input, 241, message)
+	}
+}
+
+func checkConversionFailure(t *testing.T, ctx context.Context, c *mongo.Collection, expr bson.M, input any, code int32, message string) {
+	t.Helper()
+	filter := bson.M{"$expr": expr}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", filter}}).Err())
+	_, err := c.InsertOne(ctx, bson.M{"s": input})
+	var write mongo.WriteException
+	require.ErrorAs(t, err, &write)
+	require.Len(t, write.WriteErrors, 1)
+	failure := write.WriteErrors[0]
+	require.Equal(t, 121, failure.Code)
+	d := failure.Details.Lookup("details", "details")
+	require.Equal(t, bson.TypeEmbeddedDocument, d.Type, failure.Details.String())
+	require.Equal(t, code, d.Document().Lookup("code").Int32())
+	name := fmt.Sprintf("Location%d", code)
+	if code == 241 {
+		name = "ConversionFailure"
+	}
+	require.Equal(t, name, d.Document().Lookup("codeName").StringValue())
+	require.Equal(t, message, d.Document().Lookup("errmsg").StringValue())
+}
+
+func TestExpressionBinaryFailures(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	check := conversionValidator(t, ctx, c)
+	const mismatch = "Only the 'uuid' format is allowed with the UUID subtype"
+	for _, tc := range []struct {
+		format, input, reason string
+		subtype               int
+	}{
+		{"hex", "xyz", "Hex blob with odd digit count", 0},
+		{"hex", "0z", `The character \x7a failed to parse from hex.`, 0},
+		{"hex", "á", `The character \xc3 failed to parse from hex.`, 0},
+		{"base64", "ab", "invalid base64", 0},
+		{"base64", "AB=C", "Invalid base64 character", 0},
+		{"base64url", "/", "invalid base64", 0},
+		{"base64url", "++//", "Invalid base64 character", 0},
+		{"base64url", "a=b", "Invalid base64 character", 0},
+		{"uuid", "bad", "Invalid UUID string: bad", 4},
+		{"uuid", "abc", mismatch, 0},
+		{"hex", "abc", mismatch, 4},
+		{"auto", "abc", "Invalid format 'auto'", 0},
+	} {
+		spec := bson.M{"input": "$s", "to": bson.M{"type": "binData", "subtype": tc.subtype}, "format": tc.format}
+		check(bson.M{"$convert": spec}, tc.input, fmt.Sprintf("Failed to parse BinData '%s' in $convert with no onError value: %s", tc.input, tc.reason))
+		spec["onError"] = true
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", bson.M{"$expr": bson.M{"$convert": spec}}}}).Err())
+		_, err := c.InsertOne(ctx, bson.M{"s": tc.input})
+		require.NoError(t, err, tc.format)
+	}
+	data := primitive.Binary{Data: []byte{0xff}}
+	target := func(subtype any) bson.M { return bson.M{"type": "binData", "subtype": subtype} }
+	type failure struct {
+		input, to, format, order any
+		code                     int32
+		message                  string
+	}
+	cases := []failure{
+		{data, "string", "utf8", nil, 241, `Failed to convert 'BinData(0, "FF")' to string in $convert with no onError value: BinData does not represent a valid UTF-8 string`},
+		{data, "string", "uuid", nil, 241, `Failed to convert 'BinData(0, "FF")' to string in $convert with no onError value: BinData does not represent a valid UUID`},
+		{data, "string", nil, nil, 4341115, "Format must be speficied when converting from 'binData' to 'string'"},
+		{"ab", "binData", nil, nil, 4341115, "Format must be speficied when converting from 'string' to 'binData'"},
+		{"ab", "binData", 1, nil, 4341114, "$convert requires that 'format' be a string, found: int with value 1"},
+		{"ab", "binData", "bad", nil, 4341125, "Invalid 'format' argument for $convert: bad"},
+		{"ab", target("bad"), "hex", nil, 4341108, "For BinData, $convert's 'subtype' argument must be a number, but is string"},
+		{"ab", target(1.5), "hex", nil, 4341106, "In $convert, numeric 'subtype' argument is not an integer"},
+		{"ab", target(10), "hex", nil, 4341107, "In $convert, numeric value for 'subtype' does not correspond to a BinData type: 10"},
+	}
+	numeric := true
+	if setup.IsMongoDB(t) {
+		var build struct{ Version string }
+		require.NoError(t, c.Database().RunCommand(ctx, bson.M{"buildInfo": 1}).Decode(&build))
+		numeric = !strings.HasPrefix(build.Version, "8.0.")
+	}
+	if numeric {
+		short := primitive.Binary{Data: []byte{1, 2, 3}}
+		for _, to := range []string{"int", "long", "double"} {
+			cases = append(cases, failure{short, to, nil, nil, 241, `Failed to convert 'BinData(0, "010203")' to number in $convert because of invalid length: 3`})
+		}
+		cases = append(cases,
+			failure{data, "int", nil, 1, 9130001, "$convert requires that 'byteOrder' be a string, found: int with value 1"},
+			failure{data, "int", nil, "bad", 9130002, "Invalid 'byteOrder' argument for $convert: bad"})
+	}
+	for _, tc := range cases {
+		spec := bson.M{"input": "$s", "to": tc.to}
+		if tc.format != nil {
+			spec["format"] = tc.format
+		}
+		if tc.order != nil {
+			spec["byteOrder"] = tc.order
+		}
+		if tc.code != 241 {
+			spec["onError"] = true
+		}
+		checkConversionFailure(t, ctx, c, bson.M{"$convert": spec}, tc.input, tc.code, tc.message)
 	}
 }
 

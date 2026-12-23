@@ -81,8 +81,8 @@ newest push, and the platforms each test image publishes from its registry.
   Implement locale-specific collection defaults and index comparison semantics.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
-  Extend error 121 exception coverage to binary conversions and
-  nested operands beyond TestExpressionConversionFailures,
+  Extend error 121 exception coverage to nested operands beyond
+  TestExpressionBinaryFailures, TestExpressionConversionFailures,
   TestExpressionCalendarFailures,
   TestExpressionAutomaticClocks, TestExpressionClockFailures and
   TestExpressionDateDigits.

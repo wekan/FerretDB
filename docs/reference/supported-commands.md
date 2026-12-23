@@ -1052,6 +1052,26 @@ If `input` itself contains `{ $toInt: "$qty" }`, an invalid quantity
 throws before the outer conversion runs. The write then reports the
 nested conversion failure even if the outer `$convert` has `onError`.
 
+For binary conversions, `onError` handles malformed input such as an
+odd number of hex digits, invalid Base64 padding, an invalid UUID or a
+binary value of the wrong length for a number. Without a fallback these
+failures produce code 241. For example, the following expression returns
+null when `$payload` contains `"abc"` because hex requires pairs of digits.
+
+```javascript
+{ $convert: { input: "$payload", to: "binData", format: "hex", onError: null } }
+```
+
+A missing required `format` (4341115), an unknown format (4341125),
+an invalid subtype number (4341107) or an unknown `byteOrder` (9130002)
+still raises an error with `onError` present. In a validator, check the
+nested code inside write error 121. Numeric binary conversion and
+`byteOrder` follow MongoDB 9.0.9 in the tested cases.
+
+Conversion errors can contain the input. FerretDB escapes diagnostic
+strings and redacts binary payloads of subtype 6 (encrypted), subtype 8
+(sensitive) and binary payloads larger than 1024 bytes.
+
 Validators evaluate field references against the document being written.
 For example, with `{ $expr: { $size: "$items" } }`, an array containing
 one item passes. An empty array yields an `expressionResult` of zero.

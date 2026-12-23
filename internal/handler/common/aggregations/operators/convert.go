@@ -519,7 +519,7 @@ func (o *toOp) processWithContext(ctx context.Context, doc *types.Document) (any
 	}
 
 	if b, ok := v.(types.Binary); ok && binaryNumericTarget(o.code) {
-		return decodeBinaryNumber(b.B, o.code, binary.LittleEndian)
+		return decodeBinaryNumber(b, o.code, binary.LittleEndian)
 	}
 	return convertValue(v, o.code)
 }

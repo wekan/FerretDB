@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Distinguish invalid binary data from invalid `$convert` options in
+  collection validators. Report hex, Base64, Base64URL, UUID, UTF-8 and
+  numeric length errors. Redact encrypted, sensitive and oversized
+  binary inputs from conversion diagnostics.
+
 - Report missing digits, trailing characters and range errors for
   string conversions to int, long, double and decimal. Distinguish invalid
   ObjectId lengths from invalid hex digits. Check nested validator errors

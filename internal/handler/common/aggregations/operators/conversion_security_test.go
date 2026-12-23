@@ -379,3 +379,19 @@ func TestNaNPayloadLongConversionRejected(t *testing.T) {
 	_, err = toLongValueConv(value)
 	require.Error(t, err)
 }
+
+func TestBinaryConversionDiagnostics(t *testing.T) {
+	t.Parallel()
+	for _, b := range []types.Binary{
+		{Subtype: types.BinaryEncrypted, B: []byte{0xff}},
+		{Subtype: 8, B: []byte{0xff}},
+		{B: make([]byte, 1025)},
+	} {
+		_, err := decodeBinary(b, "uuid")
+		require.ErrorContains(t, err, "<redacted>")
+		require.NotContains(t, err.Error(), "FF")
+	}
+	_, err := encodeBinary("bad\n", types.BinaryUUID, "uuid")
+	require.ErrorContains(t, err, `bad\n`)
+	require.NotContains(t, err.Error(), "\n")
+}

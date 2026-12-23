@@ -48,7 +48,7 @@ func parseBinaryByteOrder(v any) (binary.ByteOrder, error) {
 	}
 	order, ok := v.(string)
 	if !ok {
-		return nil, handlererrors.NewCommandErrorMsg(9130001, "$convert requires that 'byteOrder' be a string")
+		return nil, handlererrors.NewCommandErrorMsg(9130001, binaryOptionTypeError("byteOrder", v))
 	}
 	switch order {
 	case "little":
@@ -56,7 +56,7 @@ func parseBinaryByteOrder(v any) (binary.ByteOrder, error) {
 	case "big":
 		return binary.BigEndian, nil
 	default:
-		return nil, handlererrors.NewCommandErrorMsg(9130002, "Invalid 'byteOrder' argument for $convert")
+		return nil, handlererrors.NewCommandErrorMsg(9130002, "Invalid 'byteOrder' argument for $convert: "+unquotedDiagnostic(order))
 	}
 }
 
@@ -66,13 +66,13 @@ func parseBinaryFormat(value any) (string, error) {
 	}
 	format, ok := value.(string)
 	if !ok {
-		return "", handlererrors.NewCommandErrorMsg(4341114, "Binary conversion format must be a string")
+		return "", handlererrors.NewCommandErrorMsg(4341114, binaryOptionTypeError("format", value))
 	}
 	switch format {
 	case "auto", "base64", "base64url", "hex", "utf8", "uuid":
 		return format, nil
 	default:
-		return "", handlererrors.NewCommandErrorMsg(4341125, "Invalid binary conversion format")
+		return "", handlererrors.NewCommandErrorMsg(4341125, "Invalid 'format' argument for $convert: "+unquotedDiagnostic(format))
 	}
 }
 
@@ -80,7 +80,7 @@ func parseBinaryFormat(value any) (string, error) {
 func convertBinary(input any, code handlerparams.TypeCode, rawSubtype any, format string, order binary.ByteOrder) (any, error) {
 	_, stringInput := input.(string)
 	if format == "" && (code == handlerparams.TypeCodeString || stringInput) {
-		return nil, handlererrors.NewCommandErrorMsg(4341115, "Format must be specified for string and binary conversion")
+		return nil, handlererrors.NewCommandErrorMsg(4341115, fmt.Sprintf("Format must be speficied when converting from '%s' to '%s'", handlerparams.AliasFromType(input), code.String()))
 	}
 	switch code {
 	case handlerparams.TypeCodeString:
@@ -105,7 +105,7 @@ func convertBinary(input any, code handlerparams.TypeCode, rawSubtype any, forma
 		}
 		return encodeBinary(input, subtype, format)
 	default:
-		return decodeBinaryNumber(input.(types.Binary).B, code, order)
+		return decodeBinaryNumber(input.(types.Binary), code, order)
 	}
 }
 
@@ -118,15 +118,15 @@ func parseBinarySubtype(value any) (types.BinarySubtype, error) {
 	switch value.(type) {
 	case types.Decimal128, int32, int64, float64:
 	default:
-		return 0, handlererrors.NewCommandErrorMsg(4341108, "Binary subtype must be a number")
+		return 0, handlererrors.NewCommandErrorMsg(4341108, fmt.Sprintf("For BinData, $convert's 'subtype' argument must be a number, but is %s", handlerparams.AliasFromType(value)))
 	}
 	n, ok := exactConvertInt32(value)
 	if !ok {
-		return 0, handlererrors.NewCommandErrorMsg(4341106, "Binary subtype must be a 32-bit integer")
+		return 0, handlererrors.NewCommandErrorMsg(4341106, "In $convert, numeric 'subtype' argument is not an integer")
 	}
 
 	if n < 0 || (n > 9 && n < 128) || n > 255 {
-		return 0, handlererrors.NewCommandErrorMsg(4341107, "Invalid binary subtype")
+		return 0, handlererrors.NewCommandErrorMsg(4341107, fmt.Sprintf("In $convert, numeric value for 'subtype' does not correspond to a BinData type: %d", n))
 	}
 
 	subtype := types.BinarySubtype(n)
@@ -160,7 +160,8 @@ func encodeBinaryNumber(input any, subtype types.BinarySubtype, order binary.Byt
 	return types.Binary{B: data, Subtype: subtype}
 }
 
-func decodeBinaryNumber(data []byte, code handlerparams.TypeCode, order binary.ByteOrder) (any, error) {
+func decodeBinaryNumber(input types.Binary, code handlerparams.TypeCode, order binary.ByteOrder) (any, error) {
+	data := input.B
 	if code == handlerparams.TypeCodeDouble {
 		switch len(data) {
 		case 4:
@@ -179,23 +180,49 @@ func decodeBinaryNumber(data []byte, code handlerparams.TypeCode, order binary.B
 			n = int64(int32(order.Uint32(data)))
 		case 8:
 			if code == handlerparams.TypeCodeInt {
-				return nil, binaryNumericLengthError(len(data))
+				return nil, binaryNumericLengthError(input)
 			}
 			n = int64(order.Uint64(data))
 		default:
-			return nil, binaryNumericLengthError(len(data))
+			return nil, binaryNumericLengthError(input)
 		}
 		if code == handlerparams.TypeCodeInt {
 			return int32(n), nil
 		}
 		return n, nil
 	}
-	return nil, binaryNumericLengthError(len(data))
+	return nil, binaryNumericLengthError(input)
 }
 
-func binaryNumericLengthError(length int) error {
-	return handlererrors.NewCommandErrorMsg(conversionFailure,
-		fmt.Sprintf("Failed to convert BinData because of invalid length: %d", length))
+// Avoid exposing encrypted and sensitive payloads or expanding large
+// binary values into unbounded diagnostic strings.
+func binaryDiagnostic(input types.Binary) string {
+	if input.Subtype == types.BinaryEncrypted || input.Subtype == 8 || len(input.B) > 1024 {
+		return fmt.Sprintf("BinData(%d, <redacted>)", input.Subtype)
+	}
+	return fmt.Sprintf(`BinData(%d, "%X")`, input.Subtype, input.B)
+}
+
+func binaryOptionTypeError(name string, value any) string {
+	var formatted string
+	if b, ok := value.(types.Binary); ok {
+		formatted = binaryDiagnostic(b)
+	} else {
+		formatted = types.FormatAnyValue(value)
+	}
+	return fmt.Sprintf("$convert requires that '%s' be a string, found: %s with value %s", name, handlerparams.AliasFromType(value), formatted)
+}
+
+func binaryNumericLengthError(input types.Binary) error {
+	return convertError(fmt.Sprintf("Failed to convert '%s' to number in $convert because of invalid length: %d", binaryDiagnostic(input), len(input.B)))
+}
+
+func binaryStringError(input types.Binary, expected string) error {
+	return convertError(fmt.Sprintf("Failed to convert '%s' to string in $convert with no onError value: BinData does not represent a valid %s", binaryDiagnostic(input), expected))
+}
+
+func binaryParseError(input, reason string) error {
+	return convertError(fmt.Sprintf("Failed to parse BinData %s in $convert with no onError value: %s", quoteDiagnostic(input), reason))
 }
 
 func encodeBinary(input any, subtype types.BinarySubtype, format string) (types.Binary, error) {
@@ -204,7 +231,7 @@ func encodeBinary(input any, subtype types.BinarySubtype, format string) (types.
 		return types.Binary{B: input.B, Subtype: subtype}, nil
 	case string:
 		if (subtype == types.BinaryUUID) != (format == "uuid") {
-			return types.Binary{}, handlererrors.NewCommandErrorMsg(conversionFailure, "The uuid format requires subtype 4, and subtype 4 requires the uuid format")
+			return types.Binary{}, binaryParseError(input, "Only the 'uuid' format is allowed with the UUID subtype")
 		}
 		var b []byte
 		var err error
@@ -217,20 +244,30 @@ func encodeBinary(input any, subtype types.BinarySubtype, format string) (types.
 					return types.Binary{B: id[:], Subtype: subtype}, nil
 				}
 			}
-			return types.Binary{}, handlererrors.NewCommandErrorMsg(conversionFailure, "Invalid UUID string")
+			return types.Binary{}, binaryParseError(input, "Invalid UUID string: "+unquotedDiagnostic(input))
 		case "base64":
 			b, err = decodeBase64(input, false)
 		case "base64url":
 			b, err = decodeBase64(input, true)
 		case "hex":
+			if len(input)%2 != 0 {
+				return types.Binary{}, binaryParseError(input, "Hex blob with odd digit count")
+			}
 			b, err = hex.DecodeString(input)
+			if invalid, ok := err.(hex.InvalidByteError); ok {
+				return types.Binary{}, binaryParseError(input, fmt.Sprintf(`The character \x%02x failed to parse from hex.`, byte(invalid)))
+			}
 		case "utf8":
 			b = []byte(input)
 		default:
-			return types.Binary{}, handlererrors.NewCommandErrorMsg(conversionFailure, "Unsupported format for converting a string to binary")
+			return types.Binary{}, binaryParseError(input, "Invalid format 'auto'")
 		}
 		if err != nil {
-			return types.Binary{}, handlererrors.NewCommandErrorMsg(conversionFailure, fmt.Sprintf("Invalid %s string", format))
+			reason := "Invalid base64 character"
+			if len(input)%4 == 1 || format == "base64" && len(input)%4 != 0 {
+				reason = "invalid base64"
+			}
+			return types.Binary{}, binaryParseError(input, reason)
 		}
 		return types.Binary{B: b, Subtype: subtype}, nil
 	default:
@@ -277,14 +314,14 @@ func decodeBinary(input types.Binary, format string) (string, error) {
 		if utf8.Valid(input.B) {
 			return string(input.B), nil
 		}
-		return "", handlererrors.NewCommandErrorMsg(conversionFailure, "Invalid UTF-8 binary input")
+		return "", binaryStringError(input, "UTF-8 string")
 	case "uuid":
 		if input.Subtype == types.BinaryUUID {
 			if id, err := uuid.FromBytes(input.B); err == nil {
 				return id.String(), nil
 			}
 		}
-		return "", handlererrors.NewCommandErrorMsg(conversionFailure, "UUID format requires 16 bytes of subtype 4")
+		return "", binaryStringError(input, "UUID")
 	default:
 		panic("unvalidated binary format")
 	}
