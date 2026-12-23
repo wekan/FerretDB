@@ -86,7 +86,8 @@ newest push, and the platforms each test image publishes from its registry.
   TestExpressionCalendarFailures,
   TestExpressionAutomaticClocks, TestExpressionClockFailures and
   TestExpressionDateDigits.
-  Check remaining query predicates.
+  Check remaining query predicate details beyond the ten-value
+  diagnostic samples covered by TestQueryValidationSamples.
   Verify validator races at remote SQL isolation levels and on
   backend-specific write paths outside local insert/update transactions.
   Extend local database grants to remaining built-ins and internal namespace privileges for backup and restore,

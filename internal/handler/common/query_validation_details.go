@@ -202,75 +202,93 @@ func describeLogical(ctx context.Context, doc *types.Document, op string, childr
 	return must.NotFail(types.NewDocument("operatorName", op, key, clauses))
 }
 
-type validationCandidate struct {
-	value   any
-	indexed bool
+// MongoDB limits the values reported for each predicate independently.
+// This sample is taken after matching, never during the write decision.
+const maxConsideredValues = 10
+
+type validationSample struct {
+	values                     *types.Array
+	found, truncated, geometry bool
 }
 
-// A numeric component can match both a document field and an array slot.
-// Visit fields before the slot at the same offset, retaining the slot marker
-// only for the last component so explicitly selected arrays stay intact.
-func validationCandidates(doc *types.Document, path types.Path) []validationCandidate {
-	current := []validationCandidate{{value: doc}}
-	for _, part := range path.Slice() {
-		var next []validationCandidate
-		addField := func(d *types.Document) {
+func isValidationGeometry(v any) bool {
+	if doc, ok := v.(*types.Document); ok && doc.Has("type") {
+		var shape geoIntersectionShape
+		return shape.addGeoJSON(doc, false)
+	}
+	_, _, ok := geoPosition(v, true)
+	return ok
+}
+
+// Walk in path order and stop at the first unreported value. Empty
+// arrays establish that the path exists but contribute no scalar values.
+func sampleValidationValues(doc *types.Document, path types.Path, op string) validationSample {
+	sample := validationSample{values: types.MakeArray(0)}
+	whole := op == "$all" || op == "$size" || op == "$elemMatch"
+	geo := op == "$geoWithin" || op == "$within" || op == "$geoIntersects"
+	add := func(v any) {
+		if sample.values.Len() == maxConsideredValues {
+			sample.truncated = true
+			return
+		}
+		sample.values.Append(v)
+		if geo && !sample.geometry {
+			sample.geometry = isValidationGeometry(v)
+		}
+	}
+	var visit func(any, []string, bool)
+	visit = func(value any, parts []string, indexed bool) {
+		if len(parts) == 0 {
+			sample.found = true
+			if op == "$exists" {
+				return
+			}
+			if array, ok := value.(*types.Array); ok && !whole && !indexed {
+				// A legacy coordinate pair is a point even though the
+				// diagnostic displays the coordinates separately.
+				if geo && sample.values.Len() < maxConsideredValues && !sample.geometry {
+					sample.geometry = isValidationGeometry(array)
+				}
+				for i := 0; i < array.Len() && !sample.truncated; i++ {
+					add(must.NotFail(array.Get(i)))
+				}
+			} else {
+				add(value)
+			}
+			return
+		}
+		part := parts[0]
+		field := func(d *types.Document) {
 			if v, err := d.Get(part); err == nil {
-				next = append(next, validationCandidate{value: v})
+				visit(v, parts[1:], false)
 			}
 		}
-		index, err := strconv.Atoi(part)
-		if err != nil || strconv.Itoa(index) != part {
-			index = -1
-		}
-		for _, candidate := range current {
-			switch v := candidate.value.(type) {
-			case *types.Document:
-				addField(v)
-			case *types.Array:
-				for i := range v.Len() {
-					item := must.NotFail(v.Get(i))
-					if d, ok := item.(*types.Document); ok {
-						addField(d)
-					}
-					if i == index {
-						next = append(next, validationCandidate{value: item, indexed: true})
-					}
+		switch v := value.(type) {
+		case *types.Document:
+			field(v)
+		case *types.Array:
+			index, err := strconv.Atoi(part)
+			if err != nil || strconv.Itoa(index) != part {
+				index = -1
+			}
+			for i := range v.Len() {
+				item := must.NotFail(v.Get(i))
+				// A numeric component matches both document fields and
+				// an array slot. Fields precede the slot at the same offset.
+				if d, ok := item.(*types.Document); ok {
+					field(d)
 				}
-			}
-		}
-		current = next
-		if len(current) == 0 {
-			break
-		}
-	}
-	return current
-}
-
-// A legacy coordinate pair is itself a point even though the diagnostic
-// lists its coordinates separately. Arrays can also hold several geometries.
-func hasValidationGeometry(values []validationCandidate) bool {
-	valid := func(v any) bool {
-		if doc, ok := v.(*types.Document); ok && doc.Has("type") {
-			var shape geoIntersectionShape
-			return shape.addGeoJSON(doc, false)
-		}
-		_, _, ok := geoPosition(v, true)
-		return ok
-	}
-	for _, candidate := range values {
-		if valid(candidate.value) {
-			return true
-		}
-		if array, ok := candidate.value.(*types.Array); ok && !candidate.indexed {
-			for i := range array.Len() {
-				if valid(must.NotFail(array.Get(i))) {
-					return true
+				if i == index && !sample.truncated {
+					visit(item, parts[1:], true)
+				}
+				if sample.truncated || op == "$exists" && sample.found {
+					return
 				}
 			}
 		}
 	}
-	return false
+	visit(doc, path.Slice(), false)
+	return sample
 }
 
 func describeField(doc, filter *types.Document, key, op string, matched bool) *types.Document {
@@ -278,7 +296,7 @@ func describeField(doc, filter *types.Document, key, op string, matched bool) *t
 	if err != nil {
 		return nil
 	}
-	values := validationCandidates(doc, path)
+	sample := sampleValidationValues(doc, path, op)
 	detail := must.NotFail(types.NewDocument("operatorName", op, "specifiedAs", filter))
 	if op == "$all" {
 		predicate := must.NotFail(filter.Get(key)).(*types.Document)
@@ -289,22 +307,20 @@ func describeField(doc, filter *types.Document, key, op string, matched bool) *t
 	}
 	if op == "$exists" {
 		reason := "path does not exist"
-		if len(values) > 0 {
+		if sample.found {
 			reason = "path does exist"
 		}
 		detail.Set("reason", reason)
 		return detail
 	}
-	if len(values) == 0 {
+	if !sample.found {
 		detail.Set("reason", "field was missing")
 		return detail
 	}
 	var reason string
 	var expected []string
-	wholeArray := false
 	switch op {
 	case "$all", "$size", "$elemMatch":
-		wholeArray = true
 		if op != "$all" {
 			expected = []string{"array"}
 		}
@@ -327,7 +343,7 @@ func describeField(doc, filter *types.Document, key, op string, matched bool) *t
 		}
 	case "$geoWithin", "$within", "$geoIntersects":
 		switch {
-		case !matched && !hasValidationGeometry(values):
+		case !matched && !sample.geometry:
 			reason = "could not find a valid geometry at the given path"
 		case op == "$geoIntersects" && matched:
 			reason = "at least one of considered geometries intersected the expression’s geometry"
@@ -376,22 +392,15 @@ func describeField(doc, filter *types.Document, key, op string, matched bool) *t
 		return nil
 	}
 	detail.Set("reason", reason)
-	considered := types.MakeArray(0)
-	for _, candidate := range values {
-		v := candidate.value
-		if array, ok := v.(*types.Array); ok && !wholeArray && !candidate.indexed {
-			for i := range array.Len() {
-				considered.Append(must.NotFail(array.Get(i)))
-			}
-		} else {
-			considered.Append(v)
-		}
-	}
+	considered := sample.values
 	if considered.Len() == 1 {
 		v := must.NotFail(considered.Get(0))
 		detail.Set("consideredValue", v)
 	} else {
 		detail.Set("consideredValues", considered)
+		if sample.truncated {
+			detail.Set("consideredValuesTruncated", true)
+		}
 	}
 	if op == "$type" || len(expected) > 0 {
 		describeConsideredTypes(detail, considered, expected)
@@ -402,9 +411,6 @@ func describeField(doc, filter *types.Document, key, op string, matched bool) *t
 // A mixed array fails on the predicate itself if any candidate has a
 // compatible type. Only report a type mismatch when none are eligible.
 func describeConsideredTypes(detail *types.Document, values *types.Array, expected []string) {
-	if values.Len() == 0 {
-		return
-	}
 	aliases := make([]string, 0, 4)
 	for i := range values.Len() {
 		alias := handlerparams.AliasFromType(must.NotFail(values.Get(i)))
@@ -427,7 +433,9 @@ func describeConsideredTypes(detail *types.Document, values *types.Array, expect
 		detail.Set(key+"s", list)
 	}
 	slices.Sort(aliases)
-	setTypes("consideredType", aliases)
+	if len(aliases) > 0 {
+		setTypes("consideredType", aliases)
+	}
 	if len(expected) > 0 {
 		detail.Set("reason", "type did not match")
 		setTypes("expectedType", expected)

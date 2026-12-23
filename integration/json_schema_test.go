@@ -396,6 +396,90 @@ func TestNestedArrayElementMatch(t *testing.T) {
 	require.Equal(t, bson.A{int32(4)}, projected["x"])
 }
 
+// TestQueryValidationSamples distinguishes the diagnostic sample from the
+// complete set of values used when deciding whether to accept the write.
+func TestQueryValidationSamples(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 0})
+	require.NoError(t, err)
+	set := func(filter bson.M) {
+		t.Helper()
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", filter}}).Err())
+	}
+	failure := func(filter bson.M, values bson.A) bson.M {
+		t.Helper()
+		set(filter)
+		_, err := c.InsertOne(ctx, bson.M{"x": values})
+		var write mongo.WriteException
+		require.ErrorAs(t, err, &write)
+		require.Len(t, write.WriteErrors, 1)
+		require.Equal(t, 121, write.WriteErrors[0].Code)
+		var detail bson.M
+		require.NoError(t, write.WriteErrors[0].Details.Lookup("details").Unmarshal(&detail))
+		return detail
+	}
+	var values, rows, arrays bson.A
+	for i := int32(0); i < 15; i++ {
+		values = append(values, i)
+		rows = append(rows, bson.M{"y": bson.A{i}})
+		arrays = append(arrays, bson.A{i})
+	}
+	for _, n := range []int{9, 10, 11, 15} {
+		detail := failure(bson.M{"x": 50}, values[:n])
+		require.Equal(t, values[:min(n, 10)], detail["consideredValues"])
+		if n > 10 {
+			require.Equal(t, true, detail["consideredValuesTruncated"])
+		} else {
+			require.NotContains(t, detail, "consideredValuesTruncated")
+		}
+	}
+	set(bson.M{"x": 12})
+	_, err = c.InsertOne(ctx, bson.M{"x": values})
+	require.NoError(t, err)
+	detail := failure(bson.M{"x": bson.M{"$ne": 12}}, values)
+	require.Equal(t, "comparison succeeded", detail["reason"])
+	require.Equal(t, values[:10], detail["consideredValues"])
+	require.Equal(t, true, detail["consideredValuesTruncated"])
+	detail = failure(bson.M{"x.y": 50}, rows)
+	require.Equal(t, values[:10], detail["consideredValues"])
+	require.Equal(t, true, detail["consideredValuesTruncated"])
+	detail = failure(bson.M{"x.y": bson.M{"$size": 2}}, rows)
+	require.Equal(t, arrays[:10], detail["consideredValues"])
+	require.Equal(t, true, detail["consideredValuesTruncated"])
+	detail = failure(bson.M{"x": bson.M{"$size": 2}}, values)
+	require.Equal(t, values, detail["consideredValue"])
+	require.NotContains(t, detail, "consideredValuesTruncated")
+	mixed := append(values, "match")
+	detail = failure(bson.M{"x": bson.M{"$not": bson.M{"$regex": "match"}}}, mixed)
+	nested := detail["details"].(bson.M)
+	require.Equal(t, "type did not match", nested["reason"])
+	require.Equal(t, "int", nested["consideredType"])
+	require.Equal(t, true, nested["consideredValuesTruncated"])
+	detail = failure(bson.M{"x": bson.M{"$type": "bool"}}, mixed)
+	require.Equal(t, "int", detail["consideredType"])
+	require.NotContains(t, detail, "consideredTypes")
+	detail = failure(bson.M{"x": bson.M{"$regex": "x"}}, bson.A{})
+	require.Equal(t, "type did not match", detail["reason"])
+	require.Equal(t, bson.A{"regex", "string", "symbol"}, detail["expectedTypes"])
+	require.Equal(t, bson.A{}, detail["consideredValues"])
+	require.NotContains(t, detail, "consideredTypes")
+	empty := make(bson.A, 15)
+	for i := range empty {
+		empty[i] = bson.M{"y": bson.A{}}
+	}
+	detail = failure(bson.M{"x.y": 50}, append(empty, bson.M{"y": 2}))
+	require.Equal(t, int32(2), detail["consideredValue"])
+	require.NotContains(t, detail, "consideredValuesTruncated")
+	invalid := make(bson.A, 10)
+	for i := range invalid {
+		invalid[i] = "s"
+	}
+	detail = failure(bson.M{"x": bson.M{"$geoWithin": bson.M{"$box": bson.A{bson.A{0, 0}, bson.A{1, 1}}}}}, append(invalid, bson.A{5, 5}))
+	require.Equal(t, "could not find a valid geometry at the given path", detail["reason"])
+	require.Equal(t, true, detail["consideredValuesTruncated"])
+}
+
 func TestQueryValidationDetails(t *testing.T) {
 	ctx, c := setup.Setup(t)
 	_, err := c.InsertOne(ctx, bson.M{"_id": 0})

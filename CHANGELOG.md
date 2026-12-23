@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Limit query validator diagnostics to the first ten considered values
+  per predicate. Mark truncated lists, derive type and geometry details
+  from the sample and report expected types for empty arrays. Matching
+  still checks values beyond the diagnostic limit.
+
 - Distinguish invalid binary data from invalid `$convert` options in
   collection validators. Report hex, Base64, Base64URL, UUID, UTF-8 and
   numeric length errors. Redact encrypted, sensitive and oversized

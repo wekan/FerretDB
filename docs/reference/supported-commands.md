@@ -965,11 +965,19 @@ its `specifiedAs` predicate and the reason. Comparisons, `$in`, `$nin`,
 for a dotted path or array. A missing field has no considered value.
 For `$exists`, the reason indicates whether the path exists.
 
+Each predicate reports at most ten considered values. If an eleventh
+value exists, `consideredValuesTruncated` is true. The field is absent
+for exactly ten values. A validator of `{ x: { $ne: 12 } }` rejects
+an array containing the integers 0 through 14. Its error lists only
+0 through 9 even though 12 caused the rejection. Type and geometry
+diagnostics use the reported sample. Array predicates such as `$size`
+count each whole array as one value, regardless of its length.
+
 Regex predicates match strings and BSON symbols as text, including
 array elements. A stored BSON regular expression matches by pattern and
 options. For example, `{ x: /^al/i }` matches a symbol containing `Alpha`.
 The same rules apply to regex operands of `$in`, `$nin` and `$not`.
-When all candidates have incompatible types, validation error 121 lists
+When all reported candidates have incompatible types, validation error 121 lists
 `["regex", "string", "symbol"]` in `expectedTypes`. A mixed array such as
 `[2, "Beta"]` instead reports that the regular expression did not match.
 
@@ -980,7 +988,7 @@ inside both documents, and the array at index 1 stays intact. A component
 like `01` only matches a field name.
 
 For `$geoWithin` and `$geoIntersects`, the reason distinguishes a missing
-field from a field with no valid geometry. If any candidate is a valid
+field from a field with no valid geometry. If any reported candidate is a valid
 geometry, the reason describes the spatial test that failed. For example,
 a point outside a circle fails containment. A GeoJSON point appears as
 one `consideredValue`, while a legacy coordinate pair such as `[5, 5]`
