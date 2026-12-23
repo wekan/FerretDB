@@ -471,6 +471,21 @@ MongoDB 9.0.9 accepted constant Decimal128 `1.49` as one but rejected
 The slot-based engine rejected both fractions for `$minN`, `$maxN` and
 all six operators with counts read from a group key.
 
+### Window partition keys
+
+In `$setWindowFields`, a missing `partitionBy` field and an explicit
+null value share a partition. String keys use the operation's collation.
+For example, with `{locale: "en", strength: 1}`, teams named "Á" and
+"a" share a rank sequence. FerretDB orders partitions by their BSON
+comparison keys and applies `sortBy` inside each partition. Use a final
+`$sort` when the client requires a particular output order.
+
+A partition expression that returns an array fails with error 14.
+This includes dotted paths that traverse arrays. A document containing
+an array is a valid key. For example, use `partitionBy: {tags: "$tags"}`
+to group by the complete ordered list of tags. Constant array keys fail
+even if an earlier stage filters out all input documents.
+
 ### Range windows
 
 Use `window: { range: [lower, upper] }` in `$setWindowFields` to select

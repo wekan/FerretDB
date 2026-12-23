@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -584,6 +585,10 @@ func parseWindowBound(v any) (windowBound, error) {
 
 // Process implements Stage interface.
 func (s *setWindowFields) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
+	keyFor, err := s.partitionKey(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var docs []*types.Document
 
 	iter = iterator.WithContext(ctx, iter)
@@ -600,7 +605,7 @@ func (s *setWindowFields) Process(ctx context.Context, iter types.DocumentsItera
 		docs = append(docs, doc.DeepCopy())
 	}
 
-	partitions, err := s.partition(ctx, docs)
+	partitions, err := partitionWindowRows(ctx, docs, keyFor)
 	if err != nil {
 		return nil, err
 	}
@@ -627,21 +632,85 @@ func (s *setWindowFields) Process(ctx context.Context, iter types.DocumentsItera
 	return resIter, nil
 }
 
-// partition splits documents into partitions keyed by the evaluated partitionBy value,
-// preserving the first-seen order of partitions.
-func (s *setWindowFields) partition(ctx context.Context, docs []*types.Document) ([][]*types.Document, error) {
+// partitionKey checks constant keys before consuming the source.
+func (s *setWindowFields) partitionKey(ctx context.Context) (func(*types.Document) (any, error), error) {
 	if s.partitionBy == nil {
-		return [][]*types.Document{docs}, nil
+		return nil, nil
 	}
-
-	return partitionDocuments(ctx, docs, func(doc *types.Document) (any, error) {
-		key, _, err := evaluateOperand(ctx, s.partitionBy, doc)
-		return key, err
-	})
+	expr, constant, err := operators.FoldConstantExpressionContext(ctx, s.partitionBy)
+	if err != nil {
+		return nil, err
+	}
+	locale := aggregations.ReadCollation(ctx)
+	keyFor := func(doc *types.Document) (any, error) {
+		value, err := operators.EvaluateExpressionContext(ctx, expr, doc)
+		if err != nil {
+			return nil, err
+		}
+		if _, array := value.(*types.Array); array {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "An expression used to partition cannot evaluate to value of type array")
+		}
+		return locale.Key(value), nil
+	}
+	if constant {
+		if _, err := keyFor(types.MakeDocument(0)); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+	return keyFor, nil
 }
 
-// partitionDocuments groups by private comparison keys so filling, densifying
-// and window calculations can reuse the original BSON values for output.
+// partitionWindowRows orders partitions by collated BSON key, preserving input
+// order within each partition until the stage applies its sortBy.
+func partitionWindowRows(ctx context.Context, docs []*types.Document, keyFor func(*types.Document) (any, error)) ([][]*types.Document, error) {
+	if keyFor == nil {
+		return [][]*types.Document{docs}, nil
+	}
+	type row struct {
+		key any
+		doc *types.Document
+	}
+	rows := make([]row, len(docs))
+	for i, doc := range docs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		key, err := keyFor(doc)
+		if err != nil {
+			return nil, err
+		}
+		rows[i] = row{key, doc}
+	}
+	slices.SortStableFunc(rows, func(a, b row) int {
+		if ctx.Err() != nil {
+			return 0
+		}
+		return int(types.CompareForAggregation(a.key, b.key))
+	})
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var parts [][]*types.Document
+	start := 0
+	for i, r := range rows {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if i > 0 && types.CompareForAggregation(rows[i-1].key, r.key) != types.Equal {
+			parts = append(parts, docs[start:i:i])
+			start = i
+		}
+		docs[i] = r.doc
+	}
+	if start < len(docs) {
+		parts = append(parts, docs[start:])
+	}
+	return parts, nil
+}
+
+// partitionDocuments groups by private comparison keys so filling and densifying
+// can reuse the original BSON values for output.
 func partitionDocuments(ctx context.Context, docs []*types.Document, keyFor func(*types.Document) (any, error)) ([][]*types.Document, error) {
 	locale := aggregations.ReadCollation(ctx)
 	var keys []any

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Group missing and null window partition keys together, reject array
+  keys, and order partitions by collated BSON values. Validate constant
+  keys before reading input and replace repeated partition scans with
+  a stable sort.
+
 - Apply collation only to sort key values in document sorts and ranked
   accumulators. Keep fields from the same array element together across
   mixed sort directions, numeric ordering, limited reads and index hints.

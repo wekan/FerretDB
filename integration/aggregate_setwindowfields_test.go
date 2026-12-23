@@ -2408,3 +2408,68 @@ func TestCompoundLocaleCollation(t *testing.T) {
 		})
 	}
 }
+
+func TestWindowPartitionKeys(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "k": "z", "a": bson.A{bson.M{"x": 1}}},
+		bson.M{"_id": 2, "k": "Á"}, bson.M{"_id": 3, "k": nil}, bson.M{"_id": 4}, bson.M{"_id": 5, "k": "a"},
+	})
+	require.NoError(t, err)
+	type row struct {
+		ID    int32 `bson:"_id"`
+		Rank  int32 `bson:"r"`
+		Dense int32 `bson:"d"`
+	}
+	run := func(key any, empty bool) ([]row, error) {
+		window := bson.M{"partitionBy": key, "sortBy": bson.D{{"_id", 1}}, "output": bson.M{"r": bson.M{"$rank": bson.M{}}, "d": bson.M{"$denseRank": bson.M{}}}}
+		match := bson.M{}
+		if empty {
+			match["_id"] = 99
+		}
+		cur, err := c.Aggregate(ctx, mongo.Pipeline{bson.D{{"$match", match}}, bson.D{{"$setWindowFields", window}}}, options.Aggregate().SetCollation(&options.Collation{Locale: "en", Strength: 1}).SetBatchSize(1))
+		if err != nil {
+			return nil, err
+		}
+		var rows []row
+		err = cur.All(ctx, &rows)
+		return rows, err
+	}
+	for _, tc := range []struct {
+		name string
+		key  any
+		want []row
+	}{
+		{"NullMissingAndCollation", "$k", []row{{3, 1, 1}, {4, 2, 2}, {2, 1, 1}, {5, 2, 2}, {1, 1, 1}}},
+		{"NestedArray", bson.M{"a": "$a"}, []row{{2, 1, 1}, {3, 2, 2}, {4, 3, 3}, {5, 4, 4}, {1, 1, 1}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := run(tc.key, false)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, rows)
+		})
+	}
+	for _, tc := range []struct {
+		name     string
+		key      any
+		constant bool
+	}{
+		{"Field", "$a", false}, {"Dotted", "$a.x", false}, {"Computed", bson.A{"$k"}, false},
+		{"EmptyArray", bson.A{}, true}, {"Literal", bson.M{"$literal": bson.A{1}}, true}, {"Folded", bson.M{"$concatArrays": bson.A{bson.A{1}, bson.A{2}}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, empty := range []bool{false, true} {
+				rows, err := run(tc.key, empty)
+				if empty && !tc.constant {
+					require.NoError(t, err)
+					require.Empty(t, rows)
+					continue
+				}
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.Equal(t, int32(14), ce.Code)
+			}
+		})
+	}
+}
