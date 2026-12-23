@@ -831,6 +831,45 @@ func TestAggregateDecimalArithmetic(t *testing.T) {
 	}
 }
 
+// TestAggregateDecimalMixedPrecision checks the exact BSON scale of mixed totals.
+func TestAggregateDecimalMixedPrecision(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(s string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return d
+	}
+	values := bson.A{decimal("2"), 1.1, 2.2}
+	for i, v := range values {
+		_, err := collection.InsertOne(ctx, bson.M{"_id": i, "v": v})
+		require.NoError(t, err)
+	}
+	totals := bson.M{"sum": bson.M{"$sum": "$v"}, "avg": bson.M{"$avg": "$v"}}
+	literal := bson.M{"$literal": values}
+	for name, stage := range map[string]bson.M{
+		"group":      {"$group": bson.M{"_id": nil, "sum": totals["sum"], "avg": totals["avg"]}},
+		"window":     {"$setWindowFields": bson.M{"output": totals}},
+		"expression": {"$project": bson.M{"sum": bson.M{"$sum": literal}, "avg": bson.M{"$avg": literal}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cur, err := collection.Aggregate(ctx, bson.A{bson.M{"$sort": bson.M{"_id": 1}}, stage})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			count := len(values)
+			if name == "group" {
+				count = 1
+			}
+			require.Len(t, rows, count)
+			for _, row := range rows {
+				require.Equal(t, decimal("5.300000000000000266453525910037570"), row["sum"])
+				require.Equal(t, decimal("1.766666666666666755484508636679190"), row["avg"])
+			}
+		})
+	}
+}
+
 // TestAggregateDecimalSumAverage verifies decimal accumulation across stages.
 func TestAggregateDecimalSumAverage(t *testing.T) {
 	t.Parallel()

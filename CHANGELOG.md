@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve trailing zeros at Decimal128 precision when `$sum` and `$avg`
+  combine decimals and doubles. Check exact BSON results in projections,
+  groups and windows.
+
 - Improve Decimal128 `$sin`, `$cos` and `$tan` rounding for tiny angles,
   large angles and inputs close to multiples of π/2. Check 90 exact
   reference results and require matching last digits in backend tests.

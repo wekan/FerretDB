@@ -138,9 +138,14 @@ func doubleAccumulatorDecimal(n float64) *apd.Decimal {
 	if math.IsInf(n, -1) {
 		return parseAccumulatorDecimal("-Infinity")
 	}
-	// Convert the binary double to full Decimal128 precision. An ordinary
-	// shortest float string would lose the low component of the sum.
-	return parseAccumulatorDecimal(new(big.Float).SetFloat64(n).Text('g', 34))
+	// A finite binary float needs one decimal place per remaining power
+	// of two in its denominator. Round once, retaining significant zeros
+	// that general-format float printing would strip.
+	f := new(big.Float).SetFloat64(n)
+	places := max(0, int(f.MinPrec())-f.MantExp(nil))
+	d := parseAccumulatorDecimal(f.Text('f', places))
+	must.NotFail(decimalTotalContext.Round(d, d))
+	return d
 }
 
 func (t *NumericTotal) decimalSum() *apd.Decimal {

@@ -441,6 +441,30 @@ db.collection.aggregate([
 ])
 ```
 
+### Mixed Decimal128 sums and averages
+
+When a numeric input is Decimal128, `$sum` and `$avg` return Decimal128.
+A double contributes its binary floating-point value. For example, run
+this projection on a collection with at least one document in mongosh.
+
+```javascript
+const values = [NumberDecimal("2"), 1.1, 2.2];
+db.samples.aggregate([
+  { $limit: 1 },
+  { $project: {
+    _id: 0,
+    sum: { $sum: { $literal: values } },
+    avg: { $avg: { $literal: values } }
+  } }
+]);
+```
+
+The sum is `5.300000000000000266453525910037570` and the average is
+`1.766666666666666755484508636679190`. The final zeros are part of the BSON
+Decimal128 representation. The same values in separate documents give
+these results with `$group` and an unbounded `$setWindowFields` window.
+Use `NumberDecimal("1.1")` and `NumberDecimal("2.2")` for exact decimal inputs.
+
 ### Decimal128 angles
 
 `$sin`, `$cos` and `$tan` take radians. Decimal128 inputs return

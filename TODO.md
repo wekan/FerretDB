@@ -60,8 +60,8 @@ newest push, and the platforms each test image publishes from its registry.
   Decimal128 inputs and sort requirements.
   Verify collated compound multikey
   sorts on remote SQL services beyond the six local backends.
-  Verify Decimal128 behavior
-  in remaining accumulators,
+  Verify Decimal128 behavior in accumulators beyond the tested
+  mixed numeric `$sum` and `$avg` cases,
   indexed queries and mixed numeric comparisons across storage backends.
   Verify MinKey and MaxKey storage on remote SQL backends.
   Array search, range, endpoint selection, set operations, object/array conversions, and minimum and maximum
