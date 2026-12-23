@@ -541,6 +541,10 @@ func parseShift(ctx context.Context, v any) (*shiftSpec, error) {
 			}
 			shift.by = by
 		case "default":
+			if arg == "$$REMOVE" {
+				shift.def = nil
+				continue
+			}
 			folded, constant, err := operators.ParseConstantExpression(ctx, arg)
 			if err != nil {
 				return nil, err
@@ -548,7 +552,7 @@ func parseShift(ctx context.Context, v any) (*shiftSpec, error) {
 			if !constant {
 				return fail("'$shift:default' expression must yield a constant value.")
 			}
-			shift.def, err = operators.EvaluateExpressionContext(ctx, folded, types.MakeDocument(0))
+			shift.def, err = operators.EvaluateExpressionPreservingMissingContext(ctx, folded, types.MakeDocument(0))
 			if err != nil {
 				return nil, err
 			}
@@ -919,6 +923,10 @@ func (s *setWindowFields) computePartition(ctx context.Context, part []*types.Do
 		for _, out := range s.output {
 			value, err := outputs[i].Get(out.field)
 			if err != nil {
+				// A missing shift fallback removes even a preexisting field.
+				if out.shift != nil && out.shift.def == nil {
+					common.SetAggregationField(result, out.path, nil)
+				}
 				continue
 			}
 			if len(out.path) == 1 {
@@ -1057,6 +1065,9 @@ func (s *setWindowFields) computeShift(ctx context.Context, part, outputs []*typ
 			}
 		}
 		if value == nil {
+			if spec.def == nil {
+				continue
+			}
 			value = types.CopyValue(spec.def)
 		}
 		outputs[i].Set(out.field, value)

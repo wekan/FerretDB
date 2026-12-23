@@ -229,7 +229,7 @@ func BindPipelineTimes(ctx context.Context, pipeline []any, now time.Time, stamp
 	}
 	return bindPipelineExpressions(ctx, pipeline, func(value any) (any, error) {
 		return replaceExpressionReferences(ctx, value, replacements, true)
-	}, pipelineBindOptions{bindLookup: true, bindGeoNearQuery: true, bindMerge: true})
+	}, pipelineBindOptions{bindSystemVariables: true, bindGeoNearQuery: true, bindMerge: true})
 }
 
 // BindPipelineConstants applies command variables to expression slots.
@@ -264,14 +264,14 @@ func BindWindowConstants(ctx context.Context, stage *types.Document, vars *types
 }
 
 type pipelineBindOptions struct {
-	commandVars      *types.Document
-	windowOnly       bool
-	locals           map[string]bool
-	windowBound      expressionBinder
-	bindGeoNearQuery bool
-	bindLookup       bool
-	bindMerge        bool
-	foldConstants    bool
+	commandVars         *types.Document
+	windowOnly          bool
+	locals              map[string]bool
+	windowBound         expressionBinder
+	bindGeoNearQuery    bool
+	bindSystemVariables bool
+	bindMerge           bool
+	foldConstants       bool
 }
 
 func bindPipelineExpressions(ctx context.Context, pipeline []any, bind expressionBinder, options pipelineBindOptions) error {
@@ -315,7 +315,7 @@ func bindPipelineStage(ctx context.Context, value any, bind expressionBinder, op
 		if !ok {
 			return stage, nil
 		}
-		if name == "$lookup" && !options.bindLookup {
+		if name == "$lookup" && !options.bindSystemVariables {
 			// Window bounds are parsed before the first outer row. Keep
 			// local references unresolved, including shadowed command names.
 			if options.commandVars == nil {
@@ -451,7 +451,7 @@ func bindNestedPipeline(ctx context.Context, spec *types.Document, key string, b
 	for i := 0; i < pipeline.Len(); i++ {
 		stage, err := bindPipelineStage(ctx, must.NotFail(pipeline.Get(i)), bind, options)
 		if err != nil {
-			if !options.bindLookup {
+			if !options.bindSystemVariables {
 				return pipelineOptimizationError(err)
 			}
 			return err

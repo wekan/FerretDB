@@ -855,7 +855,7 @@ func bindPartitionedStage(ctx context.Context, fields *types.Document, bind expr
 			case operator == "$shift":
 				config := must.NotFail(spec.Get(operator))
 				if shift, ok := config.(*types.Document); ok {
-					bound, err := bindShift(ctx, shift, bind, lookupScope, foldConstants)
+					bound, err := bindShift(ctx, shift, bind, lookupScope, options)
 					if err != nil {
 						return nil, err
 					}
@@ -900,8 +900,8 @@ func bindWindowBounds(window *types.Document, bind expressionBinder) error {
 
 // Parse every option before optimizing the surviving output. Defaults must
 // be constant even if a later occurrence replaces them.
-func bindShift(ctx context.Context, config *types.Document, bind expressionBinder, validateDefault, fold bool) (*types.Document, error) {
-	if fold {
+func bindShift(ctx context.Context, config *types.Document, bind expressionBinder, validateDefault bool, options pipelineBindOptions) (*types.Document, error) {
+	if options.foldConstants {
 		shift, err := parseShift(ctx, config)
 		if err != nil {
 			return nil, err
@@ -910,12 +910,23 @@ func bindShift(ctx context.Context, config *types.Document, bind expressionBinde
 		if err != nil {
 			return nil, err
 		}
-		fallback := must.NotFail(types.NewDocument("$literal", shift.def))
+		var fallback any = "$$REMOVE"
+		if shift.def != nil {
+			fallback = must.NotFail(types.NewDocument("$literal", shift.def))
+		}
 		return types.NewDocument("output", output, "by", shift.by, "default", fallback)
 	}
 	bindDefault := bind
+	// Freeze runtime variables only in output. The parser needs their
+	// original references to reject nonconstant defaults.
+	if options.bindSystemVariables {
+		bindDefault = func(arg any) (any, error) { return arg, nil }
+	}
 	if validateDefault {
 		bindDefault = func(arg any) (any, error) {
+			if arg == "$$REMOVE" {
+				return arg, nil
+			}
 			if _, err := operators.EvaluateConstantContext(ctx, arg, types.MakeDocument(0)); err != nil {
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse, "$shift default expression must yield a constant value", "$setWindowFields (stage)")
 			}

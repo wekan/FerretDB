@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support `default: "$$REMOVE"` in `$shift` to remove top-level and nested
+  output fields when the target row or value is missing. Reject runtime
+  variables in defaults with error 9 while allowing them in `output`.
+
 - Resolve command variables in document and range window bounds inside
   `$lookup`, `$facet` and `$unionWith` during execution and explain.
   A shadowing `$lookup.let` variable makes the bound nonconstant (error 9).

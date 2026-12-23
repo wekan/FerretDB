@@ -2609,6 +2609,42 @@ func TestWindowShift(t *testing.T) {
 		}
 		return out, nil
 	}
+	t.Run("RemoveDefault", func(t *testing.T) {
+		pipeline := bson.A{
+			bson.M{"$set": bson.M{"v": 99, "nested": bson.M{"v": 99, "keep": true}}},
+			bson.M{"$setWindowFields": bson.M{"sortBy": bson.M{"_id": 1}, "output": bson.M{
+				"v":        bson.M{"$shift": bson.M{"output": "$x", "by": -1, "default": "$$REMOVE"}},
+				"clock":    bson.M{"$shift": bson.M{"output": "$$NOW", "by": 0}},
+				"text":     bson.M{"$shift": bson.M{"output": "$missing", "by": 1, "default": bson.M{"$literal": "$$REMOVE"}}},
+				"nested.v": bson.M{"$shift": bson.M{"output": "$x", "by": 1, "default": "$$REMOVE"}},
+			}}},
+		}
+		cur, err := c.Aggregate(ctx, pipeline)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Len(t, rows, 3)
+		require.IsType(t, primitive.DateTime(0), rows[0]["clock"])
+		for _, row := range rows {
+			require.Equal(t, rows[0]["clock"], row["clock"])
+			require.Equal(t, "$$REMOVE", row["text"])
+		}
+		require.NotContains(t, rows[0], "v")
+		require.NotContains(t, rows[1], "v")
+		require.Contains(t, rows[2], "v")
+		require.Nil(t, rows[2]["v"])
+		require.Equal(t, bson.M{"keep": true, "v": nil}, rows[0]["nested"])
+		require.Equal(t, bson.M{"keep": true, "v": int32(42)}, rows[1]["nested"])
+		require.Equal(t, bson.M{"keep": true}, rows[2]["nested"])
+	})
+	for _, v := range []any{"$$NOW", "$$USER_ROLES", bson.M{"$subtract": bson.A{"$$NOW", "$$NOW"}}} {
+		for _, empty := range []bool{false, true} {
+			_, err := run(bson.M{"output": "$x", "by": 1, "default": v}, false, empty)
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce)
+			require.Equal(t, int32(9), ce.Code)
+		}
+	}
 	fallback := bson.M{"$add": bson.A{90, 9}}
 	n := int32(99)
 	divide := bson.M{"$divide": bson.A{1, 0}}

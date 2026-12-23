@@ -535,6 +535,12 @@ applies if the previous reading lacks `temperature`. An explicit null
 temperature stays null. The default must be a constant expression and
 defaults to null when omitted.
 
+Use `default: "$$REMOVE"` to omit `previous` when the shifted row or
+temperature is missing. This also removes a preexisting value at the
+output path, including a dotted path such as `stats.previous`. To return
+the text itself, use `default: { $literal: "$$REMOVE" }`. Runtime variables
+such as `$$NOW` can appear in `output` but cause error 9 in `default`.
+
 ### Document windows
 
 Use `window: {documents: [-2, "current"]}` to include the current row
