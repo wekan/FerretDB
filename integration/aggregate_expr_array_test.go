@@ -1744,3 +1744,92 @@ func TestAggregateArraySelectionDecimalBounds(t *testing.T) {
 		}
 	}
 }
+
+// TestAggregateSliceOperands distinguishes expression validation from numeric find projections.
+func TestAggregateSliceOperands(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	t.Run("EmptyCollection", func(t *testing.T) {
+		for _, tc := range []struct {
+			args bson.A
+			code int
+		}{
+			{bson.A{bson.A{1}, 1.2}, 28726},
+			{bson.A{"$a", 1.2}, 0},
+			{bson.A{nil, nil, bson.M{"$divide": bson.A{1, 0}}}, 2},
+			{bson.A{"$a", 0, 0}, 0},
+			{bson.A{bson.A{1}, 0, 0}, 28729},
+		} {
+			cur, err := c.Aggregate(ctx, bson.A{bson.M{"$project": bson.M{"v": bson.M{"$slice": tc.args}}}})
+			if err == nil {
+				require.NoError(t, cur.Close(ctx))
+			}
+			if tc.code == 0 {
+				require.NoError(t, err)
+				continue
+			}
+			var ce mongo.ServerError
+			require.ErrorAs(t, err, &ce, "%v", tc.args)
+			require.True(t, ce.HasErrorCode(tc.code), "%v", err)
+		}
+	})
+	all := bson.A{"a", "b", "c"}
+	_, err := c.InsertOne(ctx, bson.M{"a": all, "zero": 0})
+	require.NoError(t, err)
+	bad := bson.M{"$divide": bson.A{1, "$zero"}}
+	whole, err := primitive.ParseDecimal128("2.00")
+	require.NoError(t, err)
+	fraction, err := primitive.ParseDecimal128("1.000000000000000000001")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		args bson.A
+		want any
+		code int
+	}{
+		{"NullSecond", bson.A{1, nil}, nil, 0},
+		{"MissingSecond", bson.A{"$a", "$missing"}, nil, 0},
+		{"NullThird", bson.A{"$a", 0, nil}, nil, 0},
+		{"MissingThird", bson.A{"$a", 0, "$missing"}, nil, 0},
+		{"EvaluateSecond", bson.A{nil, bad}, nil, 2},
+		{"SkipThird", bson.A{"$a", nil, bad}, nil, 0},
+		{"CheckFirst", bson.A{1, 1, bad}, nil, 28724},
+		{"CheckSecond", bson.A{"$a", 1.5, bad}, nil, 28726},
+		{"PastEnd", bson.A{"$a", 9, bad}, nil, 2},
+		{"DecimalCount", bson.A{"$a", whole}, all[:2], 0},
+		{"DecimalPosition", bson.A{"$a", whole, whole}, all[2:], 0},
+		{"DecimalFraction", bson.A{"$a", fraction}, nil, 28726},
+		{"MinPosition", bson.A{"$a", int32(math.MinInt32), 1}, all[:1], 0},
+		{"MinCount", bson.A{"$a", int32(math.MinInt32)}, all, 0},
+		{"MaxCount", bson.A{"$a", 1, int32(math.MaxInt32)}, all[1:], 0},
+		{"ZeroCount", bson.A{"$a", 0}, all[:0], 0},
+		{"BadSecond", bson.A{"$a", "s"}, nil, 28725},
+		{"Overflow", bson.A{"$a", int64(math.MaxInt64)}, nil, 28726},
+		{"Infinity", bson.A{"$a", math.Inf(1)}, nil, 28726},
+		{"BadThird", bson.A{"$a", 0, "s"}, nil, 28727},
+		{"NaN", bson.A{"$a", 0, math.NaN()}, nil, 28728},
+		{"ThirdOverflow", bson.A{"$a", 0, int64(math.MaxInt32) + 1}, nil, 28728},
+		{"ThirdFraction", bson.A{"$a", 0, fraction}, nil, 28728},
+		{"ThirdZero", bson.A{"$a", 0, 0}, nil, 28729},
+		{"ThirdNegative", bson.A{"$a", 0, -1}, nil, 28729},
+		{"Arity", bson.A{"$a"}, nil, 28667},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cur, err := c.Aggregate(ctx, bson.A{bson.M{"$project": bson.M{"v": bson.M{"$slice": tc.args}}}})
+			var rows []bson.M
+			if err == nil {
+				err = cur.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var ce mongo.ServerError
+				require.ErrorAs(t, err, &ce)
+				require.True(t, ce.HasErrorCode(tc.code), "%v", err)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Contains(t, rows[0], "v")
+			require.Equal(t, tc.want, rows[0]["v"])
+		})
+	}
+}

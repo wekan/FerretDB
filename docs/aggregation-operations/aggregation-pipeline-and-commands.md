@@ -18,6 +18,28 @@ A projection of `{profile: {phone: 0}}` omits `phone` and keeps the
 remaining fields. If `profile` contains an array of embedded documents,
 the inclusion or exclusion applies to each embedded document.
 
+## Array slices
+
+```javascript
+db.orders.aggregate([
+  { $project: {
+    recent: { $slice: ["$items", -2] },
+    page: { $slice: ["$items", "$offset", 10] }
+  } }
+])
+```
+
+With two arguments, a negative count takes elements from the end and
+zero returns an empty array. With three arguments, a negative position
+counts from the end and the count must be positive. Both positions and
+counts must be exact signed 32-bit integers. Decimal128 `2.00` qualifies.
+
+At runtime, FerretDB evaluates the first two arguments before checking
+whether either is null or missing. Either condition returns null. After
+validating the array and position, FerretDB evaluates the optional count,
+which also returns null if missing or null. Constant expressions can
+raise errors during optimization even on an empty collection.
+
 ## First and last array elements
 
 In a projection, `$first` and `$last` select an element from the array

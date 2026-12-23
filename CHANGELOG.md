@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match aggregation `$slice` operand order and null propagation. Validate
+  exact signed 32-bit positions and counts, including Decimal128, and
+  return MongoDB error codes for invalid types, ranges and argument counts.
+
 - Support dotted `$slice` projections through arrays of documents. Clamp
   numeric bounds before indexing, truncate doubles and round Decimal128
   ties to even. Recognize computed two- and three-argument `$slice`

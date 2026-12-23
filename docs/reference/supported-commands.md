@@ -4098,7 +4098,7 @@ numeric readings.
 | `$sin`                    | ✅     | Computes sine in radians. Infinite arguments raise a domain error. Decimal128 inputs return Decimal128. See [Decimal128 angles](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-angles). |
 | `$sinh`                   | ✅     | Supports Decimal128 inputs and returns Decimal128 for them. See [hyperbolic rounding](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-hyperbolic-rounding). |
 | `$size`                   | ✅     | Supported |
-| `$slice`                  | ✅     | Supported |
+| `$slice`                  | ✅     | [Array slices](../aggregation-operations/aggregation-pipeline-and-commands.md#array-slices) accept exact signed 32-bit positions and counts. The three-argument form requires a positive count. |
 | `$sortArray`              | ✅     | Validates input syntax and literal sort patterns in option order before expression optimization. Sort directions accept numeric values including Decimal128. Array values are compared lexicographically. Dotted keys follow path components and can address explicit array indexes. This matches MongoDB 8.3. Earlier MongoDB versions prefer a literal dotted field name when one exists. |
 | `$split`                  | ✅     | Constant operands are evaluated before reading documents. |
 | `$sqrt`                   | ✅     | Returns the square root. Negative values raise an error. NaN propagates. Preserves Decimal128 results for decimal inputs. |

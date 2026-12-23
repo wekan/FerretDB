@@ -404,11 +404,8 @@ type sliceArray struct {
 // The specification is `[array, n]` or `[array, position, n]`.
 func newSlice(args ...any) (Operator, error) {
 	if len(args) != 2 && len(args) != 3 {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$slice",
-			fmt.Sprintf("Expression $slice takes at least 2 arguments, and at most 3, but %d were passed in.", len(args)),
-		)
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidArg,
+			fmt.Sprintf("Expression $slice takes at least 2 arguments, and at most 3, but %d were passed in.", len(args)), "$slice")
 	}
 
 	return &sliceArray{args: args}, nil
@@ -425,118 +422,87 @@ func (o *sliceArray) processWithContext(ctx context.Context, doc *types.Document
 		return nil, err
 	}
 
-	if isNullValue(arrValue) {
+	// Evaluate both leading operands before null propagation or type checks.
+	second, err := EvaluateExpressionContext(ctx, o.args[1], doc)
+	if err != nil {
+		return nil, err
+	}
+	if isNullValue(arrValue) || isNullValue(second) {
 		return types.Null, nil
 	}
-
 	arr, ok := arrValue.(*types.Array)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(28724, fmt.Sprintf("First argument to $slice must be an array, but is of type: %s", handlerparams.AliasFromType(arrValue)), "$slice")
 	}
-
-	l := int64(arr.Len())
-
-	var start, count int64
-
+	n, err := sliceInteger(second, false)
+	if err != nil {
+		return nil, err
+	}
+	length := int64(arr.Len())
+	start, end := int64(0), length
 	if len(o.args) == 2 {
-		n, err := o.wholeArg(ctx, o.args[1], doc)
-		if err != nil {
-			return nil, err
-		}
-
-		if n >= 0 {
-			start = 0
-			count = n
+		if n < 0 {
+			start = max(length+n, 0)
 		} else {
-			// negative n returns the last |n| elements.
-			if n <= -l {
-				start = 0
-				count = l
-			} else {
-				start = l + n
-				count = -n
-			}
+			end = min(n, length)
 		}
 	} else {
-		position, err := o.wholeArg(ctx, o.args[1], doc)
+		third, err := EvaluateExpressionContext(ctx, o.args[2], doc)
 		if err != nil {
 			return nil, err
 		}
-
-		n, err := o.wholeArg(ctx, o.args[2], doc)
+		if isNullValue(third) {
+			return types.Null, nil
+		}
+		count, err := sliceInteger(third, true)
 		if err != nil {
 			return nil, err
 		}
-
+		if count <= 0 {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(28729, fmt.Sprintf("Third argument to $slice must be positive: %d", count), "$slice")
+		}
 		if n < 0 {
-			return nil, newOperatorError(
-				ErrArgsInvalidLen,
-				"$slice",
-				"Third argument to $slice must be positive: "+fmt.Sprintf("%d", n),
-			)
-		}
-
-		if position >= 0 {
-			start = position
+			start = max(length+n, 0)
 		} else {
-			start = l + position
-			if start < 0 {
-				start = 0
-			}
+			start = min(n, length)
 		}
-
-		count = n
+		end = start + min(count, length-start)
 	}
-
-	if start >= l || count == 0 {
-		return types.MakeArray(0), nil
-	}
-
-	end := l
-	if count < l-start {
-		end = start + count
-	}
-
-	startInt, err := strconv.Atoi(strconv.FormatInt(start, 10))
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	endInt, err := strconv.Atoi(strconv.FormatInt(end, 10))
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	res := types.MakeArray(0)
-
-	for i := startInt; i < endInt; i++ {
+	res := types.MakeArray(int(end - start))
+	for i := start; i < end; i++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		res.Append(must.NotFail(arr.Get(i)))
+		res.Append(must.NotFail(arr.Get(int(i))))
 	}
-
 	return res, nil
 }
 
-// wholeArg evaluates arg and converts it to an int64, erroring when it is not a
-// whole number.
-func (o *sliceArray) wholeArg(ctx context.Context, arg any, doc *types.Document) (int64, error) {
-	v, err := EvaluateExpressionContext(ctx, arg, doc)
-	if err != nil {
-		return 0, err
+// sliceInteger checks the BSON value before converting it for diagnostics.
+// Converting Decimal128 to double first can hide a fractional part.
+func sliceInteger(value any, third bool) (int64, error) {
+	n, integral, ok := types.NumericInt64Ceiling(value)
+	if ok && integral && n >= math.MinInt32 && n <= math.MaxInt32 {
+		return n, nil
 	}
-
-	n, err := handlerparams.GetWholeNumberParam(v)
-	if err != nil {
-		return 0, newOperatorError(
-			ErrArgsInvalidLen,
-			"$slice",
-			fmt.Sprintf("$slice requires numeric arguments, but got %s", handlerparams.AliasFromType(v)),
-		)
+	code, name, expected := handlererrors.ErrorCode(28725), "Second", "a numeric value"
+	if third {
+		code, name, expected = 28727, "Third", "numeric"
 	}
-
-	return n, nil
+	number, numeric := PercentileNumericValue(value)
+	if !numeric {
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(code, fmt.Sprintf("%s argument to $slice must be %s, but is of type: %s", name, expected, handlerparams.AliasFromType(value)), "$slice")
+	}
+	display := strconv.FormatFloat(number, 'g', 6, 64)
+	switch {
+	case math.IsNaN(number):
+		display = "nan"
+	case math.IsInf(number, 1):
+		display = "inf"
+	case math.IsInf(number, -1):
+		display = "-inf"
+	}
+	return 0, handlererrors.NewCommandErrorMsgWithArgument(code+1, fmt.Sprintf("%s argument to $slice can't be represented as a 32-bit integer: %s", name, display), "$slice")
 }
 
 // rangeOp represents `$range` operator.

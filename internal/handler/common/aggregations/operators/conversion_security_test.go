@@ -123,6 +123,11 @@ func TestConversionBounds(t *testing.T) {
 		require.NoError(t, err)
 		op, err := newSlice(arr, int64(math.MaxInt64))
 		require.NoError(t, err)
+		_, err = op.Process(doc)
+		require.Error(t, err)
+
+		op, err = newSlice(arr, int64(math.MaxInt32))
+		require.NoError(t, err)
 
 		actual, err := op.Process(doc)
 		require.NoError(t, err)
