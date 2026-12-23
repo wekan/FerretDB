@@ -325,7 +325,7 @@ func (h *Handler) initCommands() {
 	if h.EnableNewAuth {
 		// sorted alphabetically
 		for _, cmd := range []string{"createRole", "updateRole", "dropRole", "grantPrivilegesToRole", "revokePrivilegesFromRole", "grantRolesToRole", "revokeRolesFromRole"} {
-			h.commands[cmd] = &command{Handler: h.MsgRole, Help: "Manage local diagnostic roles."}
+			h.commands[cmd] = &command{Handler: h.MsgRole, Help: "Manage local SCRAM roles."}
 		}
 		h.commands["createUser"] = &command{
 			Handler: h.MsgCreateUser,

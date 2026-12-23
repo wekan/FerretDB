@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support collection and database `killAnyCursor` privileges on custom
+  SCRAM roles. Apply inherited grants and revocations to open cursors
+  without authorizing document reads or crossing transaction boundaries.
+
 - Define custom SCRAM roles on application databases and inherit local
   built-in or custom roles. Preserve database scope for grants, address
   restrictions, reporting and deletion. Only roles defined on `admin`

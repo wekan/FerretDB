@@ -17,6 +17,7 @@ package common
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -262,9 +263,40 @@ func SupportedClusterAction(action string) bool {
 	return slices.Contains(clusterActions["clusterAdmin"], action)
 }
 
+// CollectionResource matches a named collection, or ordinary collections
+// when Collection is empty. Only admin roles can omit the database name.
+type CollectionResource struct{ DB, Collection string }
+
+func (r CollectionResource) matches(db, collection string) bool {
+	if r.DB != "" && r.DB != db {
+		return false
+	}
+	if r.Collection != "" {
+		return r.Collection == collection
+	}
+	return collection != "" && !strings.HasPrefix(collection, "system.") && !strings.HasPrefix(collection, "$") && (r.DB != "" || db != "local" && db != "config")
+}
+
+// HasCollectionAction checks direct and inherited namespace grants.
+func HasCollectionAction(ctx context.Context, db, collection, action string) bool {
+	roles, _ := ctx.Value(roleKey{}).(*types.Array)
+	catalog := CustomRoles(ctx)
+	for i := range roles.Len() {
+		ref := must.NotFail(roles.Get(i)).(*types.Document)
+		key := RoleReference{DB: must.NotFail(ref.Get("db")).(string), Name: must.NotFail(ref.Get("role")).(string)}
+		for resource, actions := range catalog[key].Collections {
+			if resource.matches(db, collection) && slices.Contains(actions, action) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // CustomRole stores direct grants only. Resolve parent links from the
 // current command's catalog so revocations reach existing connections.
 type CustomRole struct {
+	Collections  map[CollectionResource][]string
 	Restrictions *types.Array
 	Actions      []string
 	Parents      []RoleReference

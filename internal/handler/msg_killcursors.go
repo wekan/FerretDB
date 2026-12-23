@@ -53,7 +53,7 @@ func (h *Handler) MsgKillCursors(connCtx context.Context, msg *wire.OpMsg) (*wir
 	}
 
 	owner := cursorOwner(connCtx)
-	killAny := common.HasClusterAction(connCtx, "killAnyCursor")
+	killAny := common.HasClusterAction(connCtx, "killAnyCursor") || common.HasCollectionAction(connCtx, db, collection, "killAnyCursor")
 
 	cursors, err := common.GetRequiredParam[*types.Array](document, "cursors")
 	if err != nil {

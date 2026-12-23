@@ -35,40 +35,86 @@ func roleError(message string) error {
 	return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, message)
 }
 
-// diagnosticActions accepts only explicit cluster grants already enforced by the handler.
-func diagnosticActions(doc *types.Document) ([]string, error) {
+// Apply the same resource validation to stored grants and command input.
+// Work on a copy so a later invalid privilege cannot partially change a role.
+func applyRolePrivileges(doc *types.Document, db, cmd string, role common.CustomRole) (common.CustomRole, error) {
 	privileges, err := common.GetRequiredParam[*types.Array](doc, "privileges")
 	if err != nil {
-		return nil, err
+		return role, err
 	}
-	var actions []string
+	scoped := make(map[common.CollectionResource][]string)
+	if cmd == "grantPrivilegesToRole" || cmd == "revokePrivilegesFromRole" {
+		for r, actions := range role.Collections {
+			scoped[r] = actions
+		}
+	} else {
+		role.Actions = nil
+	}
 	for i := range privileges.Len() {
 		privilege, ok := must.NotFail(privileges.Get(i)).(*types.Document)
 		if !ok || privilege.Len() != 2 {
-			return nil, roleError("Expected resource and actions")
+			return role, roleError("Expected resource and actions")
 		}
 		resource, err := common.GetRequiredParam[*types.Document](privilege, "resource")
 		if err != nil {
-			return nil, err
+			return role, err
 		}
 		cluster, _ := resource.Get("cluster")
-		if resource.Len() != 1 || cluster != true {
-			return nil, roleError("Only cluster resources are supported")
+		var key common.CollectionResource
+		if cluster == true && resource.Len() == 1 {
+			if db != "admin" {
+				return role, handlererrors.NewCommandErrorMsg(49, "Only admin roles may grant cluster actions")
+			}
+		} else {
+			if resource.Len() != 2 {
+				return role, roleError("Expected db and collection")
+			}
+			key.DB, err = common.GetRequiredParam[string](resource, "db")
+			if err != nil {
+				return role, err
+			}
+			key.Collection, err = common.GetRequiredParam[string](resource, "collection")
+			if err != nil {
+				return role, err
+			}
+			if db != "admin" && key.DB != db {
+				return role, handlererrors.NewCommandErrorMsg(49, "Only admin roles may grant privileges across databases")
+			}
 		}
 		names, err := common.GetRequiredParam[*types.Array](privilege, "actions")
 		if err != nil {
-			return nil, err
+			return role, err
 		}
+		actions := make([]string, 0, names.Len())
 		for j := range names.Len() {
-			action, ok := must.NotFail(names.Get(j)).(string)
-			if !ok || !common.SupportedClusterAction(action) {
-				return nil, roleError("Unsupported cluster action")
+			action, _ := must.NotFail(names.Get(j)).(string)
+			if cluster == true && !common.SupportedClusterAction(action) || cluster != true && action != "killAnyCursor" {
+				return role, roleError("Unsupported action for resource")
 			}
 			actions = append(actions, action)
 		}
+		if cluster == true {
+			role.Actions = changeActions(role.Actions, actions, cmd)
+		} else {
+			updated := changeActions(scoped[key], actions, cmd)
+			if len(updated) == 0 {
+				delete(scoped, key)
+			} else {
+				scoped[key] = updated
+			}
+		}
 	}
-	slices.Sort(actions)
-	return slices.Compact(actions), nil
+	role.Collections = scoped
+	return role, nil
+}
+
+func changeActions(current, actions []string, cmd string) []string {
+	if cmd == "revokePrivilegesFromRole" {
+		return slices.DeleteFunc(slices.Clone(current), func(action string) bool { return slices.Contains(actions, action) })
+	}
+	result := slices.Concat(current, actions)
+	slices.Sort(result)
+	return slices.Compact(result)
 }
 
 // resolveUserRoles shares catalog resolution between SCRAM and command dispatch.
@@ -119,7 +165,7 @@ func (h *Handler) roleCatalog(ctx context.Context) (context.Context, error) {
 		if !validRoleDatabase(scope) || id != scope+"."+name || name == "" {
 			return nil, roleError("Invalid role record")
 		}
-		actions, err := diagnosticActions(doc)
+		role, err := applyRolePrivileges(doc, scope, "createRole", common.CustomRole{})
 		if err != nil {
 			return nil, err
 		}
@@ -131,10 +177,8 @@ func (h *Handler) roleCatalog(ctx context.Context) (context.Context, error) {
 		if err != nil {
 			return nil, err
 		}
-		if scope != "admin" && len(actions) > 0 {
-			return nil, roleError("Invalid cluster grant")
-		}
-		roles[common.RoleReference{DB: scope, Name: name}] = common.CustomRole{Actions: actions, Parents: parents, Restrictions: rules}
+		role.Parents, role.Restrictions = parents, rules
+		roles[common.RoleReference{DB: scope, Name: name}] = role
 	}
 	ctx = common.WithCustomRoles(ctx, roles)
 	for _, role := range roles {
@@ -363,6 +407,7 @@ func customRoleDocument(key common.RoleReference, role common.CustomRole) *types
 	if len(role.Actions) > 0 {
 		appendDiagnosticPrivileges(privileges, role.Actions)
 	}
+	appendCollectionPrivileges(privileges, role.Collections)
 	doc := must.NotFail(types.NewDocument("_id", key.DB+"."+key.Name, "role", key.Name, "db", key.DB, "roles", common.RoleReferences(role.Parents), "privileges", privileges))
 	if role.Restrictions.Len() > 0 {
 		doc.Set("authenticationRestrictions", role.Restrictions.DeepCopy())
@@ -439,22 +484,7 @@ func changeCustomRole(ctx context.Context, doc *types.Document, key common.RoleR
 		role.Parents = parents
 	}
 	if cmd == "createRole" || editActions || doc.Has("privileges") {
-		actions, err := diagnosticActions(doc)
-		if err != nil {
-			return role, err
-		}
-		if key.DB != "admin" && len(actions) > 0 {
-			return role, handlererrors.NewCommandErrorMsg(49, "Only admin roles may grant cluster actions")
-		}
-		switch cmd {
-		case "grantPrivilegesToRole":
-			actions = slices.Concat(role.Actions, actions)
-			slices.Sort(actions)
-			actions = slices.Compact(actions)
-		case "revokePrivilegesFromRole":
-			actions = slices.DeleteFunc(slices.Clone(role.Actions), func(action string) bool { return slices.Contains(actions, action) })
-		}
-		role.Actions = actions
+		return applyRolePrivileges(doc, key.DB, cmd, role)
 	}
 	return role, nil
 }

@@ -1701,7 +1701,7 @@ The setup account's implicit access is outside the grant list.
 Built-in roles have no inherited authentication restrictions.
 
 Coverage is partial. Administrative operations and system namespaces have
-additional restrictions. Direct database and collection privileges on custom roles
+additional restrictions. Direct data privileges beyond `killAnyCursor`
 and complete command and cursor authorization remain unsupported.
 Do not use these checks as a tenant security boundary.
 
@@ -2014,8 +2014,8 @@ db.getSiblingDB("reports").runCommand({
 Removing `readWrite@reports` from `reportEditor` leaves read access through
 `reportReader`. Check `rolesInfo` with `showPrivileges: true` for the
 combined permissions. A database role retains its original scope through
-each level of inheritance. Direct privileges on database and collection
-resources remain unsupported.
+each level of inheritance. Direct namespace grants currently support
+only [cursor cancellation](#scoped-cursor-cancellation).
 
 #### Database-scoped custom roles
 
@@ -2048,6 +2048,42 @@ Only roles defined on `admin` may inherit across databases or receive
 cluster privileges. Other databases reject those grants with error 49.
 FerretDB rejects role definitions on `local` and `$external`. The same
 address restrictions and inheritance checks apply to application roles.
+
+#### Scoped cursor cancellation
+
+Use `killAnyCursor` on a collection resource to let an operator close
+other users' cursors without granting read access. For example, run
+these commands as the local SCRAM setup account for an existing user
+on `reports`.
+
+```javascript
+const reports = db.getSiblingDB("reports")
+const grant = {
+  resource: { db: "reports", collection: "daily" },
+  actions: ["killAnyCursor"]
+}
+reports.runCommand({ createRole: "cursorCloser", roles: [], privileges: [grant] })
+reports.runCommand({ grantRolesToUser: "operator", roles: ["cursorCloser"] })
+```
+
+The operator can run `killCursors` on `reports.daily`. This grant
+does not authorize `find`, `getMore`, or access across transaction
+boundaries. To remove it, run the following as the setup account.
+
+```javascript
+reports.runCommand({ revokePrivilegesFromRole: "cursorCloser", privileges: [grant] })
+```
+
+An empty collection name covers ordinary collections in the specified
+database. Only roles defined on `admin` may specify another database
+or an empty database name. With an empty database name, a named collection
+matches across databases. Leaving both fields empty covers ordinary
+collections outside `local` and `config`. Wildcard collection names
+exclude `system.` and `$` prefixes.
+
+FerretDB requires the original cursor namespace and reports an unauthorized
+cursor ID in `cursorsNotFound`. MongoDB 8 and 9 can return Unauthorized
+(error 13) for the same denied request.
 
 #### Restricting diagnostic roles by address
 
@@ -2106,7 +2142,7 @@ cleanup and definition deletion are separate writes.
 | Command                    | Argument                     | Status | Comments                                                  |
 | -------------------------- | ---------------------------- | ------ | --------------------------------------------------------- |
 | `createRole`               |                              | ⚠️     | Create a local SCRAM role |
-|                            | `privileges`                 | ⚠️     | Direct cluster actions only |
+|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `killAnyCursor` |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
@@ -2117,8 +2153,8 @@ cleanup and definition deletion are separate writes.
 | `dropAllRolesFromDatabase` |                              | ⚠️     | [Local SCRAM roles and grants](#removing-all-roles-defined-on-a-database) |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `grantPrivilegesToRole`    |                              | ⚠️     | Custom roles on admin |
-|                            | `privileges`                 | ⚠️     | Direct cluster actions only |
+| `grantPrivilegesToRole`    |                              | ⚠️     | Local custom roles |
+|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `killAnyCursor` |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantRolesToRole`         |                              | ⚠️     | Local SCRAM roles |
@@ -2126,8 +2162,8 @@ cleanup and definition deletion are separate writes.
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `invalidateUserCache`      |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1533) |
-| `revokePrivilegesFromRole` |                              | ⚠️     | Custom roles on admin |
-|                            | `privileges`                 | ⚠️     | Direct cluster actions only |
+| `revokePrivilegesFromRole` |                              | ⚠️     | Local custom roles |
+|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `killAnyCursor` |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `revokeRolesFromRole`      |                              | ⚠️     | Local SCRAM roles |
@@ -2139,8 +2175,8 @@ cleanup and definition deletion are separate writes.
 |                            | `showAuthenticationRestrictions` | ⚠️  | Direct and inherited address rules                               |
 |                            | `showBuiltinRoles`           | ✅     | Lists supported built-ins for rolesInfo: 1                |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `updateRole`               |                              | ⚠️     | Replace parents, cluster privileges or address rules |
-|                            | `privileges`                 | ⚠️     | Direct cluster actions only |
+| `updateRole`               |                              | ⚠️     | Replace parents, privileges or address rules |
+|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `killAnyCursor` |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |

@@ -605,6 +605,70 @@ func TestCursorKillPrivileges(t *testing.T) {
 	setRole := func(name string) {
 		require.NoError(t, db.RunCommand(ctx, bson.D{{"updateUser", user}, {"roles", bson.A{bson.M{"role": name, "db": "admin"}}}}).Err())
 	}
+	t.Run("Scoped", func(t *testing.T) {
+		const role = "cursorCloser"
+		admin := db.Client().Database("admin")
+		privilege := func(scope, collection string) bson.M {
+			return bson.M{"resource": bson.M{"db": scope, "collection": collection}, "actions": bson.A{"killAnyCursor"}}
+		}
+		local := privilege(db.Name(), coll.Name())
+		wrong := privilege(db.Name(), coll.Name()+"_other")
+		other := privilege(db.Name()+"_other", coll.Name())
+		create := func(p bson.M) bson.D {
+			return bson.D{{"createRole", role}, {"roles", bson.A{}}, {"privileges", bson.A{p}}}
+		}
+		var ce mongo.CommandError
+		require.ErrorAs(t, db.RunCommand(ctx, create(other)).Err(), &ce)
+		require.EqualValues(t, 49, ce.Code)
+		require.NoError(t, db.RunCommand(ctx, create(wrong)).Err())
+		defer func() { require.NoError(t, db.RunCommand(ctx, bson.D{{"dropRole", role}}).Err()) }()
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"createRole", role}, {"roles", bson.A{bson.M{"role": role, "db": db.Name()}}}, {"privileges", bson.A{other}}}).Err())
+		defer func() { require.NoError(t, admin.RunCommand(ctx, bson.D{{"dropRole", role}}).Err()) }()
+		setRole(role)
+		open := func() int64 {
+			var first struct{ Cursor struct{ ID int64 } }
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"find", coll.Name()}, {"batchSize", 0}}).Decode(&first))
+			require.NotZero(t, first.Cursor.ID)
+			return first.Cursor.ID
+		}
+		kill := func(id int64, allowed bool) {
+			t.Helper()
+			var reply bson.M
+			require.NoError(t, operator.RunCommand(ctx, bson.D{{"killCursors", coll.Name()}, {"cursors", bson.A{id}}}).Decode(&reply))
+			if allowed {
+				require.Equal(t, bson.A{id}, reply["cursorsKilled"])
+			} else {
+				require.Equal(t, bson.A{id}, reply["cursorsNotFound"])
+			}
+		}
+		id := open()
+		kill(id, false)
+		edit := func(cmd string, p ...any) error {
+			return db.RunCommand(ctx, bson.D{{cmd, role}, {"privileges", bson.A(p)}}).Err()
+		}
+		require.Error(t, edit("grantPrivilegesToRole", local, other))
+		kill(id, false)
+		require.NoError(t, edit("grantPrivilegesToRole", local, local))
+		var status struct{ AuthInfo bson.M }
+		require.NoError(t, operator.RunCommand(ctx, bson.D{{"connectionStatus", 1}, {"showPrivileges", true}}).Decode(&status))
+		require.ElementsMatch(t, bson.A{local, wrong, other}, status.AuthInfo["authenticatedUserPrivileges"])
+		require.ErrorAs(t, operator.RunCommand(ctx, bson.D{{"getMore", id}, {"collection", coll.Name()}}).Err(), &ce)
+		require.EqualValues(t, 13, ce.Code)
+		kill(id, true)
+		id = open()
+		require.NoError(t, edit("revokePrivilegesFromRole", local))
+		kill(id, false)
+		require.NoError(t, edit("updateRole", privilege(db.Name(), "")))
+		kill(id, true)
+		require.NoError(t, edit("updateRole", wrong))
+		for _, p := range []bson.M{privilege("", coll.Name()), privilege("", "")} {
+			id = open()
+			kill(id, false)
+			require.NoError(t, admin.RunCommand(ctx, bson.D{{"grantPrivilegesToRole", role}, {"privileges", bson.A{p}}}).Err())
+			kill(id, true)
+			require.NoError(t, admin.RunCommand(ctx, bson.D{{"revokePrivilegesFromRole", role}, {"privileges", bson.A{p}}}).Err())
+		}
+	})
 	for _, role := range []string{"hostManager", "clusterAdmin"} {
 		var first struct{ Cursor struct{ ID int64 } }
 		require.NoError(t, db.RunCommand(ctx, bson.D{{"find", coll.Name()}, {"batchSize", 0}}).Decode(&first))

@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/FerretDB/wire"
 
@@ -481,6 +482,9 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			if grant.Global && !grant.Write {
 				appendListDatabases(actions)
 			}
+			if !builtin {
+				appendCollectionPrivileges(actions, common.CustomRoles(ctx)[key].Collections)
+			}
 			role.Set("privileges", actions)
 			inherited := actions.DeepCopy()
 			if !builtin {
@@ -531,6 +535,7 @@ func addInheritedDetails(ctx context.Context, user *types.Document, roles *types
 func databasePrivileges(ctx context.Context, roles *types.Array) *types.Array {
 	var databases []string
 	var cluster []string
+	scoped := make(map[common.CollectionResource][]string)
 	grants := map[string]struct{ read, write, admin bool }{}
 	for i := range roles.Len() {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
@@ -541,6 +546,9 @@ func databasePrivileges(ctx context.Context, roles *types.Array) *types.Array {
 			continue
 		}
 		if _, builtin := common.LookupDatabaseRole(db, name); !builtin || len(grant.ClusterActions) > 0 {
+			for resource, actions := range common.CustomRoles(ctx)[common.RoleReference{DB: db, Name: name}].Collections {
+				scoped[resource] = append(scoped[resource], actions...)
+			}
 			cluster = append(cluster, grant.ClusterActions...)
 			continue
 		}
@@ -567,6 +575,7 @@ func databasePrivileges(ctx context.Context, roles *types.Array) *types.Array {
 		g := grants[db]
 		appendDatabasePrivileges(result, db, g.read, g.write, g.admin)
 	}
+	appendCollectionPrivileges(result, scoped)
 	return result
 }
 
@@ -619,4 +628,53 @@ func appendDiagnosticPrivileges(result *types.Array, names []string) {
 	}
 	resource := must.NotFail(types.NewDocument("cluster", true))
 	result.Append(must.NotFail(types.NewDocument("resource", resource, "actions", actions)))
+}
+
+// Merge actions on the same resource, including those from built-in roles.
+func appendCollectionPrivileges(result *types.Array, scoped map[common.CollectionResource][]string) {
+	if len(scoped) == 0 {
+		return
+	}
+	keys := make([]common.CollectionResource, 0, len(scoped))
+	for key := range scoped {
+		keys = append(keys, key)
+	}
+	slices.SortFunc(keys, func(a, b common.CollectionResource) int {
+		if a.DB != b.DB {
+			return strings.Compare(a.DB, b.DB)
+		}
+		return strings.Compare(a.Collection, b.Collection)
+	})
+	entries := make(map[common.CollectionResource]*types.Document, result.Len())
+	for i := range result.Len() {
+		v := must.NotFail(result.Get(i)).(*types.Document)
+		resource := must.NotFail(v.Get("resource")).(*types.Document)
+		if resource.Has("cluster") {
+			continue
+		}
+		db := must.NotFail(resource.Get("db")).(string)
+		coll := must.NotFail(resource.Get("collection")).(string)
+		entries[common.CollectionResource{DB: db, Collection: coll}] = v
+	}
+	for _, key := range keys {
+		actions := slices.Clone(scoped[key])
+		entry := entries[key]
+		if entry != nil {
+			existing := must.NotFail(entry.Get("actions")).(*types.Array)
+			for j := range existing.Len() {
+				actions = append(actions, must.NotFail(existing.Get(j)).(string))
+			}
+		}
+		if entry == nil {
+			resource := must.NotFail(types.NewDocument("db", key.DB, "collection", key.Collection))
+			entry = must.NotFail(types.NewDocument("resource", resource))
+			result.Append(entry)
+		}
+		slices.Sort(actions)
+		values := types.MakeArray(len(actions))
+		for _, action := range slices.Compact(actions) {
+			values.Append(action)
+		}
+		entry.Set("actions", values)
+	}
 }
