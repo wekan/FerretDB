@@ -68,8 +68,9 @@ newest push, and the platforms each test image publishes from its registry.
   mixed numeric and sliding-window `$sum` and `$avg` cases,
   indexed queries and mixed numeric comparisons across storage backends.
   Verify MinKey and MaxKey storage on remote SQL backends.
-  Endpoint selection, set operations, object/array conversions, and minimum and maximum
-  folds follow the verified cases. Set expressions compare whole array elements.
+  Endpoint selection, object/array conversions, and minimum and maximum
+  folds follow the verified cases. Verify collated set comparisons on
+  remote SQL engines, including nested array and document operands.
   `$sortArray` parses its literal sort pattern before
   reading documents, validates options in query order, and compares complete
   array values. `$zip` validates operand syntax in query order and optimizes

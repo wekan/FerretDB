@@ -158,7 +158,7 @@ func (o *setDifference) processWithContext(ctx context.Context, doc *types.Docum
 // setEquals represents `$setEquals` operator.
 type setEquals struct {
 	args        []any
-	cached      *types.Array
+	cached      *types.PreparedSet
 	cachedIndex int
 }
 
@@ -188,10 +188,10 @@ func (o *setEquals) Process(doc *types.Document) (any, error) {
 }
 
 func (o *setEquals) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
-	first, firstIndex := o.cached, o.cachedIndex
+	first, firstIndex := o.cached.Keys(ctx), o.cachedIndex
 	if first == nil {
 		var err error
-		first, err = evaluateSetEqualsOperand(ctx, o.args[0], doc, 0)
+		first, err = evaluateSetEqualsOperand(ctx, o.args[firstIndex], doc, firstIndex)
 		if err != nil {
 			return nil, err
 		}
@@ -212,7 +212,7 @@ func (o *setEquals) processWithContext(ctx context.Context, doc *types.Document)
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if compareOperands(ctx, must.NotFail(first.Get(j)), must.NotFail(other.Get(j))) != types.Equal {
+			if types.CompareForAggregation(must.NotFail(first.Get(j)), must.NotFail(other.Get(j))) != types.Equal {
 				return false, nil
 			}
 		}
@@ -229,7 +229,7 @@ func evaluateSetEqualsOperand(ctx context.Context, arg any, doc *types.Document,
 	if !ok {
 		return nil, setEqualsOperandError(17044, index, value)
 	}
-	return sortedSetContext(ctx, array)
+	return sortedSetKeys(ctx, array)
 }
 
 func setEqualsOperandError(code handlererrors.ErrorCode, index int, value any) error {
@@ -242,6 +242,23 @@ func setOperandType(value any) string {
 		return "missing"
 	}
 	return handlerparams.AliasFromType(value)
+}
+
+// Boolean set operators need only the comparison keys. Transform each
+// element once, including nested values, before sorting and deduplication.
+func sortedSetKeys(ctx context.Context, array *types.Array) (*types.Array, error) {
+	locale := aggregations.ReadCollation(ctx)
+	if locale == nil {
+		return sortedSetContext(ctx, array)
+	}
+	keys := types.MakeArray(array.Len())
+	for i := range array.Len() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		keys.Append(locale.Key(must.NotFail(array.Get(i))))
+	}
+	return sortedSetContext(aggregations.WithCollation(ctx, nil), keys)
 }
 
 func sortedSetContext(ctx context.Context, array *types.Array) (*types.Array, error) {
@@ -264,7 +281,7 @@ func sortedSetContext(ctx context.Context, array *types.Array) (*types.Array, er
 // setIsSubset represents `$setIsSubset` operator.
 type setIsSubset struct {
 	left, right any
-	cachedRight *types.Array
+	cachedRight *types.PreparedSet
 }
 
 // newSetIsSubset returns `$setIsSubset` operator.
@@ -295,7 +312,7 @@ func (o *setIsSubset) processWithContext(ctx context.Context, doc *types.Documen
 		return nil, err
 	}
 
-	rightSet := o.cachedRight
+	rightSet := o.cachedRight.Keys(ctx)
 	var right any
 	leftError := handlererrors.ErrorCode(17310)
 	if rightSet == nil {
@@ -304,7 +321,9 @@ func (o *setIsSubset) processWithContext(ctx context.Context, doc *types.Documen
 		if err != nil {
 			return nil, err
 		}
-		leftError = 17046
+		if o.cachedRight == nil {
+			leftError = 17046
+		}
 	}
 
 	leftArray, ok := left.(*types.Array)
@@ -316,21 +335,22 @@ func (o *setIsSubset) processWithContext(ctx context.Context, doc *types.Documen
 		if !ok {
 			return nil, setIsSubsetOperandError(17042, "Second", right)
 		}
-		rightSet, err = sortedSetContext(ctx, rightArray)
+		rightSet, err = sortedSetKeys(ctx, rightArray)
 		if err != nil {
 			return nil, err
 		}
 	}
 
+	locale := aggregations.ReadCollation(ctx)
 	for i := 0; i < leftArray.Len(); i++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		value := must.NotFail(leftArray.Get(i))
+		value := locale.Key(must.NotFail(leftArray.Get(i)))
 		pos := sort.Search(rightSet.Len(), func(j int) bool {
-			return compareOperands(ctx, must.NotFail(rightSet.Get(j)), value) != types.Less
+			return types.CompareForAggregation(must.NotFail(rightSet.Get(j)), value) != types.Less
 		})
-		if pos == rightSet.Len() || compareOperands(ctx, must.NotFail(rightSet.Get(pos)), value) != types.Equal {
+		if pos == rightSet.Len() || types.CompareForAggregation(must.NotFail(rightSet.Get(pos)), value) != types.Equal {
 			return false, nil
 		}
 	}

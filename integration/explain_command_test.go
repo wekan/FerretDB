@@ -3177,7 +3177,10 @@ func TestSetLocaleCollation(t *testing.T) {
 	equal := bson.M{"$setEquals": bson.A{"$items", bson.A{"item2", "ITEM10", "Item2"}}}
 	subset := bson.M{"$setIsSubset": bson.A{"$items", bson.A{"item10", "item2"}}}
 	matches := bson.M{"$eq": bson.A{"$$this", "item2"}}
+	labels := bson.A{bson.M{"label": "CAFE"}, bson.M{"label": "cafe"}}
 	project := bson.M{
+		"nestedEqual":  bson.M{"$setEquals": bson.A{labels, "$nested"}},
+		"nestedSubset": bson.M{"$setIsSubset": bson.A{"$nested", labels}},
 		"mapped":       bson.M{"$map": bson.M{"input": "$items", "in": matches}},
 		"filtered":     bson.M{"$filter": bson.M{"input": "$items", "cond": matches}},
 		"reduced":      bson.M{"$reduce": bson.M{"input": "$items", "initialValue": false, "in": bson.M{"$or": bson.A{"$$value", matches}}}},
@@ -3207,6 +3210,7 @@ func TestSetLocaleCollation(t *testing.T) {
 	}
 	row := run(locale)
 	want := bson.M{
+		"nestedEqual": true, "nestedSubset": true,
 		"mapped": bson.A{false, true, true}, "filtered": bson.A{"Item2", "ITEM2"},
 		"reduced": true, "bound": true,
 		"items": items, "union": bson.A{"Item2", "Item3", "Item10"},
@@ -3219,6 +3223,8 @@ func TestSetLocaleCollation(t *testing.T) {
 		require.Equal(t, v, row[k], k)
 	}
 	binary := run()
+	require.Equal(t, false, binary["nestedEqual"])
+	require.Equal(t, false, binary["nestedSubset"])
 	require.Equal(t, false, binary["equal"])
 	require.Equal(t, false, binary["subset"])
 	require.Equal(t, "different", binary["folded"])

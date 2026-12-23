@@ -64,3 +64,35 @@ func TestCollatedArrayLookup(t *testing.T) {
 		})
 	}
 }
+
+func TestCollatedSetLookup(t *testing.T) {
+	t.Parallel()
+	obj := func(args ...any) *types.Document { return must.NotFail(types.NewDocument(args...)) }
+	arr := func(args ...any) *types.Array { return must.NotFail(types.NewArray(args...)) }
+	calls := 0
+	ctx := aggregations.WithCollation(t.Context(), func(v any) any {
+		calls++
+		return strings.ToLower(v.(string))
+	})
+	for _, op := range []string{"$setEquals", "$setIsSubset"} {
+		t.Run(op, func(t *testing.T) {
+			literal := arr("A", "a", "B")
+			folded, _, err := FoldConstantExpressionContext(ctx, obj(op, arr("$items", literal)))
+			require.NoError(t, err)
+			check := func(scope context.Context, items *types.Array, want bool) {
+				t.Helper()
+				calls = 0
+				got, err := EvaluateExpressionContext(scope, folded, obj("items", items))
+				require.NoError(t, err)
+				require.Equal(t, want, got)
+			}
+			check(t.Context(), arr("a", "A", "B"), true)
+			check(aggregations.WithCollation(ctx, func(v any) any { return v }), arr("A", "a", "B"), true)
+			check(ctx, arr("b", "a"), true)
+			require.Equal(t, 2, calls, "only dynamic values require keys")
+			check(ctx, arr("A", "C"), false)
+			check(ctx, arr("A", "a", "B"), true)
+			require.Equal(t, 3, calls)
+		})
+	}
+}

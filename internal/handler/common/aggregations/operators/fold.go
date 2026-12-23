@@ -865,7 +865,7 @@ func foldSetEquals(ctx context.Context, op *setEquals) (any, bool, error) {
 				return nil, false, setEqualsOperandError(5887502, i, value)
 			}
 			if !prepared {
-				if op.cachedIndex != i || op.cached == nil {
+				if op.cachedIndex != i || op.cached.Keys(ctx) == nil {
 					folded, err = preparedSetLiteral(ctx, array)
 					if err != nil {
 						return nil, false, err
@@ -880,7 +880,7 @@ func foldSetEquals(ctx context.Context, op *setEquals) (any, bool, error) {
 }
 
 func prepareSetIsSubset(ctx context.Context, op *setIsSubset, operands *types.Array) error {
-	if op.cachedRight != nil {
+	if op.cachedRight.Keys(ctx) != nil {
 		return nil
 	}
 	right, constant, err := foldConstantValue(ctx, op.right)
@@ -903,13 +903,13 @@ func prepareSetIsSubset(ctx context.Context, op *setIsSubset, operands *types.Ar
 }
 
 func preparedSetLiteral(ctx context.Context, array *types.Array) (*types.Document, error) {
-	set, err := sortedSetContext(ctx, array.DeepCopy())
+	set, err := sortedSetKeys(ctx, array.DeepCopy())
 	if err != nil {
 		return nil, err
 	}
 	set.Freeze()
 	literal := constantLiteral(array)
-	literal.SetAggregationSet(set)
+	literal.SetAggregationSet(ctx, set)
 	literal.Freeze()
 	return literal, nil
 }

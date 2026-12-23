@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Reuse comparison keys for constant `$setEquals` and `$setIsSubset`
+  operands only under the original collation. Rebuild from the complete
+  array when a different collation distinguishes earlier duplicates.
+  Thanks to xet7.
 - Prepare constant arrays for aggregation `$in` and `$indexOfArray` with
   the operation’s collation. Reuse comparison keys across documents while
   preserving the first matching position within the requested bounds.

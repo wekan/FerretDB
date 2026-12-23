@@ -16,6 +16,7 @@ package types
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -46,7 +47,7 @@ type Document struct {
 	searchScore          float64
 	scoreDetails         *Document
 	compiledRegex        *CompiledRegex
-	aggregationSet       *Array
+	aggregationSet       *PreparedSet
 	keys                 map[string]int
 	fields               []field
 	recordID             int64
@@ -70,14 +71,29 @@ func (d *Document) CompiledRegex() *CompiledRegex {
 	return d.compiledRegex
 }
 
-// SetAggregationSet attaches the sorted, deduplicated values of a constant set operand.
-func (d *Document) SetAggregationSet(set *Array) {
+// PreparedSet holds distinct comparison keys for one collation. The literal
+// retains its original values in case another operation needs different keys.
+type PreparedSet struct {
+	scope *AggregationCollation
+	keys  *Array
+}
+
+// Keys returns nil when the caller must rebuild the set from the literal.
+func (s *PreparedSet) Keys(ctx context.Context) *Array {
+	if s == nil || s.scope != aggregationScope(ctx) {
+		return nil
+	}
+	return s.keys
+}
+
+// SetAggregationSet attaches sorted, deduplicated keys to a constant operand.
+func (d *Document) SetAggregationSet(ctx context.Context, set *Array) {
 	d.checkFrozen()
-	d.aggregationSet = set
+	d.aggregationSet = &PreparedSet{scope: aggregationScope(ctx), keys: set}
 }
 
 // AggregationSet returns the prepared set associated with this literal.
-func (d *Document) AggregationSet() *Array {
+func (d *Document) AggregationSet() *PreparedSet {
 	return d.aggregationSet
 }
 

@@ -708,6 +708,13 @@ and check membership. This covers `$setUnion`, `$setIntersection`,
 English strength 1, `{ $setDifference: [["Blue", "Green"], ["BLUE"]] }`
 returns `["Green"]`. Nested arrays and documents remain whole set elements.
 
+For `$setEquals`, FerretDB prepares comparison keys for the first constant
+array. For `$setIsSubset`, it prepares the right operand when constant.
+The keys are valid only under the collation used to prepare them. For
+example, English strength 1 treats `["A", "a"]` as one distinct value.
+Binary comparison treats the same array as two distinct values. If the
+comparison rules change, FerretDB rebuilds the set from the original array.
+
 Use these comparisons in `$cond`, `$switch`, `$ifNull`, `$and`, `$or`,
 `$not`, `$allElementsTrue`, `$anyElementTrue`, `$let`, `$map`, `$filter`
 and `$reduce`. For example, the following projection keeps the original
