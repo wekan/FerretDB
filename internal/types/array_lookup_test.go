@@ -28,8 +28,8 @@ func TestPreparedAggregationLookup(t *testing.T) {
 	require.NoError(t, err)
 	indexed, err := source.PrepareAggregationLookup(context.Background())
 	require.NoError(t, err)
-	require.NotNil(t, indexed.aggregationOrder)
-	require.Len(t, indexed.aggregationOrder, source.Len())
+	require.NotNil(t, indexed.lookup)
+	require.Len(t, indexed.lookup.order, source.Len())
 	for start := range source.Len() + 1 {
 		for end := range source.Len() + 1 {
 			for _, needle := range []any{int32(7), math.NaN(), "x", Null, "absent"} {
@@ -70,7 +70,7 @@ func TestPreparedAggregationLookupCancellation(t *testing.T) {
 		cancel()
 		require.ErrorIs(t, err, context.Canceled)
 		require.Nil(t, indexed)
-		require.Nil(t, source.aggregationOrder)
+		require.Nil(t, source.lookup)
 	}
 	indexed, err := source.PrepareAggregationLookup(context.Background())
 	require.NoError(t, err)

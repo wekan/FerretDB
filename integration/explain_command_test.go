@@ -3123,12 +3123,14 @@ func TestExpressionLocaleCollation(t *testing.T) {
 	locale := options.Aggregate().SetCollation(&options.Collation{Locale: "en", Strength: 1, NumericOrdering: true})
 	project := bson.M{
 		"items": 1, "nested": 1,
-		"equal":     bson.M{"$eq": bson.A{"$nested", bson.A{bson.M{"name": "ecole"}}}},
-		"different": bson.M{"$ne": bson.A{"$name", "ecole"}},
-		"member":    bson.M{"$in": bson.A{"item2", "$items"}},
-		"index":     bson.M{"$indexOfArray": bson.A{"$items", "item2", 2, 3}},
-		"excluded":  bson.M{"$indexOfArray": bson.A{"$items", "item2", 0, 1}},
-		"low":       bson.M{"$min": "$items"}, "high": bson.M{"$max": "$items"},
+		"constantMember":   bson.M{"$in": bson.A{"$nested", bson.A{bson.A{bson.M{"name": "ecole"}}}}},
+		"constantPosition": bson.M{"$indexOfArray": bson.A{bson.A{"ecole", "z", "ECOLE", "École"}, "$name", 1, 4}},
+		"equal":            bson.M{"$eq": bson.A{"$nested", bson.A{bson.M{"name": "ecole"}}}},
+		"different":        bson.M{"$ne": bson.A{"$name", "ecole"}},
+		"member":           bson.M{"$in": bson.A{"item2", "$items"}},
+		"index":            bson.M{"$indexOfArray": bson.A{"$items", "item2", 2, 3}},
+		"excluded":         bson.M{"$indexOfArray": bson.A{"$items", "item2", 0, 1}},
+		"low":              bson.M{"$min": "$items"}, "high": bson.M{"$max": "$items"},
 	}
 	for _, op := range []string{"cmp", "gt", "gte", "lt", "lte"} {
 		project[op] = bson.M{"$" + op: bson.A{"Item2", "Item10"}}
@@ -3145,6 +3147,7 @@ func TestExpressionLocaleCollation(t *testing.T) {
 	row := run(locale)
 	want := bson.M{
 		"items": items, "nested": bson.A{bson.M{"name": "École"}},
+		"constantMember": true, "constantPosition": int32(2),
 		"equal": true, "different": false, "member": true,
 		"index": int32(2), "excluded": int32(-1),
 		"low": "Item2", "high": "Item10",
@@ -3154,6 +3157,8 @@ func TestExpressionLocaleCollation(t *testing.T) {
 		require.Equal(t, v, row[k], k)
 	}
 	binary := run()
+	require.Equal(t, false, binary["constantMember"])
+	require.EqualValues(t, 3, binary["constantPosition"])
 	require.Equal(t, false, binary["equal"])
 	require.Equal(t, false, binary["member"])
 	require.EqualValues(t, -1, binary["index"])

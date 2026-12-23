@@ -693,8 +693,14 @@ Comparison expressions in projections, group inputs and window operands
 support `$cmp`, `$eq`, `$ne`, `$gt`, `$gte`, `$lt` and `$lte`. The same
 locale applies to `$min`, `$max`, `$in` and `$indexOfArray`. For example,
 at English strength 1, `{ $indexOfArray: [["A", "a"], "A", 1] }` returns
-1 because the search starts at the second element. Locale-aware array
-search scans the requested range in input order.
+1 because the search starts at the second element.
+
+For a constant array and a document-dependent search, aggregation
+`$in` and `$indexOfArray` prepare comparison keys once during folding.
+Equal keys retain their original positions, so `$indexOfArray` returns the
+first match at or after the start and before the exclusive end. The
+original strings and nested values stay unchanged. Dynamic arrays and
+expressions evaluated under a different collation use a linear search.
 
 Set expressions use the same locale to remove duplicates, combine arrays
 and check membership. This covers `$setUnion`, `$setIntersection`,
@@ -5427,8 +5433,8 @@ admin.runCommand({ killOp: 1, op: 123 })
 Local operations check for cancellation at several points.
 
 - **Preparation and explain** cover command `let`, system variables including
-  `$$USER_ROLES`, constant folding, cached set sorting, constant `$indexOfArray`
-  indexing, `$bucket` boundaries and defaults, `$bucketAuto` initializer arguments
+  `$$USER_ROLES`, constant folding, cached set sorting, constant array
+  indexing for `$in` and `$indexOfArray`, `$bucket` boundaries and defaults, `$bucketAuto` initializer arguments
   and `$accumulator` function sources. Both planner and execution reports can
   stop while expanding nested `$unionWith` and `$documents` stages.
 - **Pipeline execution** covers scans, sorting, correlated `$lookup` bindings,

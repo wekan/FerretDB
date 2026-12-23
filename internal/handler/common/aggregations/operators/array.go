@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -323,26 +322,8 @@ func (o *inArray) processWithContext(ctx context.Context, doc *types.Document) (
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(40081, fmt.Sprintf("$in requires an array as a second argument, found: %s", setOperandType(arrValue)), "$in")
 	}
 
-	index, err := findArrayValue(ctx, arr, value, 0, arr.Len())
+	index, err := arr.FindCollated(ctx, value, 0, arr.Len())
 	return index >= 0, err
-}
-
-// findArrayValue bypasses cached binary ordering for locale comparisons.
-func findArrayValue(ctx context.Context, arr *types.Array, value any, start, end int) (int, error) {
-	locale := aggregations.ReadCollation(ctx)
-	if locale == nil {
-		return arr.FindEqualForAggregationContext(ctx, value, start, end)
-	}
-	key := locale.Key(value)
-	for i := start; i < end; i++ {
-		if err := ctx.Err(); err != nil {
-			return -1, err
-		}
-		if types.CompareForAggregation(key, locale.Key(must.NotFail(arr.Get(i)))) == types.Equal {
-			return i, nil
-		}
-	}
-	return -1, nil
 }
 
 // reverseArray represents `$reverseArray` operator.
@@ -689,7 +670,7 @@ func (o *indexOfArray) processWithContext(ctx context.Context, doc *types.Docume
 		return nil, err
 	}
 
-	index, err := findArrayValue(ctx, arr, search, start, end)
+	index, err := arr.FindCollated(ctx, search, start, end)
 	if err != nil {
 		return nil, err
 	}

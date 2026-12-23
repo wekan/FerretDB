@@ -400,12 +400,17 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 		}
 		return folded, false, prepareSetIsSubset(ctx, op.(*setIsSubset), operand.(*types.Array))
 	}
-	if !constant && name == "$indexOfArray" {
-		op, err := newOperatorContext(ctx, folded)
+	if !constant && (name == "$indexOfArray" || name == "$in") {
+		_, err := newOperatorContext(ctx, folded)
 		if err != nil {
 			return nil, false, err
 		}
-		arg, static, err := foldConstantValue(ctx, op.(*indexOfArray).args[0])
+		pos := 0
+		if name == "$in" {
+			pos = 1
+		}
+		args := operand.(*types.Array)
+		arg, static, err := foldConstantValue(ctx, must.NotFail(args.Get(pos)))
 		if err != nil {
 			return nil, false, err
 		}
@@ -413,6 +418,11 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 			input, err := EvaluateExpressionPreservingMissingContext(ctx, arg, types.MakeDocument(0))
 			if err != nil {
 				return nil, false, err
+			}
+			// A non-array $in operand is an execution error. The needle
+			// must still be evaluated first on each input document.
+			if _, ok := input.(*types.Array); name == "$in" && !ok {
+				return folded, false, nil
 			}
 			if input == nil || isNullValue(input) {
 				return constantReference(types.Null), true, nil
@@ -429,7 +439,7 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 			if err != nil {
 				return nil, false, err
 			}
-			must.NoError(operand.(*types.Array).Set(0, constantReference(indexed)))
+			must.NoError(args.Set(pos, constantReference(indexed)))
 		}
 		return folded, false, nil
 	}

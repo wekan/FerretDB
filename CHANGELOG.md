@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Prepare constant arrays for aggregation `$in` and `$indexOfArray` with
+  the operation’s collation. Reuse comparison keys across documents while
+  preserving the first matching position within the requested bounds.
+  Thanks to xet7.
 - Match MongoDB’s `$range` error order in projections and collection
   validators. Evaluate both endpoints before checking their types and
   validate both before evaluating a dynamic step. Thanks to xet7.
