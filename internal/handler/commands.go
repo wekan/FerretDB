@@ -575,6 +575,22 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	if !adminOnly && common.HasDatabaseRole(ctx, target, write) {
 		return ctx, nil
 	}
+	switch name {
+	case "listCollections":
+		// The handler checks nameOnly and authorizedCollections before
+		// fetching any metadata and filters each namespace.
+		if common.HasCatalogAccess(ctx, target, "") {
+			return ctx, nil
+		}
+	case "dbStats", "dbstats":
+		if common.HasCollectionAction(ctx, target, "", "dbStats") {
+			return ctx, nil
+		}
+	case "listIndexes", "collStats":
+		if collection != "" && common.HasCollectionAction(ctx, target, collection, name) {
+			return ctx, nil
+		}
+	}
 	if !write && !maintenance && !adminOnly {
 		doc, err := opMsgDocument(msg)
 		if err != nil {

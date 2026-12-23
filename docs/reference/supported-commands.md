@@ -1702,7 +1702,7 @@ The setup account's implicit access is outside the grant list.
 Built-in roles have no inherited authentication restrictions.
 
 Coverage is partial. Administrative operations and system namespaces have
-additional restrictions. Direct data privileges beyond `find` and `killAnyCursor`
+additional restrictions. Direct write privileges
 and complete command and cursor authorization remain unsupported.
 Do not use these checks as a tenant security boundary.
 
@@ -1822,9 +1822,42 @@ default to authorized databases and cannot request an unrestricted list. With
 `nameOnly: true`, filters see only names. Otherwise, size totals include
 only the databases in the filtered result.
 
-`dbStats`, `collStats` and `listCollections` require a grant on the target
-database. Since local grants cover a whole database, `authorizedCollections`
-does not narrow a granted database to individual collections.
+A grant on one collection makes its database visible, even if that
+collection has yet to be created. To list only the names and types of
+collections covered by your grants, set both flags in this example.
+
+```javascript
+db.getSiblingDB("reports").runCommand({
+  listCollections: 1,
+  authorizedCollections: true,
+  nameOnly: true
+})
+```
+
+FerretDB checks grants before applying the collection filter. With only
+a collection grant, omitting either flag returns error 13. A user with
+no privileges in the database also receives error 13.
+
+To grant metadata access without document reads, the setup account can
+create a local SCRAM role with these privileges.
+
+```javascript
+db.getSiblingDB("reports").runCommand({
+  createRole: "reportInspector",
+  roles: [],
+  privileges: [
+    { resource: { db: "reports", collection: "daily" }, actions: ["listIndexes", "collStats"] },
+    { resource: { db: "reports", collection: "" }, actions: ["dbStats"] }
+  ]
+})
+```
+
+This role can inspect indexes and collection statistics for `daily`
+and database statistics for `reports`. The database grant also makes
+all ordinary collection names visible with both flags above. Add
+`listCollections` to the database resource to allow full listings with
+collection options. Both `dbStats` and full `listCollections` require a
+database resource with an empty collection name or a suitable built-in role.
 
 #### Inspect your own account
 
@@ -2076,7 +2109,7 @@ reports.runCommand({ revokePrivilegesFromRole: "dailyReader", privileges: [daily
 ```
 
 Other roles may still grant access. Scoped reads alone exclude system
-collections, change streams, diagnostic stages, catalog commands and
+collections, change streams, diagnostic stages, full catalog listings and
 writes including `$out` and `$merge`.
 
 #### Scoped cursor cancellation
@@ -2172,7 +2205,7 @@ cleanup and definition deletion are separate writes.
 | Command                    | Argument                     | Status | Comments                                                  |
 | -------------------------- | ---------------------------- | ------ | --------------------------------------------------------- |
 | `createRole`               |                              | ⚠️     | Create a local SCRAM role |
-|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `find` and `killAnyCursor` |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog access and cursor cancellation |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
@@ -2184,7 +2217,7 @@ cleanup and definition deletion are separate writes.
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantPrivilegesToRole`    |                              | ⚠️     | Local custom roles |
-|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `find` and `killAnyCursor` |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog access and cursor cancellation |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantRolesToRole`         |                              | ⚠️     | Local SCRAM roles |
@@ -2193,7 +2226,7 @@ cleanup and definition deletion are separate writes.
 |                            | `comment`                    | ⚠️     |                                                           |
 | `invalidateUserCache`      |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1533) |
 | `revokePrivilegesFromRole` |                              | ⚠️     | Local custom roles |
-|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `find` and `killAnyCursor` |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog access and cursor cancellation |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `revokeRolesFromRole`      |                              | ⚠️     | Local SCRAM roles |
@@ -2206,7 +2239,7 @@ cleanup and definition deletion are separate writes.
 |                            | `showBuiltinRoles`           | ✅     | Lists supported built-ins for rolesInfo: 1                |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `updateRole`               |                              | ⚠️     | Replace parents, privileges or address rules |
-|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `find` and `killAnyCursor` |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog access and cursor cancellation |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
@@ -4407,12 +4440,12 @@ table of BSON keys for the lifetime of the constraint.
 | `listCollections`                 |                                |                           | ✅     |                                                           |
 |                                   | `filter`                       |                           | ✅     |                                                           |
 |                                   | `nameOnly`                     |                           | ✅     |                                                           |
-|                                   | `authorizedCollections`        |                           | ⚠️     | Database-wide grants only |
+|                                   | `authorizedCollections`        |                           | ⚠️     | Scoped names with `nameOnly: true` |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
 | `listDatabases`                   |                                |                           | ✅     |                                                           |
 |                                   | `filter`                       |                           | ✅     |                                                           |
 |                                   | `nameOnly`                     |                           | ✅     |                                                           |
-|                                   | `authorizedDatabases`          |                           | ⚠️     | Uses local database grants |
+|                                   | `authorizedDatabases`          |                           | ⚠️     | Uses local database and collection grants |
 |                                   | `comment`                      |                           | ⚠️     | Ignored                                                   |
 | `listIndexes`                     |                                |                           | ✅     | Reports effective locale options and omits binary collation. |
 |                                   | `cursor.batchSize`             |                           | ⚠️     | Ignored                                                   |

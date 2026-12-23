@@ -277,15 +277,47 @@ func (r CollectionResource) matches(db, collection string) bool {
 	return collection != "" && !strings.HasPrefix(collection, "system.") && !strings.HasPrefix(collection, "$") && (r.DB != "" || db != "local" && db != "config")
 }
 
+// SupportedCollectionAction lists actions enforced on namespace resources.
+func SupportedCollectionAction(action string) bool {
+	switch action {
+	case "find", "killAnyCursor", "listCollections", "listIndexes", "dbStats", "collStats":
+		return true
+	}
+	return false
+}
+
 // HasCollectionAction checks direct and inherited namespace grants.
 func HasCollectionAction(ctx context.Context, db, collection, action string) bool {
+	return hasNamespaceGrant(ctx, db, collection, action)
+}
+
+// HasCatalogAccess checks for any privilege on a collection or, when
+// collection is empty, anywhere in the database. A grant can name a
+// collection that does not exist yet.
+func HasCatalogAccess(ctx context.Context, db, collection string) bool {
+	return hasNamespaceGrant(ctx, db, collection, "")
+}
+
+func hasNamespaceGrant(ctx context.Context, db, collection, action string) bool {
 	roles, _ := ctx.Value(roleKey{}).(*types.Array)
 	catalog := CustomRoles(ctx)
 	for i := range roles.Len() {
 		ref := must.NotFail(roles.Get(i)).(*types.Document)
 		key := RoleReference{DB: must.NotFail(ref.Get("db")).(string), Name: must.NotFail(ref.Get("role")).(string)}
 		for resource, actions := range catalog[key].Collections {
-			if resource.matches(db, collection) && slices.Contains(actions, action) {
+			if action != "" && !slices.Contains(actions, action) {
+				continue
+			}
+			if collection == "" {
+				if action != "" && resource.Collection != "" {
+					continue
+				}
+				if resource.DB == db || resource.DB == "" && (resource.Collection != "" || db != "local" && db != "config") {
+					return true
+				}
+				continue
+			}
+			if resource.matches(db, collection) {
 				return true
 			}
 		}

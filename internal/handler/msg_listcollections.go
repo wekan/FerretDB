@@ -46,9 +46,8 @@ func (h *Handler) MsgListCollections(connCtx context.Context, msg *wire.OpMsg) (
 
 	common.Ignored(document, h.L, "comment")
 
-	// Local read and readWrite grants cover the entire database. Dispatch
-	// already rejected callers without a grant for this database.
-	if _, err := common.GetOptionalNullParam(document, "authorizedCollections", false); err != nil {
+	authorized, err := common.GetOptionalNullParam(document, "authorizedCollections", false)
+	if err != nil {
 		return nil, err
 	}
 
@@ -62,6 +61,11 @@ func (h *Handler) MsgListCollections(connCtx context.Context, msg *wire.OpMsg) (
 		return nil, err
 	}
 
+	full := common.HasDatabaseRole(connCtx, dbName, false) || common.HasDatabaseAdmin(connCtx, dbName) ||
+		common.HasCollectionAction(connCtx, dbName, "", "listCollections")
+	if !full && !(authorized && nameOnly) {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to list all collections")
+	}
 	db, err := h.b.Database(dbName)
 	if err != nil {
 		if backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseNameIsInvalid) {
@@ -80,6 +84,9 @@ func (h *Handler) MsgListCollections(connCtx context.Context, msg *wire.OpMsg) (
 	collections := types.MakeArray(len(res.Collections))
 
 	for _, collection := range res.Collections {
+		if !full && !common.HasCatalogAccess(connCtx, dbName, collection.Name) {
+			continue
+		}
 		collectionType := "collection"
 		if collection.TimeSeries != nil && !collection.TimeSeriesBucket {
 			collectionType = "timeseries"

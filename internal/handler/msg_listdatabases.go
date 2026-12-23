@@ -72,7 +72,8 @@ func (h *Handler) MsgListDatabases(connCtx context.Context, msg *wire.OpMsg) (*w
 	databases := types.MakeArray(len(res.Databases))
 
 	for _, dbInfo := range res.Databases {
-		if authorized && !common.HasDatabaseRole(connCtx, dbInfo.Name, false) && !common.HasDatabaseAdmin(connCtx, dbInfo.Name) {
+		if authorized && !common.HasDatabaseRole(connCtx, dbInfo.Name, false) && !common.HasDatabaseAdmin(connCtx, dbInfo.Name) &&
+			!common.HasCatalogAccess(connCtx, dbInfo.Name, "") {
 			continue
 		}
 		d := must.NotFail(types.NewDocument("name", dbInfo.Name))

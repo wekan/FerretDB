@@ -91,9 +91,9 @@ newest push, and the platforms each test image publishes from its registry.
   Check remaining query predicates.
   Verify validator races at remote SQL isolation levels and on
   backend-specific write paths outside local insert/update transactions.
-  Extend local database grants to remaining built-ins, direct database and collection privileges beyond `find` and `killAnyCursor`,
+  Extend local database grants to remaining built-ins, direct write and index management privileges,
   remaining `dbAdmin` privileges such as plan cache management, `dbAdminAnyDatabase` support for `applyOps`,
-  collection privileges, remaining `clusterAdmin` actions,
+  remaining `clusterAdmin` actions,
   remaining command authorization, and concurrent
   role changes across server processes.
 

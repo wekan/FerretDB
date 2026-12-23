@@ -808,6 +808,53 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, current())
 		denied(sessions())
 	}
+	t.Run("ScopedCatalog", func(t *testing.T) {
+		reader := client.Database(db.Name())
+		for _, coll := range []string{"visible", "private"} {
+			_, err := db.Collection(coll).InsertOne(ctx, bson.M{"v": 1})
+			require.NoError(t, err)
+			defer db.Collection(coll).Drop(ctx)
+		}
+		edit := func(cmd, coll string, actions ...any) {
+			privilege := bson.M{"resource": bson.M{"db": db.Name(), "collection": coll}, "actions": bson.A(actions)}
+			require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{privilege}}}).Err())
+		}
+		const grant, revoke = "grantPrivilegesToRole", "revokePrivilegesFromRole"
+		list := bson.D{{"listCollections", 1}, {"nameOnly", true}, {"authorizedCollections", true}}
+		databases := func() []bson.M {
+			var result struct{ Databases []bson.M }
+			require.NoError(t, observer.RunCommand(ctx, bson.D{{"listDatabases", 1}, {"authorizedDatabases", true}, {"nameOnly", true}, {"filter", bson.M{"name": db.Name()}}}).Decode(&result))
+			return result.Databases
+		}
+		require.Empty(t, databases())
+		denied(reader.RunCommand(ctx, list).Err())
+		edit(grant, "visible", "listIndexes", "collStats")
+		require.Len(t, databases(), 1)
+		var result struct{ Cursor struct{ FirstBatch []bson.M } }
+		require.NoError(t, reader.RunCommand(ctx, list).Decode(&result))
+		require.Equal(t, []bson.M{{"name": "visible", "type": "collection"}}, result.Cursor.FirstBatch)
+		require.NoError(t, reader.RunCommand(ctx, append(list, bson.E{Key: "filter", Value: bson.M{"name": "private"}})).Decode(&result))
+		require.Empty(t, result.Cursor.FirstBatch)
+		denied(reader.RunCommand(ctx, list[:2]).Err())
+		denied(reader.RunCommand(ctx, bson.D{{"listCollections", 1}, {"authorizedCollections", true}}).Err())
+		denied(reader.RunCommand(ctx, bson.D{{"find", "visible"}}).Err())
+		for _, cmd := range []string{"listIndexes", "collStats"} {
+			require.NoError(t, reader.RunCommand(ctx, bson.D{{cmd, "visible"}}).Err())
+			denied(reader.RunCommand(ctx, bson.D{{cmd, "private"}}).Err())
+		}
+		edit(revoke, "visible", "listIndexes", "collStats")
+		require.Empty(t, databases())
+		edit(grant, "visible", "listCollections", "dbStats")
+		denied(reader.RunCommand(ctx, list[:1]).Err())
+		denied(reader.RunCommand(ctx, bson.D{{"dbStats", 1}}).Err())
+		edit(revoke, "visible", "listCollections", "dbStats")
+		edit(grant, "", "listCollections", "dbStats")
+		require.NoError(t, reader.RunCommand(ctx, list[:1]).Err())
+		require.NoError(t, reader.RunCommand(ctx, bson.D{{"dbStats", 1}}).Err())
+		denied(reader.RunCommand(ctx, bson.D{{"listIndexes", "visible"}}).Err())
+		edit(revoke, "", "listCollections", "dbStats")
+		denied(reader.RunCommand(ctx, list).Err())
+	})
 	t.Run("ScopedFind", func(t *testing.T) {
 		primary, foreign := "daily", "products"
 		_, err := db.Collection(primary).InsertMany(ctx, []any{bson.M{"v": 1}, bson.M{"v": 2}})

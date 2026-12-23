@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support `listIndexes`, `collStats`, `listCollections` and `dbStats` on
+  local SCRAM roles. Include collection grants in authorized database
+  listings and filter collection names by privilege when both
+  `authorizedCollections` and `nameOnly` are true.
+
 - Support scoped `find` privileges on custom SCRAM roles for document
   reads, counts, distinct values, read-only aggregations and read explains.
   Recheck access to every source collection, including nested joins,
