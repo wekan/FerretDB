@@ -1731,3 +1731,47 @@ func TestExpressionValueFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestExpressionOptionFailures(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 0})
+	require.NoError(t, err)
+	d, err := primitive.ParseDecimal128("-2.000")
+	require.NoError(t, err)
+	inf, err := primitive.ParseDecimal128("Infinity")
+	require.NoError(t, err)
+	obj := bson.M{"a": "xyz"}
+	for _, tc := range []struct {
+		op         string
+		arg, input any
+		code       int32
+		msg        string
+	}{
+		{"$dateToString", bson.M{"date": "$_id", "format": "$s"}, obj, 18533, `$dateToString requires that 'format' be a string, found: object with value {a: "xyz"}`},
+		{"$dateFromString", bson.M{"dateString": "2020-01-01", "format": "$s"}, 1.23456789, 40684, "$dateFromString requires that 'format' be a string, found: double with value 1.23457"},
+		{"$dateTrunc", bson.M{"date": "$_id", "unit": "day", "binSize": "$s"}, 1.23456789, 5439017, "$dateTrunc requires 'binSize' to be a 64-bit integer, but got value '1.23457' of type double"},
+		{"$year", bson.M{"date": "$_id", "timezone": "$s"}, obj, 40533, `$year requires a string for the timezone argument, but was given a object ({a: "xyz"})`},
+		{"$convert", bson.M{"input": "abcd", "to": "binData", "format": "$s"}, obj, 4341114, `$convert requires that 'format' be a string, found: object with value {a: "xyz"}`},
+		{"$convert", bson.M{"input": "abcd", "to": "binData", "format": "$s"}, bson.A{primitive.Binary{Subtype: 8, Data: []byte{123}}}, 4341114, "$convert requires that 'format' be a string, found: array with value [BinData(8, <redacted>)]"},
+		{"$acos", "$s", 1.23456789, 50989, "cannot apply $acos to 1.23457, value must be in [-1,1]"},
+		{"$asin", "$s", d, 50989, "cannot apply $asin to -2.000, value must be in [-1,1]"},
+		{"$acosh", "$s", d, 50989, "cannot apply $acosh to -2.000, value must be in [1,inf]"},
+		{"$atanh", "$s", d, 50989, "cannot apply $atanh to -2.000, value must be in [-1,1]"},
+		{"$sin", "$s", inf, 50989, "cannot apply $sin to Infinity, value must be in (-inf,inf)"},
+		{"$tan", "$s", math.Inf(-1), 50989, "cannot apply $tan to -inf, value must be in (-inf,inf)"},
+		{"$ln", "$s", -1.23456789, 28766, "$ln's argument must be a positive number, but is -1.23457"},
+		{"$log10", "$s", math.Inf(-1), 28761, "$log10's argument must be a positive number, but is -inf"},
+		{"$log", bson.A{2, "$s"}, -1.23456789, 28759, "$log's base must be a positive number not equal to 1, but is -1.23457"},
+		{"$round", bson.A{1, "$s"}, 1.25, 51082, "precision argument to  $round must be a integral value"},
+		{"$trunc", bson.A{1, "$s"}, math.Inf(1), 31109, "Can't coerce out of range value inf to long"},
+		{"$firstN", bson.M{"input": bson.A{1}, "n": "$absent"}, nil, 5787902, "Value for 'n' must be of integral type, but found MISSING"},
+		{"$firstN", bson.M{"input": bson.A{1}, "n": "$s"}, nil, 5787902, "Value for 'n' must be of integral type, but found null"},
+		{"$firstN", bson.M{"input": bson.A{1}, "n": "$s"}, obj, 5787902, `Value for 'n' must be of integral type, but found {a: "xyz"}`},
+		{"$minN", bson.M{"input": bson.A{1}, "n": "$s"}, inf, 5787903, "Value for 'n' must be of integral type, but found Infinity"},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			checkConversionFailure(t, ctx, c, bson.M{"$eq": bson.A{bson.M{tc.op: tc.arg}, "ok"}}, tc.input, tc.code, tc.msg)
+		})
+	}
+}

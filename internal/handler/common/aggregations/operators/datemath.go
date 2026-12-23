@@ -913,7 +913,7 @@ func parseDateTrunc(expr any, validate func(any) error) (Operator, error) {
 func dateBinSize(v any) (int64, error) {
 	n, err := exactIntegerOperand(v)
 	if err != nil {
-		return 0, handlererrors.NewCommandErrorMsg(5439017, fmt.Sprintf("$dateTrunc requires 'binSize' to be a 64-bit integer, but got value %s of type %s", quoteDiagnostic(types.FormatAnyValue(v)), handlerparams.AliasFromType(v)))
+		return 0, handlererrors.NewCommandErrorMsg(5439017, fmt.Sprintf("$dateTrunc requires 'binSize' to be a 64-bit integer, but got value %s of type %s", quoteDiagnostic(expressionDiagnostic(v)), handlerparams.AliasFromType(v)))
 	}
 	if n < 1 {
 		return 0, handlererrors.NewCommandErrorMsg(5439018, fmt.Sprintf("$dateTrunc requires 'binSize' to be greater than 0, but got value %d", n))

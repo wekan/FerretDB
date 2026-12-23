@@ -294,7 +294,7 @@ func decimalInverseHyperbolic(name string, value types.Decimal128) (types.Decima
 		switch x.Cmp(one) {
 		case -1:
 			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(50989,
-				fmt.Sprintf("cannot apply %s to %s, value must be in [1, inf]", name, value))
+				fmt.Sprintf("cannot apply %s to %s, value must be in [1,inf]", name, value))
 		case 0:
 			return primitive.ParseDecimal128("0")
 		}
@@ -388,7 +388,7 @@ func decimalHyperbolicTangent(name string, value types.Decimal128) (types.Decima
 		switch x.Cmp(one) {
 		case 1:
 			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(50989,
-				fmt.Sprintf("cannot apply %s to %s, value must be in [-1, 1]", name, value))
+				fmt.Sprintf("cannot apply %s to %s, value must be in [-1,1]", name, value))
 		case 0:
 			x.Form = apd.Infinite
 		}
@@ -470,22 +470,22 @@ func trigDomainError(name string, x float64) error {
 	switch name {
 	case "$sin", "$cos", "$tan":
 		if math.IsInf(x, 0) {
-			bounds = "(-inf, inf)"
+			bounds = "(-inf,inf)"
 		}
 	case "$asin", "$acos", "$atanh":
 		if x < -1 || x > 1 {
-			bounds = "[-1, 1]"
+			bounds = "[-1,1]"
 		}
 	case "$acosh":
 		if x < 1 {
-			bounds = "[1, inf]"
+			bounds = "[1,inf]"
 		}
 	}
 	if bounds == "" {
 		return nil
 	}
 	return handlererrors.NewCommandErrorMsg(50989,
-		fmt.Sprintf("cannot apply %s to %s, value must be in %s", name, types.FormatAnyValue(x), bounds))
+		fmt.Sprintf("cannot apply %s to %s, value must be in %s", name, expressionDiagnostic(x), bounds))
 }
 
 var (
@@ -519,7 +519,7 @@ func decimalInverseCircular(name string, value types.Decimal128) (types.Decimal1
 	switch x.Cmp(one) {
 	case 1:
 		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(50989,
-			fmt.Sprintf("cannot apply %s to %s, value must be in [-1, 1]", name, value))
+			fmt.Sprintf("cannot apply %s to %s, value must be in [-1,1]", name, value))
 	case 0:
 		if sine {
 			x.Set(decimalHalfPi)

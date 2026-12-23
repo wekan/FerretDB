@@ -134,7 +134,7 @@ func parseDateExtraction(name string, arg any) (*types.Document, error) {
 
 func extractionZone(name string, v any) (*time.Location, error) {
 	if _, ok := v.(string); !ok {
-		return nil, handlererrors.NewCommandErrorMsg(40533, fmt.Sprintf("%s requires a string for the timezone argument, but was given a %s (%s)", name, handlerparams.AliasFromType(v), types.FormatAnyValue(v)))
+		return nil, handlererrors.NewCommandErrorMsg(40533, fmt.Sprintf("%s requires a string for the timezone argument, but was given a %s (%s)", name, handlerparams.AliasFromType(v), expressionDiagnostic(v)))
 	}
 	return dateArithmeticZone(v)
 }
@@ -390,7 +390,7 @@ func (o *dateToString) processWithContext(ctx context.Context, doc *types.Docume
 			var ok bool
 			format, ok = v.(string)
 			if !ok {
-				return nil, handlererrors.NewCommandErrorMsg(18533, fmt.Sprintf("$dateToString requires that 'format' be a string, found: %s with value %s", handlerparams.AliasFromType(v), types.FormatAnyValue(v)))
+				return nil, handlererrors.NewCommandErrorMsg(18533, fmt.Sprintf("$dateToString requires that 'format' be a string, found: %s with value %s", handlerparams.AliasFromType(v), expressionDiagnostic(v)))
 			}
 			if err := validateDateFormat(format, "bBYmdHMSLjwUGVuzZ%"); err != nil {
 				return nil, err
@@ -611,7 +611,7 @@ func (o *dateFromString) processWithContext(ctx context.Context, doc *types.Docu
 			var ok bool
 			format, ok = v.(string)
 			if !ok {
-				return nil, handlererrors.NewCommandErrorMsg(40684, fmt.Sprintf("$dateFromString requires that 'format' be a string, found: %s with value %s", handlerparams.AliasFromType(v), types.FormatAnyValue(v)))
+				return nil, handlererrors.NewCommandErrorMsg(40684, fmt.Sprintf("$dateFromString requires that 'format' be a string, found: %s with value %s", handlerparams.AliasFromType(v), expressionDiagnostic(v)))
 			}
 			if err := validateDateFormat(format, "bBYmdHMSLjGVuzZ%"); err != nil {
 				return nil, err

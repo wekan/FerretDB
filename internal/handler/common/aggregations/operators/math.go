@@ -186,10 +186,10 @@ func (o *mathOp) processWithContext(ctx context.Context, doc *types.Document) (a
 		return nil, handlererrors.NewCommandErrorMsg(28714, "$sqrt's argument must be greater than or equal to 0")
 	case o.name == "$ln" && value <= 0:
 		return nil, handlererrors.NewCommandErrorMsg(28766,
-			fmt.Sprintf("$ln's argument must be a positive number, but is %g", value))
+			fmt.Sprintf("$ln's argument must be a positive number, but is %s", expressionDiagnostic(value)))
 	case o.name == "$log10" && value <= 0:
 		return nil, handlererrors.NewCommandErrorMsg(28761,
-			fmt.Sprintf("$log10's argument must be a positive number, but is %g", value))
+			fmt.Sprintf("$log10's argument must be a positive number, but is %s", expressionDiagnostic(value)))
 	}
 	if err := trigDomainError(o.name, value); err != nil {
 		return nil, err
@@ -278,7 +278,7 @@ func (o *rounding) processWithContext(ctx context.Context, doc *types.Document) 
 		}
 		if !integral || place < math.MinInt32 || place > math.MaxInt32 {
 			return nil, handlererrors.NewCommandErrorMsg(51082,
-				fmt.Sprintf("precision argument to %s must be an integral value", o.name))
+				fmt.Sprintf("precision argument to  %s must be a integral value", o.name))
 		}
 		if place < -20 || place > 100 {
 			return nil, handlererrors.NewCommandErrorMsg(51083,
@@ -371,7 +371,7 @@ func coerceNumericLong(value any) (int64, error) {
 		return n, nil
 	}
 	return 0, handlererrors.NewCommandErrorMsg(31109,
-		fmt.Sprintf("Can't coerce out of range value %s to long", types.FormatAnyValue(value)))
+		fmt.Sprintf("Can't coerce out of range value %s to long", expressionDiagnostic(value)))
 }
 
 // logOp represents the `$log` operator: `{$log: [<number>, <base>]}`.
@@ -434,11 +434,11 @@ func (o *logOp) processWithContext(ctx context.Context, doc *types.Document) (an
 func doubleLog(x, b float64) (any, error) {
 	if x <= 0 {
 		return nil, handlererrors.NewCommandErrorMsg(28758,
-			fmt.Sprintf("$log's argument must be a positive number, but is %g", x))
+			fmt.Sprintf("$log's argument must be a positive number, but is %s", expressionDiagnostic(x)))
 	}
 	if b <= 0 || b == 1 {
 		return nil, handlererrors.NewCommandErrorMsg(28759,
-			fmt.Sprintf("$log's base must be a positive number not equal to 1, but is %g", b))
+			fmt.Sprintf("$log's base must be a positive number not equal to 1, but is %s", expressionDiagnostic(b)))
 	}
 	return math.Log(x) / math.Log(b), nil
 }

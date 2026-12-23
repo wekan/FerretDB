@@ -208,13 +208,7 @@ func binaryDiagnostic(input types.Binary) string {
 }
 
 func binaryOptionTypeError(name string, value any) string {
-	var formatted string
-	if b, ok := value.(types.Binary); ok {
-		formatted = binaryDiagnostic(b)
-	} else {
-		formatted = types.FormatAnyValue(value)
-	}
-	return fmt.Sprintf("$convert requires that %s be a string, found: %s with value %s", quoteDiagnostic(name), handlerparams.AliasFromType(value), formatted)
+	return fmt.Sprintf("$convert requires that %s be a string, found: %s with value %s", quoteDiagnostic(name), handlerparams.AliasFromType(value), expressionDiagnostic(value))
 }
 
 // Only decimal subtype digits, hex bytes and fixed punctuation occur in

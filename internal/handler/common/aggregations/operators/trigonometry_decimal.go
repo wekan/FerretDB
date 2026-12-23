@@ -95,7 +95,7 @@ func decimalCircular(name string, value types.Decimal128) (types.Decimal128, err
 	}
 	if value.IsInf() != 0 {
 		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(50989,
-			fmt.Sprintf("cannot apply %s to %s, value must be in (-inf, inf)", name, value))
+			fmt.Sprintf("cannot apply %s to %s, value must be in (-inf,inf)", name, value))
 	}
 	x, err := DecimalOperand(value)
 	if err != nil {

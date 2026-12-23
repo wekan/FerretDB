@@ -232,6 +232,9 @@ func newOperatorContext(ctx context.Context, doc *types.Document) (Operator, err
 // expressionDiagnostic uses aggregation Value formatting in execution
 // errors, including the exception embedded in document validation failures.
 func expressionDiagnostic(value any) string {
+	if value == nil {
+		return "MISSING"
+	}
 	var out strings.Builder
 	writeExpressionDiagnostic(&out, value)
 	return out.String()

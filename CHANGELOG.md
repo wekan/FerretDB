@@ -4,6 +4,14 @@
 
 ## Upcoming FerretDB release
 
+- Accept Decimal128 counts through 9223372036854775807 in the
+  `$firstN`, `$lastN`, `$minN` and `$maxN` array expressions. Match
+  MongoDB 8.0.40 errors for non-finite and overflowing decimal counts
+  and distinguish missing counts from null in diagnostics.
+- Report rejected operands in date, conversion, logarithm, trigonometry
+  and rounding errors, including the nested details in validation
+  error 121. Redact sensitive binary values in conversion options.
+
 - Format rejected expression values in string, array and date errors
   using MongoDB 8.0 aggregation conventions. Preserve Decimal128 scale
   and nested field order in validation error 121. Redact sensitive,

@@ -72,7 +72,8 @@ newest push, and the platforms each test image publishes from its registry.
   reading documents, validates options in query order, and compares complete
   array values. `$zip` validates operand syntax in query order and optimizes
   inputs before defaults. Verify remaining array-expression optimization
-  cases beyond `$map` and `$filter` operand and alias validation and
+  cases beyond Decimal128 selection counts, `$map` and `$filter`
+  operand and alias validation and
   `$reduce` parsing and folding order. Extend cross-backend execution
   tests to remote SQL engines beyond SQLite, PostgreSQL, MySQL, MariaDB,
   Turso, and DuckDB.
@@ -82,7 +83,8 @@ newest push, and the platforms each test image publishes from its registry.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
   Extend error 121 exception coverage to nested operands beyond
-  TestExpressionValueFailures, TestExpressionBinaryFailures,
+  TestExpressionOptionFailures, TestExpressionValueFailures,
+  TestExpressionBinaryFailures,
   TestExpressionConversionFailures,
   TestExpressionCalendarFailures,
   TestExpressionAutomaticClocks, TestExpressionClockFailures and

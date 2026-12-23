@@ -110,6 +110,9 @@ func GroupSelectionCount(name string, raw any) (int64, error) {
 
 // ArraySelectionCount validates the evaluated size without narrowing int64 counts.
 func ArraySelectionCount(name string, rawN any) (int64, error) {
+	invalid := func(code handlererrors.ErrorCode) error {
+		return handlererrors.NewCommandErrorMsgWithArgument(code, "Value for 'n' must be of integral type, but found "+expressionDiagnostic(rawN), name)
+	}
 	var n int64
 	var err error
 	switch value := rawN.(type) {
@@ -123,31 +126,34 @@ func ArraySelectionCount(name string, rawN any) (int64, error) {
 			return 0, err
 		}
 		if float64(n) != value {
-			return 0, handlererrors.NewCommandErrorMsgWithArgument(5787903, "Value for 'n' must be of integral type", name)
+			return 0, invalid(5787903)
 		}
 	case types.Decimal128:
 		number, err := DecimalOperand(value)
 		if err != nil {
 			return 0, err
 		}
+		// Decimal128 counts convert directly to long. Checking the double
+		// against int64 bounds first would reject MaxInt64, which rounds
+		// up to 2^63 as a double.
 		asDouble, err := number.Float64()
-		if err != nil {
-			return 0, handlererrors.NewCommandErrorMsgWithArgument(31109, "Can't coerce out of range value to long", name)
+		if err != nil || math.IsInf(asDouble, 0) || math.IsNaN(asDouble) {
+			return 0, invalid(5787903)
 		}
-		if _, err := coerceNumericLong(asDouble); err != nil {
-			return 0, err
-		}
-		// MongoDB rounds the decimal to a long, then validates it against
-		// the same count converted to double.
 		if _, err := decimalContext.RoundToIntegralValue(number, number); err != nil {
 			return 0, err
 		}
 		n, err = number.Int64()
-		if err != nil || float64(n) != asDouble {
-			return 0, handlererrors.NewCommandErrorMsgWithArgument(5787903, "Value for 'n' must be of integral type", name)
+		if err != nil {
+			// MongoDB uses the indefinite signed integer on decimal
+			// overflow, then compares it to the original as a double.
+			n = math.MinInt64
+		}
+		if float64(n) != asDouble {
+			return 0, invalid(5787903)
 		}
 	default:
-		return 0, handlererrors.NewCommandErrorMsgWithArgument(5787902, "Value for 'n' must be of integral type", name)
+		return 0, invalid(5787902)
 	}
 	if n <= 0 {
 		return 0, handlererrors.NewCommandErrorMsgWithArgument(5787908, fmt.Sprintf("'n' must be greater than 0, found %d", n), name)
@@ -176,7 +182,7 @@ func (o *arraySelection) processWithContext(ctx context.Context, doc *types.Docu
 		return types.Null, nil // The group and $expr validators pass no input document.
 	}
 
-	rawN, err := EvaluateExpressionContext(ctx, o.n, doc)
+	rawN, err := EvaluateExpressionPreservingMissingContext(ctx, o.n, doc)
 	if err != nil {
 		return nil, err
 	}

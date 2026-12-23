@@ -1703,3 +1703,44 @@ func TestRepeatedSelectionOptions(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateArraySelectionDecimalBounds covers expression counts, which
+// MongoDB 8.0.40 validates differently from group initializers.
+func TestAggregateArraySelectionDecimalBounds(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	for _, op := range []string{"$firstN", "$lastN", "$minN", "$maxN"} {
+		for _, tc := range []struct {
+			n    string
+			size int
+			code int32
+		}{
+			{"9223372036854775807", 3, 0}, {"9223372036854775808", 0, 5787903},
+			{"-9223372036854775809", 0, 5787908}, {"1E+400", 0, 5787903},
+			{"Infinity", 0, 5787903}, {"-Infinity", 0, 5787903}, {"NaN", 0, 5787903},
+			{"1E-400", 0, 5787908}, {"2.00000000000000001", 2, 0}, {"0.1", 0, 5787903},
+		} {
+			t.Run(op+"/"+tc.n, func(t *testing.T) {
+				n, err := primitive.ParseDecimal128(tc.n)
+				require.NoError(t, err)
+				cursor, err := c.Database().Aggregate(ctx, bson.A{
+					bson.M{"$documents": bson.A{bson.M{"n": n}}},
+					bson.M{"$project": bson.M{"v": bson.M{op: bson.M{"input": bson.A{1, 2, 3}, "n": "$n"}}}},
+				})
+				var rows []bson.M
+				if err == nil {
+					err = cursor.All(ctx, &rows)
+				}
+				if tc.code != 0 {
+					var ce mongo.CommandError
+					require.ErrorAs(t, err, &ce)
+					require.Equal(t, tc.code, ce.Code)
+					return
+				}
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				require.Len(t, rows[0]["v"], tc.size)
+			})
+		}
+	}
+}

@@ -1104,6 +1104,12 @@ binary subtypes 6 and 8 and binary payloads over 1,024 bytes, including
 those nested in objects and arrays. Other binary values appear as
 hexadecimal, for example `BinData(0, "00FF")`.
 
+Invalid date formats, time zones, date bin sizes and binary conversion
+formats also report the operand value when the type is invalid.
+Trigonometric domain errors use code 50989 and include the accepted
+interval. For example, `$asin` with Decimal128 `-2.000` reports
+`cannot apply $asin to -2.000, value must be in [-1,1]`.
+
 For string inputs, integer conversion distinguishes missing digits,
 trailing characters and overflow. Decimal conversion also reports
 underflow. ObjectId conversion checks for 24 bytes before reporting the
@@ -3773,6 +3779,27 @@ fields (40414). Duplicate fields return 40413.
 Use each selection option once. If a BSON client sends repeated fields,
 `$firstN`, `$lastN`, `$minN` and `$maxN` parse each operand in order and use
 the last `input` and `n`. An earlier invalid expression can still fail parsing.
+
+For these four array expressions, a Decimal128 count can reach the
+signed 64-bit maximum. For example, the following projection returns
+all three values without allocating space for the requested count.
+
+```javascript
+db.items.aggregate([
+  { $project: { first: { $firstN: {
+    input: [1, 2, 3], n: NumberDecimal("9223372036854775807")
+  } } } }
+])
+```
+
+FerretDB follows MongoDB 8.0.40 by comparing the rounded integer
+and original decimal as doubles. A tiny fraction can disappear in
+that comparison. Decimal128 positive overflow, infinity and NaN
+produce 5787903. A double outside the signed 64-bit range produces
+31109. Nonpositive counts produce 5787908. A field reference that
+resolves to a missing value or null produces 5787902, with `MISSING`
+or `null` in the message. Group initializers have separate rules.
+
 For `$top`, `$bottom`, `$topN` and `$bottomN` accumulators, the last `output`
 and applicable `n` win. MongoDB 8 uses the last `sortBy` in `$group` and
 the first in `$setWindowFields`. FerretDB follows that distinction.
