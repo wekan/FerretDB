@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8 and 9 validation diagnostics for malformed ISO week
+  dates in `$toDate` and automatic `$dateFromString` parsing. Error 121
+  now includes the character positions and ordered clock and time zone
+  errors from the underlying conversion failure (241).
+
 - Extend local SCRAM privileges for existing roles. `dbAdmin` and
   `dbAdminAnyDatabase` can run `$collStats` and `$listSearchIndexes`
   within their database scope. `clusterMonitor` and `clusterAdmin` can

@@ -679,6 +679,47 @@ var automaticISO = regexp.MustCompile(
 	`^([0-9]{4})(?:-?W([0-9]{2})(?:-?([0-7]))?|-([0-9]{1,2})-([0-9]{1,2})|([0-9]{2})([0-9]{1,2}))` +
 		`(?:[Tt ]([0-9]{1,2}:[0-9]{1,2}(?::[0-9]{1,2}(?:[.,][0-9]*)?)?|[0-9]+(?:[. ][0-9]+)?))?` +
 		`([Zz]|[+-][0-9]{1,2}(?::?[0-9]{2})?| UTC| GMT)?$`)
+var weekToken = regexp.MustCompile(`^[0-9]{4}-?([Ww])([0-9]{1,2})(-?[0-9])?([Tt][0-9]{2}:[0-9]{2}(?::[0-9]{2})?)?([Zz])?$`)
+
+// When a week token fails, the scanner treats W as a zone and a
+// separated weekday as a second offset. Offset warnings come last.
+func malformedWeek(input string) error {
+	m := weekToken.FindStringSubmatch(input)
+	if m == nil {
+		return nil
+	}
+	week, _ := strconv.Atoi(m[2])
+	if m[1] == "W" && len(m[2]) == 2 && week >= 1 && week <= 53 {
+		return nil
+	}
+	var issues dateParseIssues
+	i := 4
+	if input[i] == '-' {
+		issues.add(i, "Unexpected character", input[i])
+		i++
+	}
+	i++
+	for end := i + len(m[2]); i < end; i++ {
+		issues.add(i, "Unexpected character", input[i])
+	}
+	offset := i
+	if len(m[3]) == 1 {
+		issues.add(i, "Unexpected character", input[i])
+	}
+	i += len(m[3])
+	if m[4] != "" {
+		issues.add(i, "Double time specification", input[i])
+		i += len(m[4])
+	}
+	if m[5] != "" {
+		issues.add(i, "Double timezone specification", input[i])
+	}
+	if len(m[3]) == 2 {
+		issues.add(offset, "Double timezone specification", '-')
+	}
+	return issues.finish(input, len(input), false, false)
+}
+
 var automaticMonth = regexp.MustCompile(`^([0-9]{4})-([0-9]{1,2})([Zz]?)$`)
 
 // A compact calendar date may be followed directly by a compact clock.
@@ -862,6 +903,11 @@ func parseDateString(s string, loc *time.Location) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("Error parsing date string ''; 0: Empty string '\x00'")
 	}
 	original := strings.TrimSpace(s)
+	if strings.ContainsAny(original, "Ww") {
+		if err := malformedWeek(original); err != nil {
+			return time.Time{}, err
+		}
+	}
 	s, loc, err := splitDateZone(original, loc)
 	if err != nil {
 		return time.Time{}, err

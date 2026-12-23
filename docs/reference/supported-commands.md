@@ -3446,6 +3446,13 @@ January 5, 2021 at 09:34:05.321 UTC. Offsets such as `+05`, `+530` and
 weeks and offset minutes cause conversion error 241 unless handled by
 `onError` in `$dateFromString` or `$convert`.
 
+Use an uppercase `W` and two week digits from `01` through `53`.
+When a validator rejects a malformed week such as `2024-W54-1`,
+the nested conversion error reports unexpected characters at positions
+4, 6 and 7. The parser reads the final `-1` as another time zone
+and reports that conflict at position 8 after any clock errors.
+These positions are zero-based.
+
 Automatic colon-separated clocks accept one or two digits per field.
 For example, `2024-01-02T1:2:3` means 01:02:03 UTC. Use two digits
 per field and a period for fractional seconds. MongoDB 8 and 9 reject

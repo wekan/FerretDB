@@ -1644,3 +1644,20 @@ func TestExpressionCompactTimestamps(t *testing.T) {
 		require.NoError(t, err, tc.input)
 	}
 }
+
+func TestExpressionISOWeekFailures(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	check := conversionValidator(t, ctx, c)
+	for _, tc := range []struct{ input, message string }{
+		{"2024W00", "5: Unexpected character '0'; 6: Unexpected character '0'"},
+		{"2024W541", "5: Unexpected character '5'; 6: Unexpected character '4'; 7: Unexpected character '1'"},
+		{"2024-W1-1", "4: Unexpected character '-'; 6: Unexpected character '1'; 7: Double timezone specification '-'"},
+		{"2024-w01-1", "4: Unexpected character '-'; 6: Unexpected character '0'; 7: Unexpected character '1'; 8: Double timezone specification '-'"},
+		{"2024-W54-1T12:00Z", "4: Unexpected character '-'; 6: Unexpected character '5'; 7: Unexpected character '4'; 10: Double time specification 'T'; 16: Double timezone specification 'Z'; 8: Double timezone specification '-'"},
+	} {
+		for _, expr := range []bson.M{{"$toDate": "$s"}, {"$dateFromString": bson.M{"dateString": "$s"}}} {
+			check(expr, tc.input, "Error parsing date string '"+tc.input+"'; "+tc.message)
+		}
+	}
+}
