@@ -456,6 +456,7 @@ func parseWindowOutput(ctx context.Context, field string, v any, sortFields int)
 		if err != nil {
 			return nil, err
 		}
+		selection.SetSliding(window.removesRows())
 		out.selection, out.window = selection, window
 
 	case isArraySelection(opName):

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Select later tied rows for `$bottom` and `$bottomN` in sliding document
+  and range windows. When a better candidate displaces a tied row in a
+  group or growing window, `$bottomN` now drops the earliest tied row.
+
 - Keep the latest tied values at the cutoff for sliding `$maxN` windows.
   Preserve the selected BSON numeric types and original string spellings
   under case-insensitive collation.

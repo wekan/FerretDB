@@ -3578,3 +3578,52 @@ func TestWindowExtrema(t *testing.T) {
 		})
 	}
 }
+
+func TestWindowRankTies(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	var docs []any
+	for i, score := range []int{1, 1, 1, 2, 1} {
+		docs = append(docs, bson.M{"_id": i + 1, "score": score})
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	rank := func(op string) bson.M {
+		spec := bson.M{"sortBy": bson.M{"score": 1}, "output": "$_id"}
+		if op == "$topN" || op == "$bottomN" {
+			spec["n"] = 2
+		}
+		return bson.M{op: spec}
+	}
+	cur, err := c.Aggregate(ctx, bson.A{bson.M{"$sort": bson.M{"_id": 1}}, bson.M{"$group": bson.M{"_id": nil, "pair": rank("$bottomN"), "first": rank("$top")}}})
+	require.NoError(t, err)
+	var groups []bson.M
+	require.NoError(t, cur.All(ctx, &groups))
+	require.Equal(t, []bson.M{{"_id": nil, "pair": bson.A{int32(2), int32(4)}, "first": int32(1)}}, groups)
+	for _, kind := range []string{"documents", "range"} {
+		t.Run(kind, func(t *testing.T) {
+			field := func(op string, start any) bson.M {
+				f := rank(op)
+				f["window"] = bson.M{kind: bson.A{start, 0}}
+				return f
+			}
+			output := bson.M{"top": field("$top", -2), "bottom": field("$bottom", -2), "topN": field("$topN", -2), "bottomN": field("$bottomN", -2), "last": field("$bottom", "unbounded"), "pair": field("$bottomN", "unbounded")}
+			cur, err := c.Aggregate(ctx, bson.A{bson.M{"$setWindowFields": bson.M{"sortBy": bson.M{"_id": 1}, "output": output}}})
+			require.NoError(t, err)
+			var rows []struct {
+				Top, Bottom, Last   int32
+				TopN, BottomN, Pair []int32
+			}
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Len(t, rows, 5)
+			for i, row := range rows {
+				require.Equal(t, []int32{1, 1, 1, 2, 3}[i], row.Top)
+				require.Equal(t, []int32{1, 2, 3, 4, 4}[i], row.Bottom)
+				require.Equal(t, []int32{1, 1, 1, 4, 4}[i], row.Last)
+				require.Equal(t, [][]int32{{1}, {1, 2}, {1, 2}, {2, 3}, {3, 5}}[i], row.TopN)
+				require.Equal(t, [][]int32{{1}, {1, 2}, {2, 3}, {3, 4}, {5, 4}}[i], row.BottomN)
+				require.Equal(t, [][]int32{{1}, {1, 2}, {1, 2}, {2, 4}, {2, 4}}[i], row.Pair)
+			}
+		})
+	}
+}

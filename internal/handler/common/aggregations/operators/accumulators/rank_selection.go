@@ -35,6 +35,7 @@ type rankSelection struct {
 	multiple   bool
 	groupCount bool
 	bottom     bool
+	sliding    bool
 	sort       *common.DocumentSort
 }
 
@@ -110,7 +111,7 @@ func rankSelectionError(name, message string) error {
 }
 
 // NewWindowRankSelection binds the constant window size once at parse time.
-func NewWindowRankSelection(name string, value any) (Accumulator, error) {
+func NewWindowRankSelection(name string, value any) (*rankSelection, error) {
 	rank, err := parseRankSelection(name, value, true)
 	if err != nil {
 		return nil, err
@@ -126,6 +127,11 @@ func NewWindowRankSelection(name string, value any) (Accumulator, error) {
 		}
 	}
 	return rank, nil
+}
+
+// SetSliding selects the tie rule for windows that can evict rows.
+func (r *rankSelection) SetSliding(sliding bool) {
+	r.sliding = sliding
 }
 
 func (r *rankSelection) accumulateContext(ctx context.Context, iter types.DocumentsIterator, group *types.Document) (any, error) {
@@ -170,7 +176,7 @@ func (r *rankSelection) accumulateContext(ctx context.Context, iter types.Docume
 		entry := rankedValue{key: key, value: value, order: order}
 		if int64(h.Len()) < n {
 			heap.Push(&h, entry)
-		} else if h.preferred(entry, h.values[0]) {
+		} else if h.admits(entry, r.sliding) {
 			h.values[0] = entry
 			heap.Fix(&h, 0)
 		}
@@ -215,21 +221,27 @@ func (h *ranksHeap) compareValues(a, b rankedValue) int {
 	return cmp.Compare(a.order, b.order)
 }
 
-func (h *ranksHeap) preferred(a, b rankedValue) bool {
-	order := h.sort.Compare(a.key, b.key)
-	if order == 0 {
-		return a.order < b.order
-	}
+// A growing accumulator admits only strictly better keys once full.
+// A sliding frame selects from all rows, including later ties at the bottom.
+func (h *ranksHeap) admits(entry rankedValue, sliding bool) bool {
+	order := h.sort.Compare(entry.key, h.values[0].key)
 	if h.bottom {
-		return order > 0
+		return order > 0 || sliding && order == 0
 	}
 	return order < 0
 }
 
-func (h *ranksHeap) Len() int           { return len(h.values) }
-func (h *ranksHeap) Less(i, j int) bool { return h.preferred(h.values[j], h.values[i]) }
-func (h *ranksHeap) Swap(i, j int)      { h.values[i], h.values[j] = h.values[j], h.values[i] }
-func (h *ranksHeap) Push(x any)         { h.values = append(h.values, x.(rankedValue)) }
+func (h *ranksHeap) Len() int { return len(h.values) }
+func (h *ranksHeap) Less(i, j int) bool {
+	// Evict the first retained row for bottom and the last for top.
+	order := h.compareValues(h.values[i], h.values[j])
+	if h.bottom {
+		return order < 0
+	}
+	return order > 0
+}
+func (h *ranksHeap) Swap(i, j int) { h.values[i], h.values[j] = h.values[j], h.values[i] }
+func (h *ranksHeap) Push(x any)    { h.values = append(h.values, x.(rankedValue)) }
 func (h *ranksHeap) Pop() any {
 	index := len(h.values) - 1
 	result := h.values[index]

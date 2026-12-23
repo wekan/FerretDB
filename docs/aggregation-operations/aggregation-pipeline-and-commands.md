@@ -721,6 +721,15 @@ MongoDB 8.0 accepts them. Missing output values become null. The `N` forms take 
 positive `n` and return an array in ranking order. A group can derive `n` from its
 object-valued group key, while a window requires a constant count.
 
+For deterministic ranking, include a unique final key in the accumulator's
+`sortBy`, for example `{ score: 1, _id: 1 }`. Otherwise, a sliding window
+selects earlier ties for `$top` and `$topN` and later ties for `$bottom`
+and `$bottomN`. If rows A, B and C have equal scores in that input order,
+a sliding `$bottomN` with `n: 2` returns B and C. A group or window with
+an unbounded lower limit keeps A and B. If a fourth row D ranks after
+all three, it displaces A and the result becomes B and D in that group
+or growing window.
+
 When two sort paths traverse the same array of objects, FerretDB compares
 pairs from each element. For example, with `a: [{x: "z", y: "1"},
 {x: "á", y: "10"}]`, sorting by `{"a.x": 1, "a.y": 1}` under English
