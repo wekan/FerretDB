@@ -19,10 +19,12 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/util/sortutil"
 )
 
 // setUnion represents `$setUnion` operator.
@@ -87,7 +89,70 @@ func (o *setDifference) Process(doc *types.Document) (any, error) {
 }
 
 func (o *setDifference) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
-	return evalSets(ctx, "$setDifference", o.args, doc)
+	// Both expressions run before null propagation and type validation.
+	lhs, err := EvaluateExpressionContext(ctx, o.args[0], doc)
+	if err != nil {
+		return nil, err
+	}
+	rhs, err := EvaluateExpressionContext(ctx, o.args[1], doc)
+	if err != nil {
+		return nil, err
+	}
+	if isNullValue(lhs) || isNullValue(rhs) {
+		return types.Null, nil
+	}
+	left, ok := lhs.(*types.Array)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(17048, "both operands of $setDifference must be arrays. First argument is of type: "+handlerparams.AliasFromType(lhs))
+	}
+	right, ok := rhs.(*types.Array)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(17049, "both operands of $setDifference must be arrays. Second argument is of type: "+handlerparams.AliasFromType(rhs))
+	}
+	if left.Len() == 0 {
+		return types.MakeArray(0), nil
+	}
+
+	// Sort right-hand keys first on ties. The first entry in each equal
+	// group then identifies either an exclusion or the earliest left index.
+	type entry struct {
+		key   any
+		index int
+	}
+	locale := aggregations.ReadCollation(ctx)
+	entries := make([]entry, 0, right.Len()+left.Len())
+	for _, array := range []*types.Array{right, left} {
+		for i := range array.Len() {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			key := locale.Key(must.NotFail(array.Get(i)))
+			entries = append(entries, entry{key, len(entries) - right.Len()})
+		}
+	}
+	ordered, err := sortutil.StableSortContext(ctx, entries, func(a, b entry) int { return int(types.CompareForAggregation(a.key, b.key)) })
+	if err != nil {
+		return nil, err
+	}
+	keep := make([]bool, left.Len())
+	for i, e := range ordered {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if e.index >= 0 && (i == 0 || types.CompareForAggregation(ordered[i-1].key, e.key) != types.Equal) {
+			keep[e.index] = true
+		}
+	}
+	result := types.MakeArray(0)
+	for i, include := range keep {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if include {
+			result.Append(must.NotFail(left.Get(i)))
+		}
+	}
+	return result, nil
 }
 
 // setEquals represents `$setEquals` operator.
@@ -280,7 +345,7 @@ func setIsSubsetOperandError(code handlererrors.ErrorCode, position string, valu
 // evalSets combines sorted, distinct operands in argument order.
 func evalSets(ctx context.Context, op string, args []any, doc *types.Document) (any, error) {
 	var result *types.Array
-	for i, arg := range args {
+	for _, arg := range args {
 		v, err := EvaluateExpressionContext(ctx, arg, doc)
 		if err != nil {
 			return nil, err
@@ -291,17 +356,8 @@ func evalSets(ctx context.Context, op string, args []any, doc *types.Document) (
 		arr, ok := v.(*types.Array)
 		if !ok {
 			code := handlererrors.ErrorCode(17043)
-			switch op {
-			case "$setIntersection":
+			if op == "$setIntersection" {
 				code = 17047
-			case "$setDifference":
-				position := "First"
-				code = 17048
-				if i == 1 {
-					position = "Second"
-					code = 17049
-				}
-				return nil, handlererrors.NewCommandErrorMsg(code, fmt.Sprintf("both operands of $setDifference must be arrays. %s argument is of type: %s", position, handlerparams.AliasFromType(v)))
 			}
 			return nil, handlererrors.NewCommandErrorMsg(code,
 				fmt.Sprintf("All operands of %s must be arrays. One argument is of type: %s", op, handlerparams.AliasFromType(v)))
@@ -354,9 +410,7 @@ func mergeSets(ctx context.Context, op string, left, right *types.Array) (*types
 			}
 			j++
 		case types.Equal:
-			if op != "$setDifference" {
-				result.Append(must.NotFail(left.Get(i)))
-			}
+			result.Append(must.NotFail(left.Get(i)))
 			i++
 			j++
 		}

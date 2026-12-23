@@ -37,6 +37,26 @@ position and take the last value. Keys must be strings without embedded
 null bytes. Dots and leading dollar signs are literal parts of the key.
 An empty array produces `{}`. A null or missing input returns null.
 
+## Set difference
+
+`$setDifference` returns the distinct elements of the first array that
+are absent from the second. Nested arrays count as whole elements.
+
+```javascript
+db.orders.aggregate([
+  { $project: { remaining: { $setDifference: ["$items", "$removed"] } } }
+])
+```
+
+With `items: ["Z", "B", "A", "Z"]` and `removed: ["B"]`, FerretDB returns
+`["Z", "A"]`. FerretDB keeps the first surviving occurrence in input
+order, including its original spelling when the collation treats two
+strings as equal. Use `$sortArray` if the application requires sorted output.
+
+Both expressions run before type checks. A null, missing or undefined
+operand makes the result null. An error evaluating the second expression
+still reaches the caller when the first operand is null.
+
 ## Array slices
 
 ```javascript

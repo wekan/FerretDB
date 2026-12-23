@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate both `$setDifference` operands before null and type checks.
+  Keep the first occurrence of each surviving value in left-array order,
+  including its original BSON type and spelling under collation.
+
 - Return null for legacy BSON undefined in `$subtype` expressions,
   including constant operands, stored fields and pipeline updates.
 

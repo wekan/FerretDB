@@ -1899,3 +1899,55 @@ func TestAggregateArrayToObjectPairs(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateSetDifferenceOperands(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	left := bson.A{"Z", int64(3), "z", int32(1), float64(3), bson.A{"A"}, "b", "Z"}
+	right := bson.A{int64(1), bson.A{"a"}}
+	_, err := c.InsertOne(ctx, bson.M{"left": left, "right": right, "n": nil, "scalar": 1, "zero": 0})
+	require.NoError(t, err)
+	bad := bson.M{"$divide": bson.A{1, "$zero"}}
+	want := bson.A{"Z", int64(3), "z", bson.A{"A"}, "b"}
+	for _, tc := range []struct {
+		name              string
+		left, right, want any
+		code              int
+		locale            bool
+	}{
+		{"Dynamic", "$left", "$right", want, 0, false},
+		{"Constant", left, right, want, 0, false},
+		{"Collated", "$left", "$right", bson.A{"Z", int64(3), "b"}, 0, true},
+		{"EmptyRight", bson.A{3, 1, 2, 1}, bson.A{}, bson.A{int32(3), int32(1), int32(2)}, 0, false},
+		{"EmptyLeft", bson.A{}, "$right", bson.A{}, 0, false},
+		{"NullSecond", "$scalar", "$n", nil, 0, false},
+		{"MissingSecond", 1, "$absent", nil, 0, false},
+		{"ConstantNull", 1, nil, nil, 0, false},
+		{"NullFirst", "$n", "$scalar", nil, 0, false},
+		{"ValidateLeft", "$scalar", "$right", nil, 17048, false},
+		{"ValidateRight", "$left", "$scalar", nil, 17049, false},
+		{"EvaluateAfterNull", "$n", bad, nil, 2, false},
+		{"EvaluateAfterInvalid", "$scalar", bad, nil, 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := options.Aggregate()
+			if tc.locale {
+				opts.SetCollation(&options.Collation{Locale: "en", Strength: 2})
+			}
+			expr := bson.M{"$setDifference": bson.A{tc.left, tc.right}}
+			cur, err := c.Aggregate(ctx, bson.A{bson.M{"$project": bson.M{"_id": 0, "v": expr}}}, opts)
+			var rows []bson.M
+			if err == nil {
+				err = cur.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var ce mongo.ServerError
+				require.ErrorAs(t, err, &ce)
+				require.True(t, ce.HasErrorCode(tc.code), "%v", err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.M{{"v": tc.want}}, rows)
+		})
+	}
+}

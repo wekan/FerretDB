@@ -60,7 +60,7 @@ func TestSetOperationContext(t *testing.T) {
 	}{
 		{&setUnion{args: args}, []any{int64(1), int32(2), int32(3), int32(4)}},
 		{&setIntersection{args: args}, []any{int64(1)}},
-		{&setDifference{args: args}, []any{int32(2), int32(3)}},
+		{&setDifference{args: args}, []any{int32(3), int32(2)}},
 		{must.NotFail(newSetEquals(args...)), false},
 		{must.NotFail(newSetIsSubset(args...)), false},
 		{&sortArray{input: "$left", sort: must.NotFail(parseArraySortPattern(int32(1)))}, []any{int64(1), float64(1), int32(2), int32(3)}},

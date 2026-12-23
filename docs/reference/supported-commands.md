@@ -4092,7 +4092,7 @@ numeric readings.
 | `$rtrim`                  | ✅     | Trims the end using the same character and argument rules as `$trim`. |
 | `$second`                 | ✅     | Supported |
 | `$serializeEJSON`        | ✅     | Converts BSON values to Extended JSON wrappers, including `{"$undefined": true}`. Defaults to relaxed mode, matching MongoDB 8.3.0. Set `relaxed: false` for canonical output. |
-| `$setDifference`          | ✅     | Supported |
+| `$setDifference`          | ✅     | [Set difference](../aggregation-operations/aggregation-pipeline-and-commands.md#set-difference) compares whole elements using the active collation and removes duplicates. |
 | `$setEquals`              | ✅     | Constant operands are validated before execution and the first constant set is reused. Missing and null operands raise errors when evaluated. |
 | `$setField`               | ✅     | Requires a constant field name. Missing values and `$$REMOVE` remove the key. A null or missing input returns null before evaluating the value expression. |
 | `$setIntersection`        | ✅     | Supported |
