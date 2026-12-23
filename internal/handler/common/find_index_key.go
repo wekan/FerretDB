@@ -43,7 +43,8 @@ type IndexProjection struct {
 	candidates [][]projectionBranch
 	competing  []projectionBranch
 	// The winning scan also identifies the key for a later projection.
-	seen indexUnionStore
+	seen       indexUnionStore
+	recordKeys func(int, error)
 }
 
 type projectionBranch struct {
@@ -708,6 +709,26 @@ func (branch *projectionBranch) resolve(ctx context.Context, coll backends.Colle
 	return err
 }
 
+// MeasureUnionKeys attaches a batch counter to the selected scans after
+// planning. Trial scans and duplicates removed inside a scan do not count.
+func (plan *IndexProjection) MeasureUnionKeys(record func(int, error)) bool {
+	if len(plan.branches) == 0 {
+		return false
+	}
+	for _, branch := range plan.branches {
+		if branch.plan.bounds == nil || branch.plan.spatial {
+			return false
+		}
+		for _, k := range branch.plan.keys {
+			if k.Hashed || k.Text || k.Plane2D || k.Sphere2D {
+				return false
+			}
+		}
+	}
+	plan.recordKeys = record
+	return true
+}
+
 // Resolve competing indexes before reporting the union. Branch readers
 // still open one at a time and do not overwrite the logical cursor plan.
 func (plan *IndexProjection) describeUnion(ctx context.Context, coll backends.Collection, qp *backends.QueryParams) error {
@@ -808,6 +829,14 @@ func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *bac
 			}
 			if err != nil {
 				return struct{}{}, nil, err
+			}
+			// Count before suppressing documents seen through an earlier index.
+			if plan.recordKeys != nil {
+				n, countErr := branch.plan.bounds.DistinctKeyCount(ctx, doc, branch.plan.matches)
+				plan.recordKeys(n, countErr)
+				if countErr != nil {
+					plan.recordKeys = nil
+				}
 			}
 			id, err := projectionIdentity(doc)
 			if err != nil {

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Report per-batch `keysExamined` for `returnKey` and `$meta: "indexKey"`
+  queries that scan multiple ordinary indexes for `$or`. Count distinct
+  matching keys within each scan before removing duplicate documents.
+
 - Check search index revisions during updates and drops on legacy HANA
   DocStore. Bind catalog IDs and revisions in the write predicate.
   Live HANA concurrency verification remains pending.

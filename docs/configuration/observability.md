@@ -806,6 +806,14 @@ query and each `getMore`, even when the first batch needs only index
 Profiling can move index selection trials for later branches to the
 initial query. The branch readers still open one at a time.
 
+For these ordinary index scans, `keysExamined` counts the matching entries
+consumed by each batch. With `{ $or: [{ a: 2 }, { b: 5 }] }`, a document
+containing both values contributes one key to each scan. The cursor returns
+that document once. A repeated value in an array contributes just one key
+per distinct matching tuple in that scan. A later `getMore` can therefore
+examine keys even when it returns no new documents. Index selection trials
+are excluded.
+
 For batched writes, FerretDB lists distinct plans in order of first use.
 For example, an update by ID followed by an unfiltered update can report
 `IXSCAN { _id: 1 }, COLLSCAN`.

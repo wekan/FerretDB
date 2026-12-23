@@ -1953,11 +1953,35 @@ func TestProfilerPlans(t *testing.T) {
 	rows = nil
 	require.NoError(t, cur.All(ctx, &rows))
 	require.Len(t, rows, 4, "%v", rows)
+	// The first document contributes one key to each scan. The second
+	// occurrence is discarded before projection, after examining its key.
+	var totalKeys int64
 	for _, row := range rows {
 		require.Equal(t, summary, row["planSummary"])
+		require.IsType(t, int64(0), row["keysExamined"], "%v", row)
+		totalKeys += row["keysExamined"].(int64)
 		require.Equal(t, bson.A{"a_1", "b_1"}, row["indexesUsed"])
 	}
+	require.EqualValues(t, 4, totalKeys, "%v", rows)
+	require.EqualValues(t, 1, rows[0]["keysExamined"])
 	require.Equal(t, true, rows[3]["cursorExhausted"])
+
+	// A multikey branch counts distinct matching entries, including
+	// entries belonging to a document also found through the other branch.
+	require.NoError(t, logs.Drop(ctx))
+	_, err = union.InsertOne(ctx, bson.M{"a": bson.A{6, 6, 7, 8}, "b": 5})
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	cur, err = union.Find(ctx, bson.M{"$or": bson.A{bson.M{"a": bson.M{"$in": bson.A{6, 7}}}, bson.M{"b": 5}}}, options.Find().SetProjection(bson.M{"key": bson.M{"$meta": "indexKey"}}))
+	require.NoError(t, err)
+	docs = nil
+	require.NoError(t, cur.All(ctx, &docs))
+	require.Len(t, docs, 3)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	var multi bson.M
+	require.NoError(t, logs.FindOne(ctx, bson.M{"op": "query"}).Decode(&multi))
+	require.EqualValues(t, 5, multi["keysExamined"], "%v", multi)
+	require.NoError(t, logs.Drop(ctx))
 
 	local := db.Collection("local_lookup")
 	_, err = local.InsertOne(ctx, bson.M{"ref": "key0001"})

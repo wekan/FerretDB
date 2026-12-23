@@ -204,6 +204,19 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 
 	var findKeys *cursor.KeyCount
 	var measuredKeys *cursor.KeyCount
+	if reads != nil && lookup != nil && near == nil && !params.Tailable {
+		keys := &cursor.KeyCount{Known: true}
+		if lookup.MeasureUnionKeys(func(n int, err error) {
+			if err != nil {
+				keys.Known = false
+				return
+			}
+			keys.Value += int64(n)
+		}) {
+			findKeys = keys
+			measuredKeys = &connCtx.Value(profileReadKey{}).(*profileRead).batchKeys
+		}
+	}
 	if reads != nil && !params.Tailable && lookup == nil && near == nil && reads.plan.Summary != "" {
 		measured := *params
 		if qp.Min.Len() != 0 || qp.Max.Len() != 0 {
