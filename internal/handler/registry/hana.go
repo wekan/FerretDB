@@ -52,16 +52,18 @@ func init() {
 			ConnMetrics:   opts.ConnMetrics,
 			StateProvider: opts.StateProvider,
 
-			NestedLookupPushdown:    true,
-			DisablePushdown:         opts.DisablePushdown,
-			CappedCleanupPercentage: opts.CappedCleanupPercentage,
-			CappedCleanupInterval:   opts.CappedCleanupInterval,
-			TTLCleanupInterval:      opts.TTLCleanupInterval,
-			SessionRefreshInterval:  opts.SessionRefreshInterval,
-			TestSessionTimeout:      opts.TestSessionTimeout,
-			EnableNewAuth:           opts.EnableNewAuth,
-			BatchSize:               opts.BatchSize,
-			MaxBsonObjectSizeBytes:  opts.MaxBsonObjectSizeBytes,
+			VectorPrefilterPushdown:   true,
+			VectorPrefilterAllNumeric: true,
+			NestedLookupPushdown:      true,
+			DisablePushdown:           opts.DisablePushdown,
+			CappedCleanupPercentage:   opts.CappedCleanupPercentage,
+			CappedCleanupInterval:     opts.CappedCleanupInterval,
+			TTLCleanupInterval:        opts.TTLCleanupInterval,
+			SessionRefreshInterval:    opts.SessionRefreshInterval,
+			TestSessionTimeout:        opts.TestSessionTimeout,
+			EnableNewAuth:             opts.EnableNewAuth,
+			BatchSize:                 opts.BatchSize,
+			MaxBsonObjectSizeBytes:    opts.MaxBsonObjectSizeBytes,
 		}
 
 		h, err := handler.New(handlerOpts)

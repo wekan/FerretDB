@@ -277,10 +277,25 @@ func prepareOrderByClause(sort *types.Document) (string, error) {
 }
 
 func (c *collection) readQuery(p *backends.QueryParams) (string, []any, error) {
-	if p.Lookup && p.Filter.Len() == 1 && p.Sort.Len() == 0 && strings.Contains(p.Filter.Command(), ".") {
-		field := p.Filter.Command()
-		where, args := dottedLookupWhere(c.name, field, must.NotFail(p.Filter.Get(field)))
-		return prepareSelectClause(c.database, c.name) + where, args, nil
+	dottedLookup := p.Lookup && p.Filter.Len() == 1 && strings.Contains(p.Filter.Command(), ".")
+	if (p.VectorPrefilter && p.Filter.Len() > 0) || dottedLookup {
+		var conditions []string
+		var args []any
+		for _, field := range p.Filter.Keys() {
+			condition, bindings := candidateCondition(c.name, field, must.NotFail(p.Filter.Get(field)))
+			// Only necessary conjuncts reach this path. An unsupported field
+			// cannot invalidate the other conditions.
+			if condition != "" {
+				conditions = append(conditions, condition)
+				args = append(args, bindings...)
+			}
+		}
+		q := prepareSelectClause(c.database, c.name)
+		if len(conditions) > 0 {
+			q += " WHERE " + strings.Join(conditions, " AND ")
+		}
+		order, err := prepareOrderByClause(p.Sort)
+		return q + order, args, err
 	}
 	q, err := c.generateQuery(p.Filter, p.Sort)
 	return q, nil, err
@@ -289,7 +304,7 @@ func (c *collection) readQuery(p *backends.QueryParams) (string, []any, error) {
 // An intermediate array has item schemas instead of an object schema, so
 // the leaf tag is unset. Keep these rows and leaf arrays for Go traversal.
 // Unsupported predicates must read everything, never a literal dotted key.
-func dottedLookupWhere(table, field string, value any) (string, []any) {
+func candidateCondition(table, field string, value any) (string, []any) {
 	parts := strings.Split(field, ".")
 	if parts[0] == table || table == "_$s" {
 		return "", nil
@@ -346,5 +361,5 @@ func dottedLookupWhere(table, field string, value any) (string, []any) {
 	if boolean {
 		arms = append(arms, tag+" = 'bool'")
 	}
-	return " WHERE (" + strings.Join(arms, " OR ") + ")", args
+	return "(" + strings.Join(arms, " OR ") + ")", args
 }

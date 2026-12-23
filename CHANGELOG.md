@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Apply declared vector search filters in legacy HANA DocStore before
+  ranking, including dotted fields and collection-backed `$unionWith`
+  branches. Recheck the complete BSON filter before scoring.
+
 - Narrow dotted `$lookup` equality and `$in` reads on legacy HANA DocStore.
   Keep arrays and compatible numeric types for the final BSON comparison.
   Run the live regression with `FERRETDB_HANA_URL` set.

@@ -51,33 +51,23 @@ func TestHANADottedLookup(t *testing.T) {
 	require.Equal(t, []any{"a'_$b"}, args)
 	require.NotContains(t, q, lookupKey)
 	require.Contains(t, q, " = 'decimal'")
-	// Run the predicate over real stored documents with SQLite JSON accessors.
-	_, where, found := strings.Cut(q, " WHERE ")
-	require.True(t, found)
-	where = strings.NewReplacer(`"_$s"."p"."meta"."_$s"."p"."code"."t"`, `json_extract(doc,'$."_$s".p.meta."_$s".p.code.t')`, `"meta"."code"`, `json_extract(doc,'$.meta.code')`, "IS UNSET", "IS NULL").Replace(where)
-	db, err := sql.Open("sqlite", ":memory:")
-	require.NoError(t, err)
-	defer db.Close()
+	matches := candidateMatcher(t, q, args)
 	for i, doc := range docs {
-		data, err := marshalHana(doc)
-		require.NoError(t, err)
-		var count int
-		require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM (SELECT ? AS doc) WHERE "+where, append([]any{string(data)}, args...)...).Scan(&count))
-		require.Equal(t, i != 4, count == 1, "%s", data)
+		require.Equal(t, i != 4, matches(doc))
 	}
-	where, args = dottedLookupWhere("items", "meta.parts.id", types.ObjectID{1})
+	where, args := candidateCondition("items", "meta.parts.id", types.ObjectID{1})
 	require.Contains(t, where, `"meta"."parts"."id" = ?`)
 	require.Equal(t, []any{"010000000000000000000000"}, args)
-	where, args = dottedLookupWhere("items", "meta.active", false)
+	where, args = candidateCondition("items", "meta.active", false)
 	require.Contains(t, where, `"t" = 'bool'`)
 	require.Empty(t, args)
 	for _, field := range []string{"a.0.b", "a..b", `a."b`, "items.code", "a.$b"} {
-		where, args := dottedLookupWhere("items", field, "key")
+		where, args := candidateCondition("items", field, "key")
 		require.Empty(t, where)
 		require.Empty(t, args)
 	}
 	mixed := must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray("ok", types.Null))))
-	where, args = dottedLookupWhere("items", "a.b", mixed)
+	where, args = candidateCondition("items", "a.b", mixed)
 	require.Empty(t, where)
 	require.Empty(t, args)
 }
@@ -93,15 +83,79 @@ func TestHANADottedLookupLive(t *testing.T) {
 	require.NoError(t, createCollection(t.Context(), db, schema, "items"))
 	c := collection{hdb: db, database: schema, name: "items"}
 	docs, p := lookupData()
+	for i, doc := range docs {
+		tenant := "west"
+		if i == 0 {
+			tenant = "east"
+		}
+		doc.Set("tenant", tenant)
+	}
 	_, err = c.InsertAll(t.Context(), &backends.InsertAllParams{Docs: docs})
 	require.NoError(t, err)
-	result, err := c.Query(t.Context(), p)
-	require.NoError(t, err)
-	got, err := iterator.ConsumeValues(result.Iter)
-	require.NoError(t, err)
-	var ids []any
-	for _, doc := range got {
-		ids = append(ids, must.NotFail(doc.Get("_id")))
+	readIDs := func() []any {
+		t.Helper()
+		result, err := c.Query(t.Context(), p)
+		require.NoError(t, err)
+		got, err := iterator.ConsumeValues(result.Iter)
+		require.NoError(t, err)
+		var ids []any
+		for _, doc := range got {
+			ids = append(ids, must.NotFail(doc.Get("_id")))
+		}
+		return ids
 	}
-	require.ElementsMatch(t, []any{int32(0), int32(1), int32(2), int32(3)}, ids)
+	require.ElementsMatch(t, []any{int32(0), int32(1), int32(2), int32(3)}, readIDs())
+	p.Lookup = false
+	p.VectorPrefilter = true
+	p.Filter.Set("tenant", "west")
+	require.ElementsMatch(t, []any{int32(1), int32(2), int32(3)}, readIDs())
+}
+
+func TestHANAVectorPrefilter(t *testing.T) {
+	docs, p := lookupData()
+	p.Lookup = false
+	p.VectorPrefilter = true
+	p.Filter.Set("tenant", "west")
+	p.Filter.Set("unhandled", must.NotFail(types.NewDocument("$gt", int32(2))))
+	c := collection{database: "db", name: "items"}
+	q, args, err := c.readQuery(p)
+	require.NoError(t, err)
+	require.Equal(t, []any{"a'_$b", "west"}, args)
+	require.NotContains(t, q, "unhandled")
+	matches := candidateMatcher(t, q, args)
+	for i, doc := range docs {
+		for _, tenant := range []any{"west", "east", must.NotFail(types.NewArray("west"))} {
+			doc.Set("tenant", tenant)
+			require.Equal(t, i != 4 && tenant != "east", matches(doc))
+		}
+	}
+	p.Filter = must.NotFail(types.NewDocument("meta.0.code", "x"))
+	q, args, err = c.readQuery(p)
+	require.NoError(t, err)
+	require.Equal(t, prepareSelectClause("db", "items"), q)
+	require.Empty(t, args)
+}
+
+// Exercise the generated predicate on stored documents using SQLite JSON accessors.
+func candidateMatcher(t *testing.T, q string, args []any) func(*types.Document) bool {
+	t.Helper()
+	_, where, found := strings.Cut(q, " WHERE ")
+	require.True(t, found)
+	where = strings.NewReplacer(
+		`"_$s"."p"."meta"."_$s"."p"."code"."t"`, `json_extract(doc,'$."_$s".p.meta."_$s".p.code.t')`,
+		`"meta"."code"`, `json_extract(doc,'$.meta.code')`,
+		`"_$s"."p"."tenant"."t"`, `json_extract(doc,'$."_$s".p.tenant.t')`,
+		`"tenant"`, `json_extract(doc,'$.tenant')`,
+		"IS UNSET", "IS NULL").Replace(where)
+	db, err := sql.Open("sqlite", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	return func(doc *types.Document) bool {
+		t.Helper()
+		data, err := marshalHana(doc)
+		require.NoError(t, err)
+		var count int
+		require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM (SELECT ? AS doc) WHERE "+where, append([]any{string(data)}, args...)...).Scan(&count))
+		return count == 1
+	}
 }

@@ -168,6 +168,23 @@ on strings, booleans, and ObjectIDs. It retains numeric and dotted predicates
 for full BSON comparison. Positional paths also stay in the BSON filter. Local definitions support `quantization: "none"` and
 default to `indexingMethod: "flat"`. See the [MongoDB search index command reference](https://www.mongodb.com/docs/manual/reference/command/createsearchindexes/).
 
+### Legacy SAP HANA DocStore
+
+Named searches can narrow the documents sent to the exact ranker without
+a secondary index. For example, with both paths declared as filter fields,
+`filter: { tenantId: "west", "access.role": { $in: ["editor", "owner"] } }`
+combines two conditions in the DocStore query. This also applies to a
+collection-backed `$unionWith` branch starting with `$vectorSearch`.
+
+DocStore binds string and ObjectId values and accepts up to 256 values
+per `$in` for prefiltering. Numeric equality retains all numeric BSON types
+and Boolean equality retains both Boolean values. Arrays and unresolved
+paths remain candidates. Range conditions and unsupported paths stay in
+the BSON filter. FerretDB checks the full filter before scoring, so candidate
+counts can exceed the number of matching documents. Live DocStore verification
+is pending. Set `FERRETDB_HANA_URL` when running `./build.sh unit` to check
+candidate counts and compare named searches with unindexed searches.
+
 ### Approximate search on PostgreSQL
 
 Run `CREATE EXTENSION vector` in the PostgreSQL database that stores FerretDB

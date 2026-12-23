@@ -396,9 +396,9 @@ newest push, and the platforms each test image publishes from its registry.
   alongside conditions evaluated in BSON. Shared SQL primary-key lookups
   cover bounded string and ObjectID membership on `_id`.
   Extend native ANN to other backends. Evaluate MariaDB Vector and
-  MySQL HeatWave separately because their native index interfaces differ. Extend filter
-  acceleration to legacy HANA DocStore and verify indexed prefilters on
-  remote shared SQL engines. Verify the legacy
+  MySQL HeatWave separately because their native index interfaces differ. Verify vector
+  prefilter candidate counts on live legacy HANA DocStore and indexed
+  prefilters on remote shared SQL engines. Verify the legacy
   HANA catalog identity and named index lifecycle on a live server. Verify search catalog cleanup on remote shared SQL engines and legacy
   HANA DocStore. Verify lifecycle
   and ranking across backends. Exact nested conjunction ranking is covered

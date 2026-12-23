@@ -302,8 +302,8 @@ func TestAggregateVectorSearchIndexLifecycle(t *testing.T) {
 
 func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) {
-		t.Skip("vector candidate pushdown requires SQLite, PostgreSQL, MySQL, or shared SQL storage")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsHANA(t) {
+		t.Skip("vector candidate pushdown requires SQLite, PostgreSQL, MySQL, HANA DocStore, or shared SQL storage")
 	}
 	ctx, coll := setup.Setup(t)
 	date := primitive.DateTime(-1234)
@@ -322,14 +322,17 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 		bson.M{"_id": "denied-access", "access": bson.A{bson.M{"tenant": "private"}}, "embedding": bson.A{1, 0}},
 	})
 	require.NoError(t, err)
-	_, err = coll.Indexes().CreateMany(ctx, []mongo.IndexModel{
-		{Keys: bson.D{{"tenant", 1}}},
-		{Keys: bson.D{{"active", 1}}},
-		{Keys: bson.D{{"priority", 1}}},
-		{Keys: bson.D{{"published", 1}}},
-		{Keys: bson.D{{"access.tenant", 1}}},
-	})
-	require.NoError(t, err)
+	// DocStore filters the encoded document without a secondary index.
+	if !setup.IsHANA(t) {
+		_, err = coll.Indexes().CreateMany(ctx, []mongo.IndexModel{
+			{Keys: bson.D{{"tenant", 1}}},
+			{Keys: bson.D{{"active", 1}}},
+			{Keys: bson.D{{"priority", 1}}},
+			{Keys: bson.D{{"published", 1}}},
+			{Keys: bson.D{{"access.tenant", 1}}},
+		})
+		require.NoError(t, err)
+	}
 	require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
 		{"createSearchIndexes", coll.Name()},
 		{"indexes", bson.A{bson.M{
@@ -407,7 +410,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 	require.Equal(t, "scalar-tenant", hits[0]["_id"])
 	require.Equal(t, []bson.M{{"_id": "source"}, hits[0]}, search(source, "embedding_by_tenant", active))
 
-	if setup.IsMySQL(t) || setup.IsSQLStore(t) {
+	if setup.IsMySQL(t) || setup.IsSQLStore(t) || setup.IsHANA(t) {
 		numeric := bson.M{"$and": bson.A{bson.M{"tenant": "public"}, bson.M{"priority": int32(7)}}}
 		hits := search(coll, "embedding_by_tenant", numeric)
 		require.Equal(t, search(coll, "", numeric), hits)
@@ -415,7 +418,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 		require.Equal(t, "scalar-tenant", hits[0]["_id"])
 	}
 
-	if setup.IsSQLStore(t) {
+	if setup.IsSQLStore(t) || setup.IsHANA(t) {
 		candidates := func(index string, filter bson.M) int64 {
 			t.Helper()
 			spec := bson.M{
@@ -441,6 +444,16 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 			require.Len(t, result.Stages, 1)
 			require.EqualValues(t, 1, result.Stages[0].Returned)
 			return result.Stages[0].Candidates
+		}
+		if setup.IsHANA(t) {
+			// DocStore retains unresolved paths and arrays. Only the explicit
+			// private scalar can be excluded before BSON evaluation.
+			for _, field := range []string{"tenant", "access.tenant"} {
+				filter := bson.M{field: "public"}
+				require.EqualValues(t, 6, candidates("", filter))
+				require.EqualValues(t, 5, candidates("embedding_by_tenant", filter))
+			}
+			return
 		}
 		priority := bson.M{"priority": bson.M{"$in": bson.A{int64(7), float64(8.5)}}}
 		require.EqualValues(t, 6, candidates("", priority))

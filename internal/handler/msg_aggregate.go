@@ -655,6 +655,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		if h.DisablePushdown || common.HasReadCollation(ctx) {
 			params.Filter = nil
 		} else if search != nil && h.VectorPrefilterPushdown {
+			params.VectorPrefilter = true
 			params.Filter = search.CandidateFilter(h.VectorPrefilterNumeric, h.VectorPrefilterAllNumeric, h.VectorPrefilterDates)
 		}
 		coll, err := db.Collection(name)
@@ -713,6 +714,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		switch {
 		case h.DisablePushdown || common.HasReadCollation(ctx):
 		case search != nil && h.VectorPrefilterPushdown:
+			qp.VectorPrefilter = true
 			qp.Filter = search.CandidateFilter(h.VectorPrefilterNumeric, h.VectorPrefilterAllNumeric, h.VectorPrefilterDates)
 		case h.EnableNestedPushdown || h.NestedPushdownSuperset || filter == nil:
 			qp.Filter = filter
