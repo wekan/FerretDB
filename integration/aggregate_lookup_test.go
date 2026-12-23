@@ -1326,7 +1326,7 @@ func TestAggregateLookupExprRange(t *testing.T) {
 	foreign := local.Database().Collection(local.Name() + "_foreign")
 	t.Cleanup(func() { _ = foreign.Drop(ctx) })
 	var docs []any
-	for i, v := range []any{1, int64(2), 3, 4, "a", nil, bson.A{1}, nil, 2.5} {
+	for i, v := range []any{1, int64(2), 3, 4, "a", nil, bson.A{1}, nil, 2.5, -8.5, 9.5} {
 		doc := bson.D{{"_id", i}}
 		if i != 7 {
 			doc = append(doc, bson.E{Key: "v", Value: v})
@@ -1334,6 +1334,8 @@ func TestAggregateLookupExprRange(t *testing.T) {
 		docs = append(docs, doc)
 	}
 	_, err := foreign.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	_, err = foreign.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}}})
 	require.NoError(t, err)
 	_, err = local.InsertMany(ctx, []any{bson.D{{"_id", 0}, {"n", 2.25}}, bson.D{{"_id", 1}, {"n", 2.75}}, bson.D{{"_id", 2}, {"n", 2.25}}})
 	require.NoError(t, err)
@@ -1358,9 +1360,9 @@ func TestAggregateLookupExprRange(t *testing.T) {
 		require.NoError(t, cursor.All(ctx, &rows))
 		require.Len(t, rows, 3)
 		for _, row := range rows {
-			want := []int32{0, 1, 5, 7}
+			want := []int32{0, 1, 5, 7, 9}
 			if tc.greater {
-				want = []int32{2, 3, 4, 6}
+				want = []int32{2, 3, 4, 6, 10}
 			}
 			if tc.greater == (row.N < 2.5) {
 				want = append(want, 8)
@@ -1371,13 +1373,19 @@ func TestAggregateLookupExprRange(t *testing.T) {
 			}
 			require.ElementsMatch(t, want, got, tc.op, row.N)
 		}
-		if setup.PushdownDisabled() || !(setup.IsSQLite(t) || setup.IsPostgreSQL(t) || setup.IsMySQL(t)) {
+		if setup.PushdownDisabled() || !(setup.IsSQLite(t) || setup.IsPostgreSQL(t) || setup.IsMySQL(t) || setup.IsSQLStore(t)) {
 			continue
 		}
 		cmd := bson.D{{"aggregate", local.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
 		var plan struct{ Stages []bson.M }
 		require.NoError(t, local.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&plan))
 		require.Len(t, plan.Stages, 1)
-		require.EqualValues(t, 7, plan.Stages[0]["nCandidatesRead"], tc.op)
+		want := 9
+		if setup.IsSQLStore(t) {
+			// Shared SQL keeps the adjacent integer bucket but also prunes
+			// one double and one nonnumeric value using BSON type order.
+			want = 8
+		}
+		require.EqualValues(t, want, plan.Stages[0]["nCandidatesRead"], tc.op)
 	}
 }

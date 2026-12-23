@@ -553,6 +553,41 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	t.Run("TTL", func(t *testing.T) {
 		testTTL(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "ttl_documents"})
 	})
+	t.Run("ExpressionRange", func(t *testing.T) {
+		coll := &collection{db: db, dialect: dialect, database: database, name: "expression_range"}
+		doc := func(v ...any) *types.Document { return must.NotFail(types.NewDocument(v...)) }
+		row := func(value any) *types.Document { return doc("_id", "one", "v", value) }
+		_, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{row(int32(1))}})
+		require.NoError(t, err)
+		index := backends.IndexInfo{Name: "by_v", Key: []backends.IndexKeyPair{{Field: "v"}}}
+		_, err = coll.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
+		require.NoError(t, err)
+		check := func(want int) {
+			t.Helper()
+			filter := doc("$expr", doc("$gt", must.NotFail(types.NewArray("$v", int32(9)))))
+			result, err := coll.Query(ctx, &backends.QueryParams{Filter: filter})
+			require.NoError(t, err)
+			rows, err := iterator.ConsumeValues(result.Iter)
+			require.NoError(t, err)
+			require.Len(t, rows, want)
+		}
+		check(0)
+		// Simulate an index written before whole-value coverage was recorded.
+		id := must.NotFail(c.collectionID(ctx, database, coll.name))
+		p := dialect.bind
+		_, err = db.ExecContext(ctx, "DELETE FROM ferret_equality_keys WHERE collection_id="+p(1)+" AND value_key="+p(2), id, expressionRangeCoverageKey[:])
+		require.NoError(t, err)
+		check(1)
+		for _, value := range []any{int64(1), must.NotFail(types.NewArray(int32(1))), int32(1)} {
+			_, err = coll.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{row(value)}})
+			require.NoError(t, err)
+			if _, array := value.(*types.Array); array {
+				check(1)
+			} else {
+				check(0)
+			}
+		}
+	})
 	t.Run("IndexVisibility", func(t *testing.T) {
 		testIndexVisibility(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "visibility"})
 	})

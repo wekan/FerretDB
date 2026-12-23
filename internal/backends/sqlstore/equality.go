@@ -53,6 +53,10 @@ var dateRangeCoverageKey = sha256.Sum256([]byte("ferretdb equality coverage: bso
 // dateRangePrefix reserves a band of the fixed-width binary index key space.
 var dateRangePrefix = sha256.Sum256([]byte("ferretdb ordered date"))
 
+// Expression ranges compare a whole value. An older index or an array
+// expanded into element keys cannot prove that the expression is false.
+var expressionRangeCoverageKey = sha256.Sum256([]byte("ferretdb range coverage: whole scalar bson v2"))
+
 // numericRangeCoverageKey distinguishes rows with ordered numeric keys.
 var numericRangeCoverageKey = sha256.Sum256([]byte("ferretdb equality coverage: bson numeric range"))
 
@@ -304,6 +308,15 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 			ordered, _ := orderedRangeKey(value)
 			if err := put(ordered); err != nil {
 				return err
+			}
+		}
+		if !strings.Contains(index.field, ".") {
+			if v, err := doc.Get(index.field); err == nil {
+				if _, array := v.(*types.Array); !array {
+					if err := put(expressionRangeCoverageKey[:]); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		if err := indexbounds.VisitFieldKeys(doc, index.field, func(value any) error {
@@ -563,6 +576,10 @@ func (c *collection) filterCandidates(query string, args []any, filter *types.Do
 // rangeCandidates treats each comparison as a separate necessary
 // condition because different array elements can satisfy the two endpoints.
 func (c *collection) rangeCandidates(query string, args []any, filter *types.Document) (string, []any) {
+	if r, ok := backends.IntegerExpressionRange(filter); ok && isEqualityField(r.Field) && len(args)+4 <= 32 {
+		low, high := expressionRangeBounds(r)
+		return c.indexRangeCandidates(query, args, r.Field, expressionRangeCoverageKey[:], low, high, ">=", "<=")
+	}
 	for _, field := range filter.Keys() {
 		if !isEqualityField(field) {
 			continue
@@ -600,19 +617,44 @@ func (c *collection) rangeCandidates(query string, args []any, filter *types.Doc
 			default:
 				continue
 			}
-			p := c.dialect.bind
-			n := len(args)
-			query += " AND NOT EXISTS (SELECT 1 FROM ferret_indexes i WHERE i.collection_id = d.collection_id" +
-				" AND i.equality_field = " + p(n+1) +
-				" AND EXISTS (SELECT 1 FROM ferret_equality_keys m WHERE m.collection_id = i.collection_id" +
-				" AND m.index_key = i.index_key AND m.value_key = " + p(n+2) + " AND m.document_key = d.document_key)" +
-				" AND NOT EXISTS (SELECT 1 FROM ferret_equality_keys k WHERE k.collection_id = i.collection_id" +
-				" AND k.index_key = i.index_key AND k.value_key " + lowOp + " " + p(n+3) +
-				" AND k.value_key " + highOp + " " + p(n+4) + " AND k.document_key = d.document_key))"
-			args = append(args, []byte(field), coverage, lower, upper)
+			query, args = c.indexRangeCandidates(query, args, field, coverage, lower, upper, lowOp, highOp)
 		}
 	}
 	return query, args
+}
+
+// Bounds must cover every original predicate sharing the integer cache
+// key. For example >= 3 may represent > 2.25 or >= 2.75. Keep the entire
+// interval from 2 through 3, including rounded endpoint buckets.
+func expressionRangeBounds(r backends.ExpressionRange) ([]byte, []byte) {
+	lower, upper := bsonRangeKey(nil, 0), bsonRangeKey(nil, 255)
+	switch r.Operator {
+	case ">=", ">":
+		if r.Operator == ">=" {
+			if r.Bound == math.MinInt64 {
+				return lower, upper
+			}
+			r.Bound--
+		}
+		lower = bsonRangeKey(r.Bound, 0)
+	case "<", "<=":
+		upper = bsonRangeKey(r.Bound, 0)
+	}
+	return lower, upper
+}
+
+// Only exclude covered documents without a key in the candidate interval.
+func (c *collection) indexRangeCandidates(query string, args []any, field string, coverage, lower, upper []byte, lowOp, highOp string) (string, []any) {
+	p := c.dialect.bind
+	n := len(args)
+	query += " AND NOT EXISTS (SELECT 1 FROM ferret_indexes i WHERE i.collection_id = d.collection_id" +
+		" AND i.equality_field = " + p(n+1) +
+		" AND EXISTS (SELECT 1 FROM ferret_equality_keys m WHERE m.collection_id = i.collection_id" +
+		" AND m.index_key = i.index_key AND m.value_key = " + p(n+2) + " AND m.document_key = d.document_key)" +
+		" AND NOT EXISTS (SELECT 1 FROM ferret_equality_keys k WHERE k.collection_id = i.collection_id" +
+		" AND k.index_key = i.index_key AND k.value_key " + lowOp + " " + p(n+3) +
+		" AND k.value_key " + highOp + " " + p(n+4) + " AND k.document_key = d.document_key))"
+	return query, append(args, []byte(field), coverage, lower, upper)
 }
 
 // hasNumericPathComponent excludes paths where the matcher can traverse

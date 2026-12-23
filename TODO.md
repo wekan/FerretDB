@@ -153,8 +153,8 @@ newest push, and the platforms each test image publishes from its registry.
   candidates delivered by storage, after backend pushdown, and registered
   index names for executed SQLite, PostgreSQL, and MySQL document reads.
   Extend index usage reporting to the remaining backends and MySQL-compatible
-  plan formats. Add index seeks for correlated `$expr` ranges, extend pruning
-  beyond integers and cover shared SQL storage. SQLite supports dotted
+  plan formats. Verify physical index seeks for correlated `$expr` ranges
+  and extend native SQL pruning beyond integers. SQLite supports dotted
   candidate reads. Add safe dotted pushdown to the remaining backends.
   Unfiltered prefetches report foreign document and collection scan counts
   once per lookup. Verify expanded inline source plans against later MongoDB

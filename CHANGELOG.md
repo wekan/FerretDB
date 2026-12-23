@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use ordinary shared SQL indexes to narrow correlated `$lookup` ranges
+  by BSON type and numeric value. Keep arrays, missing fields and older
+  index entries eligible for exact comparisons.
+
 - Narrow integer candidates for correlated `$lookup` comparisons on SQLite,
   PostgreSQL, MySQL and MariaDB. Reuse reads for equivalent integer bounds
   while evaluating each outer document’s original `$expr` against all
