@@ -788,6 +788,19 @@ func bindPartitionedStage(ctx context.Context, fields *types.Document, bind expr
 						return nil, err
 					}
 				}
+
+			case operator == "$expMovingAvg" && !foldConstants:
+				// Only the input is an expression. The weights must be literals.
+				config, _ := spec.Get(operator)
+				if avg, ok := config.(*types.Document); ok && avg.Len() == 2 && (avg.Has("N") || avg.Has("alpha")) {
+					if err := bindExpressionFields(avg, bind, "input"); err != nil {
+						return nil, err
+					}
+				}
+			case (operator == "$covariancePop" || operator == "$covarianceSamp") && !foldConstants:
+				if err := bindExpressionFields(spec, bind, operator); err != nil {
+					return nil, err
+				}
 			case operator == "$shift":
 				config := must.NotFail(spec.Get(operator))
 				if shift, ok := config.(*types.Document); ok {

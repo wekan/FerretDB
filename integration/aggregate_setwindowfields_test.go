@@ -2928,3 +2928,81 @@ func TestWindowCovarianceRounding(t *testing.T) {
 		})
 	}
 }
+
+func TestWindowStatisticsInputs(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.M{"_id": 1}, bson.M{"_id": 2}})
+	require.NoError(t, err)
+	run := func(output bson.M, empty bool) ([]bson.M, error) {
+		filter := bson.M{}
+		if empty {
+			filter["_id"] = 0
+		}
+		cur, err := c.Aggregate(ctx, bson.A{bson.M{"$match": filter}, bson.M{"$setWindowFields": bson.M{"sortBy": bson.M{"_id": 1}, "output": output}}, bson.M{"$sort": bson.M{"_id": 1}}}, options.Aggregate().SetLet(bson.M{"factor": 4}))
+		if err != nil {
+			return nil, err
+		}
+		var rows []bson.M
+		err = cur.All(ctx, &rows)
+		return rows, err
+	}
+	input := bson.M{"$multiply": bson.A{"$_id", "$$factor"}}
+	rows, err := run(bson.M{
+		"avg":    bson.M{"$expMovingAvg": bson.M{"input": input, "N": 3}},
+		"pop":    bson.M{"$covariancePop": bson.A{input, "$_id"}},
+		"sample": bson.M{"$covarianceSamp": bson.A{input, "$_id"}},
+	}, false)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Equal(t, 4., rows[0]["avg"])
+	require.Equal(t, 6., rows[1]["avg"])
+	require.Equal(t, 1., rows[1]["pop"])
+	require.Equal(t, 2., rows[1]["sample"])
+	// Rebind the input for each outer document, including a different
+	// multiplier for the second execution of the same foreign pipeline.
+	cur, err := c.Aggregate(ctx, bson.A{
+		bson.M{"$lookup": bson.M{
+			"from": c.Name(), "as": "results", "let": bson.M{"factor": "$_id"},
+			"pipeline": bson.A{
+				bson.M{"$setWindowFields": bson.M{"sortBy": bson.M{"_id": 1}, "output": bson.M{
+					"avg": bson.M{"$expMovingAvg": bson.M{"input": input, "alpha": 0.5}},
+					"pop": bson.M{"$covariancePop": bson.A{input, "$_id"}},
+				}}},
+				bson.M{"$match": bson.M{"_id": 2}},
+			},
+		}},
+		bson.M{"$sort": bson.M{"_id": 1}},
+	})
+	require.NoError(t, err)
+	var joined []struct{ Results []bson.M }
+	require.NoError(t, cur.All(ctx, &joined))
+	require.Len(t, joined, 2)
+	for i, outer := range joined {
+		require.Len(t, outer.Results, 1)
+		require.Equal(t, 1.5*float64(i+1), outer.Results[0]["avg"])
+		require.Equal(t, 0.25*float64(i+1), outer.Results[0]["pop"])
+	}
+
+	bad := bson.M{"$unknown": 1}
+	divide := bson.M{"$divide": bson.A{1, 0}}
+	avg := func(input, n any) bson.M { return bson.M{"$expMovingAvg": bson.M{"input": input, "N": n}} }
+	for _, tc := range []struct {
+		field bson.M
+		code  int32
+	}{
+		{avg(bad, 0), 168}, {avg(divide, 0), 9}, {avg(divide, 2), 2},
+		{avg(1, "$$factor"), 9}, {avg(1, bson.M{"$add": bson.A{1, 1}}), 9},
+		{bson.M{"$expMovingAvg": bson.M{"input": 1, "alpha": 1}}, 9},
+		{bson.M{"$expMovingAvg": bson.M{"input": 1, "N": 1}, "window": bson.M{"documents": bson.A{0, 1}}}, 9},
+		{bson.M{"$covariancePop": bson.A{divide, 1}}, 2},
+		{bson.M{"$covarianceSamp": bad}, 168},
+	} {
+		for _, empty := range []bool{false, true} {
+			_, err := run(bson.M{"v": tc.field}, empty)
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce, "%v", tc.field)
+			require.Equal(t, tc.code, ce.Code, "%v empty=%v: %v", tc.field, empty, err)
+		}
+	}
+}

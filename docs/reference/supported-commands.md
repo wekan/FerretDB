@@ -2907,6 +2907,31 @@ the first in `$setWindowFields`. FerretDB follows that distinction.
 A client that constructs a JavaScript object can discard repeated keys
 before sending the command.
 
+Moving averages and covariance accept input expressions that use command
+`let` variables or variables from a correlated `$lookup`. For example, this
+pipeline scales each reading before calculating the statistics.
+
+```js
+db.readings.aggregate([
+  { $setWindowFields: {
+    sortBy: { time: 1 },
+    output: {
+      smoothed: { $expMovingAvg: {
+        input: { $multiply: ["$reading", "$$factor"] }, N: 3
+      } },
+      covariance: { $covariancePop: [
+        { $multiply: ["$reading", "$$factor"] }, "$reference"
+      ] }
+    }
+  } }
+], { let: { factor: 4 } })
+```
+
+For `$expMovingAvg`, specify a literal positive integer `N` or a literal
+`alpha` strictly between 0 and 1. The operator requires `sortBy` and uses
+an implicit window. Invalid weights raise error 9. Constant input errors
+can occur even when the pipeline receives no documents.
+
 | Operator                  | Status | Comments                                                  |
 | ------------------------- | ------ | --------------------------------------------------------- |
 | `$abs`                    | ✅     | Returns the absolute value. The minimum int32 input widens to int64. The minimum int64 input raises an overflow error. Supports Decimal128 and preserves its scale. |

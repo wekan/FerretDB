@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Bind command and correlated lookup variables in `$expMovingAvg`,
+  `$covariancePop` and `$covarianceSamp` inputs. Check moving-average
+  weights before folding constant inputs, including on empty collections.
+
 - Match MongoDB 8 intermediate rounding for `$covariancePop` and
   `$covarianceSamp` on integers and doubles in document and range windows.
   The running calculation also removes the array of exact partial sums

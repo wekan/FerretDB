@@ -35,16 +35,19 @@ type windowStatistics struct {
 	alpha *apd.Decimal
 }
 
-func parseWindowStatistics(name string, value any) (*windowStatistics, error) {
+func parseWindowStatistics(ctx context.Context, name string, value any) (*windowStatistics, error) {
 	if name != "$expMovingAvg" {
-		return &windowStatistics{input: value}, nil
+		return &windowStatistics{input: value}, operators.ValidateExpressionSyntax(ctx, value)
 	}
 
 	spec, ok := value.(*types.Document)
 	if !ok || spec.Len() != 2 || !spec.Has("input") || spec.Has("N") == spec.Has("alpha") {
-		return nil, windowRangeError("$expMovingAvg requires 'input' and exactly one of 'N' or 'alpha'")
+		return nil, rangeParseError("$expMovingAvg requires 'input' and exactly one of 'N' or 'alpha'")
 	}
 	result := &windowStatistics{input: must.NotFail(spec.Get("input"))}
+	if err := operators.ValidateExpressionSyntax(ctx, result.input); err != nil {
+		return nil, err
+	}
 	if raw, err := spec.Get("N"); err == nil {
 		var n int64
 		if decimal, ok := raw.(types.Decimal128); ok {
@@ -57,7 +60,7 @@ func parseWindowStatistics(name string, value any) (*windowStatistics, error) {
 			n, err = handlerparams.GetWholeNumberParam(raw)
 		}
 		if err != nil || n <= 0 {
-			return nil, windowRangeError("$expMovingAvg N must be a positive integer")
+			return nil, rangeParseError("$expMovingAvg N must be a positive integer")
 		}
 
 		ctx := aggregations.DecimalContext()
@@ -72,11 +75,11 @@ func parseWindowStatistics(name string, value any) (*windowStatistics, error) {
 	} else {
 		raw := must.NotFail(spec.Get("alpha"))
 		if !windowStatisticsNumeric(raw) {
-			return nil, windowRangeError("$expMovingAvg alpha must be between 0 and 1, exclusive")
+			return nil, rangeParseError("$expMovingAvg alpha must be between 0 and 1, exclusive")
 		}
 		alpha, err := operators.DecimalOperand(raw)
 		if err != nil || alpha.Form != apd.Finite || alpha.Sign() <= 0 || alpha.Cmp(apd.New(1, 0)) >= 0 {
-			return nil, windowRangeError("$expMovingAvg alpha must be between 0 and 1, exclusive")
+			return nil, rangeParseError("$expMovingAvg alpha must be between 0 and 1, exclusive")
 		}
 		result.alpha = alpha
 	}
