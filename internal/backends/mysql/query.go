@@ -296,7 +296,14 @@ type whereOptions struct {
 // prepareWhereClauseWith is prepareWhereClause for a server of the given kind.
 func prepareWhereClauseWith(sqlFilters *types.Document, opts whereOptions) (string, []any, error) {
 	if r, ok := backends.IntegerExpressionRange(sqlFilters); ok {
-		return fmt.Sprintf(` WHERE CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) IN ('int','long') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS DECIMAL(20,0)) %[2]s CAST(? AS DECIMAL(20,0)) ELSE TRUE END`, metadata.DefaultColumn, r.Operator), []any{schemaTypePath(r.Field), jsonPath(r.Field), r.Bound}, nil
+		kind, path := schemaTypePath(r.Field), jsonPath(r.Field)
+		op, bound := r.DoubleComparison()
+		clause := fmt.Sprintf(` WHERE CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) IN ('int','long')`+
+			` THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS DECIMAL(20,0)) %[2]s CAST(? AS DECIMAL(20,0))`+
+			` WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) = 'double' AND JSON_TYPE(JSON_EXTRACT(%[1]s, ?)) IN `+jsonNumberTypes+
+			` THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS DOUBLE) %[3]s ?`+
+			` WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) IN %[4]s THEN FALSE ELSE TRUE END`, metadata.DefaultColumn, r.Operator, op, r.ExcludedSJSONTypes())
+		return clause, []any{kind, path, r.Bound, kind, path, path, bound, kind}, nil
 	}
 	var filters []string
 	var args []any

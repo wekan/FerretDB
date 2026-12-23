@@ -148,11 +148,36 @@ type QueryPlanStats struct {
 }
 
 // ExpressionRange describes the integer part of a BSON expression comparison.
-// Other BSON types must remain candidates, including missing fields.
+// Keep missing fields and any type whose order cannot be proved in storage.
 type ExpressionRange struct {
 	Field    string
 	Operator string
 	Bound    int64
+}
+
+// DoubleComparison widens the integer cache interval for doubles. A cached
+// >= 3 can represent > 2.25 or >= 2.75. Include the previous integer and
+// round outwards to keep ties after conversion to a SQL number.
+func (r ExpressionRange) DoubleComparison() (string, float64) {
+	n := float64(r.Bound)
+	switch r.Operator {
+	case ">=":
+		n--
+	case ">":
+	default:
+		return "<=", math.Nextafter(n, math.Inf(1))
+	}
+	return ">=", math.Nextafter(n, math.Inf(-1))
+}
+
+// ExcludedSJSONTypes lists only tags whose BSON sort order rules out a
+// match against any finite number in the requested direction. Unknown
+// tags, missing fields, and encoded decimal values stay eligible.
+func (r ExpressionRange) ExcludedSJSONTypes() string {
+	if r.Operator == ">" || r.Operator == ">=" {
+		return `('minKey','undefined','null')`
+	}
+	return `('string','symbol','object','array','binData','objectId','bool','date','timestamp','regex','dbPointer','javascript','javascriptWithScope','maxKey')`
 }
 
 // IntegerExpressionRange recognizes a single field-to-number expression.

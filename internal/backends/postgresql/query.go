@@ -149,7 +149,14 @@ func prepareSelectClause(params *selectParams) string {
 // prepareWhereClause adds WHERE clause with given filters to the query and returns the query and arguments.
 func prepareWhereClause(p *metadata.Placeholder, sqlFilters *types.Document) (string, []any, error) {
 	if r, ok := backends.IntegerExpressionRange(sqlFilters); ok {
-		return fmt.Sprintf(` WHERE CASE WHEN %[1]s->'$s'->'p'->%[2]s->>'t' IN ('int','long') THEN (%[1]s->>%[2]s)::numeric %[3]s %[4]s ELSE TRUE END`, metadata.DefaultColumn, quoteLiteral(r.Field), r.Operator, p.Next()), []any{r.Bound}, nil
+		field := quoteLiteral(r.Field)
+		kind := metadata.DefaultColumn + `->'$s'->'p'->` + field + `->>'t'`
+		value := metadata.DefaultColumn + `->>` + field
+		op, bound := r.DoubleComparison()
+		clause := fmt.Sprintf(` WHERE CASE WHEN %[1]s IN ('int','long') THEN (%[2]s)::numeric %[3]s %[4]s`+
+			` WHEN %[1]s = 'double' AND jsonb_typeof(%[5]s->%[6]s) = 'number' THEN (%[2]s)::numeric %[7]s %[8]s`+
+			` WHEN %[1]s IN %[9]s THEN FALSE ELSE TRUE END`, kind, value, r.Operator, p.Next(), metadata.DefaultColumn, field, op, p.Next(), r.ExcludedSJSONTypes())
+		return clause, []any{r.Bound, bound}, nil
 	}
 	var filters []string
 	var args []any

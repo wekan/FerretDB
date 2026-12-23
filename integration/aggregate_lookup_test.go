@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -1380,12 +1381,64 @@ func TestAggregateLookupExprRange(t *testing.T) {
 		var plan struct{ Stages []bson.M }
 		require.NoError(t, local.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&plan))
 		require.Len(t, plan.Stages, 1)
-		want := 9
+		// Integer reads exclude two rows and the widened double interval
+		// excludes one more. Null sorts below numbers, strings and arrays above.
+		want := 6
+		if tc.greater {
+			want = 7
+		}
 		if setup.IsSQLStore(t) {
 			// Shared SQL keeps the adjacent integer bucket but also prunes
 			// one double and one nonnumeric value using BSON type order.
 			want = 8
 		}
 		require.EqualValues(t, want, plan.Stages[0]["nCandidatesRead"], tc.op)
+	}
+}
+
+// TestAggregateLookupExprRangeTypes checks the same mixed-type fixture as
+// MongoDB 8 and 9, including non-finite doubles stored as JSON strings.
+func TestAggregateLookupExprRangeTypes(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection(local.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	negative, err := primitive.ParseDecimal128("-0.01")
+	require.NoError(t, err)
+	positive, err := primitive.ParseDecimal128("0.01")
+	require.NoError(t, err)
+	values := []any{-1.5, 0.5, negative, positive, math.NaN(), math.Inf(1), math.Inf(-1), nil, false, primitive.DateTime(0), bson.D{{"k", 1}}, bson.A{0}, nil, primitive.MinKey{}, primitive.MaxKey{}, math.Copysign(0, -1)}
+	var docs []any
+	for i, v := range values {
+		doc := bson.D{{"_id", i}}
+		if i != 7 {
+			doc = append(doc, bson.E{Key: "v", Value: v})
+		}
+		docs = append(docs, doc)
+	}
+	_, err = foreign.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	_, err = local.InsertOne(ctx, bson.D{{"n", 0}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		op   string
+		want []int32
+	}{
+		{"$gt", []int32{1, 3, 5, 8, 9, 10, 11, 14}},
+		{"$lte", []int32{0, 2, 4, 6, 7, 12, 13, 15}},
+	} {
+		predicate := bson.D{{tc.op, bson.A{"$v", "$$n"}}}
+		match := bson.D{{"$match", bson.D{{"$expr", predicate}}}}
+		pipeline := bson.A{bson.D{{"$lookup", bson.D{{"from", foreign.Name()}, {"let", bson.D{{"n", "$n"}}}, {"pipeline", bson.A{match}}, {"as", "joined"}}}}}
+		cursor, err := local.Aggregate(ctx, pipeline)
+		require.NoError(t, err)
+		var rows []struct{ Joined []bson.M }
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 1)
+		var got []int32
+		for _, doc := range rows[0].Joined {
+			got = append(got, doc["_id"].(int32))
+		}
+		require.ElementsMatch(t, tc.want, got, tc.op)
 	}
 }

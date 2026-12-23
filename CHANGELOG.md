@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Narrow correlated `$lookup` reads for finite doubles on SQLite,
+  PostgreSQL, MySQL and MariaDB. Use BSON type order to exclude
+  nonnumeric values that cannot match a numeric range.
+
 - Use ordinary shared SQL indexes to narrow correlated `$lookup` ranges
   by BSON type and numeric value. Keep arrays, missing fields and older
   index entries eligible for exact comparisons.
