@@ -199,7 +199,8 @@ func (d *database) Stats(ctx context.Context, _ *backends.DatabaseStatsParams) (
 }
 
 func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams) (*backends.ExplainResult, error) {
-	index, bounds, err := c.readIndex(ctx, params.IndexHint, params.Filter, params.SparseFilter, params.Min, params.Max, false)
+	var union []hashBranch
+	index, bounds, err := c.readIndex(ctx, &union, params.IndexHint, params.Filter, params.SparseFilter, params.Min, params.Max, false)
 	if err != nil {
 		return nil, err
 	}
@@ -224,6 +225,20 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	if _, args := c.hintedHashRange("", nil, index, bounds); len(args) != 0 && !indexed {
 		indexed = true
 		fields = []any{"stage", "IXSCAN", "indexName", index.Name}
+	}
+	if !indexed && len(union) > 0 {
+		if _, args := c.hashUnionSQL("", make([]any, 2), union); len(args) > 2 {
+			stages := types.MakeArray(len(union))
+			for _, branch := range union {
+				stage, err := types.NewDocument("stage", "IXSCAN", "indexName", branch.index.Name)
+				if err != nil {
+					return nil, err
+				}
+				stages.Append(stage)
+			}
+			fields = []any{"stage", "OR", "inputStages", stages}
+			indexed = true
+		}
 	}
 	direction := naturalDirection(params.Sort)
 	switch direction {

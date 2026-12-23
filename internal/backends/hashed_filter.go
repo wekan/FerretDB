@@ -503,3 +503,109 @@ func HashPrefixJSON(value any) (any, string) {
 	}
 	return value, ""
 }
+
+// HashBranches expands positive logical predicates within a fixed work budget.
+func HashBranches(filter *types.Document, limit int) []*types.Document {
+	if limit <= 0 || filter.Len() == 0 {
+		return nil
+	}
+	budget := 128
+	return compoundHashBranches(filter, limit, &budget)
+}
+
+// Distribute only positive conjunctions and disjunctions. Stop before a
+// product would exceed the available SQL bindings, even for nested ORs.
+func compoundHashBranches(filter *types.Document, limit int, budget *int) []*types.Document {
+	// Also bound the number of intermediate conjunctions. Long chains
+	// of single-branch predicates do not consume additional SQL bindings.
+	*budget -= filter.Len()
+	if *budget < 0 {
+		return nil
+	}
+	if !filter.Has("$and") && !filter.Has("$or") {
+		return []*types.Document{filter}
+	}
+	direct := types.MakeDocument(filter.Len())
+	for _, field := range filter.Keys() {
+		if !strings.HasPrefix(field, "$") {
+			direct.Set(field, must.NotFail(filter.Get(field)))
+		}
+	}
+	result := []*types.Document{direct}
+	join := func(right []*types.Document) bool {
+		if len(right) == 0 || len(right) > limit/len(result) {
+			return false
+		}
+		combined := make([]*types.Document, 0, len(result)*len(right))
+		for _, a := range result {
+			for _, b := range right {
+				if a.Len() == 0 {
+					combined = append(combined, b)
+					continue
+				}
+				combined = append(combined, must.NotFail(types.NewDocument("$and", must.NotFail(types.NewArray(a, b)))))
+			}
+		}
+		result = combined
+		return true
+	}
+	for _, op := range []string{"$and", "$or"} {
+		raw, err := filter.Get(op)
+		if err != nil {
+			continue
+		}
+		clauses, ok := raw.(*types.Array)
+		if !ok || clauses.Len() == 0 {
+			return nil
+		}
+		var alternatives []*types.Document
+		for i := range clauses.Len() {
+			child, ok := must.NotFail(clauses.Get(i)).(*types.Document)
+			if !ok {
+				return nil
+			}
+			remaining := limit/len(result) - len(alternatives)
+			if remaining <= 0 {
+				return nil
+			}
+			branches := compoundHashBranches(child, remaining, budget)
+			if len(branches) == 0 {
+				return nil
+			}
+			if op == "$or" {
+				alternatives = append(alternatives, branches...)
+			} else if !join(branches) {
+				return nil
+			}
+		}
+		if op == "$or" && !join(alternatives) {
+			return nil
+		}
+	}
+	return result
+}
+
+// HashUnion builds a candidate predicate only if every alternative can
+// use a hash lookup. SQL OR emits overlapping rows once. The caller must
+// discard any tentative planner state if the union fails.
+func HashUnion(filter *types.Document, plan func(*types.Document) (string, []any, []string)) (string, []any, []string) {
+	if !filter.Has("$or") && !filter.Has("$and") {
+		return "", nil, nil
+	}
+	branches := HashBranches(filter, 32)
+	if len(branches) < 2 {
+		return "", nil, nil
+	}
+	var predicates, fields []string
+	var args []any
+	for _, branch := range branches {
+		cond, values, keys := plan(branch)
+		if cond == "" || len(args)+len(values) > 512 {
+			return "", nil, nil
+		}
+		predicates = append(predicates, "("+cond+")")
+		fields = append(fields, keys...)
+		args = append(args, values...)
+	}
+	return "(" + strings.Join(predicates, " OR ") + ")", args, fields
+}

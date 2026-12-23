@@ -41,7 +41,8 @@ type collection struct {
 const documentsByDatabase = " FROM ferret_documents d JOIN ferret_collections c ON d.collection_id = c.collection_id WHERE c.database_name = "
 
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
-	index, bounds, err := c.readIndex(ctx, params.IndexHint, params.Filter, params.SparseFilter, params.Min, params.Max, params.OrderByIndex || params.IndexKeyFilter != nil)
+	var union []hashBranch
+	index, bounds, err := c.readIndex(ctx, &union, params.IndexHint, params.Filter, params.SparseFilter, params.Min, params.Max, params.OrderByIndex || params.IndexKeyFilter != nil)
 	if err != nil {
 		return nil, queryError(ctx, err)
 	}
@@ -68,7 +69,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		query += documentsByDatabase + p(1) + " AND c.collection_name = " + p(2)
 		args = []any{[]byte(c.database), []byte(c.name)}
 	}
-	var ordinaryRange, byID, hashLookup bool
+	var ordinaryRange, byID, hashLookup, unionLookup bool
 	_, hashed := hashedEqualityIndex(nil, index)
 	if storedMembership(index) && params.IndexHint != nil {
 		query, args = c.membershipCandidates(query, args, index)
@@ -89,13 +90,20 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		query, args = c.hashLookupCandidates(query, args, index, params.Filter)
 		hashLookup = len(args) > before
 	} else {
+		if len(union) > 0 {
+			before := len(args)
+			query, args = c.hashUnionSQL(query, args, union)
+			unionLookup = len(args) > before
+		}
 		if storedMembership(index) {
 			query, args = c.autoMembershipCandidates(query, args, index)
 		}
 		query, args, ordinaryRange = c.hintedOrdinaryRange(query, args, index, bounds)
-		query, args, err = c.filterCandidates(query, args, params.Filter)
-		if err != nil {
-			return nil, err
+		if !unionLookup {
+			query, args, err = c.filterCandidates(query, args, params.Filter)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	beforeRange := len(args)
@@ -137,6 +145,15 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		// Describe the logical document access path. SQL catalogs and
 		// internal equality tables are not user-visible MongoDB indexes.
 		switch {
+		case unionLookup:
+			seen := map[string]bool{}
+			for _, branch := range union {
+				if !seen[branch.index.Name] {
+					params.PlanStats.IndexesUsed = append(params.PlanStats.IndexesUsed, branch.index.Name)
+					params.PlanStats.AddIndex(branch.index)
+					seen[branch.index.Name] = true
+				}
+			}
 		case byID:
 			params.PlanStats.KeyPerCandidate = params.SingleIDEquality() && bounds == nil && index.PartialFilterExpression == nil
 			params.PlanStats.IndexesUsed = []string{backends.DefaultIndexName}

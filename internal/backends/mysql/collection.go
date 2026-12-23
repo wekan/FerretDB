@@ -87,7 +87,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	read := p.QueryContext
 	var tx *fsql.Tx
 	measurePlan := params.PlanStats != nil && c.r.ExplainFormat() == "JSON"
-	if query.hashedIndex.Index != "" || measurePlan {
+	if query.hashedIndex.Index != "" || len(query.unionIndexes) > 0 || measurePlan {
 		// Keep planning and execution on one connection. Hashed reads also
 		// hold a shared catalog lock to guard their generated columns.
 		tx, err = p.BeginTransaction(ctx)
@@ -96,20 +96,28 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}
 		read = tx.QueryContext
 	}
-	if query.hashedIndex.Index != "" {
+	if query.hashedIndex.Index != "" || len(query.unionIndexes) > 0 {
 		current, err := metadata.LockCollectionIndexes(ctx, tx, c.dbName, meta.TableName, false)
 		if err != nil {
 			_ = tx.Rollback()
 			return nil, err
 		}
-		if !slices.ContainsFunc(current.HashedIndexes(), func(index metadata.IndexInfo) bool {
-			return index.Index == query.hashedIndex.Index && !index.Hidden && slices.Equal(index.Key, query.hashedIndex.Key)
-		}) {
-			if params.IndexHint != nil {
-				_ = tx.Rollback()
-				return nil, backends.ErrIndexHintNotFound
+		planned := query.unionIndexes
+		if query.hashedIndex.Index != "" {
+			planned = metadata.Indexes{query.hashedIndex}
+		}
+		available := current.HashedIndexes()
+		for _, expected := range planned {
+			if !slices.ContainsFunc(available, func(index metadata.IndexInfo) bool {
+				return index.Index == expected.Index && !index.Hidden && slices.Equal(index.Key, expected.Key)
+			}) {
+				if params.IndexHint != nil {
+					_ = tx.Rollback()
+					return nil, backends.ErrIndexHintNotFound
+				}
+				query, fallback = fallback, selectStatement{}
+				break
 			}
-			query, fallback = fallback, selectStatement{}
 		}
 	}
 
@@ -144,6 +152,7 @@ type selectStatement struct {
 	sortPushdown   bool
 	limitPushdown  bool
 	hashedIndex    metadata.IndexInfo
+	unionIndexes   metadata.Indexes
 	hashEquality   bool
 	bounds         *indexbounds.Bounds
 }
@@ -188,6 +197,7 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 	var hashes string
 	var hashArgs []any
 	var hashIndex metadata.IndexInfo
+	var union metadata.Indexes
 	if (hint == nil || hintedHash) && params.Limit == 0 && !params.OnlyRecordIDs {
 		var indexes metadata.Indexes
 		if hintedHash {
@@ -197,6 +207,16 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 		}
 		var fields []string
 		hashes, hashArgs, fields, hashIndex = hashedNarrowing(filter, indexes, hintedHash)
+		if hashes == "" && !hintedHash && len(indexes) > 1 && filter.Len() > 0 {
+			hashes, hashArgs, fields = backends.HashUnion(filter, func(branch *types.Document) (string, []any, []string) {
+				cond, args, keys, index := hashedNarrowing(branch, indexes, false)
+				union = append(union, index)
+				return cond, args, keys
+			})
+			if hashes == "" {
+				union = nil
+			}
+		}
 		filter = backends.WithoutHashedIndexFields(filter, fields)
 	}
 
@@ -384,6 +404,7 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 
 	query = build(narrow, narrowArgs)
 	query.hashedIndex = hashIndex
+	query.unionIndexes = union
 	if narrow != "" {
 		fallback = build("", nil)
 	}

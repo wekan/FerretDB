@@ -640,7 +640,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	var placeholder metadata.Placeholder
 
 	where, args, filter, _, err := c.prepareIndexedRead(&placeholder, meta, params.Filter, params.IndexHint,
-		params.Min, params.Max, false, params.IndexHint != nil && params.Limit == 0)
+		params.Min, params.Max, false, params.Limit == 0)
 	if err != nil {
 		return nil, err
 	}
@@ -657,7 +657,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	}
 
 	res.FilterPushdown = where != ""
-	selectSQL, args, err := c.indexedSelect(opts, &placeholder, params.Filter, args, params.IndexHint != nil && params.Limit == 0)
+	selectSQL, args, err := c.indexedSelect(opts, &placeholder, params.Filter, args, params.Limit == 0)
 	if err != nil {
 		return nil, err
 	}

@@ -901,3 +901,62 @@ func TestHashedArrayPaths(t *testing.T) {
 	require.Equal(t, int64(1), count)
 	require.NoError(t, c.FindOne(ctx, valid, options.FindOne().SetHint("compound")).Err())
 }
+
+func TestHashedIndexUnion(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires hashed indexes")
+	}
+	ctx, c := setup.Setup(t)
+	for _, field := range []string{"leftKey", "rightKey"} {
+		_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {field, "hashed"}}, Options: options.Index().SetName(field + "_hash")})
+		require.NoError(t, err)
+	}
+	for i, pair := range [][2]float64{{7.1, 1}, {0, 8.1}, {7.1, 8.1}, {7.9, 8.9}, {0, 0}, {7.1, 8.1}} {
+		tenant := "a"
+		if i == 5 {
+			tenant = "b"
+		}
+		_, err := c.InsertOne(ctx, bson.M{"_id": i + 1, "tenant": tenant, "leftKey": pair[0], "rightKey": pair[1], "flag": i == 4})
+		require.NoError(t, err)
+	}
+	filter := func(right bson.M) bson.M {
+		return bson.M{"$and": bson.A{bson.M{"tenant": "a"}, bson.M{"$or": bson.A{bson.M{"leftKey": 7.1}, right}}}}
+	}
+	eligible := filter(bson.M{"rightKey": bson.M{"$in": bson.A{8.1, 9}}})
+	for _, tc := range []struct {
+		query bson.M
+		want  []int32
+	}{
+		{eligible, []int32{1, 2, 3}},
+		{filter(bson.M{"flag": true}), []int32{1, 3, 5}},
+	} {
+		cur, err := c.Find(ctx, tc.query, options.Find().SetSort(bson.D{{"_id", 1}}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		var ids []int32
+		for _, row := range rows {
+			ids = append(ids, row["_id"].(int32))
+		}
+		require.Equal(t, tc.want, ids)
+	}
+	if setup.IsSQLite(t) || setup.IsPostgreSQL(t) || setup.IsSQLStore(t) {
+		var explain bson.Raw
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", bson.D{{"find", c.Name()}, {"filter", eligible}}}}).Decode(&explain))
+		plan := explain.Lookup("queryPlanner").Document().String()
+		if setup.IsSQLStore(t) {
+			require.Contains(t, plan, "inputStages")
+			require.Contains(t, plan, "leftKey_hash")
+			require.Contains(t, plan, "rightKey_hash")
+		} else if setup.IsSQLite(t) {
+			require.Contains(t, plan, "MULTI-INDEX OR")
+			require.Contains(t, plan, "leftKey_hash")
+			require.Contains(t, plan, "rightKey_hash")
+		} else {
+			require.Contains(t, plan, "_ferretdb_hashed_key")
+			require.Contains(t, plan, "leftKey")
+			require.Contains(t, plan, "rightKey")
+		}
+	}
+}

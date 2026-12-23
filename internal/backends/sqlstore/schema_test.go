@@ -204,7 +204,7 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		_, err = coll.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{Name: "v_1", Key: []backends.IndexKeyPair{{Field: "v"}}}}})
 		require.NoError(t, err)
 		id := must.NotFail(c.collectionID(ctx, database, name))
-		index, bounds, err := coll.readIndex(ctx, "v_1", nil, nil, bound(4), bound(6), true)
+		index, bounds, err := coll.readIndex(ctx, nil, "v_1", nil, nil, bound(4), bound(6), true)
 		require.NoError(t, err)
 		q, args, ok := coll.hintedOrdinaryRange("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id = "+dialect.bind(1), []any{id}, index, bounds)
 		require.True(t, ok)
@@ -251,7 +251,7 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		// ordered keys must still reach the exact BSON comparison.
 		min := must.NotFail(types.NewDocument("tenant", types.Symbol("shared")))
 		max := must.NotFail(types.NewDocument("tenant", "t"))
-		index, bounds, err := coll.readIndex(ctx, "tenant_1", nil, nil, min, max, true)
+		index, bounds, err := coll.readIndex(ctx, nil, "tenant_1", nil, nil, min, max, true)
 		require.NoError(t, err)
 		q, args, ok := coll.hintedOrdinaryRange("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id = "+p(1), []any{id}, index, bounds)
 		require.True(t, ok)
@@ -260,7 +260,7 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		require.Equal(t, 2, candidates)
 		// A one-sided seek uses the cross-type keys. The legacy row has
 		// no coverage marker and must remain eligible alongside the modern one.
-		index, bounds, err = coll.readIndex(ctx, "tenant_1", nil, nil, min, nil, true)
+		index, bounds, err = coll.readIndex(ctx, nil, "tenant_1", nil, nil, min, nil, true)
 		require.NoError(t, err)
 		q, args, ok = coll.hintedOrdinaryRange("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id = "+p(1), []any{id}, index, bounds)
 		require.True(t, ok)
@@ -359,7 +359,7 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		// and allow the rounded bucket through for exact BSON filtering.
 		min := must.NotFail(types.NewDocument("priority", exact))
 		max := must.NotFail(types.NewDocument("priority", exact+1))
-		index, bounds, err := coll.readIndex(ctx, "priority_1", nil, nil, min, max, true)
+		index, bounds, err := coll.readIndex(ctx, nil, "priority_1", nil, nil, min, max, true)
 		require.NoError(t, err)
 		q, args, ok := coll.hintedOrdinaryRange("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id = "+p(1), []any{id}, index, bounds)
 		require.True(t, ok)
@@ -686,7 +686,7 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		create("$gte")
 		filter := doc("rank", int32(1), "score", doc("$gte", int32(6)))
 		for _, query := range []*types.Document{doc("rank", int32(1)), doc("score", int32(8)), doc("rank", int32(1), "score", doc("$gte", int32(0)))} {
-			idx, err := coll.preferredReadIndex(ctx, query, nil)
+			idx, err := coll.preferredReadIndex(ctx, nil, query, nil)
 			require.NoError(t, err)
 			require.Empty(t, idx.Name)
 		}
@@ -695,7 +695,7 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		_, err = db.ExecContext(ctx, "UPDATE ferret_indexes SET equality_field=NULL WHERE collection_id="+p(1), id)
 		require.NoError(t, err)
 		require.NoError(t, dialect.backfillIndexes(ctx, db))
-		idx, err := coll.preferredReadIndex(ctx, filter, nil)
+		idx, err := coll.preferredReadIndex(ctx, nil, filter, nil)
 		require.NoError(t, err)
 		require.Equal(t, "qualified", idx.Name)
 		response, err := coll.Query(ctx, &backends.QueryParams{Filter: filter})
@@ -1428,7 +1428,7 @@ func testSparsePlanning(t *testing.T, ctx context.Context, c *collection) {
 	create("compound", false, "x", "y")
 	create("single", false, "x")
 	create("hidden", true, "z")
-	idx, err := c.preferredReadIndex(ctx, doc("z", true), nil)
+	idx, err := c.preferredReadIndex(ctx, nil, doc("z", true), nil)
 	require.NoError(t, err)
 	require.Empty(t, idx.Name)
 	id := must.NotFail((catalog{db: c.db, dialect: c.dialect}).collectionID(ctx, c.database, c.name))
@@ -1436,7 +1436,7 @@ func testSparsePlanning(t *testing.T, ctx context.Context, c *collection) {
 	_, err = c.db.ExecContext(ctx, "UPDATE ferret_indexes SET equality_field=NULL WHERE collection_id="+p(1), id)
 	require.NoError(t, err)
 	require.NoError(t, c.dialect.backfillIndexes(ctx, c.db))
-	idx, err = c.preferredReadIndex(ctx, doc("x", true), nil)
+	idx, err = c.preferredReadIndex(ctx, nil, doc("x", true), nil)
 	require.NoError(t, err)
 	require.Equal(t, "single", idx.Name)
 	q, args := c.autoMembershipCandidates("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id="+p(1), []any{id}, idx)

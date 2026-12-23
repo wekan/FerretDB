@@ -73,6 +73,26 @@ func TestMySQLHashedIndexKeys(t *testing.T) {
 		require.NoError(t, db.QueryRowContext(ctx, q, literal, literal).Scan(&hash), id)
 		require.Equal(t, must.NotFail(bson.HashedIndexKey(value)), hash)
 	}
+	t.Run("Union", func(t *testing.T) {
+		_, err := c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{
+			Name: "other_hash", Key: []backends.IndexKeyPair{{Field: "other", Hashed: true}},
+		}}})
+		require.NoError(t, err)
+		current, err := r.CollectionGet(ctx, dbName, name)
+		require.NoError(t, err)
+		branches := must.NotFail(types.NewArray(must.NotFail(types.NewDocument("value", int32(7))), must.NotFail(types.NewDocument("other", "key"))))
+		params := &backends.QueryParams{Filter: must.NotFail(types.NewDocument("$or", branches))}
+		query, fallback, err := (&collection{r: r, dbName: dbName, name: name}).selectQuery(current, params)
+		require.NoError(t, err)
+		require.Len(t, query.unionIndexes, 2)
+		require.Contains(t, query.sql, " OR ")
+		for _, index := range current.HashedIndexes() {
+			require.Contains(t, query.sql, index.HashedColumn())
+			require.NotContains(t, fallback.sql, index.HashedColumn())
+		}
+		_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{"other_hash"}})
+		require.NoError(t, err)
+	})
 	verify("backfill", `"backfill"`, int32(7))
 	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc("new", int64(9))}})
 	require.NoError(t, err)

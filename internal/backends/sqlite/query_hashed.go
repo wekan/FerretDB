@@ -26,6 +26,19 @@ import (
 // hashedCandidates selects a superset for scalar equality. MongoDB equality
 // is still applied by the handler because BSON hashes may collide.
 func hashedCandidates(meta *metadata.Collection, filter *types.Document, requiredIndex string) (string, []any, string, []string) {
+	condition, args, index, fields := singleHashCandidates(meta, filter, requiredIndex)
+	if condition != "" || requiredIndex != "" || len(meta.Settings.Indexes) < 2 || filter.Len() == 0 {
+		return condition, args, index, fields
+	}
+	condition, args, fields = backends.HashUnion(filter, func(branch *types.Document) (string, []any, []string) {
+		cond, values, _, keys := singleHashCandidates(meta, branch, "")
+		return cond, values, keys
+	})
+	// Leave INDEXED BY unset so SQLite can use MULTI-INDEX OR.
+	return condition, args, "", fields
+}
+
+func singleHashCandidates(meta *metadata.Collection, filter *types.Document, requiredIndex string) (string, []any, string, []string) {
 	if filter.Len() == 0 {
 		return "", nil, "", nil
 	}

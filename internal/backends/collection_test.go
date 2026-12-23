@@ -870,3 +870,34 @@ func TestHashedDocumentCandidates(t *testing.T) {
 		require.Nil(t, backends.ScalarEqualityHashes([]any{literal, bad}))
 	}
 }
+
+func TestHashUnion(t *testing.T) {
+	t.Parallel()
+	doc := func(k string, v any) *types.Document { return must.NotFail(types.NewDocument(k, v)) }
+	a, b := doc("x", int32(1)), doc("y", int32(2))
+	filter := doc("$or", must.NotFail(types.NewArray(a, b)))
+	for _, size := range []int{256, 257} {
+		cond, args, keys := backends.HashUnion(filter, func(branch *types.Document) (string, []any, []string) {
+			return branch.Command(), make([]any, size), branch.Keys()
+		})
+		if size == 256 {
+			require.Equal(t, "((x) OR (y))", cond)
+			require.Len(t, args, 512)
+			require.Equal(t, []string{"x", "y"}, keys)
+		} else {
+			require.Empty(t, cond)
+			require.Nil(t, args)
+			require.Nil(t, keys)
+		}
+	}
+	require.Nil(t, backends.HashBranches(filter, 1))
+	cond, args, keys := backends.HashUnion(filter, func(branch *types.Document) (string, []any, []string) {
+		if branch.Has("y") {
+			return "", nil, nil
+		}
+		return "x", []any{1}, []string{"x"}
+	})
+	require.Empty(t, cond)
+	require.Nil(t, args)
+	require.Nil(t, keys)
+}

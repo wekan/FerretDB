@@ -122,13 +122,13 @@ func collectHashedFields(filter *types.Document, seen map[string]bool, fields *[
 }
 
 // readIndex resolves explicit hints or selects a membership or hash index.
-func (c *collection) readIndex(ctx context.Context, hint any, filter, sparseFilter, min, max *types.Document, ordered bool) (backends.IndexInfo, *indexbounds.Bounds, error) {
+func (c *collection) readIndex(ctx context.Context, union *[]hashBranch, hint any, filter, sparseFilter, min, max *types.Document, ordered bool) (backends.IndexInfo, *indexbounds.Bounds, error) {
 	bounded := min.Len() != 0 || max.Len() != 0
 	if hint == nil {
 		if bounded {
 			return backends.IndexInfo{}, nil, backends.ErrIndexBoundsHintRequired
 		}
-		index, err := c.preferredReadIndex(ctx, cmp.Or(sparseFilter, filter), filter)
+		index, err := c.preferredReadIndex(ctx, union, cmp.Or(sparseFilter, filter), filter)
 		return index, nil, err
 	}
 	result, err := c.ListIndexes(ctx, nil)
@@ -303,8 +303,7 @@ func compoundHashCandidates(index backends.IndexInfo, filter *types.Document, li
 	if limit <= 0 || len(index.Key) < 2 || index.Key[0].Hashed {
 		return nil
 	}
-	budget := 128
-	branches := compoundHashBranches(filter, limit, &budget)
+	branches := backends.HashBranches(filter, limit)
 	var keys [][]byte
 	for _, branch := range branches {
 		part := compoundHashProduct(index, branch, limit-len(keys))
@@ -314,78 +313,6 @@ func compoundHashCandidates(index backends.IndexInfo, filter *types.Document, li
 		keys = append(keys, part...)
 	}
 	return keys
-}
-
-// Distribute only positive conjunctions and disjunctions. Stop before a
-// product would exceed the available SQL bindings, even for nested ORs.
-func compoundHashBranches(filter *types.Document, limit int, budget *int) []*types.Document {
-	// Also bound the number of intermediate conjunctions. Long chains
-	// of single-branch predicates do not consume additional SQL bindings.
-	*budget -= filter.Len()
-	if *budget < 0 {
-		return nil
-	}
-	if !filter.Has("$and") && !filter.Has("$or") {
-		return []*types.Document{filter}
-	}
-	direct := types.MakeDocument(filter.Len())
-	for _, field := range filter.Keys() {
-		if !strings.HasPrefix(field, "$") {
-			direct.Set(field, must.NotFail(filter.Get(field)))
-		}
-	}
-	result := []*types.Document{direct}
-	join := func(right []*types.Document) bool {
-		if len(right) == 0 || len(right) > limit/len(result) {
-			return false
-		}
-		combined := make([]*types.Document, 0, len(result)*len(right))
-		for _, a := range result {
-			for _, b := range right {
-				if a.Len() == 0 {
-					combined = append(combined, b)
-					continue
-				}
-				combined = append(combined, must.NotFail(types.NewDocument("$and", must.NotFail(types.NewArray(a, b)))))
-			}
-		}
-		result = combined
-		return true
-	}
-	for _, op := range []string{"$and", "$or"} {
-		raw, err := filter.Get(op)
-		if err != nil {
-			continue
-		}
-		clauses, ok := raw.(*types.Array)
-		if !ok || clauses.Len() == 0 {
-			return nil
-		}
-		var alternatives []*types.Document
-		for i := range clauses.Len() {
-			child, ok := must.NotFail(clauses.Get(i)).(*types.Document)
-			if !ok {
-				return nil
-			}
-			remaining := limit/len(result) - len(alternatives)
-			if remaining <= 0 {
-				return nil
-			}
-			branches := compoundHashBranches(child, remaining, budget)
-			if len(branches) == 0 {
-				return nil
-			}
-			if op == "$or" {
-				alternatives = append(alternatives, branches...)
-			} else if !join(branches) {
-				return nil
-			}
-		}
-		if op == "$or" && !join(alternatives) {
-			return nil
-		}
-	}
-	return result
 }
 
 func compoundHashProduct(index backends.IndexInfo, filter *types.Document, limit int) [][]byte {
@@ -645,4 +572,50 @@ func (c *collection) backfillHashIndex(ctx context.Context, tx *sql.Tx, id int64
 		}
 		after = page[len(page)-1].recordID
 	}
+}
+
+type hashBranch struct {
+	index  backends.IndexInfo
+	filter *types.Document
+}
+
+// Every arm needs at least three bindings within the 32-parameter budget.
+func planHashUnion(indexes []backends.IndexInfo, filter *types.Document) []hashBranch {
+	if len(indexes) < 2 || filter.Len() == 0 || (!filter.Has("$and") && !filter.Has("$or")) {
+		return nil
+	}
+	branches := backends.HashBranches(filter, 10)
+	if len(branches) < 2 {
+		return nil
+	}
+	var result []hashBranch
+	for _, branch := range branches {
+		var best backends.IndexInfo
+		for _, index := range indexes {
+			if (best.Name == "" || len(index.Key) < len(best.Key) || len(index.Key) == len(best.Key) && index.Name < best.Name) && automaticHashLookup(index, branch) {
+				best = index
+			}
+		}
+		if best.Name == "" {
+			return nil
+		}
+		result = append(result, hashBranch{best, branch})
+	}
+	return result
+}
+
+// Reuse the catalog guards for every arm so concurrent index drops
+// widen the candidate set instead of losing matches.
+func (c *collection) hashUnionSQL(query string, args []any, union []hashBranch) (string, []any) {
+	var predicates []string
+	bindings := args
+	for _, branch := range union {
+		cond, next := c.hashLookupCandidates("", bindings, branch.index, branch.filter)
+		if len(next) == len(bindings) {
+			return query, args
+		}
+		bindings = next
+		predicates = append(predicates, "("+strings.TrimPrefix(cond, " AND ")+")")
+	}
+	return query + " AND (" + strings.Join(predicates, " OR ") + ")", bindings
 }

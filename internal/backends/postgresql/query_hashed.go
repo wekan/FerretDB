@@ -29,6 +29,21 @@ import (
 // hashedWhere uses the expression index to find candidates. The original filter
 // still runs in Go, including the comparison that eliminates hash collisions.
 func hashedWhere(p *metadata.Placeholder, schema string, indexes metadata.Indexes, filter *types.Document, hinted bool) (string, []any, []string) {
+	condition, args, fields := singleHashWhere(p, schema, indexes, filter, hinted)
+	if condition != "" || hinted || len(indexes) < 2 || filter.Len() == 0 {
+		return condition, args, fields
+	}
+	next := *p
+	condition, args, fields = backends.HashUnion(filter, func(branch *types.Document) (string, []any, []string) {
+		return singleHashWhere(&next, schema, indexes, branch, false)
+	})
+	if condition != "" {
+		*p = next
+	}
+	return condition, args, fields
+}
+
+func singleHashWhere(p *metadata.Placeholder, schema string, indexes metadata.Indexes, filter *types.Document, hinted bool) (string, []any, []string) {
 	if filter.Len() == 0 {
 		return "", nil, nil
 	}

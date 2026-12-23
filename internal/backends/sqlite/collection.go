@@ -112,21 +112,21 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		var indexedFields []string
 		var candidateIndex string
 		hashCond, hashArgs, candidateIndex, indexedFields = hashedCandidates(meta, filter, index)
-		if candidateIndex != "" {
+		if hashCond != "" {
 			index = candidateIndex
 			filter = backends.WithoutHashedIndexFields(filter, indexedFields)
 		}
 	}
-	if index == "" {
+	if hashCond == "" && index == "" {
 		index = preferredCompoundIndex(meta.TableName, meta.Settings.Indexes, params.Filter)
 	}
-	if index == "" && distinctPushdown {
+	if hashCond == "" && index == "" && distinctPushdown {
 		index = preferredDistinctIndex(meta.TableName, meta.Settings.Indexes, params.DistinctField, params.DecodeFields)
 	}
-	if index == "" {
+	if hashCond == "" && index == "" {
 		index, membership = preferredSparseIndex(meta, params.Filter)
 	}
-	if index == "" {
+	if hashCond == "" && index == "" {
 		index, membership = preferredPartialIndex(meta, params.Filter)
 	}
 	indexClause := plannerIndexClause(meta, index)
@@ -678,25 +678,29 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		multikey = multikeyCandidates(meta, params.Filter)
 		index = multikey.index
 	}
-	if index == "" {
-		index = preferredCompoundIndex(meta.TableName, meta.Settings.Indexes, params.Filter)
-	}
-	if index == "" {
-		index, membership = preferredSparseIndex(meta, params.Filter)
-	}
-	if index == "" {
-		index, membership = preferredPartialIndex(meta, params.Filter)
-	}
-	selectClause += plannerIndexClause(meta, index)
-
 	filter := params.Filter
 	var hashCond string
 	var hashArgs []any
-	if params.IndexHint != nil && index != "" {
+	if (params.IndexHint != nil && index != "") || (index == "" && params.Limit == 0) {
 		var indexedFields []string
-		hashCond, hashArgs, _, indexedFields = hashedCandidates(meta, filter, index)
+		var candidate string
+		hashCond, hashArgs, candidate, indexedFields = hashedCandidates(meta, filter, index)
+		if candidate != "" {
+			index = candidate
+		}
 		filter = backends.WithoutHashedIndexFields(filter, indexedFields)
 	}
+
+	if hashCond == "" && index == "" {
+		index = preferredCompoundIndex(meta.TableName, meta.Settings.Indexes, params.Filter)
+	}
+	if hashCond == "" && index == "" {
+		index, membership = preferredSparseIndex(meta, params.Filter)
+	}
+	if hashCond == "" && index == "" {
+		index, membership = preferredPartialIndex(meta, params.Filter)
+	}
+	selectClause += plannerIndexClause(meta, index)
 
 	// Same pushdown as Query — top-level equality conditions
 	// (superset semantics; the Go filter stays authoritative).

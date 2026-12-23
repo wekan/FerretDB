@@ -3165,6 +3165,25 @@ An array directly on the indexed path is still invalid. For the example
 above, MongoDB 8.0.40 collection scans matched all four combinations of
 double and Decimal128 values for direct equality, `$eq` and `$in`.
 
+An unhinted query can use different hashed indexes for different `$or`
+branches. For example, with indexes on `{ tenant: 1, email: "hashed" }`
+and `{ tenant: 1, handle: "hashed" }`, both lookups use the tenant equality.
+
+```javascript
+db.users.find({
+  tenant: "north",
+  $or: [{ email: "alex@example.org" }, { handle: "alex" }]
+})
+```
+
+SQLite, PostgreSQL and MySQL can combine up to 32 branches within 512
+hash predicate parameters. Shared SQL allows up to 10 branches within
+its 32-parameter budget. The planner also bounds expansion of nested
+logical expressions. If any branch lacks a usable hash lookup or the
+query exceeds these limits, the planner skips the union. An explicit
+hint restricts planning to the selected index. A document matching both
+branches appears once. The original filter checks every candidate.
+
 Hashed indexes reject arrays along **any** indexed path, including ordinary
 keys before and after the hashed key. For `{ "tenant.id": 1, account: "hashed" }`,
 an empty array at `tenant` or `tenant.id` fails an index build, insert or

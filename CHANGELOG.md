@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Combine different hashed indexes for bounded `$or` queries on SQLite,
+  PostgreSQL, MySQL and shared SQL backends. Preserve common predicates
+  across branches and return overlapping matches once. Include automatic
+  hash lookups in SQLite and PostgreSQL explain plans.
+
 - Report the array path in PostgreSQL hashed index errors (16766), including
   existing schemas after restart. Verify compound index builds and writes
   against MongoDB 8.0.40.
