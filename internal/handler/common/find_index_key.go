@@ -426,11 +426,12 @@ func indexCondition(filter *types.Document, field string) any {
 	return nil
 }
 
-// elementScope identifies the innermost $elemMatch. Separate clauses
+// elementScope identifies the outermost $elemMatch for index bounds. Separate clauses
 // on the same path can match different elements.
 type elementScope struct {
 	path   string
 	clause *types.Document
+	nested bool
 }
 
 // keyCondition returns a field bound and its enclosing element scope.
@@ -438,7 +439,7 @@ func keyCondition(filter *types.Document, field string) (any, elementScope) {
 	if v := indexCondition(filter, field); v != nil {
 		if expr, ok := v.(*types.Document); ok {
 			if elem := indexCondition(expr, "$elemMatch"); elem != nil {
-				return elem, elementScope{field, expr}
+				return elem, elementScope{path: field, clause: expr}
 			}
 		}
 		return v, elementScope{}
@@ -453,11 +454,7 @@ func keyCondition(filter *types.Document, field string) (any, elementScope) {
 		elem, _ := indexCondition(outer, "$elemMatch").(*types.Document)
 		if elem != nil {
 			if v, scope := keyCondition(elem, field[i+1:]); v != nil {
-				if scope.clause != nil {
-					scope.path = prefix + "." + scope.path
-					return v, scope
-				}
-				return v, elementScope{prefix, outer}
+				return v, elementScope{path: prefix, clause: outer, nested: scope.clause != nil}
 			}
 		}
 	}
@@ -488,14 +485,24 @@ func sameFieldAlternatives(branches *types.Array, field string) *types.Document 
 	return must.NotFail(types.NewDocument("$or", tests))
 }
 
-func sharesBoundPath(field, other, scope string) bool {
-	parent := func(path string) string {
-		if i := strings.LastIndexByte(path, '.'); i >= 0 {
-			return path[:i]
+// A shared object match can constrain different children, but not two
+// fields below another array. Nested matches still filter the document.
+type boundScopes map[string][]boundField
+type boundField struct {
+	child string
+	scope elementScope
+}
+
+func (seen boundScopes) add(field string, scope elementScope) bool {
+	root, _, _ := strings.Cut(field, ".")
+	child, _, _ := strings.Cut(strings.TrimPrefix(field, scope.path+"."), ".")
+	for _, prior := range seen[root] {
+		if scope.clause == nil || scope.nested || prior.scope != scope || prior.child == child {
+			return false
 		}
-		return ""
 	}
-	return parent(field) == scope && parent(other) == scope
+	seen[root] = append(seen[root], boundField{child, scope})
+	return true
 }
 
 // Compound bounds on siblings of a multikey path require a shared
@@ -506,18 +513,13 @@ func indexPredicate(keys []backends.IndexKeyPair, filter *types.Document) func([
 
 func projectionPredicate(keys []backends.IndexKeyPair, filter *types.Document, p *FindParams, mismatch bool) func([]any) bool {
 	var tests []*types.Document
-	type boundPath struct {
-		field string
-		scope elementScope
-	}
-	roots := map[string]boundPath{}
+	roots := make(boundScopes)
 	for _, key := range keys {
 		v, scope := keyCondition(filter, key.Field)
-		root, _, _ := strings.Cut(key.Field, ".")
-		if prior, seen := roots[root]; seen && (scope.clause == nil || prior.scope != scope || !sharesBoundPath(key.Field, prior.field, scope.path)) {
-			break
+		if !roots.add(key.Field, scope) {
+			tests = append(tests, nil)
+			continue
 		}
-		roots[root] = boundPath{key.Field, scope}
 		if v == nil {
 			if union := indexKeyAlternatives(filter, key.Field); union != nil {
 				tests = append(tests, union)
@@ -539,7 +541,7 @@ func projectionPredicate(keys []backends.IndexKeyPair, filter *types.Document, p
 	if p != nil {
 		checks = make([]func(string) bool, len(tests))
 		for i, test := range tests {
-			if !FilterUsesStringComparison(test) {
+			if test == nil || !FilterUsesStringComparison(test) {
 				continue
 			}
 			if !mismatch && p.comparisonKey != nil {
@@ -560,6 +562,9 @@ func projectionPredicate(keys []backends.IndexKeyPair, filter *types.Document, p
 			return false
 		}
 		for i, test := range tests {
+			if test == nil {
+				continue
+			}
 			if checks != nil && checks[i] != nil {
 				text, ok := values[i].(string)
 				if !ok || !checks[i](text) {
@@ -1671,19 +1676,19 @@ func (b *profileKeyBranch) accepts(ctx context.Context, doc *types.Document) (bo
 func profileBoundFields(filter *types.Document) (*types.Document, map[string]*types.Document) {
 	fields := filter
 	var scopes map[string]*types.Document
-	var expand func(string, *types.Document) bool
-	expand = func(parent string, child *types.Document) bool {
+	var expand func(string, *types.Document, *types.Document) bool
+	expand = func(parent string, child, outer *types.Document) bool {
 		if _, dup := child.DuplicateKey(); dup {
 			return false
 		}
 		for _, name := range child.Keys() {
 			path := parent + "." + name
-			if name == "" || strings.HasPrefix(name, "$") || strings.Contains(name, ".") || fields.Has(path) {
+			if name == "" || strings.HasPrefix(name, "$") || strings.Contains(name, "..") || strings.HasSuffix(name, ".") || strings.HasPrefix(name, ".") || fields.Has(path) {
 				return false
 			}
 			operand, _ := child.Get(name)
 			if nested := profileElement(operand); nested != nil {
-				if !expand(path, nested) {
+				if !expand(path, nested, outer) {
 					return false
 				}
 				continue
@@ -1692,7 +1697,7 @@ func profileBoundFields(filter *types.Document) (*types.Document, map[string]*ty
 				return false
 			}
 			fields.Set(path, operand)
-			scopes[path] = child
+			scopes[path] = outer
 		}
 		return true
 	}
@@ -1707,7 +1712,7 @@ func profileBoundFields(filter *types.Document) (*types.Document, map[string]*ty
 			fields = filter.DeepCopy()
 		}
 		fields.Remove(field)
-		if !expand(field, child) {
+		if !expand(field, child, child) {
 			return nil, nil
 		}
 	}

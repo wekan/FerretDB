@@ -573,12 +573,20 @@ A document with pairs `("a", 3)`, `("a", 3)` and `("b", 1)` contributes
 two keys. The first pair matches two branches and appears twice, but
 counts once. A document with `("a", 1)` and `("b", 3)` contributes zero.
 Separate `$elemMatch` clauses can match different elements. The profiler
-does not combine them into a single compound bound. When object
-`$elemMatch` clauses are nested, the innermost shared clause binds
-sibling fields. For example, an outer match on `orders` and an inner
-match on `items` can constrain both `orders.items.code` and
-`orders.items.qty`. Repeated matching pairs across orders contribute
-one distinct key per document.
+does not combine them into a single compound bound.
+
+For an index on `orders.items.code` and `orders.items.qty`, an
+`$elemMatch` on `orders.items` binds both fields. Nesting an `items`
+match inside an `orders` match bounds only the leading code. A document
+with `("a", 1)` and `("a", 3)` contributes two keys to this nested scan
+when searching for code `"a"` and quantity 3. The dotted form examines
+one key. Both filters require the matching pair in a single item.
+
+If the index starts with `orders.zone` before the two item fields, a
+single outer match on `zone`, `items.code` and `items.qty` can bound
+the zone and code. The quantity is checked later. With a nested
+`$elemMatch` on `items`, the scan bounds only the zone. These examples
+follow MongoDB 8.0.40 with the indicated index order.
 
 For example, consider an index on `{ tenant: 1, group: 1, score: 1 }`.
 One group lists 35 allowed tenant and group pairs. Another lists 35

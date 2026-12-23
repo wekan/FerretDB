@@ -596,17 +596,34 @@ func TestProfileFindKeysNestedElements(t *testing.T) {
 	filter := elem("orders", elem("items", pair("a", 3)))
 	pred := indexPredicate(idx.Key, filter)
 	require.True(t, pred([]any{"a", int32(3)}))
-	require.False(t, pred([]any{"a", int32(1)}))
+	require.True(t, pred([]any{"a", int32(1)}))
 	count := FindKeyCounter(&FindParams{Filter: filter}, idx, nil)
 	require.NotNil(t, count)
 	row := doc("orders", arr(doc("items", arr(pair("a", 1), pair("b", 3))), doc("items", arr(pair("a", 3), pair("a", 3)))))
 	n, err := count(t.Context(), row)
 	require.NoError(t, err)
-	require.Equal(t, 1, n)
+	require.Equal(t, 2, n)
 	// A common outer element alone cannot correlate nested siblings.
 	outer := elem("orders", doc("items.code", "a", "items.qty", int32(3)))
 	require.True(t, indexPredicate(idx.Key, outer)([]any{"a", int32(1)}))
-	require.Nil(t, FindKeyCounter(&FindParams{Filter: outer}, idx, nil))
+	require.NotNil(t, FindKeyCounter(&FindParams{Filter: outer}, idx, nil))
+	direct := elem("orders.items", pair("a", 3))
+	require.False(t, indexPredicate(idx.Key, direct)([]any{"a", int32(1)}))
+	west := doc("orders", arr(doc("zone", "west", "items", arr(pair("a", 1), pair("b", 3), pair("b", 5)))))
+	mixed := &backends.IndexInfo{Key: append([]backends.IndexKeyPair{{Field: "orders.zone"}}, idx.Key...)}
+	for _, tc := range []struct {
+		filter *types.Document
+		want   int
+	}{
+		{elem("orders", doc("zone", "west", "items", doc("$elemMatch", pair("b", 5)))), 3},
+		{elem("orders", doc("zone", "west", "items.code", "b", "items.qty", int32(5))), 2},
+	} {
+		counter := FindKeyCounter(&FindParams{Filter: tc.filter}, mixed, nil)
+		require.NotNil(t, counter)
+		total, err := counter(t.Context(), west)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, total)
+	}
 	// Separate inner clauses can select different items at the same path.
 	separate := doc("$and", arr(elem("orders", elem("items", doc("code", "a"))), elem("orders.items", doc("qty", int32(3)))))
 	require.True(t, indexPredicate(idx.Key, separate)([]any{"a", int32(1)}))

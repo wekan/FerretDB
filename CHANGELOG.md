@@ -4,9 +4,10 @@
 
 ## Upcoming FerretDB release
 
-- Preserve nested object `$elemMatch` bounds for sibling fields in
-  `returnKey`, `$meta: "indexKey"`, locale-aware index selection and
-  profiler key counts. Keep separate clauses on the same path independent.
+- Match MongoDB 8.0.40 index bounds for nested and dotted object
+  `$elemMatch` queries, including compound indexes with outer and inner
+  array fields. Use the scan bounds for `returnKey`, `$meta: "indexKey"`
+  and profiler counts while applying the full document filter.
 
 - Count distinct compound index entries for sibling fields inside
   one object `$elemMatch`. Preserve the element scope across overlapping

@@ -1403,18 +1403,26 @@ Separate dotted predicates can match different elements. For a nested
 array such as `groups.items`, put `$elemMatch` on `groups.items` to
 combine bounds for `groups.items.sku` and `groups.items.price`.
 An outer match on `groups` alone leaves the inner elements independent.
-You can also nest the two array conditions. With an index on
-`{ "groups.items.sku": 1, "groups.items.price": 1 }`, this query selects
-the pair `(1, 4)` even when an earlier item has SKU 1 and price 2.
+
+Nesting two object matches also requires a single matching item. The
+scan can have broader bounds. In the following query, the scan bounds
+only the SKU. If the matching document has both `(1, 2)` and `(1, 4)`
+in this ascending index, `returnKey` returns `(1, 2)`. The document must
+still contain `(1, 4)` to pass the filter.
 
 ```javascript
-db.orders.find({
-  groups: { $elemMatch: {
+db.runCommand({
+  find: "orders",
+  filter: { groups: { $elemMatch: {
     items: { $elemMatch: { sku: 1, price: 4 } }
-  } }
-}).hint({ "groups.items.sku": 1, "groups.items.price": 1 }).returnKey()
+  } } },
+  hint: { "groups.items.sku": 1, "groups.items.price": 1 },
+  returnKey: true
+})
 ```
 
+Using `{ "groups.items": { $elemMatch: { sku: 1, price: 4 } } }`
+as the filter binds both keys and returns `(1, 4)`.
 
 For ordinary indexes sharing a leading field, `returnKey` and
 `$meta: "indexKey"` favor the longest consecutive equality prefix.

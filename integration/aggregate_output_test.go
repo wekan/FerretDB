@@ -3278,8 +3278,8 @@ func TestProfilerSiblingKeys(t *testing.T) {
 	require.EqualValues(t, 2, row["keysExamined"], "%v", row)
 }
 
-// TestProfilerNestedKeys verifies that projection and profiling select
-// the same tuple when both the outer and inner arrays use $elemMatch.
+// MongoDB 8.0.40 bounds only code for the nested form. The dotted
+// form bounds both fields. Both filters return the same document.
 func TestProfilerNestedKeys(t *testing.T) {
 	if !setup.IsSQLite(t) && !setup.IsMySQL(t) {
 		t.Skip("requires hinted ordinary index scans")
@@ -3296,30 +3296,80 @@ func TestProfilerNestedKeys(t *testing.T) {
 	require.NoError(t, err)
 	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"orders.items.code", 1}, {"orders.items.qty", 1}}, Options: options.Index().SetName("pairs")})
 	require.NoError(t, err)
-	filter := bson.M{"orders": bson.M{"$elemMatch": bson.M{"items": bson.M{"$elemMatch": item("a", 3)}}}}
-	opts := options.Find().SetHint("pairs")
-	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
-	cur, err := c.Find(ctx, filter, opts)
+	for _, tc := range []struct {
+		filter   bson.M
+		examined int
+		qty      int32
+	}{
+		{bson.M{"orders": bson.M{"$elemMatch": bson.M{"items": bson.M{"$elemMatch": item("a", 3)}}}}, 3, 1},
+		{bson.M{"orders.items": bson.M{"$elemMatch": item("a", 3)}}, 1, 3},
+	} {
+		filter := tc.filter
+		opts := options.Find().SetHint("pairs")
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+		cur, err := c.Find(ctx, filter, opts)
+		require.NoError(t, err)
+		var got []bson.M
+		require.NoError(t, cur.All(ctx, &got))
+		require.Len(t, got, 1)
+		orders := got[0]["orders"]
+		require.Len(t, orders, 2)
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+		var row bson.M
+		require.NoError(t, db.Collection("system.profile").FindOne(ctx, bson.M{"op": "query"}).Decode(&row))
+		require.EqualValues(t, tc.examined, row["keysExamined"], "%v", row)
+		cur, err = c.Find(ctx, filter, opts.SetReturnKey(true))
+		require.NoError(t, err)
+		got = nil
+		require.NoError(t, cur.All(ctx, &got))
+		want := bson.M{"orders.items.code": "a", "orders.items.qty": tc.qty}
+		require.Equal(t, []bson.M{want}, got)
+		projection := bson.M{"_id": 0, "orders": 1, "key": bson.M{"$meta": "indexKey"}}
+		cur, err = c.Find(ctx, filter, options.Find().SetHint("pairs").SetProjection(projection))
+		require.NoError(t, err)
+		got = nil
+		require.NoError(t, cur.All(ctx, &got))
+		require.Equal(t, []bson.M{{"key": want, "orders": orders}}, got)
+		require.NoError(t, db.Collection("system.profile").Drop(ctx))
+	}
+}
+
+// TestProfilerOuterInnerKeys uses MongoDB 8.0.40 scan bounds for a
+// compound index that includes both levels of an array.
+func TestProfilerOuterInnerKeys(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) {
+		t.Skip("requires hinted ordinary index scans")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	item := func(code string, qty int) bson.M { return bson.M{"code": code, "qty": qty} }
+	_, err := c.InsertOne(ctx, bson.M{"orders": bson.A{
+		bson.M{"zone": "east", "items": bson.A{item("a", 3)}},
+		bson.M{"zone": "west", "items": bson.A{item("a", 1), item("b", 3), item("b", 5)}},
+	}})
 	require.NoError(t, err)
-	var got []bson.M
-	require.NoError(t, cur.All(ctx, &got))
-	require.Len(t, got, 1)
-	orders := got[0]["orders"]
-	require.Len(t, orders, 2)
-	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
-	var row bson.M
-	require.NoError(t, db.Collection("system.profile").FindOne(ctx, bson.M{"op": "query"}).Decode(&row))
-	require.EqualValues(t, 1, row["keysExamined"], "%v", row)
-	cur, err = c.Find(ctx, filter, opts.SetReturnKey(true))
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"orders.zone", 1}, {"orders.items.code", 1}, {"orders.items.qty", 1}}, Options: options.Index().SetName("by_zone")})
 	require.NoError(t, err)
-	got = nil
-	require.NoError(t, cur.All(ctx, &got))
-	want := bson.M{"orders.items.code": "a", "orders.items.qty": int32(3)}
-	require.Equal(t, []bson.M{want}, got)
-	projection := bson.M{"_id": 0, "orders": 1, "key": bson.M{"$meta": "indexKey"}}
-	cur, err = c.Find(ctx, filter, options.Find().SetHint("pairs").SetProjection(projection))
-	require.NoError(t, err)
-	got = nil
-	require.NoError(t, cur.All(ctx, &got))
-	require.Equal(t, []bson.M{{"key": want, "orders": orders}}, got)
+	for _, tc := range []struct {
+		clause   bson.M
+		examined int
+		code     string
+		qty      int32
+	}{
+		{bson.M{"zone": "west", "items": bson.M{"$elemMatch": item("b", 5)}}, 3, "a", 1},
+		{bson.M{"zone": "west", "items.code": "b", "items.qty": 5}, 2, "b", 3},
+	} {
+		filter := bson.M{"orders": bson.M{"$elemMatch": tc.clause}}
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+		require.NoError(t, c.FindOne(ctx, filter, options.FindOne().SetHint("by_zone")).Err())
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+		logs := db.Collection("system.profile")
+		var row bson.M
+		require.NoError(t, logs.FindOne(ctx, bson.M{"op": "query"}).Decode(&row))
+		require.EqualValues(t, tc.examined, row["keysExamined"], "%v", row)
+		require.NoError(t, logs.Drop(ctx))
+		var key bson.M
+		require.NoError(t, c.FindOne(ctx, filter, options.FindOne().SetHint("by_zone").SetReturnKey(true)).Decode(&key))
+		require.Equal(t, bson.M{"orders.zone": "west", "orders.items.code": tc.code, "orders.items.qty": tc.qty}, key)
+	}
 }
