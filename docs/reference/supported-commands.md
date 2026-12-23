@@ -3204,8 +3204,8 @@ collisions. If a branch omits a required key and no outer condition
 supplies it, automatic selection skips that compound lookup.
 
 New index builds and document writes store combined keys for supported
-scalar prefixes. Rows without these keys use the hash-only candidate
-check until rewritten. Nested `$and` and `$or` branches can use combined
+scalar prefixes. Rows written by an older server use the hash-only
+candidate check until the next startup or document rewrite. Nested `$and` and `$or` branches can use combined
 keys when expansion fits the planner's work limit and the 32-parameter
 SQL budget. Larger combinations fall back to the broader lookup.
 
@@ -3215,9 +3215,15 @@ hashed keys, mixed numeric queries with dotted compound prefixes, and
 hashed-index find hints by name and key pattern. The shared SQL catalog
 uses digest keys for equality and ordered hash keys for eligible numeric
 ranges when the hash field leads or both bounds fix the same prefix. When opening an older catalog,
-FerretDB backfills missing ordered keys for hashed indexes before
-serving requests. A restart can skip keys already filled. FerretDB checks the
-full BSON interval before returning matches.
+FerretDB checks for missing ordered and compound keys independently
+before serving requests. It reads documents in pages of 64 under the
+collection write lock. Each index upgrade commits as one transaction.
+Allow extra startup time for large collections. If a page fails, the
+transaction rolls back and startup reports the affected namespace.
+Correct the reported problem before retrying. Completed entries are
+skipped on restart. Unsupported prefix types retain hash-only lookup
+and are marked as checked until the document changes. FerretDB checks
+the full BSON interval before returning matches.
 
 For ordinary indexes on shared SQL storage, use a visible index name or
 ordered key pattern with the default collation. For example, given an

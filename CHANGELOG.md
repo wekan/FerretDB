@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Backfill missing compound hashed index keys on shared SQL startup,
+  including catalogs that already have ordered hash keys. Roll back a
+  failed index upgrade and skip completed entries on restart.
+
 - Preserve each branch's prefix and hash together when selecting shared
   SQL candidates for compound hashed indexes. Older rows without combined
   keys remain eligible for the full BSON check.

@@ -96,7 +96,7 @@ type indexDocument struct {
 func (c *collection) backfillIndex(ctx context.Context, tx *sql.Tx, id int64, indexes documentIndexes) error {
 	var after int64
 	for {
-		page, err := c.indexPage(ctx, tx, id, after, nil)
+		page, err := c.indexPage(ctx, tx, id, after, nil, false)
 		if err != nil {
 			return err
 		}
@@ -117,14 +117,15 @@ func (c *collection) backfillIndex(ctx context.Context, tx *sql.Tx, id int64, in
 }
 
 // indexPage closes its cursor before the transaction issues INSERT statements.
-func (c *collection) indexPage(ctx context.Context, tx *sql.Tx, id, after int64, missingHashKey []byte) ([]indexDocument, error) {
+func (c *collection) indexPage(ctx context.Context, tx *sql.Tx, id, after int64, missingHashKey []byte, compound bool) ([]indexDocument, error) {
 	p := c.dialect.bind
 	query := "SELECT d.record_id, d.document_key, d.document FROM ferret_documents d WHERE d.collection_id = " + p(1) +
 		" AND d.record_id > " + p(2)
 	args := []any{id, after}
 	if missingHashKey != nil {
-		query += missingHashRangePredicate(p(3))
-		args = append(args, missingHashKey)
+		predicate, bindings := c.dialect.missingHashKeys(args, missingHashKey, compound)
+		query += predicate
+		args = bindings
 	}
 	query += " ORDER BY d.record_id" + c.dialect.limitRows("64")
 

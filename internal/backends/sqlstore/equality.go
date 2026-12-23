@@ -219,6 +219,25 @@ func equalityValues(doc *types.Document, field string) ([]any, error) {
 	return result, nil
 }
 
+func (c *collection) putCompoundHash(ctx context.Context, tx *sql.Tx, id int64, index equalityIndex, document []byte, doc *types.Document, hash int64) error {
+	tuple, err := index.compoundHashKey(doc, hash)
+	if err != nil {
+		return err
+	}
+	parts := [][]byte{compoundHashFallback[:]}
+	if tuple != nil {
+		parts = [][]byte{tuple, compoundHashCoverage[:]}
+	}
+	p := c.dialect.bind
+	query := "INSERT INTO ferret_equality_keys (collection_id,index_key,value_key,document_key) VALUES (" + p(1) + "," + p(2) + "," + p(3) + "," + p(4) + ")"
+	for _, part := range parts {
+		if _, err := tx.ExecContext(ctx, query, id, index.key, part, document); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, document []byte, doc *types.Document, indexes []equalityIndex) error {
 	p := c.dialect.bind
 	query := "INSERT INTO ferret_equality_keys (collection_id, index_key, value_key, document_key) VALUES (" +
@@ -232,15 +251,9 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 			if _, err := tx.ExecContext(ctx, query, id, index.key, sqlHashedValueKey(hash), document); err != nil {
 				return err
 			}
-			tuple, err := index.compoundHashKey(doc, hash)
-			if err != nil {
-				return err
-			}
-			if tuple != nil {
-				for _, part := range [][]byte{tuple, compoundHashCoverage[:]} {
-					if _, err := tx.ExecContext(ctx, query, id, index.key, part, document); err != nil {
-						return err
-					}
+			if index.hasHashPrefix() {
+				if err := c.putCompoundHash(ctx, tx, id, index, document, doc, hash); err != nil {
+					return err
 				}
 			}
 			if err := c.putHashRange(ctx, tx, id, index.key, document, hash); err != nil {

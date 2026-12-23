@@ -119,6 +119,12 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		_ = c.dropDatabase(cleanup, database)
 	}()
 
+	if dialect == DuckDB || dialect == Turso {
+		t.Run("CompoundHashBackfill", func(t *testing.T) {
+			testCompoundHashBackfill(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "compound_upgrade"})
+		})
+	}
+
 	t.Run("WriteValidationSnapshot", func(t *testing.T) {
 		// Another client creates the collection after preflight but before the insert.
 		const name = "validated"
@@ -971,6 +977,65 @@ func testEqualityIndex(t *testing.T, ctx context.Context, c *collection) {
 	rows.Close()
 }
 
+func testCompoundHashBackfill(t *testing.T, ctx context.Context, c *collection) {
+	t.Helper()
+	const name = "by_tenant"
+	index := backends.IndexInfo{Name: name, Key: []backends.IndexKeyPair{{Field: "tenant"}, {Field: "k", Hashed: true}}}
+	doc := func(i int, tenant any) *types.Document {
+		return must.NotFail(types.NewDocument("_id", int32(i), "tenant", tenant, "k", int32(7)))
+	}
+	docs := make([]*types.Document, 66)
+	for i := range docs {
+		docs[i] = doc(i, "org")
+	}
+	// A document prefix cannot be represented by the scalar tuple format.
+	docs[0] = doc(0, must.NotFail(types.NewDocument("nested", true)))
+	_, err := c.InsertAll(ctx, &backends.InsertAllParams{Docs: docs})
+	require.NoError(t, err)
+	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
+	require.NoError(t, err)
+	id := must.NotFail((catalog{db: c.db, dialect: c.dialect}).collectionID(ctx, c.database, c.name))
+	key := sha256.Sum256([]byte(name))
+	p := c.dialect.bind
+	where := " WHERE collection_id=" + p(1) + " AND index_key=" + p(2)
+	count := func(value []byte) int {
+		var n int
+		require.NoError(t, c.db.QueryRowContext(ctx, "SELECT count(*) FROM ferret_equality_keys"+where+" AND value_key="+p(3), id, key[:], value).Scan(&n))
+		return n
+	}
+	digest := sqlHashedValueKey(must.NotFail(bson.HashedIndexKey(int32(7))))
+	require.Equal(t, 1, count(compoundHashFallback[:]))
+	_, err = c.db.ExecContext(ctx, "DELETE FROM ferret_equality_keys"+where+" AND value_key<>"+p(3), id, key[:], digest)
+	require.NoError(t, err)
+	// Keep the range keys so the failure occurs on the second compound page.
+	replaceLast := func(row *types.Document) {
+		owner, data, err := encodeDocument(row)
+		require.NoError(t, err)
+		_, err = c.db.ExecContext(ctx, "UPDATE ferret_documents SET document="+p(1)+" WHERE collection_id="+p(2)+" AND document_key="+p(3), data, id, owner)
+		require.NoError(t, err)
+	}
+	replaceLast(doc(65, types.MakeArray(0)))
+	require.ErrorContains(t, c.dialect.Initialize(ctx, c.db), backends.HashedIndexArrayMessage)
+	require.Zero(t, count(compoundHashCoverage[:]))
+	require.Zero(t, count(compoundHashFallback[:]))
+	replaceLast(docs[65])
+	// Older catalogs can lack both key types. Repair them in one transaction.
+	_, err = c.db.ExecContext(ctx, "DELETE FROM ferret_hash_ranges"+where, id, key[:])
+	require.NoError(t, err)
+
+	for range 2 {
+		require.NoError(t, c.dialect.Initialize(ctx, c.db))
+		require.Equal(t, len(docs), count(digest))
+		require.Equal(t, len(docs)-1, count(compoundHashCoverage[:]))
+		require.Equal(t, 1, count(compoundHashFallback[:]))
+		for _, compound := range []bool{false, true} {
+			missing, err := c.dialect.missingHashRows(ctx, c.db, id, key[:], compound)
+			require.NoError(t, err)
+			require.False(t, missing)
+		}
+	}
+}
+
 func testHashedIndex(t *testing.T, ctx context.Context, c *collection) {
 	t.Helper()
 	build := func(id string, tenant, value any) *types.Document {
@@ -1143,6 +1208,16 @@ func testHashedIndex(t *testing.T, ctx context.Context, c *collection) {
 	_, err = c.db.ExecContext(ctx, "DELETE FROM ferret_equality_keys WHERE collection_id="+bind(1)+" AND index_key="+bind(2)+" AND document_key="+bind(3)+" AND value_key<>"+bind(4), id, compoundKey[:], legacyDoc, sqlHashedValueKey(must.NotFail(bson.HashedIndexKey(int32(9)))))
 	require.NoError(t, err)
 	require.ElementsMatch(t, []any{"a", "b", "different"}, fetch(correlated))
+	// Range keys are already present. A restart must independently
+	// discover the missing tuple without duplicating any existing keys.
+	for range 2 {
+		require.NoError(t, c.dialect.Initialize(ctx, c.db))
+		require.ElementsMatch(t, []any{"a", "b"}, fetch(correlated))
+		require.ElementsMatch(t, []any{"different"}, fetch(docFilter("tenant", "org", "value", int32(9))))
+		missing, err := c.dialect.missingHashRows(ctx, c.db, id, compoundKey[:], true)
+		require.NoError(t, err)
+		require.False(t, missing)
+	}
 	_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{build("different", "org", int32(9))}})
 	require.NoError(t, err)
 	require.ElementsMatch(t, []any{"a", "b"}, fetch(correlated))

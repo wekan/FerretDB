@@ -246,6 +246,14 @@ func lookupHashes(filter *types.Document, field string, bound int) []any {
 // only have the hash. Both keys are maintained in the document transaction.
 var compoundHashCoverage = sha256.Sum256([]byte("ferretdb compound hash coverage v1"))
 
+// Unsupported prefix types must remain eligible for hash-only lookups.
+// Record that we examined them so startup can skip them until rewritten.
+var compoundHashFallback = sha256.Sum256([]byte("ferretdb compound hash fallback v1"))
+
+func (index equalityIndex) hasHashPrefix() bool {
+	return len(index.hashedKeys) > 1 && !index.hashedKeys[0].Hashed
+}
+
 func extendHashTuple(prefix [32]byte, component []byte) [32]byte {
 	var pair [64]byte
 	copy(pair[:], prefix[:])
@@ -474,13 +482,35 @@ func (c *collection) putHashRange(ctx context.Context, tx *sql.Tx, id int64, ind
 	return err
 }
 
-func missingHashRangePredicate(marker string) string {
+// Use the same missing-key predicate for the startup probe and the
+// locked page scan. A range key and a compound key can be missing independently.
+func (d Dialect) missingHashKeys(args []any, key []byte, compound bool) (string, []any) {
+	n := len(args)
+	p := d.bind
+	args = append(args, key)
+	if compound {
+		return " AND NOT EXISTS (SELECT 1 FROM ferret_equality_keys e WHERE e.collection_id=d.collection_id" +
+				" AND e.index_key=" + p(n+1) + " AND e.document_key=d.document_key AND e.value_key IN (" + p(n+2) + "," + p(n+3) + "))",
+			append(args, compoundHashCoverage[:], compoundHashFallback[:])
+	}
 	return " AND NOT EXISTS (SELECT 1 FROM ferret_hash_ranges h WHERE h.collection_id = d.collection_id" +
-		" AND h.index_key = " + marker + " AND h.document_key = d.document_key)"
+		" AND h.index_key = " + p(n+1) + " AND h.document_key = d.document_key)", args
 }
 
-// backfillIndexes repairs comparison keys, planner markers, geospatial history and ordered hash keys before serving requests. Each
-// collection's write lock keeps the backfill atomic with concurrent updates.
+func (d Dialect) missingHashRows(ctx context.Context, db *sql.DB, id int64, key []byte, compound bool) (bool, error) {
+	predicate, args := d.missingHashKeys([]any{id}, key, compound)
+	probe := "SELECT d.record_id FROM ferret_documents d WHERE d.collection_id = " + d.bind(1) + predicate + " ORDER BY d.record_id" + d.limitRows("1")
+	var recordID int64
+	err := db.QueryRowContext(ctx, probe, args...).Scan(&recordID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// backfillIndexes repairs comparison keys, planner markers, geospatial
+// history and hash keys before serving requests. Each collection's write
+// lock keeps the backfill atomic with concurrent updates.
 func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 	rows, err := db.QueryContext(ctx, "SELECT c.database_name, c.collection_name, c.collection_id, i.definition, i.equality_field"+
 		" FROM ferret_indexes i JOIN ferret_collections c ON c.collection_id = i.collection_id")
@@ -496,6 +526,7 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 		geo          bool
 		repairMarker bool
 		collation    bool
+		compound     bool
 	}
 	var pending []pendingIndex
 	for rows.Next() {
@@ -516,7 +547,7 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 			key := sha256.Sum256([]byte(index.Name))
 			pending = append(pending, pendingIndex{
 				collection{db: db, dialect: d, database: string(database), name: string(name)},
-				id, key[:], geo, repairMarker, collation,
+				id, key[:], geo, repairMarker, collation, len(index.Key) > 1 && !index.Key[0].Hashed,
 			})
 		}
 	}
@@ -527,16 +558,17 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	p := d.bind
-	probe := "SELECT d.record_id FROM ferret_documents d WHERE d.collection_id = " + p(1) +
-		missingHashRangePredicate(p(2)) + " ORDER BY d.record_id" + d.limitRows("1")
 	for _, entry := range pending {
 		if !entry.geo && !entry.repairMarker && !entry.collation {
-			var recordID int64
-			if err := db.QueryRowContext(ctx, probe, entry.id, entry.key).Scan(&recordID); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					continue
-				}
+			missing, err := d.missingHashRows(ctx, db, entry.id, entry.key, false)
+			if err == nil && !missing && entry.compound {
+				missing, err = d.missingHashRows(ctx, db, entry.id, entry.key, true)
+			}
+			if err != nil {
 				return err
+			}
+			if !missing {
+				continue
 			}
 		}
 		c := &entry.collection
@@ -573,7 +605,13 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 				return nil
 			}
 			hashIndex, _ := hashedEqualityIndex(entry.key, index)
-			return c.backfillHashIndex(ctx, tx, id, hashIndex)
+			if err := c.backfillHashIndex(ctx, tx, id, hashIndex, false); err != nil {
+				return err
+			}
+			if hashIndex.hasHashPrefix() {
+				return c.backfillHashIndex(ctx, tx, id, hashIndex, true)
+			}
+			return nil
 		}); err != nil {
 			return fmt.Errorf("backfill index for %s.%s: %w", c.database, c.name, err)
 		}
@@ -581,10 +619,10 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-func (c *collection) backfillHashIndex(ctx context.Context, tx *sql.Tx, id int64, index equalityIndex) error {
+func (c *collection) backfillHashIndex(ctx context.Context, tx *sql.Tx, id int64, index equalityIndex, compound bool) error {
 	var after int64
 	for {
-		page, err := c.indexPage(ctx, tx, id, after, index.key)
+		page, err := c.indexPage(ctx, tx, id, after, index.key, compound)
 		if err != nil || len(page) == 0 {
 			return err
 		}
@@ -597,7 +635,11 @@ func (c *collection) backfillHashIndex(ctx context.Context, tx *sql.Tx, id int64
 			if err != nil {
 				return err
 			}
-			if err := c.putHashRange(ctx, tx, id, index.key, row.key, hash); err != nil {
+			if compound {
+				if err := c.putCompoundHash(ctx, tx, id, index, row.key, doc, hash); err != nil {
+					return err
+				}
+			} else if err := c.putHashRange(ctx, tx, id, index.key, row.key, hash); err != nil {
 				return err
 			}
 		}
