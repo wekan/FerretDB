@@ -535,7 +535,7 @@ func buildBucketOutput(ctx context.Context, id any, docs []*types.Document, outp
 func evalGroupBy(ctx context.Context, groupBy any, doc *types.Document) (any, error) {
 	switch groupBy := groupBy.(type) {
 	case *types.Document:
-		return evaluateDocument(ctx, groupBy, doc, false)
+		return evaluateGroupDocument(ctx, groupBy, doc)
 	case string:
 		expression, err := aggregations.NewExpression(groupBy, nil)
 		if err != nil {

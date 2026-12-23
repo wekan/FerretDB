@@ -137,6 +137,22 @@ If `items` is an array, its length determines the group even if
 `backupItems` is missing. If both fields are missing, `$size` raises
 error 17124 when it processes that order.
 
+### Missing values in computed documents
+
+For an input document `{ _id: 1, items: [7] }`, the expression
+`{ $arrayElemAt: ["$items", 5] }` returns a missing value. The table
+uses `expr` for that expression. A missing field path behaves the same way.
+
+| Expression | Result |
+| --- | --- |
+| `{ $group: { _id: { v: expr } } }` | `{ _id: { v: null } }` |
+| `{ $group: { _id: { v: expr, n: "$_id" } } }` | `{ _id: { n: 1 } }` |
+| `{ $group: { _id: { sub: { v: expr } } } }` | `{ _id: { sub: {} } }` |
+| `{ $replaceRoot: { newRoot: { v: expr } } }` | `{}` |
+| `{ $replaceWith: { v: [expr] } }` | `{ v: [null] }` |
+
+Explicit nulls remain in the output. Arrays keep their element positions.
+
 ## Fill
 
 Use `$fill` to populate null or missing fields in aggregation results. For

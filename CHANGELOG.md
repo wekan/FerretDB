@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Omit missing computed fields in compound and nested `$group` keys,
+  `$replaceRoot` and `$replaceWith`. Preserve explicit nulls and use null
+  for missing array elements and single-field group keys.
+
 - Defer field-dependent `$group` keys until an input document arrives.
   This prevents errors from unused `$ifNull` and `$cond` branches while
   preserving syntax checks and constant folding on empty collections.

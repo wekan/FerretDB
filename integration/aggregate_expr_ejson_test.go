@@ -931,3 +931,39 @@ func TestGroupKeyEvaluation(t *testing.T) {
 	require.ErrorAs(t, err, &ce)
 	require.EqualValues(t, 17124, ce.Code)
 }
+
+func TestMissingComputedFields(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1, "items": bson.A{1}})
+	require.NoError(t, err)
+	absent := bson.M{"$arrayElemAt": bson.A{"$items", 5}}
+	for _, tc := range []struct {
+		name              string
+		expr, group, root bson.M
+	}{
+		{"path", bson.M{"v": "$absent"}, bson.M{"v": nil}, bson.M{}},
+		{"computed", bson.M{"v": absent}, bson.M{"v": nil}, bson.M{}},
+		{"compound", bson.M{"v": absent, "n": "$_id"}, bson.M{"n": int32(1)}, bson.M{"n": int32(1)}},
+		{"nested", bson.M{"sub": bson.M{"v": absent}}, bson.M{"sub": bson.M{}}, bson.M{"sub": bson.M{}}},
+		{"null", bson.M{"v": nil}, bson.M{"v": nil}, bson.M{"v": nil}},
+		{"array", bson.M{"v": bson.A{absent}}, bson.M{"v": bson.A{nil}}, bson.M{"v": bson.A{nil}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, stage := range []string{"$group", "$replaceRoot", "$replaceWith"} {
+				arg, want := tc.expr, tc.root
+				switch stage {
+				case "$group":
+					arg, want = bson.M{"_id": tc.expr}, bson.M{"_id": tc.group}
+				case "$replaceRoot":
+					arg = bson.M{"newRoot": tc.expr}
+				}
+				cursor, err := c.Aggregate(ctx, mongo.Pipeline{{{stage, arg}}})
+				require.NoError(t, err)
+				var rows []bson.M
+				require.NoError(t, cursor.All(ctx, &rows))
+				require.Equal(t, []bson.M{want}, rows, stage)
+			}
+		})
+	}
+}

@@ -259,7 +259,7 @@ func (g *group) groupDocuments(ctx context.Context, iter types.DocumentsIterator
 
 		switch groupKey := g.groupExpression.(type) {
 		case *types.Document:
-			val, err := evaluateDocument(ctx, groupKey, doc, false)
+			val, err := evaluateGroupDocument(ctx, groupKey, doc)
 			if err != nil {
 				// operator and expression errors are validated in newGroup
 				return nil, lazyerrors.Error(err)
@@ -303,82 +303,20 @@ func (g *group) groupDocuments(ctx context.Context, iter types.DocumentsIterator
 	return m.docs, nil
 }
 
-// evaluateDocument recursively evaluates document's field expressions and operators.
-func evaluateDocument(ctx context.Context, expr, doc *types.Document, nestedField bool) (any, error) {
-	if operators.IsOperator(expr) {
-		op, err := operators.NewOperator(expr)
-		if err != nil {
-			// operator error was validated in newGroup
-			return nil, processGroupStageError(err)
-		}
-
-		v, err := operators.ProcessContext(ctx, op, doc)
-		if err != nil {
-			// operator and expression errors are validated in newGroup
-			return nil, processGroupStageError(err)
-		}
-
-		return v, nil
+// evaluateGroupDocument applies the single-field group key rule only
+// to the outer object. Missing members of compound and nested keys are omitted.
+func evaluateGroupDocument(ctx context.Context, expr, doc *types.Document) (any, error) {
+	value, err := operators.EvaluateExpressionContext(ctx, expr, doc)
+	if err != nil {
+		return nil, processGroupStageError(err)
 	}
-
-	iter := iterator.WithContext(ctx, expr.Iterator())
-	defer iter.Close()
-
-	evaluatedDocument := new(types.Document)
-
-	for {
-		k, exprVal, err := iter.Next()
-		if errors.Is(err, iterator.ErrIteratorDone) {
-			break
-		}
-
-		if err != nil {
-			return nil, lazyerrors.Error(err)
-		}
-
-		switch exprVal := exprVal.(type) {
-		case *types.Document:
-			v, err := evaluateDocument(ctx, exprVal, doc, true)
-			if err != nil {
-				return nil, lazyerrors.Error(err)
-			}
-
-			evaluatedDocument.Set(k, v)
-		case string:
-			expression, err := aggregations.NewExpression(exprVal, nil)
-
-			var exprErr *aggregations.ExpressionError
-			if errors.As(err, &exprErr) && exprErr.Code() == aggregations.ErrNotExpression {
-				evaluatedDocument.Set(k, exprVal)
-				continue
-			}
-
-			if err != nil {
-				// expression error was validated in newGroup.
-				return nil, lazyerrors.Error(err)
-			}
-
-			v, err := expression.Evaluate(doc)
-			if err != nil {
-				if expr.Len() == 1 && !nestedField {
-					// non-existent path is set to null if expression contains single field and not a nested document
-					evaluatedDocument.Set(k, types.Null)
-				}
-
-				continue
-			}
-
-			evaluatedDocument.Set(k, v)
-		default:
-			value, err := operators.EvaluateExpressionContext(ctx, exprVal, doc)
-			if err != nil {
-				return nil, processGroupStageError(err)
-			}
-			evaluatedDocument.Set(k, value)
+	if expr.Len() == 1 && !operators.IsOperator(expr) {
+		key := value.(*types.Document)
+		if key.Len() == 0 {
+			key.Set(expr.Command(), types.Null)
 		}
 	}
-
-	return evaluatedDocument, nil
+	return value, nil
 }
 
 // groupedDocuments contains group key and the documents for that group.
