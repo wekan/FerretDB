@@ -2004,12 +2004,55 @@ db.runCommand({ rolesInfo: 1, showBuiltinRoles: true })
 Grant `viewUser` for account inspection or `viewRole` for role inspection.
 Each requires a database resource with an empty collection name. Qualified
 selectors use the database named in the selector. A grant on `reports`
-does not authorize inspecting another database's accounts. Changing users
-or roles and listing users with `forAllDBs: true` require the setup account.
+does not authorize inspecting another database's accounts. Inspection grants alone cannot change users or roles.
+Listing users with `forAllDBs: true` requires the setup account.
 
 **Treat `viewUser` as sensitive.** Credentials are hidden by default.
 Explicit `showCredentials: true` returns sensitive SCRAM data for selected
 accounts. Keep that output out of logs.
+
+#### Delegate account changes
+
+Use a database resource with an empty collection name. For example, the
+setup account can let an existing user change their own password and
+metadata in the database where they authenticate.
+
+```javascript
+const reports = db.getSiblingDB("reports")
+reports.runCommand({
+  createRole: "selfService",
+  roles: [],
+  privileges: [{
+    resource: { db: "reports", collection: "" },
+    actions: ["changeOwnPassword", "changeOwnCustomData"]
+  }]
+})
+reports.runCommand({ grantRolesToUser: "analyst", roles: ["selfService"] })
+```
+
+As `analyst`, connect with `authSource=reports` and run
+`db.getSiblingDB("reports").runCommand({ updateUser: "analyst", customData: { team: "ops" } })`.
+Both the username and authentication database must match. FerretDB
+checks all fields before applying a change.
+
+| Action | Permission |
+| --- | --- |
+| `changeOwnPassword`, `changeOwnCustomData` | Change the corresponding field on your own account. |
+| `changePassword`, `changeCustomData` | Change the corresponding field for users in the database. |
+| `setAuthenticationRestriction` | Set or clear account address restrictions. Also required when specifying restrictions during creation. |
+| `createUser` | Create an account. Assigning initial roles also requires `grantRole` for each role. |
+| `dropUser` | Delete one account or run `dropAllUsersFromDatabase`. |
+| `grantRole`, `revokeRole` | Add or remove roles with `grantRolesToUser` or `revokeRolesFromUser`. |
+
+**Grant account administration carefully.** A password reset can give
+access to another account. A caller with `grantRole` can assign roles
+to themselves. FerretDB checks each role's defining database, even when
+the user authenticates elsewhere. One unauthorized role rejects the
+whole request.
+
+Only the setup account can replace an entire role list with
+`updateUser`. Delegated administrators cannot change or delete the
+setup identity or run `dropAllUsersFromDatabase` on its database.
 
 #### Local user metadata
 
@@ -2337,7 +2380,7 @@ cleanup and definition deletion are separate writes.
 | Command                    | Argument                     | Status | Comments                                                  |
 | -------------------------- | ---------------------------- | ------ | --------------------------------------------------------- |
 | `createRole`               |                              | ⚠️     | Create a local SCRAM role |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account and role inspection, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account management, role inspection, cursor cancellation |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
@@ -2349,7 +2392,7 @@ cleanup and definition deletion are separate writes.
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantPrivilegesToRole`    |                              | ⚠️     | Local custom roles |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account and role inspection, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account management, role inspection, cursor cancellation |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantRolesToRole`         |                              | ⚠️     | Local SCRAM roles |
@@ -2358,7 +2401,7 @@ cleanup and definition deletion are separate writes.
 |                            | `comment`                    | ⚠️     |                                                           |
 | `invalidateUserCache`      |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1533) |
 | `revokePrivilegesFromRole` |                              | ⚠️     | Local custom roles |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account and role inspection, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account management, role inspection, cursor cancellation |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `revokeRolesFromRole`      |                              | ⚠️     | Local SCRAM roles |
@@ -2371,7 +2414,7 @@ cleanup and definition deletion are separate writes.
 |                            | `showBuiltinRoles`           | ✅     | Lists supported built-ins for rolesInfo: 1                |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `updateRole`               |                              | ⚠️     | Replace parents, privileges or address rules |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account and role inspection, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account management, role inspection, cursor cancellation |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |

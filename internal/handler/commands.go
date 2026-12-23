@@ -474,7 +474,7 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to execute "+name)
 	}
 	switch name {
-	case "createRole", "updateRole", "dropRole", "grantPrivilegesToRole", "revokePrivilegesFromRole", "grantRolesToRole", "revokeRolesFromRole", "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase", "dropAllRolesFromDatabase",
+	case "createRole", "updateRole", "dropRole", "grantPrivilegesToRole", "revokePrivilegesFromRole", "grantRolesToRole", "revokeRolesFromRole", "dropAllRolesFromDatabase",
 		"replSetInitiate",
 		"getFreeMonitoringStatus", "setFreeMonitoring":
 		if !setup {
@@ -498,6 +498,15 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 		return context.WithValue(ctx, selfUserInfoKey{}, user), nil
 	}
 	switch name {
+	case "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase", "grantRolesToUser", "revokeRolesFromUser":
+		doc, err := opMsgDocument(msg)
+		if err != nil {
+			return nil, err
+		}
+		if !h.canManageAccount(ctx, doc, db, username) {
+			return deny()
+		}
+		return ctx, nil
 	case "getCmdLineOpts", "getDefaultRWConcern", "getLog", "getParameter", "hostInfo", "serverStatus", "replSetGetConfig", "replSetGetStatus",
 		"killAllSessions", "killAllSessionsByPattern":
 		action := name

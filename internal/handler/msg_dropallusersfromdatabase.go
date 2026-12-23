@@ -75,6 +75,9 @@ func (h *Handler) MsgDropAllUsersFromDatabase(connCtx context.Context, msg *wire
 			break
 		}
 
+		if err != nil {
+			return nil, lazyerrors.Error(err)
+		}
 		matches, err := common.FilterDocument(v, filter)
 		if err != nil {
 			return nil, lazyerrors.Error(err)
@@ -85,6 +88,8 @@ func (h *Handler) MsgDropAllUsersFromDatabase(connCtx context.Context, msg *wire
 		}
 	}
 
+	// Release the reader before taking a writer on single-connection stores.
+	qr.Iter.Close()
 	var deleted int32
 
 	if len(ids) > 0 {

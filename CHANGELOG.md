@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support delegated local SCRAM account creation, deletion, password
+  and metadata changes, address restrictions and incremental role
+  assignments. Check self-service grants against the authenticated
+  database and username, and protect the configured setup identity.
+
 - Support database-scoped `viewUser` and `viewRole` on local SCRAM
   roles. Check every account and role selector against its defining
   database before filtering results. Match usernames and databases

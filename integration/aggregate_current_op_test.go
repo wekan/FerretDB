@@ -813,6 +813,79 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{privilege}}}).Err())
 	}
 	const grantCatalog, revokeCatalog = "grantPrivilegesToRole", "revokePrivilegesFromRole"
+	t.Run("DelegateAccounts", func(t *testing.T) {
+		local := client.Database(db.Name())
+		run := func(cmd bson.D) error { return local.RunCommand(ctx, cmd).Err() }
+		const other = "managed.user"
+		grant := func(actions ...any) { editCatalog(grantCatalog, "", actions...) }
+		revoke := func(actions ...any) { editCatalog(revokeCatalog, "", actions...) }
+		create := bson.D{{"createUser", other}, {"pwd", "test-pass"}, {"roles", bson.A{}}}
+		denied(run(create))
+		grant("createUser")
+		denied(run(append(create, bson.E{Key: "authenticationRestrictions", Value: bson.A{}})))
+		withRole := append(bson.D{}, create...)
+		withRole[2].Value = bson.A{"read"}
+		denied(run(withRole))
+		require.NoError(t, run(create))
+		defer db.RunCommand(ctx, bson.D{{"dropUser", other}})
+		revoke("createUser")
+		metadata := bson.D{{"updateUser", user}, {"customData", bson.M{"team": "ops"}}}
+		grant("changeOwnCustomData")
+		require.NoError(t, run(metadata))
+		denied(run(append(metadata, bson.E{Key: "roles", Value: bson.A{}})))
+		denied(run(append(metadata, bson.E{Key: "pwd", Value: "test-pass"})))
+		metadata[0].Value = other
+		denied(run(metadata))
+		revoke("changeOwnCustomData")
+		grant("changeOwnPassword")
+		password := bson.D{{"updateUser", other}, {"pwd", "test-pass"}}
+		denied(run(password))
+		require.NoError(t, run(bson.D{{"updateUser", user}, {"pwd", "test-pass"}}))
+		revoke("changeOwnPassword")
+		grant("changePassword", "changeCustomData")
+		require.NoError(t, run(metadata))
+		require.NoError(t, run(password))
+		restrictions := bson.D{{"updateUser", other}, {"authenticationRestrictions", bson.A{}}}
+		denied(run(restrictions))
+		grant("setAuthenticationRestriction")
+		require.NoError(t, run(restrictions))
+		revoke("changePassword", "changeCustomData", "setAuthenticationRestriction")
+		grant("grantRole")
+		assign := bson.D{{"grantRolesToUser", other}, {"roles", bson.A{"read", ref}}}
+		denied(run(assign))
+		assign[1].Value = bson.A{"read"}
+		require.NoError(t, run(assign))
+		assign[0].Key = "revokeRolesFromUser"
+		denied(run(assign))
+		revoke("grantRole")
+		grant("revokeRole")
+		require.NoError(t, run(assign))
+		revoke("revokeRole")
+		drop := bson.D{{"dropUser", other}}
+		denied(run(drop))
+		grant("dropUser")
+		require.NoError(t, run(drop))
+		revoke("dropUser")
+	})
+	t.Run("DelegateDropAll", func(t *testing.T) {
+		scope := "managed_" + primitive.NewObjectID().Hex()
+		owner := db.Client().Database(scope)
+		clear := bson.D{{"dropAllUsersFromDatabase", 1}}
+		defer owner.RunCommand(ctx, clear)
+		require.NoError(t, owner.RunCommand(ctx, bson.D{{"createUser", "temporary"}, {"pwd", "test-pass"}, {"roles", bson.A{}}}).Err())
+		local := client.Database(scope)
+		denied(local.RunCommand(ctx, clear).Err())
+		priv := bson.M{"resource": bson.M{"db": scope, "collection": ""}, "actions": bson.A{"dropUser"}}
+		change := func(cmd string) {
+			require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{priv}}}).Err())
+		}
+		change(grantCatalog)
+		var res struct{ N int }
+		require.NoError(t, local.RunCommand(ctx, clear).Decode(&res))
+		require.Equal(t, 1, res.N)
+		change(revokeCatalog)
+		denied(local.RunCommand(ctx, clear).Err())
+	})
 	t.Run("InspectAccounts", func(t *testing.T) {
 		reader := client.Database(db.Name())
 		const other = "local.reviewer"
