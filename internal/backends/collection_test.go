@@ -899,6 +899,12 @@ func TestHashUnion(t *testing.T) {
 		require.Empty(t, field)
 		require.Nil(t, values)
 	}
+	for _, path := range []string{"items.0.key", "items..key", "items.$.key"} {
+		idx := backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: path}}}
+		field, values := backends.OrdinaryUnionValues(idx, doc(path, "x"))
+		require.Empty(t, field)
+		require.Nil(t, values)
+	}
 	a, b := doc("x", int32(1)), doc("y", int32(2))
 	filter := doc("$or", must.NotFail(types.NewArray(a, b)))
 	for _, size := range []int{256, 257} {

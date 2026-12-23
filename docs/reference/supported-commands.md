@@ -3186,10 +3186,25 @@ db.users.find({
 })
 ```
 
-The ordinary branch can use `_id` or the leading top-level field of a
+The ordinary branch can use `_id` or the leading field of a
 visible ordinary index without a sparse, partial or custom collation
 definition. It accepts strings and ObjectIDs in direct equality, `$eq`
 and `$in` when the backend can compare their stored representation safely.
+Dotted ordinary keys such as `items.code` support embedded documents
+and arrays. With indexes on `{ email: "hashed" }` and `{ "items.code": 1 }`,
+the query below matches both `{ items: [{ code: "A" }] }` and
+`{ items: { code: ["A", "B"] } }`.
+
+```javascript
+db.users.find({
+  $or: [{ email: "alex@example.org" }, { "items.code": "A" }]
+})
+```
+
+When a SQL path lookup stops at an array, the BSON matcher checks the
+document. Explicit array positions such as `items.0.code` are excluded
+from this optimization.
+
 Ordinary secondary indexes also accept BSON integers, doubles and
 Decimal128 values. For example, `{ tags: { $in: ["staff", 42] } }` matches
 an array containing `NumberDecimal("42.00")`. The BSON recheck preserves

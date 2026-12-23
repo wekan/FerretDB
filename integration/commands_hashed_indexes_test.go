@@ -1099,3 +1099,66 @@ func TestNonfiniteHashUnion(t *testing.T) {
 		}
 	}
 }
+
+func TestDottedHashUnion(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires hashed indexes")
+	}
+	ctx, c := setup.Setup(t)
+	decimal, err := primitive.ParseDecimal128("42.00")
+	require.NoError(t, err)
+	for i, nested := range []any{
+		bson.M{"key": "abc"},
+		bson.A{bson.M{"key": "wrong"}, bson.M{"key": "abc"}},
+		bson.M{"key": bson.A{int64(42), "abc"}},
+		bson.A{bson.M{"key": decimal}},
+		bson.M{"key": float64(42)},
+		nil, bson.A{}, bson.M{"other": "abc"}, bson.M{"key": "wrong"},
+	} {
+		v := 7.9
+		if i == 0 || i == 8 {
+			v = 7.1
+		}
+		_, err = c.InsertOne(ctx, bson.M{"_id": i + 1, "v": v, "nested": nested})
+		require.NoError(t, err)
+	}
+	for _, idx := range []mongo.IndexModel{
+		{Keys: bson.D{{"v", "hashed"}}, Options: options.Index().SetName("v_hash")},
+		{Keys: bson.D{{"nested.key", 1}}, Options: options.Index().SetName("nested_lookup")},
+	} {
+		_, err := c.Indexes().CreateOne(ctx, idx)
+		require.NoError(t, err)
+	}
+	for _, tc := range []struct {
+		operand any
+		want    []int32
+	}{
+		{"abc", []int32{1, 2, 3, 9}},
+		{int32(42), []int32{1, 3, 4, 5, 9}},
+		{bson.M{"$in": bson.A{"abc", decimal}}, []int32{1, 2, 3, 4, 5, 9}},
+	} {
+		filter := bson.M{"$or": bson.A{bson.M{"nested.key": tc.operand}, bson.M{"v": 7.1}}}
+		cur, err := c.Find(ctx, filter, options.Find().SetSort(bson.D{{"_id", 1}}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		var ids []int32
+		for _, row := range rows {
+			ids = append(ids, row["_id"].(int32))
+		}
+		require.Equal(t, tc.want, ids, "%v", filter)
+		if setup.IsSQLite(t) || setup.IsSQLStore(t) || setup.IsPostgreSQL(t) {
+			var explain bson.Raw
+			require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", bson.D{{"find", c.Name()}, {"filter", filter}}}}).Decode(&explain))
+			plan := explain.Lookup("queryPlanner").Document().String()
+			if setup.IsPostgreSQL(t) {
+				require.Contains(t, plan, "_ferretdb_hashed_key")
+				require.Contains(t, plan, "IS NULL")
+			} else {
+				require.Contains(t, plan, "v_hash")
+				require.Contains(t, plan, "nested_lookup")
+			}
+		}
+	}
+}

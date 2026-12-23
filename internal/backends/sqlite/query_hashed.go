@@ -53,10 +53,10 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document, require
 					continue
 				}
 				expr := jsonPathExpr(field)
-				return "(" + sql + " OR (" + expr + " >= '[' AND " + expr + " < '\\'))", args, []string{field}
+				return backends.UnionPathCondition(field, expr, "("+sql+" OR ("+expr+" >= '[' AND "+expr+" < '\\'))"), args, []string{field}
 			}
 			if sql, args, ok := inCondition(jsonPathExpr(field), field, must.NotFail(types.NewArray(terms...))); ok {
-				return sql, args, []string{field}
+				return backends.UnionPathCondition(field, jsonPathExpr(field), sql), args, []string{field}
 			}
 		}
 		return "", nil, nil

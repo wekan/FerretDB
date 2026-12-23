@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Combine hashed lookups with ordinary indexes on dotted paths in
+  `$or` queries. Preserve equality and `$in` matches through arrays of
+  embedded documents and arrays at the end of the indexed path.
+
 - Plan hashed lookups for double and Decimal128 NaN and infinities,
   including compound prefixes and mixed-index `$or` branches. Recheck
   BSON equality to distinguish NaN from zero and similarly spelled strings.

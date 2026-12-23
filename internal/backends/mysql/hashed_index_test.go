@@ -116,6 +116,16 @@ func TestMySQLHashedIndexKeys(t *testing.T) {
 		require.Contains(t, numeric.sql, "LIKE '[%'")
 		_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{"other_lookup"}})
 		require.NoError(t, err)
+		_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{
+			Name: "nested_lookup", Key: []backends.IndexKeyPair{{Field: "nested.key"}},
+		}}})
+		require.NoError(t, err)
+		params.Filter = must.NotFail(types.NewDocument("$or", must.NotFail(types.NewArray(must.NotFail(types.NewDocument("value", int32(7))), must.NotFail(types.NewDocument("nested.key", "abc"))))))
+		dotted := selectMixed()
+		require.Len(t, dotted.unionIndexes, 2)
+		require.Contains(t, dotted.sql, metadata.QuoteIdent(metadata.SafeColumnName("nested.key"))+" IS NULL")
+		_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{"nested_lookup"}})
+		require.NoError(t, err)
 	})
 	verify("backfill", `"backfill"`, int32(7))
 	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc("new", int64(9))}})

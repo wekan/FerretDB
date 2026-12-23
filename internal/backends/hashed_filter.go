@@ -611,7 +611,7 @@ func HashUnion(filter *types.Document, plan func(*types.Document) (string, []any
 	return "(" + strings.Join(predicates, " OR ") + ")", args, fields
 }
 
-// OrdinaryUnionValues selects top-level equality operands with stable
+// OrdinaryUnionValues selects equality operands with stable
 // representations on ordinary indexes. Non-ID fields can also be arrays.
 func OrdinaryUnionValues(index IndexInfo, branch *types.Document) (string, []any) {
 	if len(index.Key) == 0 || index.Hidden || index.Sparse || index.Collation != nil || index.PartialFilterExpression != nil || index.TextOptions != nil {
@@ -623,8 +623,15 @@ func OrdinaryUnionValues(index IndexInfo, branch *types.Document) (string, []any
 		}
 	}
 	field := index.Key[0].Field
-	if field == "" || strings.ContainsAny(field, ".\x00") {
-		return "", nil
+	for i, part := range strings.Split(field, ".") {
+		if part == "" || strings.HasPrefix(part, "$") || strings.ContainsRune(part, 0) {
+			return "", nil
+		}
+		// Array offsets may resolve to a different element from the one
+		// matched by BSON traversal, even when SQL returns a non-null value.
+		if _, err := strconv.Atoi(part); i > 0 && err == nil {
+			return "", nil
+		}
 	}
 	values := HashedEqualityValues(branch, field)
 	if len(values) == 0 {
@@ -658,4 +665,13 @@ func NumericUnion(values []any) bool {
 		}
 	}
 	return false
+}
+
+// UnionPathCondition retains unresolved dotted paths. A SQL JSON member
+// lookup stops at an intermediate array where BSON can match any element.
+func UnionPathCondition(field, expr, condition string) string {
+	if condition != "" && strings.ContainsRune(field, '.') {
+		return "(" + condition + " OR " + expr + " IS NULL)"
+	}
+	return condition
 }
