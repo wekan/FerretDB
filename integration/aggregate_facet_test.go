@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
@@ -196,6 +197,9 @@ func TestAggregateFacetForeignSources(t *testing.T) {
 	_, err = foreign.InsertMany(ctx, []any{bson.D{{"n", 1}}, bson.D{{"n", 2}}})
 	require.NoError(t, err)
 
+	_, err = foreign.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"n", 1}}})
+	require.NoError(t, err)
+
 	pipeline := bson.A{bson.D{{"$facet", bson.D{
 		{"equality", bson.A{bson.D{{"$lookup", bson.D{
 			{"from", foreign.Name()}, {"localField", "n"}, {"foreignField", "n"}, {"as", "joined"},
@@ -246,6 +250,10 @@ func TestAggregateFacetForeignSources(t *testing.T) {
 		branch := explained.Stages[0].Facet[name]
 		require.Len(t, branch, 1)
 		require.EqualValues(t, 1, branch[0]["nReturned"])
+		if name == "equality" && !setup.PushdownDisabled() {
+			require.EqualValues(t, 1, branch[0]["nCandidatesRead"])
+			continue
+		}
 		require.EqualValues(t, 2, branch[0]["totalDocsExamined"])
 		require.EqualValues(t, 1, branch[0]["collectionScans"])
 	}

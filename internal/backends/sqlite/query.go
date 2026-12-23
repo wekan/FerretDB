@@ -993,7 +993,7 @@ func numericBound(v any) (any, bool) {
 // e.g. a Meteor 3 driver: boards then loaded lists but never cards).
 //
 // It still bails (leaving the whole condition to the in-Go filter) when an element is
-// something with no safe superset arm — a number, bool, unsafe string, or nested
+// something with no safe superset arm — an unsafe number or string, or a nested
 // doc/array — since pushing only the other elements would make IN a SUBSET.
 func inCondition(expr, key string, arr *types.Array) (string, []any, bool) {
 	if arr.Len() == 0 {
@@ -1005,6 +1005,7 @@ func inCondition(expr, key string, arr *types.Array) (string, []any, bool) {
 
 	placeholders := make([]string, 0, arr.Len())
 	condArgs := make([]any, 0, arr.Len())
+	hasNumber := false
 	hasNull := false
 
 	for i := 0; i < arr.Len(); i++ {
@@ -1015,6 +1016,20 @@ func inCondition(expr, key string, arr *types.Array) (string, []any, bool) {
 			if !pushdownSafeString(ev) {
 				return "", nil, false
 			}
+			placeholders = append(placeholders, "?")
+			condArgs = append(condArgs, marshalPushdownValue(e))
+		case int32, int64, float64:
+			switch n := ev.(type) {
+			case int64:
+				if n > int64(types.MaxSafeDouble) || n < -int64(types.MaxSafeDouble) {
+					return "", nil, false
+				}
+			case float64:
+				if math.IsNaN(n) || math.Abs(n) > types.MaxSafeDouble {
+					return "", nil, false
+				}
+			}
+			hasNumber = true
 			placeholders = append(placeholders, "?")
 			condArgs = append(condArgs, marshalPushdownValue(e))
 		case types.ObjectID, bool:
@@ -1030,6 +1045,11 @@ func inCondition(expr, key string, arr *types.Array) (string, []any, bool) {
 	arms := make([]string, 0, 3)
 	if len(placeholders) > 0 {
 		arms = append(arms, fmt.Sprintf(`%s IN (%s)`, expr, strings.Join(placeholders, ", ")))
+	}
+	if hasNumber {
+		// Decimal128 is stored as a quoted 32-digit hexadecimal string.
+		// Keep the indexed prefix range and check exact equality in BSON.
+		arms = append(arms, fmt.Sprintf(`(%[1]s >= '"0' AND %[1]s < '"g' AND length(%[1]s) = 34)`, expr))
 	}
 	if hasNull {
 		arms = append(arms, fmt.Sprintf(`%[1]s = 'null' OR %[1]s IS NULL`, expr))

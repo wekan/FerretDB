@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Batch equivalent numeric `$lookup` keys across BSON integer, double and
+  exactly representable Decimal128 values. Keep full reads for unsafe
+  conversions. SQLite can use an index for numeric `$in` lists. SQLite,
+  PostgreSQL and MySQL retain encoded decimals for exact BSON matching.
+
 - Narrow foreign reads for leading literal numeric ranges in `$lookup`
   pipelines. PostgreSQL keeps arrays and string-encoded numbers for BSON
   comparison when filtering ordinary range queries.

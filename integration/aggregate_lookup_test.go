@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
@@ -1172,7 +1173,7 @@ func TestAggregateLookupKeyBatch(t *testing.T) {
 		want []any
 	}{
 		{"Mixed", bson.A{false, "a", false}, []any{false, "a"}},
-		{"Fallback", bson.A{true, int64(42)}, []any{true, int32(42)}},
+		{"MixedNumber", bson.A{true, int64(42)}, []any{true, int32(42)}},
 	} {
 		_, err = local.InsertOne(ctx, bson.D{{"_id", tc.name}, {"items", bson.A{bson.D{{"key", tc.keys}}}}})
 		require.NoError(t, err)
@@ -1241,6 +1242,65 @@ func TestAggregateLookupRange(t *testing.T) {
 			require.Len(t, plan.Stages, 1)
 			// Two numbers, the array and the string, read once across both inputs.
 			require.EqualValues(t, 4, plan.Stages[0]["nCandidatesRead"])
+		}
+	}
+}
+
+func TestAggregateLookupNumberBatch(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection(local.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	decimal, err := primitive.ParseDecimal128("2.50")
+	require.NoError(t, err)
+	values := []any{int32(2), int64(2), 2.0, 2.5, decimal, bson.A{2, 2.5}, "2", 3, int64(1<<53 + 1), int64(1 << 53)}
+	for i, v := range values {
+		_, err = foreign.InsertOne(ctx, bson.D{{"_id", i}, {"v", v}})
+		require.NoError(t, err)
+	}
+	_, err = foreign.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}}})
+	require.NoError(t, err)
+	for i, tc := range []struct {
+		key        any
+		ids        []int32
+		candidates int
+	}{
+		{bson.A{int64(2), 2.0, decimal}, []int32{0, 1, 2, 3, 4, 5}, 6},
+		{2.5, []int32{3, 4, 5}, 3},
+		{int64(1<<53 + 1), []int32{8}, 0},
+	} {
+		_, err = local.InsertOne(ctx, bson.D{{"_id", i}, {"key", tc.key}})
+		require.NoError(t, err)
+		for _, sub := range []bool{false, true} {
+			join := bson.D{{"from", foreign.Name()}, {"localField", "key"}, {"foreignField", "v"}, {"as", "joined"}}
+			if sub {
+				join = append(join, bson.E{Key: "pipeline", Value: bson.A{bson.D{{"$match", bson.D{}}}}})
+			}
+			pipeline := bson.A{bson.D{{"$match", bson.D{{"_id", i}}}}, bson.D{{"$lookup", join}}}
+			cursor, err := local.Aggregate(ctx, pipeline)
+			require.NoError(t, err)
+			var rows []struct{ Joined []bson.M }
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			var got []int32
+			for _, doc := range rows[0].Joined {
+				got = append(got, doc["_id"].(int32))
+			}
+			require.ElementsMatch(t, tc.ids, got)
+			if !setup.IsSQLite(t) || setup.PushdownDisabled() {
+				continue
+			}
+			cmd := bson.D{{"aggregate", local.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+			var plan struct{ Stages []bson.M }
+			require.NoError(t, local.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&plan))
+			require.NotEmpty(t, plan.Stages)
+			stats := plan.Stages[len(plan.Stages)-1]
+			if tc.candidates == 0 {
+				require.EqualValues(t, len(values), stats["totalDocsExamined"])
+			} else {
+				require.EqualValues(t, tc.candidates, stats["nCandidatesRead"])
+				require.Equal(t, bson.A{"v_1"}, stats["indexesUsed"])
+			}
 		}
 	}
 }

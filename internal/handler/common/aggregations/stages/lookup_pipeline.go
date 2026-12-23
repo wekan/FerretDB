@@ -405,7 +405,7 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document, sta
 		if l.equality && l.canPushdown(l.foreignField) {
 			if isLookupScalarKey(localValue) {
 				filter = must.NotFail(types.NewDocument(l.foreignField, localValue))
-			} else if _, ok := localValue.(*types.Array); ok {
+			} else {
 				filter = lookupKeyBatch(l.foreignField, 1, func(int) any { return localValue })
 			}
 		}

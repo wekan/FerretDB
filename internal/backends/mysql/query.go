@@ -530,11 +530,16 @@ func filterIn(k string, arr *types.Array) (string, []any, bool) {
 	var values []string
 	var plain []any // the values as plain strings, when every value is one
 	allStrings := true
+	hasNumber := false
 	hasNull := false
 
 	for i := 0; i < arr.Len(); i++ {
 		e := must.NotFail(arr.Get(i))
 
+		switch e.(type) {
+		case int32, int64, float64:
+			hasNumber = true
+		}
 		switch e := e.(type) {
 		case types.NullType:
 			hasNull = true
@@ -586,6 +591,11 @@ func filterIn(k string, arr *types.Array) (string, []any, bool) {
 		args = append(args, jsonPath(k), "["+strings.Join(values, ",")+"]")
 	}
 
+	if hasNumber {
+		// JSON membership does not equate Decimal128's hexadecimal storage with numbers.
+		arms = append(arms, fmt.Sprintf(`(JSON_TYPE(JSON_EXTRACT(%[1]s, ?)) = 'STRING' AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?))) = 32)`, metadata.DefaultColumn))
+		args = append(args, jsonPath(k), jsonPath(k))
+	}
 	if hasNull {
 		arms = append(arms, fmt.Sprintf(
 			`(JSON_EXTRACT(%[1]s, ?) IS NULL OR JSON_CONTAINS(JSON_EXTRACT(%[1]s, ?), 'null', '$'))`,

@@ -604,9 +604,14 @@ func filterInIndexed(p *metadata.Placeholder, field string, arr *types.Array) (s
 
 	var placeholders []string
 	var args []any
+	hasNumber := false
 	hasNull := false
 
 	for i := 0; i < arr.Len(); i++ {
+		switch must.NotFail(arr.Get(i)).(type) {
+		case int32, int64, float64:
+			hasNumber = true
+		}
 		switch e := must.NotFail(arr.Get(i)).(type) {
 		case types.NullType:
 			hasNull = true
@@ -651,6 +656,10 @@ func filterInIndexed(p *metadata.Placeholder, field string, arr *types.Array) (s
 		}
 	}
 
+	if hasNumber {
+		// Decimal128 is encoded as a JSON string containing 32 hex digits.
+		arms = append(arms, fmt.Sprintf(`(jsonb_typeof(%[1]s) = 'string' AND length((%[1]s)::text) = 34)`, expr))
+	}
 	if hasNull {
 		arms = append(arms, fmt.Sprintf(`(%[1]s IS NULL OR %[1]s = 'null'::jsonb OR %[1]s @> '[null]'::jsonb)`, expr))
 	}

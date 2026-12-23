@@ -360,7 +360,8 @@ func TestPrepareWhereClause(t *testing.T) {
 			)),
 			expectWhere: ` WHERE _ferretdb_sjson->"archived" IS NOT NULL`,
 		},
-		"ExistsNonBooleanStaysInGo": {
+		"ExistsNonemptyStringIsTruthy": {
+			expectWhere: " WHERE " + expr("archived") + " IS NOT NULL",
 			filter: must.NotFail(types.NewDocument(
 				"archived", must.NotFail(types.NewDocument("$exists", "false")),
 			)),
@@ -519,10 +520,12 @@ func TestPrepareWhereClause(t *testing.T) {
 			expectWhere: ` WHERE ` + fmt.Sprintf(`(%[1]s IN (?) OR %[1]s = 'null' OR %[1]s IS NULL)`, expr("_id")),
 			expectArgs:  []any{`"a"`},
 		},
-		"InNumberElementNotPushed": {
-			// a number element has no safe superset arm -> the whole $in stays in Go.
+		"InNumberElementKeepsDecimals": {
+			// Keep Decimal128 and arrays for exact BSON matching.
 			filter: must.NotFail(types.NewDocument("x",
 				must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray("a", int32(5))))))),
+			expectWhere: ` WHERE ` + fmt.Sprintf(`(%[1]s IN (?, ?) OR (%[1]s >= '"0' AND %[1]s < '"g' AND length(%[1]s) = 34) OR (%[1]s >= '[' AND %[1]s < '\'))`, expr("x")),
+			expectArgs:  []any{`"a"`, "5"},
 		},
 		"DottedPathEqualityPushed": {
 			// {'meta.cardId': 'C'} — a Meteor-Files attachment lookup. Pushes down as
@@ -563,10 +566,10 @@ func TestPrepareWhereClause(t *testing.T) {
 			expectWhere: ` WHERE 0`,
 		},
 		"InUnsafeElementNotPushed": {
-			// a non-string element: dropping it would make IN a SUBSET, so nothing
+			// an unsafe integer: dropping it would make IN a SUBSET, so nothing
 			// is pushed and the Go filter stays authoritative.
 			filter: must.NotFail(types.NewDocument("labelIds",
-				must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray("l1", int64(5))))))),
+				must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray("l1", int64(1<<53+1))))))),
 		},
 		"InUnsafeStringNotPushed": {
 			filter: must.NotFail(types.NewDocument("labelIds",
