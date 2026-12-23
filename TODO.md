@@ -59,7 +59,9 @@ newest push, and the platforms each test image publishes from its registry.
   array values. `$zip` validates operand syntax in query order and optimizes
   inputs before defaults. Verify remaining array-expression optimization
   cases beyond `$map` and `$filter` operand and alias validation and
-  `$reduce` parsing and folding order. Extend cross-backend execution
+  `$reduce` parsing and folding order. Verify constant evaluation timing
+  for N selection accumulators in groups and windows beyond the covered
+  operand syntax checks. Extend cross-backend execution
   tests to remote SQL engines beyond SQLite, PostgreSQL, MySQL, MariaDB,
   Turso, and DuckDB.
   Extend locale comparisons to remaining read commands. Verify collated

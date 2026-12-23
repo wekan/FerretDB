@@ -416,7 +416,13 @@ elements in their original order. Use `$minN` or `$maxN` to select values in
 ascending or descending BSON order. The latter two skip nulls.
 
 Each expression accepts `{ input: <array expression>, n: <count expression> }`.
-The count must resolve to a positive integer. For example, an update pipeline
+The count must resolve to a positive integer. In projections, groups and
+windows, FerretDB checks each option and its nested expression in BSON
+field order before checking for missing options. For example, an unknown
+operator in `input` takes precedence over a missing `n`. In projections,
+evaluation of both operands waits for a document to reach the expression.
+
+For example, an update pipeline
 can store a preview per document using its own `previewSize` field.
 
 ```javascript

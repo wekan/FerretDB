@@ -1405,3 +1405,42 @@ func TestAggregateExprLetValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateArraySelectionParsing(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	unknown := bson.D{{"$unknownExpression", 1}}
+	for _, op := range []string{"$firstN", "$lastN", "$minN", "$maxN"} {
+		for _, tc := range []struct {
+			name string
+			args bson.D
+			code int32
+		}{
+			{"InvalidInputFirst", bson.D{{"input", unknown}, {"extra", 1}}, 168},
+			{"UnknownOptionFirst", bson.D{{"extra", 1}, {"input", unknown}}, 5787901},
+			{"InvalidCountBeforeMissingInput", bson.D{{"n", unknown}}, 168},
+			{"InvalidInputBeforeMissingCount", bson.D{{"input", unknown}}, 168},
+			{"MissingBoth", bson.D{}, 5787906},
+		} {
+			expr := bson.D{{op, tc.args}}
+			for _, stage := range []bson.D{
+				{{"$project", bson.D{{"x", expr}}}},
+				{{"$group", bson.D{{"_id", nil}, {"x", expr}}}},
+				{{"$setWindowFields", bson.D{{"output", bson.D{{"x", expr}}}}}},
+			} {
+				t.Run(op+"/"+stage[0].Key+"/"+tc.name, func(t *testing.T) {
+					cursor, err := c.Aggregate(ctx, mongo.Pipeline{bson.D{{"$match", bson.D{{"absent", 1}}}}, stage})
+					if err == nil {
+						var rows []bson.D
+						err = cursor.All(ctx, &rows)
+					}
+					var ce mongo.CommandError
+					require.ErrorAs(t, err, &ce)
+					require.Equal(t, tc.code, ce.Code)
+				})
+			}
+		}
+	}
+}

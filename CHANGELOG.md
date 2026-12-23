@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$firstN`, `$lastN`, `$minN` and `$maxN` operands in BSON
+  field order in projections, groups and windows. Report nested syntax
+  errors before later unknown or missing options.
+
 - Validate `$hash` and `$hexHash` options in BSON order and optimize
   `input` before `algorithm`, matching MongoDB even when no documents match.
 

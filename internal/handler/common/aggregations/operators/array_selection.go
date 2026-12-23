@@ -33,9 +33,9 @@ type arraySelection struct {
 	input, n any
 }
 
-func newArraySelection(name string) newOperatorFunc {
+func newArraySelection(validate func(any) error, name string) newOperatorFunc {
 	return func(args ...any) (Operator, error) {
-		input, n, err := ParseArraySelection(name, args...)
+		input, n, err := parseArraySelection(validate, name, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -45,6 +45,10 @@ func newArraySelection(name string) newOperatorFunc {
 
 // ParseArraySelection parses the shared arguments of the N selection operators.
 func ParseArraySelection(name string, args ...any) (input, n any, err error) {
+	return parseArraySelection(func(v any) error { return validateUnfoldedExpression(context.Background(), v) }, name, args...)
+}
+
+func parseArraySelection(validate func(any) error, name string, args ...any) (input, n any, err error) {
 	objectCode := handlererrors.ErrorCode(5787900)
 	if name == "$firstN" || name == "$lastN" {
 		objectCode = 5787801
@@ -59,6 +63,16 @@ func ParseArraySelection(name string, args ...any) (input, n any, err error) {
 	for _, key := range spec.Keys() {
 		if key != "input" && key != "n" {
 			return nil, nil, handlererrors.NewCommandErrorMsgWithArgument(5787901, "Unknown argument for 'n' operator: "+key, name)
+		}
+		if validate == nil {
+			continue
+		}
+		arg, err := spec.Get(key)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := validate(arg); err != nil {
+			return nil, nil, err
 		}
 	}
 	n, err = spec.Get("n")

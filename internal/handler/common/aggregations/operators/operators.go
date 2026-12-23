@@ -169,6 +169,8 @@ func newOperatorContext(ctx context.Context, doc *types.Document) (Operator, err
 		return parseReduce(expr, validate)
 	case "$zip":
 		return parseZip(expr, validate)
+	case "$firstN", "$lastN", "$minN", "$maxN":
+		return newArraySelection(validate, operator)(expr)
 	case "$hash", "$hexHash":
 		return newHashExpression(operator, validate)(expr)
 	case "$serializeEJSON", "$deserializeEJSON":
@@ -185,7 +187,7 @@ func newOperatorContext(ctx context.Context, doc *types.Document) (Operator, err
 		return parseSetField(operator, expr, validate)
 	case "$switch":
 		return parseSwitch(expr, validate)
-	case "$literal", "$const", "$rand", "$createObjectId", "$sigmoid", "$median", "$percentile", "$top", "$bottom", "$topN", "$bottomN", "$firstN", "$lastN", "$minN", "$maxN":
+	case "$literal", "$const", "$rand", "$createObjectId", "$sigmoid", "$median", "$percentile", "$top", "$bottom", "$topN", "$bottomN":
 		return newOperator(expr)
 	}
 
@@ -290,7 +292,7 @@ var Operators = map[string]newOperatorFunc{
 	"$exp":              newExp,
 	"$filter":           newFilter,
 	"$first":            newArrayEndpoint("$first"),
-	"$firstN":           newArraySelection("$firstN"),
+	"$firstN":           newArraySelection(nil, "$firstN"),
 	"$floor":            newFloor,
 	"$function":         newFunction,
 	"$getField":         newGetField,
@@ -310,7 +312,7 @@ var Operators = map[string]newOperatorFunc{
 	"$isoWeek":          newIsoWeek,
 	"$isoWeekYear":      newIsoWeekYear,
 	"$last":             newArrayEndpoint("$last"),
-	"$lastN":            newArraySelection("$lastN"),
+	"$lastN":            newArraySelection(nil, "$lastN"),
 	"$let":              newLet,
 	"$literal":          newLiteral,
 	"$ln":               newLn,
@@ -321,13 +323,13 @@ var Operators = map[string]newOperatorFunc{
 	"$ltrim":            newLtrim,
 	"$map":              newMap,
 	"$max":              newMax,
-	"$maxN":             newArraySelection("$maxN"),
+	"$maxN":             newArraySelection(nil, "$maxN"),
 	"$median":           newPercentile("$median"),
 	"$mergeObjects":     newMergeObjects,
 	"$meta":             newMeta,
 	"$millisecond":      newMillisecond,
 	"$min":              newMin,
-	"$minN":             newArraySelection("$minN"),
+	"$minN":             newArraySelection(nil, "$minN"),
 	"$minute":           newMinute,
 	"$mod":              newMod,
 	"$month":            newMonth,

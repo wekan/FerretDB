@@ -586,7 +586,7 @@ func validateUnfoldedExpression(ctx context.Context, expr any) error {
 				return nil
 			}
 			switch value.Command() {
-			case "$function", "$dateFromString", "$dateToString", "$dateFromParts", "$dateToParts", "$dateTrunc", "$dateDiff", "$dateAdd", "$dateSubtract", "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll", "$hash", "$hexHash", "$serializeEJSON", "$deserializeEJSON",
+			case "$function", "$dateFromString", "$dateToString", "$dateFromParts", "$dateToParts", "$dateTrunc", "$dateDiff", "$dateAdd", "$dateSubtract", "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll", "$firstN", "$lastN", "$minN", "$maxN", "$hash", "$hexHash", "$serializeEJSON", "$deserializeEJSON",
 				"$regexFind", "$regexFindAll", "$regexMatch":
 				return nil
 			}
