@@ -474,8 +474,7 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to execute "+name)
 	}
 	switch name {
-	case "createRole", "updateRole", "dropRole", "grantPrivilegesToRole", "revokePrivilegesFromRole", "grantRolesToRole", "revokeRolesFromRole", "dropAllRolesFromDatabase",
-		"replSetInitiate",
+	case "replSetInitiate",
 		"getFreeMonitoringStatus", "setFreeMonitoring":
 		if !setup {
 			return deny()
@@ -498,6 +497,15 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 		return context.WithValue(ctx, selfUserInfoKey{}, user), nil
 	}
 	switch name {
+	case "createRole", "updateRole", "dropRole", "grantPrivilegesToRole", "revokePrivilegesFromRole", "grantRolesToRole", "revokeRolesFromRole", "dropAllRolesFromDatabase":
+		doc, err := opMsgDocument(msg)
+		if err != nil {
+			return nil, err
+		}
+		if !canManageRole(ctx, doc) {
+			return deny()
+		}
+		return ctx, nil
 	case "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase", "grantRolesToUser", "revokeRolesFromUser":
 		doc, err := opMsgDocument(msg)
 		if err != nil {

@@ -813,6 +813,64 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{privilege}}}).Err())
 	}
 	const grantCatalog, revokeCatalog = "grantPrivilegesToRole", "revokePrivilegesFromRole"
+	t.Run("DelegateRoles", func(t *testing.T) {
+		local := client.Database(db.Name())
+		run := func(cmd bson.D) error { return local.RunCommand(ctx, cmd).Err() }
+		const role = "delegatedReader"
+		const other = "managedReviewer"
+		create := bson.D{{"createRole", role}, {"roles", bson.A{}}, {"privileges", bson.A{}}}
+		drop := bson.D{{"dropRole", role}}
+		denied(run(create))
+		editCatalog(grantCatalog, "", "createRole")
+		denied(run(bson.D{{"createRole", role}, {"roles", bson.A{"read"}}, {"privileges", bson.A{}}}))
+		require.NoError(t, run(create))
+		defer db.RunCommand(ctx, drop)
+		denied(run(drop))
+		privilege := bson.M{"resource": bson.M{"db": db.Name(), "collection": "daily"}, "actions": bson.A{"find"}}
+		add := bson.D{{"grantPrivilegesToRole", role}, {"privileges", bson.A{privilege}}}
+		parent := bson.D{{"grantRolesToRole", role}, {"roles", bson.A{"read"}}}
+		denied(run(add))
+		denied(run(parent))
+		editCatalog(grantCatalog, "", "grantRole")
+		require.NoError(t, run(add))
+		require.NoError(t, run(parent))
+		denied(observer.RunCommand(ctx, bson.D{{"grantPrivilegesToRole", name}, {"privileges", bson.A{privilege, bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"listSessions"}}}}}).Err())
+		denied(observer.RunCommand(ctx, bson.D{{"grantRolesToRole", name}, {"roles", bson.A{"read"}}}).Err())
+		add[0].Key = "revokePrivilegesFromRole"
+		parent[0].Key = "revokeRolesFromRole"
+		denied(run(add))
+		denied(run(parent))
+		editCatalog(grantCatalog, "", "revokeRole")
+		require.NoError(t, run(add))
+		require.NoError(t, run(parent))
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"createUser", other}, {"pwd", "test-pass"}, {"roles", bson.A{"read"}}}).Err())
+		defer db.RunCommand(ctx, bson.D{{"dropUser", other}})
+		replace := bson.D{{"updateRole", role}, {"privileges", bson.A{privilege}}, {"roles", bson.A{"read"}}}
+		assign := bson.D{{"updateUser", other}, {"roles", bson.A{role}}}
+		denied(run(replace))
+		denied(run(assign))
+		global := bson.M{"resource": bson.M{"db": "", "collection": ""}, "actions": bson.A{"revokeRole"}}
+		change := func(cmd string) {
+			require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{global}}}).Err())
+		}
+		change(grantCatalog)
+		require.NoError(t, run(replace))
+		require.NoError(t, run(assign))
+		denied(run(bson.D{{"updateUser", other}, {"roles", bson.A{ref}}}))
+		denied(run(bson.D{{"updateRole", role}, {"authenticationRestrictions", bson.A{}}}))
+		editCatalog(revokeCatalog, "", "grantRole")
+		denied(run(replace))
+		denied(run(assign))
+		require.NoError(t, run(bson.D{{"updateUser", other}, {"roles", bson.A{}}}))
+		change(revokeCatalog)
+		editCatalog(revokeCatalog, "", "createRole", "revokeRole")
+		editCatalog(grantCatalog, "", "dropRole")
+		require.NoError(t, run(drop))
+		require.NoError(t, db.RunCommand(ctx, create).Err())
+		require.NoError(t, run(bson.D{{"dropAllRolesFromDatabase", 1}}))
+		editCatalog(revokeCatalog, "", "dropRole")
+		denied(run(bson.D{{"dropAllRolesFromDatabase", 1}}))
+	})
 	t.Run("DelegateAccounts", func(t *testing.T) {
 		local := client.Database(db.Name())
 		run := func(cmd bson.D) error { return local.RunCommand(ctx, cmd).Err() }

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support delegated creation and deletion of local SCRAM roles,
+  incremental privilege and parent changes, and full role replacement
+  with `updateRole` and `updateUser`. Check each grant's scope and
+  require cross-database revocation authority for replacement.
+
 - Support delegated local SCRAM account creation, deletion, password
   and metadata changes, address restrictions and incremental role
   assignments. Check self-service grants against the authenticated

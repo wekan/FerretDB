@@ -2050,9 +2050,43 @@ to themselves. FerretDB checks each role's defining database, even when
 the user authenticates elsewhere. One unauthorized role rejects the
 whole request.
 
-Only the setup account can replace an entire role list with
-`updateUser`. Delegated administrators cannot change or delete the
-setup identity or run `dropAllUsersFromDatabase` on its database.
+Delegated administrators cannot change or delete the setup identity or
+run `dropAllUsersFromDatabase` on its database. Replacing a user's
+entire role list requires the broader privileges described below.
+
+#### Delegate role changes
+
+The setup account can allow a user to create empty role definitions on
+one database. For example, run the following commands on `reports`.
+
+```javascript
+db.runCommand({
+  createRole: "roleCreator",
+  roles: [],
+  privileges: [{
+    resource: { db: "reports", collection: "" },
+    actions: ["createRole"]
+  }]
+})
+db.runCommand({ grantRolesToUser: "reviewer", roles: ["roleCreator"] })
+```
+
+Adding parents or privileges at creation also requires `grantRole`.
+Setting address restrictions requires `setAuthenticationRestriction`
+on the role's database. Use `dropRole` for deletion.
+
+For incremental changes, FerretDB checks `grantRole` or `revokeRole`
+on the database defining each parent role or the database targeted by
+each privilege. Cluster privileges and privileges spanning databases
+require the corresponding action on `admin`. FerretDB checks the whole
+request before changing the role.
+
+**Full replacement can revoke access across databases.** Delegated
+`updateRole` and `updateUser` with a `roles` field require `revokeRole`
+on `{ db: "", collection: "" }`, even for empty lists. New roles and
+privileges still require `grantRole` in their respective scopes.
+Only roles defined on `admin` can carry the cross-database grant.
+Use incremental commands when an administrator manages just one database.
 
 #### Local user metadata
 
@@ -2357,7 +2391,8 @@ The user's rules and other roles' rules still apply.
 
 #### Removing all roles defined on a database
 
-Only the local SCRAM setup account can run `dropAllRolesFromDatabase`.
+Run `dropAllRolesFromDatabase` as the setup account or with `dropRole`
+on the target database.
 The target is the database that defines the roles. The command removes
 assignments from users across **all** authentication databases and removes
 matching parent links from other custom roles.
@@ -2380,7 +2415,7 @@ cleanup and definition deletion are separate writes.
 | Command                    | Argument                     | Status | Comments                                                  |
 | -------------------------- | ---------------------------- | ------ | --------------------------------------------------------- |
 | `createRole`               |                              | ⚠️     | Create a local SCRAM role |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account management, role inspection, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account and role management, cursor cancellation |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
@@ -2392,7 +2427,7 @@ cleanup and definition deletion are separate writes.
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantPrivilegesToRole`    |                              | ⚠️     | Local custom roles |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account management, role inspection, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account and role management, cursor cancellation |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantRolesToRole`         |                              | ⚠️     | Local SCRAM roles |
@@ -2401,7 +2436,7 @@ cleanup and definition deletion are separate writes.
 |                            | `comment`                    | ⚠️     |                                                           |
 | `invalidateUserCache`      |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1533) |
 | `revokePrivilegesFromRole` |                              | ⚠️     | Local custom roles |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account management, role inspection, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account and role management, cursor cancellation |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `revokeRolesFromRole`      |                              | ⚠️     | Local SCRAM roles |
@@ -2414,7 +2449,7 @@ cleanup and definition deletion are separate writes.
 |                            | `showBuiltinRoles`           | ✅     | Lists supported built-ins for rolesInfo: 1                |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `updateRole`               |                              | ⚠️     | Replace parents, privileges or address rules |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account management, role inspection, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account and role management, cursor cancellation |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
