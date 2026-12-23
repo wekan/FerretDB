@@ -43,8 +43,8 @@ newest push, and the platforms each test image publishes from its registry.
   `$convert` fallback results and operand ordering.
   Verify additional accumulator merge and window edge cases beyond
   ranked selection operand ordering, window partition keys and `$shift`
-  offset and default validation. Document bounds now cover constant
-  expressions, signed 32-bit limits and endpoint selection.
+  offset and default validation. Document and range bounds cover constant
+  expressions, Decimal128 inputs and sort requirements.
   Verify collated compound multikey
   sorts on remote SQL services beyond the six local backends.
   Extend Decimal128 fractional power rounding coverage around the near-one

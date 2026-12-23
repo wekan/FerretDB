@@ -535,7 +535,7 @@ func parseWindow(ctx context.Context, windowDoc *types.Document) (*windowSpec, e
 	}
 
 	if windowDoc.Has("range") {
-		frame, err := parseRangeWindow(windowDoc)
+		frame, err := parseRangeWindow(ctx, windowDoc)
 		if err != nil {
 			return nil, err
 		}
@@ -579,6 +579,25 @@ func parseWindow(ctx context.Context, windowDoc *types.Document) (*windowSpec, e
 	return &windowSpec{lower: lower, upper: upper}, nil
 }
 
+// windowBoundValue folds numeric expressions after literal keywords have
+// been handled. An expression cannot produce a boundary keyword.
+func windowBoundValue(ctx context.Context, v any) (any, error) {
+	if _, ok := v.(*types.Document); ok {
+		folded, constant, err := operators.ParseConstantExpression(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		if !constant {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "Window bounds expression must be a constant.")
+		}
+		v, err = operators.EvaluateExpressionContext(ctx, folded, types.MakeDocument(0))
+		if err != nil {
+			return nil, err
+		}
+	}
+	return v, nil
+}
+
 // parseWindowBound parses one window boundary value.
 func parseWindowBound(ctx context.Context, v any) (windowBound, error) {
 	if s, ok := v.(string); ok {
@@ -596,18 +615,9 @@ func parseWindowBound(ctx context.Context, v any) (windowBound, error) {
 		}
 	}
 
-	if _, ok := v.(*types.Document); ok {
-		folded, constant, err := operators.ParseConstantExpression(ctx, v)
-		if err != nil {
-			return windowBound{}, err
-		}
-		if !constant {
-			return windowBound{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "Window bounds expression must be a constant.")
-		}
-		v, err = operators.EvaluateExpressionContext(ctx, folded, types.MakeDocument(0))
-		if err != nil {
-			return windowBound{}, err
-		}
+	v, err := windowBoundValue(ctx, v)
+	if err != nil {
+		return windowBound{}, err
 	}
 	n, ok := windowOffset(v)
 	if !ok {

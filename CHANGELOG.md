@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support Decimal128 sort keys and fractional offsets in numeric range
+  windows. Fold constant bounds for numeric and date ranges, validate
+  exact signed 32-bit time offsets, and match MongoDB error codes for
+  reversed bounds, invalid units, sort requirements and date overflow.
+
 - Support constant expressions and exact Decimal128 offsets in document
   windows. Validate signed 32-bit limits, reversed bounds and required
   sorts. Match MongoDB at the minimum offset for sliding accumulators,

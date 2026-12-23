@@ -16,14 +16,14 @@ package stages
 
 import (
 	"context"
-	"math"
+	"fmt"
 	stdsort "sort"
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
-	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
+
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -38,39 +38,43 @@ func windowRangeError(message string) error {
 	return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, message, "$setWindowFields (stage)")
 }
 
-func parseRangeWindow(doc *types.Document) (*windowRangeSpec, error) {
+func rangeParseError(message string) error {
+	return handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, message)
+}
+
+func parseRangeWindow(ctx context.Context, doc *types.Document) (*windowRangeSpec, error) {
 	if doc.Has("documents") || doc.Len() > 1 && (!doc.Has("unit") || doc.Len() != 2) {
-		return nil, windowRangeError("a range window accepts only 'range' and optional 'unit'")
+		return nil, rangeParseError("a range window accepts only 'range' and optional 'unit'")
 	}
 	frame := new(windowRangeSpec)
 	if value, err := doc.Get("unit"); err == nil {
 		unit, ok := value.(string)
 		if !ok || utcDateUnitMillis[unit] == 0 && utcDateUnitMonths[unit] == 0 {
-			return nil, windowRangeError("invalid unit for a time range window")
+			return nil, rangeParseError("invalid unit for a time range window")
 		}
 		frame.unit = unit
 	}
 	values, _ := doc.Get("range")
 	arr, ok := values.(*types.Array)
 	if !ok || arr.Len() != 2 {
-		return nil, windowRangeError("'range' must be an array of two bounds")
+		return nil, rangeParseError("'range' must be an array of two bounds")
 	}
 	var err error
-	frame.lower, err = frame.parseBound(must.NotFail(arr.Get(0)))
+	frame.lower, err = frame.parseBound(ctx, must.NotFail(arr.Get(0)))
 	if err != nil {
 		return nil, err
 	}
-	frame.upper, err = frame.parseBound(must.NotFail(arr.Get(1)))
+	frame.upper, err = frame.parseBound(ctx, must.NotFail(arr.Get(1)))
 	if err != nil {
 		return nil, err
 	}
 	if frame.lower != nil && frame.upper != nil && types.CompareForAggregation(rangeBoundOffset(frame.lower), rangeBoundOffset(frame.upper)) == types.Greater {
-		return nil, windowRangeError("range lower bound must not come after its upper bound")
+		return nil, handlererrors.NewCommandErrorMsg(5339900, fmt.Sprintf("Lower bound must not exceed upper bound: [%v, %v]", rangeBoundOffset(frame.lower), rangeBoundOffset(frame.upper)))
 	}
 	return frame, nil
 }
 
-func (f *windowRangeSpec) parseBound(value any) (any, error) {
+func (f *windowRangeSpec) parseBound(ctx context.Context, value any) (any, error) {
 	if word, ok := value.(string); ok {
 		switch word {
 		case "unbounded":
@@ -79,18 +83,30 @@ func (f *windowRangeSpec) parseBound(value any) (any, error) {
 			return word, nil
 		}
 	}
+	value, err := windowBoundValue(ctx, value)
+	if err != nil {
+		return nil, err
+	}
 	if f.unit != "" {
-		n, err := handlerparams.GetWholeNumberParam(value)
-		// 2^63 as a double rounds to the same value as float64(MaxInt64).
-		if d, ok := value.(float64); err != nil || ok && d >= 0x1p63 {
-			return nil, windowRangeError("time range bounds must be integers")
+		n, ok := windowOffset(value)
+		if !ok {
+			return nil, rangeParseError("With 'unit', range-based bounds must be an integer")
 		}
 		return n, nil
 	}
-	if number, ok := toFloat64(value); !ok || math.IsNaN(number) || math.IsInf(number, 0) {
-		return nil, windowRangeError("range bounds must be finite numbers, 'current', or 'unbounded'")
+	if !rangeNumber(value) {
+		return nil, rangeParseError("Range-based bounds expression must be a number")
 	}
 	return value, nil
+}
+
+func rangeNumber(value any) bool {
+	switch value.(type) {
+	case int32, int64, float64, types.Decimal128:
+		return true
+	default:
+		return false
+	}
 }
 
 func rangeBoundOffset(bound any) any {
@@ -102,7 +118,7 @@ func rangeBoundOffset(bound any) any {
 
 func (f *windowRangeSpec) setSort(sortBy *types.Document) error {
 	if sortBy.Len() != 1 {
-		return windowRangeError("a range window requires one ascending sortBy field")
+		return handlererrors.NewCommandErrorMsg(5339902, "Range-based bounds require sortBy a single field")
 	}
 	key := sortBy.Command()
 	dir, err := common.GetSortType(key, must.NotFail(sortBy.Get(key)))
@@ -110,7 +126,7 @@ func (f *windowRangeSpec) setSort(sortBy *types.Document) error {
 		return err
 	}
 	if dir != types.Ascending {
-		return windowRangeError("a range window requires one ascending sortBy field")
+		return handlererrors.NewCommandErrorMsg(8947401, "Range-based bounds require an ascending sortBy")
 	}
 	f.path, err = types.NewPathFromString(key)
 	return err
@@ -125,10 +141,10 @@ func (f *windowRangeSpec) sortValues(ctx context.Context, part []*types.Document
 		value, _ := doc.GetByPath(f.path)
 		if f.unit != "" {
 			if _, ok := value.(time.Time); !ok {
-				return nil, windowRangeError("time range windows require a date sort value")
+				return nil, handlererrors.NewCommandErrorMsg(5429513, "Invalid range: Expected the sortBy field to be a Date")
 			}
-		} else if _, ok := toFloat64(value); !ok {
-			return nil, windowRangeError("numeric range windows require a numeric sort value")
+		} else if !rangeNumber(value) {
+			return nil, handlererrors.NewCommandErrorMsg(5429414, "Invalid range: Expected the sortBy field to be a number")
 		}
 		values[i] = value
 	}
@@ -141,7 +157,10 @@ func (f *windowRangeSpec) offset(value, offset any) (any, error) {
 	}
 	target := addUTCDateUnits(value.(time.Time), offset.(int64), f.unit)
 	if target == nil {
-		return nil, windowRangeError("time range boundary falls outside the BSON date range")
+		if f.unit == "millisecond" {
+			return nil, handlererrors.NewCommandErrorMsg(159, fmt.Sprintf("Overflow while adding %dms to %dms", offset, value.(time.Time).UnixMilli()))
+		}
+		return nil, handlererrors.NewCommandErrorMsg(5166406, "dateAdd overflowed")
 	}
 	return target, nil
 }

@@ -2661,3 +2661,109 @@ func TestWindowMinimumOffset(t *testing.T) {
 		require.Equal(t, bson.A{id}, row["top"])
 	}
 }
+
+func TestWindowRangeBounds(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	decimal := func(s string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "d": time.UnixMilli(1), "v": decimal("1"), "s": "x"},
+		bson.M{"_id": 2, "d": time.UnixMilli(2), "v": decimal("1.00000000000000000001"), "s": "x"},
+		bson.M{"_id": 3, "d": time.UnixMilli(3), "v": decimal("1.00000000000000000003"), "s": "x"},
+	})
+	require.NoError(t, err)
+	numeric := bson.D{{"_id", 1}}
+	dates := bson.D{{"d", 1}}
+	add := bson.M{"$add": bson.A{1, 1}}
+	for _, tc := range []struct {
+		name         string
+		sort         bson.D
+		lower, upper any
+		unit         any
+		want         []int32
+		code         int32
+	}{
+		{"Computed", numeric, 0, add, nil, []int32{3, 2, 1}, 0},
+		{"ComputedTime", dates, 0, add, "millisecond", []int32{3, 2, 1}, 0},
+		{"DecimalKeys", bson.D{{"v", 1}}, 0, decimal("1E-20"), nil, []int32{2, 1, 1}, 0},
+		{"DecimalOffset", numeric, 0, decimal("1.5"), nil, []int32{2, 2, 1}, 0},
+		{"DecimalTime", dates, 0, decimal("1.0"), "millisecond", []int32{2, 2, 1}, 0},
+		{"Infinity", numeric, 0, math.Inf(1), nil, []int32{3, 2, 1}, 0},
+		{"LowerNaN", numeric, math.NaN(), 0, nil, []int32{1, 2, 3}, 0},
+		{"UpperNaN", numeric, 0, math.NaN(), nil, nil, 5339900},
+		{"NoSort", nil, 0, 1, nil, nil, 5339902},
+		{"Compound", bson.D{{"_id", 1}, {"s", 1}}, 0, 1, nil, nil, 5339902},
+		{"Descending", bson.D{{"_id", -1}}, 0, 1, nil, nil, 8947401},
+		{"WrongNumber", bson.D{{"s", 1}}, 0, 1, nil, nil, 5429414},
+		{"WrongDate", numeric, 0, 1, "day", nil, 5429513},
+		{"Reversed", dates, "current", -1, "day", nil, 5339900},
+		{"FractionalTime", dates, 0, decimal("1.00000000000000000001"), "day", nil, 9},
+		{"Overflow", dates, 0, int64(math.MaxInt32) + 1, "day", nil, 9},
+		{"Unit", dates, 0, 1, "invalid", nil, 9},
+		{"UnitType", dates, 0, 1, 1, nil, 9},
+		{"Dynamic", numeric, 0, bson.M{"$add": bson.A{"$_id", 1}}, nil, nil, 9},
+		{"Unknown", numeric, 0, bson.M{"$unknown": 1}, nil, nil, 168},
+		{"Divide", dates, 0, bson.M{"$divide": bson.A{1, 0}}, "day", nil, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frame := bson.M{"range": bson.A{tc.lower, tc.upper}}
+			if tc.unit != nil {
+				frame["unit"] = tc.unit
+			}
+			w := bson.M{"output": bson.M{"count": bson.M{"$sum": 1, "window": frame}}}
+			if tc.sort != nil {
+				w["sortBy"] = tc.sort
+			}
+			cur, err := c.Aggregate(ctx, mongo.Pipeline{bson.D{{"$setWindowFields", w}}})
+			var rows []struct{ Count int32 }
+			if err == nil {
+				err = cur.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.Equal(t, tc.code, ce.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, rows, len(tc.want))
+			for i, r := range rows {
+				require.Equal(t, tc.want[i], r.Count)
+			}
+		})
+	}
+
+	for _, edge := range []struct {
+		name   string
+		millis int64
+		bounds bson.A
+	}{
+		{"Upper", math.MaxInt64, bson.A{0, 1}},
+		{"Lower", math.MinInt64, bson.A{-1, 0}},
+	} {
+		for _, unit := range []string{"millisecond", "second", "minute", "hour", "day", "week", "month", "quarter", "year"} {
+			t.Run(edge.name+"/"+unit, func(t *testing.T) {
+				frame := bson.M{"range": edge.bounds, "unit": unit}
+				w := bson.M{"sortBy": bson.D{{"d", 1}}, "output": bson.M{"count": bson.M{"$sum": 1, "window": frame}}}
+				cur, err := c.Aggregate(ctx, mongo.Pipeline{
+					bson.D{{"$set", bson.M{"d": bson.M{"$toDate": edge.millis}}}},
+					bson.D{{"$setWindowFields", w}},
+				})
+				if err == nil {
+					err = cur.All(ctx, &[]bson.M{})
+				}
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				code := int32(5166406)
+				if unit == "millisecond" {
+					code = 159
+				}
+				require.Equal(t, code, ce.Code)
+			})
+		}
+	}
+}

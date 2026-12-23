@@ -539,8 +539,23 @@ edges are inclusive offsets from the current sort value, so `[0, 0]` includes
 all rows with that value. An edge of `"current"` uses the position of the
 current row. Use `"unbounded"` to extend to the edge of the partition.
 
-For date values, add a `unit` and use integral offsets. For example, the
-following returns up to three highest readings over the last seven days at
+Numeric ranges accept Decimal128 sort keys and fractional offsets.
+For example, `range: [0, NumberDecimal("0.25")]` includes values up to
+one quarter above the current value. Both numeric and date ranges accept
+constant expressions such as `range: [0, { $add: [1, 1] }]`. Expressions
+that depend on a row cannot supply a bound.
+
+Use one ascending sort field. A missing or compound sort returns error
+5339902 and a descending sort returns 8947401. A nonnumeric sort value
+in a numeric range returns 5429414. With a time unit, the sort value
+must be a BSON date or the operation fails with 5429513.
+
+For date values, add a `unit` and use signed 32-bit integer offsets.
+Integral Decimal128 values are accepted. If a boundary falls outside
+the BSON date range, millisecond offsets return error 159 and larger
+units return 5166406.
+
+The following example returns up to three highest readings over the last seven days at
 each station.
 
 ```javascript
