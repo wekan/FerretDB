@@ -17,6 +17,7 @@ package integration
 import (
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -809,4 +810,46 @@ func TestBSONLegacyCompositeStrings(t *testing.T) {
 	var rows []bson.M
 	require.NoError(t, cursor.All(ctx, &rows))
 	require.Equal(t, []bson.M{{"stored": want, "constant": want}}, rows)
+}
+
+func TestBSONScopeDisplay(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, c, 8, 3) {
+		t.Skip("Composite string conversions require MongoDB 8.3 or later")
+	}
+	_, err := c.InsertOne(ctx, bson.M{"v": 1})
+	require.NoError(t, err)
+	decimal, err := primitive.ParseDecimal128("1.2300")
+	require.NoError(t, err)
+	x := strings.Repeat("x", 160)
+	for _, tc := range []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"string159", x[:159], `\"` + x[:159] + `\"`},
+		{"string160", x, `\"` + x[:150] + `...\"`},
+		{"symbol", primitive.Symbol(x), `\"` + x[:150] + `...\"`},
+		{"utf8", x[:149] + "€€€€", `\"` + x[:149] + `\ufffd...\"`},
+		{"code79", primitive.JavaScript(x[:79]), x[:79]},
+		{"code80", primitive.JavaScript(x[:80]), x[:70] + "..."},
+		{"binary80", primitive.Binary{Data: []byte(x[:80])}, "BinData(0, " + strings.Repeat("78", 80) + ")"},
+		{"binary81", primitive.Binary{Data: []byte(x[:81])}, "BinData(0, " + strings.Repeat("78", 70) + "...)"},
+		{"uuid", primitive.Binary{Subtype: 4, Data: []byte("abcdefghijklmnop")}, `UUID(\"61626364-6566-6768-696a-6b6c6d6e6f70\")`},
+		{"pointer", primitive.DBPointer{DB: "foo"}, "DBRef('foo',000000000000000000000000)"},
+		{"nested", primitive.CodeWithScope{Code: "x", Scope: bson.M{"v": 1}}, "CodeWScope( x, { v: 1 })"},
+		{"decimal", decimal, "1.2300"},
+		{"special", bson.A{math.NaN(), math.Inf(1), math.Inf(-1), math.Copysign(0, -1)}, "[ nan, inf, -inf, -0.0 ]"},
+		{"extreme", bson.A{math.SmallestNonzeroFloat64, math.MaxFloat64, 1e15, 1e16, 1e-5, 1.2345678901234567}, "[ 4.940656458412465e-324, 1.797693134862316e+308, 1000000000000000.0, 1e+16, 1e-05, 1.234567890123457 ]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := primitive.CodeWithScope{Code: "abc", Scope: bson.M{"v": tc.value}}
+			cursor, err := c.Aggregate(ctx, mongo.Pipeline{{{"$project", bson.M{"_id": 0, "r": bson.M{"$toString": bson.M{"$literal": bson.A{v}}}}}}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Equal(t, []bson.M{{"r": `["CodeWScope(\"abc\", { v: ` + tc.want + ` })"]`}}, rows)
+		})
+	}
 }

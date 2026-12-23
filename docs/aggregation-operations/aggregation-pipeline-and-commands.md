@@ -172,6 +172,22 @@ DBPointer and Code with Scope become quoted `DBRef(...)` and
 `CodeWScope(...)` strings. The scope preserves BSON field order.
 These strings are for display and lose the original BSON type information.
 
+Values inside the scope document follow MongoDB 9.0 display rules.
+The limits below affect the rendered text only. Stored BSON stays intact.
+
+| Scope value | When shortened | Displayed prefix before `...` |
+| --- | --- | --- |
+| String or Symbol | 160 bytes or more | 150 bytes |
+| JavaScript | 80 bytes or more | 70 bytes |
+| Binary | More than 80 bytes | 70 bytes in hexadecimal |
+
+A cut through a UTF-8 character produces a replacement escape in the
+outer JSON string. A 16-byte binary value with subtype 4 displays as
+`UUID("61626364-6566-6768-696a-6b6c6d6e6f70")` for the bytes of
+`abcdefghijklmnop`. Decimal128 retains trailing zeros. Scope doubles
+use up to 16 significant digits and display nonfinite values as
+`nan`, `inf`, and `-inf`.
+
 ## Conditional branches with `$switch`
 
 Use a nonempty `branches` array. Each branch requires exactly `case` and

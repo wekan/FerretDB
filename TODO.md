@@ -11,8 +11,7 @@ newest push, and the platforms each test image publishes from its registry.
 
 - **BSON compatibility:** verify legacy BSON storage on remote shared SQL engines.
   SQLite, PostgreSQL, MySQL, MariaDB, Turso, and DuckDB are covered.
-  Verify Symbol indexing on remote shared SQL engines. Check extreme
-  double values and long string truncation in Code with Scope display text.
+  Verify Symbol indexing on remote shared SQL engines.
   Preserve embedded NUL characters in PostgreSQL BSON strings and
   composite values stored in JSONB. Verify remaining legacy BSON undefined
   behavior in aggregation expressions and backend index paths beyond the

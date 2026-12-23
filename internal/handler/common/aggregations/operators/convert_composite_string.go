@@ -79,10 +79,18 @@ func writeCompositeString(out *strings.Builder, value any, depth int) error {
 		writeCompositeQuoted(out, string(value))
 	case types.JavaScript:
 		writeCompositeQuoted(out, string(value))
-	case types.MinKeyType, types.MaxKeyType, types.DBPointer, types.CodeWithScope:
+	case types.DBPointer:
+		writeCompositeQuoted(out, fmt.Sprintf(`DBRef("%s", %x)`, value.Namespace, value.ID[:]))
+	case types.CodeWithScope:
 		var text strings.Builder
-		writeScopeValue(&text, value)
+		fmt.Fprintf(&text, `CodeWScope("%s", `, value.Code)
+		writeScopeValue(&text, value.Scope)
+		text.WriteByte(')')
 		writeCompositeQuoted(out, text.String())
+	case types.MinKeyType:
+		writeCompositeQuoted(out, "MinKey")
+	case types.MaxKeyType:
+		writeCompositeQuoted(out, "MaxKey")
 	case types.NullType, types.UndefinedType:
 		out.WriteString("null")
 	case float64:
@@ -158,28 +166,70 @@ func writeScopeValue(out *strings.Builder, value any) {
 		}
 		out.WriteByte(']')
 	case types.CodeWithScope:
-		fmt.Fprintf(out, `CodeWScope("%s", `, v.Code)
+		fmt.Fprintf(out, "CodeWScope( %s, ", v.Code)
 		writeScopeValue(out, v.Scope)
 		out.WriteByte(')')
 	case types.DBPointer:
-		fmt.Fprintf(out, `DBRef("%s", %x)`, v.Namespace, v.ID[:])
-	case string, types.Symbol:
-		fmt.Fprintf(out, `"%s"`, v)
+		fmt.Fprintf(out, "DBRef('%s',%x)", v.Namespace, v.ID[:])
+	case string:
+		writeScopeText(out, v)
+	case types.Symbol:
+		writeScopeText(out, string(v))
 	case types.JavaScript:
-		out.WriteString(string(v))
+		if len(v) >= 80 {
+			out.WriteString(string(v[:70]))
+			out.WriteString("...")
+		} else {
+			out.WriteString(string(v))
+		}
+	case types.Binary:
+		b := v.B
+		if v.Subtype == types.BinaryUUID && len(b) == 16 {
+			fmt.Fprintf(out, `UUID("%x-%x-%x-%x-%x")`, b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+		} else if len(b) > 80 {
+			fmt.Fprintf(out, "BinData(%d, %X...)", v.Subtype, b[:70])
+		} else {
+			fmt.Fprintf(out, "BinData(%d, %X)", v.Subtype, b)
+		}
+	case types.Decimal128:
+		out.WriteString(v.String())
 	case types.MinKeyType:
 		out.WriteString("MinKey")
 	case types.MaxKeyType:
 		out.WriteString("MaxKey")
 	case float64:
+		switch {
+		case math.IsNaN(v):
+			out.WriteString("nan")
+			return
+		case math.IsInf(v, 1):
+			out.WriteString("inf")
+			return
+		case math.IsInf(v, -1):
+			out.WriteString("-inf")
+			return
+		}
 		text := strconv.FormatFloat(v, 'g', 16, 64)
 		out.WriteString(text)
-		if !strings.ContainsAny(text, ".e") && !math.IsNaN(v) && !math.IsInf(v, 0) {
+		if !strings.ContainsAny(text, ".e") {
 			out.WriteString(".0")
 		}
 	default:
 		out.WriteString(types.FormatAnyValue(v))
 	}
+}
+
+// Scope display limits count bytes. The outer JSON writer escapes
+// incomplete UTF-8 sequences left by the cut.
+func writeScopeText(out *strings.Builder, text string) {
+	out.WriteByte('"')
+	if len(text) >= 160 {
+		out.WriteString(text[:150])
+		out.WriteString("...")
+	} else {
+		out.WriteString(text)
+	}
+	out.WriteByte('"')
 }
 
 func writeCompositeQuoted(out *strings.Builder, value string) {

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 9.0 display limits for strings, Symbols, JavaScript and
+  binary values inside Code with Scope. Format extreme and nonfinite
+  doubles, Decimal128, UUIDs, DBPointers and nested scopes in composite
+  string conversions.
 - Convert arrays and documents containing BSON Symbol, JavaScript,
   Code with Scope, DBPointer, MinKey, MaxKey and undefined to strings.
   Verify scalar Symbol conversions and string operator errors against
