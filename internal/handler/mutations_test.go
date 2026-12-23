@@ -18,6 +18,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite"
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/FerretDB/FerretDB/internal/util/state"
@@ -190,7 +191,7 @@ func TestMutationCommandGateCancellationAndReadBypass(t *testing.T) {
 	called := atomic.Int32{}
 	handler := func(context.Context, *wire.OpMsg) (*wire.OpMsg, error) { called.Add(1); return nil, nil }
 	h.commands = map[string]*command{}
-	mutations := []string{"update", "findAndModify", "findandmodify", "insert", "delete", "create", "drop", "dropDatabase", "renameCollection", "collMod", "createIndexes", "dropIndexes", "compact", "replSetInitiate", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase"}
+	mutations := []string{"update", "findAndModify", "findandmodify", "insert", "delete", "create", "drop", "dropDatabase", "renameCollection", "collMod", "createIndexes", "dropIndexes", "compact", "replSetInitiate", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase", "dropAllRolesFromDatabase"}
 	reads := []string{"find", "getMore", "aggregate", "hello", "ping"}
 	for _, name := range append(append([]string{}, mutations...), reads...) {
 		h.commands[name] = &command{Handler: handler}
@@ -311,5 +312,43 @@ func TestCanceledWriteBatch(t *testing.T) {
 			require.LessOrEqual(t, hook.queries, 1)
 			require.ErrorIs(t, err, context.Canceled)
 		})
+	}
+}
+
+func TestDropAllRolesFromDatabase(t *testing.T) {
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	provider, err := state.NewProvider("")
+	require.NoError(t, err)
+	b, err := sqlite.NewBackend(&sqlite.NewBackendParams{URI: testutil.TestSQLiteURI(t, ""), L: testutil.Logger(t), P: provider, BatchSize: 100})
+	require.NoError(t, err)
+	t.Cleanup(b.Close)
+	h := &Handler{NewOpts: &NewOpts{L: testutil.Logger(t), BatchSize: 100}, b: b}
+	admin, err := b.Database("admin")
+	require.NoError(t, err)
+	roles, err := admin.Collection("system.roles")
+	require.NoError(t, err)
+	_, err = roles.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
+		diagnosticDocument("monitor", common.DiagnosticRole{Actions: []string{"inprog"}}),
+		diagnosticDocument("child", common.DiagnosticRole{Parents: []string{"monitor"}}),
+	}})
+	require.NoError(t, err)
+	users, err := admin.Collection("system.users")
+	require.NoError(t, err)
+	grants := common.DiagnosticReferences([]string{"child", "clusterMonitor"})
+	read := must.NotFail(types.NewDocument("role", "read", "db", "reports"))
+	grants.Append(read)
+	_, err = users.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{must.NotFail(types.NewDocument("_id", "accounts.alice", "user", "alice", "db", "accounts", "roles", grants))}})
+	require.NoError(t, err)
+	for _, want := range []int32{2, 0} {
+		msg := must.NotFail(documentOpMsg(must.NotFail(types.NewDocument("dropAllRolesFromDatabase", int32(1), "$db", "admin"))))
+		reply, err := h.MsgDropAllRolesFromDatabase(ctx, msg)
+		require.NoError(t, err)
+		require.Equal(t, want, must.NotFail(must.NotFail(opMsgDocument(reply)).Get("n")))
+		catalog, err := h.roleCatalog(ctx)
+		require.NoError(t, err)
+		require.Empty(t, common.DiagnosticRoles(catalog))
+		user, err := h.localUser(ctx, "accounts", "alice")
+		require.NoError(t, err)
+		require.Equal(t, must.NotFail(types.NewArray(read)), must.NotFail(user.Get("roles")))
 	}
 }

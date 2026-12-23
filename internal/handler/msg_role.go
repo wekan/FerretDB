@@ -194,7 +194,7 @@ func (h *Handler) MsgRole(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, er
 	}
 	id := "admin." + name
 	if cmd == "dropRole" {
-		if err = h.removeRoleGrants(ctx, name); err != nil {
+		if err = h.removeRoleGrants(ctx, "admin", name); err != nil {
 			return nil, err
 		}
 		var changed []*types.Document
@@ -228,8 +228,57 @@ func (h *Handler) MsgRole(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, er
 	return h.operationReply(ctx, doc, must.NotFail(types.NewDocument("ok", float64(1))))
 }
 
+// MsgDropAllRolesFromDatabase removes grants by defining database, even
+// for built-in roles. Only deleted custom definitions count toward n.
+func (h *Handler) MsgDropAllRolesFromDatabase(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
+	doc, err := opMsgDocument(msg)
+	if err != nil {
+		return nil, err
+	}
+	if _, dup := doc.DuplicateKey(); dup {
+		return nil, roleError("Duplicate command field")
+	}
+	scope, err := common.GetRequiredParam[string](doc, "$db")
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = h.prepareWriteConcern(ctx, doc)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = h.roleCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err = h.removeRoleGrants(ctx, scope, ""); err != nil {
+		return nil, err
+	}
+	var deleted int32
+	// All supported custom roles and their parent links live on admin.
+	if scope == "admin" && len(common.DiagnosticRoles(ctx)) > 0 {
+		db, err := h.b.Database("admin")
+		if err != nil {
+			return nil, err
+		}
+		roles, err := db.Collection("system.roles")
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]any, 0, len(common.DiagnosticRoles(ctx)))
+		for name := range common.DiagnosticRoles(ctx) {
+			ids = append(ids, "admin."+name)
+		}
+		result, err := roles.DeleteAll(ctx, &backends.DeleteAllParams{IDs: ids})
+		if err != nil {
+			return nil, err
+		}
+		deleted = result.Deleted
+	}
+	return h.operationReply(ctx, doc, must.NotFail(types.NewDocument("n", deleted, "ok", float64(1))))
+}
+
 // Remove assignments before deleting the definition so recreating a role cannot restore access.
-func (h *Handler) removeRoleGrants(ctx context.Context, name string) error {
+func (h *Handler) removeRoleGrants(ctx context.Context, database, name string) error {
 	db, err := h.b.Database("admin")
 	if err != nil {
 		return err
@@ -243,7 +292,6 @@ func (h *Handler) removeRoleGrants(ctx context.Context, name string) error {
 		return err
 	}
 	defer qr.Iter.Close()
-	remove := must.NotFail(types.NewArray(must.NotFail(types.NewDocument("role", name, "db", "admin"))))
 	var changed []*types.Document
 	for {
 		_, doc, err := qr.Iter.Next()
@@ -265,7 +313,14 @@ func (h *Handler) removeRoleGrants(ctx context.Context, name string) error {
 		if err != nil {
 			return err
 		}
-		remaining := common.ChangeUserRoles(current, remove, false)
+		remaining := types.MakeArray(current.Len())
+		for i := range current.Len() {
+			ref := must.NotFail(current.Get(i)).(*types.Document)
+			if must.NotFail(ref.Get("db")) == database && (name == "" || must.NotFail(ref.Get("role")) == name) {
+				continue
+			}
+			remaining.Append(ref)
+		}
 		if remaining.Len() != current.Len() {
 			saved := doc.DeepCopy()
 			saved.Set("roles", remaining)

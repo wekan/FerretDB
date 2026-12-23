@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support `dropAllRolesFromDatabase` for the local SCRAM setup account.
+  Remove assignments to built-in and custom roles defined on the target
+  database, retain built-in definitions and count only deleted custom roles.
+
 - Enforce `clientSource` and `serverAddress` rules on custom diagnostic
   roles at local SCRAM login. Check each direct and inherited role
   alongside the user's own restrictions. Report role restriction groups

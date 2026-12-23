@@ -331,6 +331,7 @@ func (h *Handler) initCommands() {
 			Handler: h.MsgCreateUser,
 			Help:    "Creates a new user.",
 		}
+		h.commands["dropAllRolesFromDatabase"] = &command{Handler: h.MsgDropAllRolesFromDatabase, Help: "Remove custom roles and all grants defined on this database."}
 		h.commands["dropAllUsersFromDatabase"] = &command{
 			Handler: h.MsgDropAllUsersFromDatabase,
 			Help:    "Drops all user from database.",
@@ -466,14 +467,14 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 			return nil, err
 		}
 	}
-	if setup && !strings.HasSuffix(name, "User") && name != "dropAllUsersFromDatabase" && name != "usersInfo" && !strings.HasSuffix(name, "Role") {
+	if setup && !strings.HasSuffix(name, "User") && name != "dropAllUsersFromDatabase" && name != "dropAllRolesFromDatabase" && name != "usersInfo" && !strings.HasSuffix(name, "Role") {
 		return ctx, nil
 	}
 	deny := func() (context.Context, error) {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to execute "+name)
 	}
 	switch name {
-	case "createRole", "updateRole", "dropRole", "grantPrivilegesToRole", "revokePrivilegesFromRole", "grantRolesToRole", "revokeRolesFromRole", "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase",
+	case "createRole", "updateRole", "dropRole", "grantPrivilegesToRole", "revokePrivilegesFromRole", "grantRolesToRole", "revokeRolesFromRole", "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase", "dropAllRolesFromDatabase",
 		"replSetInitiate",
 		"getFreeMonitoringStatus", "setFreeMonitoring":
 		if !setup {

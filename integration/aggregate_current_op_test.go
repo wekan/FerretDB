@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
@@ -743,6 +744,29 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, current())
 		denied(sessions())
 	}
+	t.Run("DropDatabaseRoles", func(t *testing.T) {
+		target := "role_scope_" + primitive.NewObjectID().Hex()
+		grant := bson.M{"role": "read", "db": target}
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"grantRolesToUser", user}, {"roles", bson.A{grant}}}).Err())
+		query := func() error {
+			return client.Database(target).RunCommand(ctx, bson.D{{"find", "reports"}, {"filter", bson.M{}}}).Err()
+		}
+		require.NoError(t, query())
+		command := bson.D{{"dropAllRolesFromDatabase", 1}}
+		denied(client.Database(target).RunCommand(ctx, command).Err())
+		require.NoError(t, query())
+		for range 2 {
+			var response bson.M
+			require.NoError(t, db.Client().Database(target).RunCommand(ctx, command).Decode(&response))
+			require.Equal(t, int32(0), response["n"])
+			denied(query())
+			require.NoError(t, current())
+		}
+		// The built-in definition remains available for new assignments.
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"grantRolesToUser", user}, {"roles", bson.A{grant}}}).Err())
+		require.NoError(t, query())
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"revokeRolesFromUser", user}, {"roles", bson.A{grant}}}).Err())
+	})
 	t.Run("AddressRestrictions", func(t *testing.T) {
 		const parent = "limitedNetwork"
 		blocked := bson.A{bson.M{"clientSource": bson.A{"192.0.2.1"}}}

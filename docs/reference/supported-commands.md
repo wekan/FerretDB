@@ -2019,6 +2019,25 @@ Omitting the option preserves a role's rules. Pass
 `authenticationRestrictions: []` to remove that role's direct rules.
 The user's rules and other roles' rules still apply.
 
+#### Removing all roles defined on a database
+
+Only the local SCRAM setup account can run `dropAllRolesFromDatabase`.
+The target is the database that defines the roles. The command removes
+assignments from users across **all** authentication databases.
+
+For example, `db.getSiblingDB("reports").runCommand({ dropAllRolesFromDatabase: 1 })`
+revokes assignments such as `read@reports` and `readWrite@reports`.
+It leaves built-in definitions available for reassignment and preserves
+grants defined elsewhere. A user with `readAnyDatabase@admin` may still
+have access to reports.
+
+**Review grants before running this command on admin.** It also deletes
+all local custom diagnostic roles, including their parent links and
+address restrictions. Removing a restriction may allow new logins.
+The reply field `n` counts deleted custom definitions only. A zero count
+can still mean that users lost built-in role assignments. Assignment
+cleanup and definition deletion are separate writes.
+
 ### Role Management Commands
 
 | Command                    | Argument                     | Status | Comments                                                  |
@@ -2032,7 +2051,7 @@ The user's rules and other roles' rules still apply.
 | `dropRole`                 |                              | ⚠️     | Remove a diagnostic role and its assignments |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `dropAllRolesFromDatabase` |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1530) |
+| `dropAllRolesFromDatabase` |                              | ⚠️     | [Local SCRAM roles and grants](#removing-all-roles-defined-on-a-database) |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantPrivilegesToRole`    |                              | ⚠️     | Custom diagnostic roles on admin |
