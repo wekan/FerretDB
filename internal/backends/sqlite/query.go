@@ -159,14 +159,17 @@ func pushdownSafeLiteralSubstring(s string) bool {
 // them actually match. _id can never be an array, so it uses plain equality.
 func prepareWhereClause(filter *types.Document) (string, []any) {
 	if r, ok := backends.IntegerExpressionRange(filter); ok {
-		field := quoteJSONLabel(r.Field)
+		// json_each exposes columns such as "value". Use a literal even for simple field names.
+		field := metadata.LabelLiteral(r.Field)
 		kind := metadata.SchemaPathExpr(r.Field) + `->>'t'`
 		value := metadata.DefaultColumn + `->>` + field
 		op, bound := r.DoubleComparison()
 		clause := fmt.Sprintf(` WHERE CASE WHEN %[1]s IN ('int','long') THEN %[2]s %[3]s ?`+
 			` WHEN %[1]s = 'double' AND typeof(%[2]s) IN ('integer','real') THEN %[2]s %[4]s ?`+
+			` WHEN %[1]s = 'decimal' THEN NOT EXISTS (SELECT 1 FROM json_each(?) AS dec_range`+
+			` WHERE %[2]s COLLATE BINARY BETWEEN dec_range.value->>0 AND dec_range.value->>1)`+
 			` WHEN %[1]s IN %[5]s THEN FALSE ELSE TRUE END`, kind, value, r.Operator, op, r.ExcludedSJSONTypes())
-		return clause, []any{r.Bound, bound}
+		return clause, []any{r.Bound, bound, r.DecimalExclusions()}
 	}
 	if filter == nil || filter.Len() == 0 {
 		return "", nil

@@ -17,8 +17,11 @@ package backends
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
+	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -168,6 +171,70 @@ func (r ExpressionRange) DoubleComparison() (string, float64) {
 		return "<=", math.Nextafter(n, math.Inf(1))
 	}
 	return ">=", math.Nextafter(n, math.Inf(-1))
+}
+
+// DecimalExclusions returns closed intervals of SJSON Decimal128 hex
+// encodings that cannot satisfy any comparison sharing this cache key.
+// Compare the magnitude only inside a single BID exponent. The ordinary
+// layout has one sign bit, a biased 14-bit exponent and 113 coefficient
+// bits. Leave steering encodings, infinities and NaNs to the BSON matcher.
+func (r ExpressionRange) DecimalExclusions() string {
+	lower := r.Operator == ">" || r.Operator == ">="
+	n := r.Bound
+	if r.Operator == ">=" {
+		if n == math.MinInt64 {
+			return "[]"
+		}
+		n--
+	}
+	// Reject magnitudes strictly below or above |n|, retaining endpoint
+	// ties. For example >= 3 can represent > 2.25, so keep values >= 2.
+	smaller := lower && n > 0 || !lower && n < 0
+	negative := n < 0 || n == 0 && lower
+	sign := 0
+	if negative {
+		sign = 1 << 14
+	}
+	var intervals [][2]string
+	add := func(first, last int) {
+		intervals = append(intervals, [2]string{fmt.Sprintf("%04x%028x", first*2, 0), fmt.Sprintf("%04x", last*2+1) + strings.Repeat("f", 28)})
+	}
+	if smaller {
+		// The opposite sign and all magnitudes with exponent < -34 are
+		// strictly below the nonzero integer magnitude.
+		other := sign ^ (1 << 14)
+		add(other, other+12287)
+		add(sign, sign+6176-35)
+	}
+	// At exponent 19 or greater only zero can be within int64 range.
+	// Leave these uncommon encodings eligible to avoid enumerating them.
+	one := big.NewInt(1)
+	maxCoeff := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 113), one)
+	magnitude := new(big.Int).Abs(big.NewInt(n))
+	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(34), nil)
+	divisor := big.NewInt(1)
+	for exponent := -34; exponent <= 18; exponent++ {
+		base := new(big.Int).Lsh(big.NewInt(int64(sign+6176+exponent)), 113)
+		limit := new(big.Int).Mul(magnitude, scale)
+		lo, hi := new(big.Int), new(big.Int).Set(maxCoeff)
+		if smaller {
+			hi.Sub(limit, one).Quo(hi, divisor)
+			if hi.Cmp(maxCoeff) > 0 {
+				hi.Set(maxCoeff)
+			}
+		} else {
+			lo.Quo(limit, divisor).Add(lo, one)
+		}
+		if lo.Cmp(hi) <= 0 {
+			intervals = append(intervals, [2]string{fmt.Sprintf("%032x", lo.Add(lo, base)), fmt.Sprintf("%032x", hi.Add(hi, base))})
+		}
+		if exponent < 0 {
+			scale.Quo(scale, big.NewInt(10))
+		} else {
+			divisor.Mul(divisor, big.NewInt(10))
+		}
+	}
+	return string(must.NotFail(json.Marshal(intervals)))
 }
 
 // ExcludedSJSONTypes lists only tags whose BSON sort order rules out a

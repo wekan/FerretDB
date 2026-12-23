@@ -2,6 +2,12 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+- Filter Decimal128 candidates for correlated `$lookup` ranges on SQLite,
+  PostgreSQL, MySQL and MariaDB without converting decimals to doubles.
+  Existing data keeps its original encoding.
+
 ## [v1.139.0](https://github.com/wekan/FerretDB/releases/tag/v1.139.0) (2026-12-23)
 
 - Narrow correlated `$lookup` reads for finite doubles on SQLite,

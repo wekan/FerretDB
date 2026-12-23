@@ -1326,17 +1326,23 @@ func TestAggregateLookupExprRange(t *testing.T) {
 	ctx, local := setup.Setup(t)
 	foreign := local.Database().Collection(local.Name() + "_foreign")
 	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	low, err := primitive.ParseDecimal128("-10.01")
+	require.NoError(t, err)
+	high, err := primitive.ParseDecimal128("10.0100")
+	require.NoError(t, err)
+	middle, err := primitive.ParseDecimal128("2.50")
+	require.NoError(t, err)
 	var docs []any
-	for i, v := range []any{1, int64(2), 3, 4, "a", nil, bson.A{1}, nil, 2.5, -8.5, 9.5} {
+	for i, v := range []any{1, int64(2), 3, 4, "a", nil, bson.A{1}, nil, 2.5, -8.5, 9.5, low, high, middle} {
 		doc := bson.D{{"_id", i}}
 		if i != 7 {
-			doc = append(doc, bson.E{Key: "v", Value: v})
+			doc = append(doc, bson.E{Key: "value", Value: v})
 		}
 		docs = append(docs, doc)
 	}
-	_, err := foreign.InsertMany(ctx, docs)
+	_, err = foreign.InsertMany(ctx, docs)
 	require.NoError(t, err)
-	_, err = foreign.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}}})
+	_, err = foreign.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"value", 1}}})
 	require.NoError(t, err)
 	_, err = local.InsertMany(ctx, []any{bson.D{{"_id", 0}, {"n", 2.25}}, bson.D{{"_id", 1}, {"n", 2.75}}, bson.D{{"_id", 2}, {"n", 2.25}}})
 	require.NoError(t, err)
@@ -1345,10 +1351,10 @@ func TestAggregateLookupExprRange(t *testing.T) {
 		args    bson.A
 		greater bool
 	}{
-		{"$gt", bson.A{"$v", "$$n"}, true},
-		{"$lte", bson.A{"$v", "$$n"}, false},
-		{"$lt", bson.A{"$$n", "$v"}, true},
-		{"$gte", bson.A{"$$n", "$v"}, false},
+		{"$gt", bson.A{"$value", "$$n"}, true},
+		{"$lte", bson.A{"$value", "$$n"}, false},
+		{"$lt", bson.A{"$$n", "$value"}, true},
+		{"$gte", bson.A{"$$n", "$value"}, false},
 	} {
 		match := bson.D{{"$match", bson.D{{"$expr", bson.D{{tc.op, tc.args}}}}}}
 		pipeline := bson.A{bson.D{{"$lookup", bson.D{{"from", foreign.Name()}, {"let", bson.D{{"n", "$n"}}}, {"pipeline", bson.A{match}}, {"as", "joined"}}}}}
@@ -1361,12 +1367,12 @@ func TestAggregateLookupExprRange(t *testing.T) {
 		require.NoError(t, cursor.All(ctx, &rows))
 		require.Len(t, rows, 3)
 		for _, row := range rows {
-			want := []int32{0, 1, 5, 7, 9}
+			want := []int32{0, 1, 5, 7, 9, 11}
 			if tc.greater {
-				want = []int32{2, 3, 4, 6, 10}
+				want = []int32{2, 3, 4, 6, 10, 12}
 			}
 			if tc.greater == (row.N < 2.5) {
-				want = append(want, 8)
+				want = append(want, 8, 13)
 			}
 			var got []int32
 			for _, doc := range row.Joined {
@@ -1382,15 +1388,15 @@ func TestAggregateLookupExprRange(t *testing.T) {
 		require.NoError(t, local.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&plan))
 		require.Len(t, plan.Stages, 1)
 		// Integer reads exclude two rows and the widened double interval
-		// excludes one more. Null sorts below numbers, strings and arrays above.
-		want := 6
+		// excludes one double and one decimal. Null sorts below numbers, strings and arrays above.
+		want := 8
 		if tc.greater {
-			want = 7
+			want = 9
 		}
 		if setup.IsSQLStore(t) {
 			// Shared SQL keeps the adjacent integer bucket but also prunes
 			// one double and one nonnumeric value using BSON type order.
-			want = 8
+			want = 10
 		}
 		require.EqualValues(t, want, plan.Stages[0]["nCandidatesRead"], tc.op)
 	}

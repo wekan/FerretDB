@@ -155,8 +155,10 @@ func prepareWhereClause(p *metadata.Placeholder, sqlFilters *types.Document) (st
 		op, bound := r.DoubleComparison()
 		clause := fmt.Sprintf(` WHERE CASE WHEN %[1]s IN ('int','long') THEN (%[2]s)::numeric %[3]s %[4]s`+
 			` WHEN %[1]s = 'double' AND jsonb_typeof(%[5]s->%[6]s) = 'number' THEN (%[2]s)::numeric %[7]s %[8]s`+
-			` WHEN %[1]s IN %[9]s THEN FALSE ELSE TRUE END`, kind, value, r.Operator, p.Next(), metadata.DefaultColumn, field, op, p.Next(), r.ExcludedSJSONTypes())
-		return clause, []any{r.Bound, bound}, nil
+			` WHEN %[1]s = 'decimal' THEN NOT EXISTS (SELECT 1 FROM jsonb_array_elements(%[10]s::jsonb) AS dec_range`+
+			` WHERE (%[2]s) COLLATE "C" BETWEEN dec_range.value->>0 AND dec_range.value->>1)`+
+			` WHEN %[1]s IN %[9]s THEN FALSE ELSE TRUE END`, kind, value, r.Operator, p.Next(), metadata.DefaultColumn, field, op, p.Next(), r.ExcludedSJSONTypes(), p.Next())
+		return clause, []any{r.Bound, bound, r.DecimalExclusions()}, nil
 	}
 	var filters []string
 	var args []any

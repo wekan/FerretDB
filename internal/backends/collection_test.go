@@ -15,8 +15,10 @@
 package backends_test // to avoid import cycle
 
 import (
+	"encoding/json"
 	"math"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -985,6 +987,52 @@ func TestIntegerExpressionRange(t *testing.T) {
 		require.Equal(t, tc.sql != "", ok, "%v", tc)
 		if ok {
 			require.Equal(t, backends.ExpressionRange{Field: "v", Operator: tc.sql, Bound: tc.bound}, got)
+		}
+	}
+}
+
+// TestDecimalExclusions verifies both endpoints of every rejected interval.
+// No interval may discard a value matching an original cached comparison.
+func TestDecimalExclusions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		op        string
+		bound     int64
+		threshold string
+		lower     bool
+	}{
+		{">=", 3, "2.00001", true},
+		{">=", -2, "-2.99999", true},
+		{">", 0, "0", true},
+		{"<=", 0, "0", false},
+		{"<", -3, "-3.1", false},
+		{"<", 4, "3.00001", false},
+		{">", math.MinInt64, "-9223372036854775808", true},
+		{">=", math.MinInt64, "-9223372036854775808.9", true},
+		{"<=", math.MaxInt64, "9223372036854775807", false},
+	} {
+		r := backends.ExpressionRange{Operator: tc.op, Bound: tc.bound}
+		var intervals [][2]string
+		require.NoError(t, json.Unmarshal([]byte(r.DecimalExclusions()), &intervals))
+		if tc.op == ">=" && tc.bound == math.MinInt64 {
+			require.Empty(t, intervals)
+			continue
+		}
+		require.NotEmpty(t, intervals)
+		bound := must.NotFail(primitive.ParseDecimal128(tc.threshold))
+		want := types.Greater
+		if tc.lower {
+			want = types.Less
+		}
+		for _, pair := range intervals {
+			require.LessOrEqual(t, pair[0], pair[1])
+			for _, v := range pair {
+				require.Len(t, v, 32)
+				high := must.NotFail(strconv.ParseUint(v[:16], 16, 64))
+				low := must.NotFail(strconv.ParseUint(v[16:], 16, 64))
+				d := primitive.NewDecimal128(high, low)
+				require.Equal(t, want, types.CompareForAggregation(d, bound), "%v: %s (%s)", tc, v, d)
+			}
 		}
 	}
 }

@@ -302,8 +302,11 @@ func prepareWhereClauseWith(sqlFilters *types.Document, opts whereOptions) (stri
 			` THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS DECIMAL(20,0)) %[2]s CAST(? AS DECIMAL(20,0))`+
 			` WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) = 'double' AND JSON_TYPE(JSON_EXTRACT(%[1]s, ?)) IN `+jsonNumberTypes+
 			` THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS DOUBLE) %[3]s ?`+
+			` WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) = 'decimal' THEN NOT EXISTS`+
+			` (SELECT 1 FROM JSON_TABLE(?, '$[*]' COLUMNS (lo CHAR(32) PATH '$[0]', hi CHAR(32) PATH '$[1]')) AS dec_range`+
+			` WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS BINARY) BETWEEN dec_range.lo AND dec_range.hi)`+
 			` WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) IN %[4]s THEN FALSE ELSE TRUE END`, metadata.DefaultColumn, r.Operator, op, r.ExcludedSJSONTypes())
-		return clause, []any{kind, path, r.Bound, kind, path, path, bound, kind}, nil
+		return clause, []any{kind, path, r.Bound, kind, path, path, bound, kind, r.DecimalExclusions(), path, kind}, nil
 	}
 	var filters []string
 	var args []any
