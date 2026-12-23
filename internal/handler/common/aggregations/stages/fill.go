@@ -105,7 +105,13 @@ func newFill(stage *types.Document) (aggregations.Stage, error) {
 	if output.Len() == 0 {
 		return nil, fillError("output must contain at least one field")
 	}
+	// MongoDB applies methods as window outputs, then values as assignments.
+	methods := addedFieldValidator{spec: output, leaves: make(map[string]struct{}), descendants: make(map[string]string)}
+	values := addedFieldValidator{spec: output, leaves: make(map[string]struct{}), descendants: make(map[string]string)}
 	for _, name := range output.Keys() {
+		if code, msg := aggregations.FieldPathError(name); msg != "" {
+			return nil, handlererrors.NewCommandErrorMsg(code, msg)
+		}
 		path, err := fillPath(name)
 		if err != nil {
 			return nil, err
@@ -121,9 +127,15 @@ func newFill(stage *types.Document) (aggregations.Stage, error) {
 		out := fillOutput{path: path}
 		switch options.Command() {
 		case "value":
+			if code, msg := values.addLeaf(name); msg != "" {
+				return nil, handlererrors.NewCommandErrorMsg(code, msg)
+			}
 			out.value, _ = options.Get("value")
 			f.values = append(f.values, out)
 		case "method":
+			if _, msg := methods.addLeaf(name); msg != "" {
+				return nil, handlererrors.NewCommandErrorMsg(6307900, "$setWindowFields 'output' specification contains two conflicting paths")
+			}
 			out.method, err = common.GetRequiredParam[string](options, "method")
 			if err != nil {
 				return nil, err
@@ -301,17 +313,6 @@ func setFillPartitionField(key *types.Document, path []string, expression string
 	setFillPartitionField(child, path[1:], expression)
 }
 
-func (f *fill) partitionKey(ctx context.Context, doc *types.Document) (any, error) {
-	key, err := operators.EvaluateExpressionPreservingMissingContext(ctx, f.partitionBy, doc)
-	if err != nil {
-		return nil, processGroupStageError(err)
-	}
-	if key == nil {
-		return types.Null, nil
-	}
-	return key, nil
-}
-
 func fillField(doc *types.Document, path types.Path) any {
 	value, err := doc.GetByPath(path)
 	if err != nil {
@@ -321,13 +322,26 @@ func fillField(doc *types.Document, path types.Path) any {
 }
 
 func (f *fill) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
-	docs, err := iterator.ConsumeValues(iter)
+	var keyFor func(*types.Document) (any, error)
+	if len(f.methods) != 0 {
+		var err error
+		keyFor, err = windowPartitionKey(ctx, f.partitionBy)
+		if err != nil {
+			return nil, err
+		}
+	}
+	docs, err := iterator.ConsumeValues(iterator.WithContext(ctx, iter))
 	if err != nil {
 		return nil, err
 	}
 	results := docs
 	if len(f.methods) != 0 {
-		results, err = f.applyMethods(ctx, docs)
+		partitions, err := partitionWindowRows(ctx, docs, keyFor)
+		if err != nil {
+			return nil, err
+		}
+		filled, err := f.applyMethods(ctx, partitions)
+		results = filled
 		if err != nil {
 			return nil, err
 		}
@@ -351,23 +365,20 @@ func (f *fill) Process(ctx context.Context, iter types.DocumentsIterator, closer
 	return result, nil
 }
 
-func (f *fill) applyMethods(ctx context.Context, docs []*types.Document) ([]*types.Document, error) {
-	partitions, err := partitionDocuments(ctx, docs, func(doc *types.Document) (any, error) { return f.partitionKey(ctx, doc) })
-	if err != nil {
-		return nil, err
-	}
-	results := make([]*types.Document, 0, len(docs))
+func (f *fill) applyMethods(ctx context.Context, partitions [][]*types.Document) ([]*types.Document, error) {
+	var results []*types.Document
 	for _, partition := range partitions {
-		if err = ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if f.sortBy.Len() != 0 {
-			if err = common.SortDocuments(ctx, partition, f.sortBy); err != nil {
+			if err := common.SortDocuments(ctx, partition, f.sortBy); err != nil {
 				return nil, err
 			}
 		}
 		var positions []linearFillPosition
 		if f.linear {
+			var err error
 			positions, err = linearFillPositions(ctx, partition, f.sortBy.Command())
 			if err != nil {
 				if ctx.Err() != nil {
@@ -382,7 +393,7 @@ func (f *fill) applyMethods(ctx context.Context, docs []*types.Document) ([]*typ
 			results = append(results, doc.DeepCopy())
 		}
 		for _, output := range f.methods {
-			if err = output.apply(ctx, partition, results[start:], positions); err != nil {
+			if err := output.apply(ctx, partition, results[start:], positions); err != nil {
 				return nil, err
 			}
 		}
@@ -391,20 +402,32 @@ func (f *fill) applyMethods(ctx context.Context, docs []*types.Document) ([]*typ
 }
 
 func (o *fillOutput) applyValue(ctx context.Context, doc, result *types.Document) error {
-	if fillField(doc, o.path) != types.Null {
-		return nil
-	}
-	value, found, err := evaluateExpressionValue(ctx, o.value, doc)
-	if err != nil || !found {
+	value, err := operators.EvaluateExpressionContext(ctx, "$"+o.path.String(), doc)
+	if err != nil {
 		return err
 	}
-	return setFillValue(result, o.path, value)
+	if value == types.Null {
+		value, err = operators.EvaluateExpressionPreservingMissingContext(ctx, o.value, doc)
+		if err != nil {
+			return err
+		}
+	}
+	common.SetAggregationField(result, o.path.Slice(), value)
+	return nil
 }
 
 func (o *fillOutput) apply(ctx context.Context, partition, results []*types.Document, positions []linearFillPosition) error {
 	values := make([]any, len(partition))
+	expr := "$" + o.path.String()
 	for i, doc := range partition {
-		values[i] = fillField(doc, o.path)
+		value, err := operators.EvaluateExpressionContext(ctx, expr, doc)
+		if err != nil {
+			return err
+		}
+		if o.method == "linear" && value != types.Null && !windowStatisticsNumeric(value) {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "Value to be filled must be numeric or nullish")
+		}
+		values[i] = value
 	}
 	if o.method == "locf" {
 		positions = nil
@@ -416,16 +439,7 @@ func (o *fillOutput) apply(ctx context.Context, partition, results []*types.Docu
 		return fillError(err.Error())
 	}
 	for i, doc := range results {
-		if err := setFillValue(doc, o.path, values[i]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func setFillValue(doc *types.Document, path types.Path, value any) error {
-	if err := doc.SetByPath(path, value); err != nil {
-		return fillError(err.Error())
+		common.SetAggregationField(doc, o.path.Slice(), values[i])
 	}
 	return nil
 }

@@ -115,6 +115,23 @@ Use a final `$sort` when the
 result needs a particular order. The shared aggregation engine buffers the
 input for partitioning and leaves stored documents as they were.
 
+For example, `output: { "sensor.status": { method: "locf" } }` writes
+inside `sensor`. Missing or scalar parents become objects. Numeric path
+components name fields. When the path crosses an array, the expression
+collects the matching values and writes the entire result into each element,
+preserving nested arrays. For example, filling `a.b` with `{ value: 9 }`
+on `{ a: [{ b: 5 }, 6] }` produces `{ a: [{ b: [5] }, { b: [5] }] }`.
+The collected array is non-null, so the fallback does not run.
+
+Method outputs run before value expressions. A parent path and its child
+can appear in different groups. Within a group they conflict (error 40176
+for values or 6307900 for methods).
+
+Methods order partitions by key using the aggregation collation and group
+missing keys with null. An array returned directly by `partitionBy` raises
+error 14. An object key may contain an array. A stage with only `value`
+outputs keeps input order and skips partitioning and sorting.
+
 Use the `$linearFill` and `$locf` window operators to keep the source field
 and write the result to a separate field.
 

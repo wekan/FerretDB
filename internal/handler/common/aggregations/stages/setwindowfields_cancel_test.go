@@ -115,7 +115,7 @@ func TestWindowCancellationNestedInput(t *testing.T) {
 				out := windowOutput{field: "result", statistics: &windowStatistics{input: input, alpha: apd.New(5, -1)}}
 				switch name {
 				case "partition":
-					keyFor, err := stage.partitionKey(ctx)
+					keyFor, err := windowPartitionKey(ctx, stage.partitionBy)
 					if err != nil {
 						return err
 					}

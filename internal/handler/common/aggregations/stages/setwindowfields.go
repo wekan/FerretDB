@@ -638,7 +638,7 @@ func parseWindowBound(ctx context.Context, v any) (windowBound, error) {
 
 // Process implements Stage interface.
 func (s *setWindowFields) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
-	keyFor, err := s.partitionKey(ctx)
+	keyFor, err := windowPartitionKey(ctx, s.partitionBy)
 	if err != nil {
 		return nil, err
 	}
@@ -685,12 +685,12 @@ func (s *setWindowFields) Process(ctx context.Context, iter types.DocumentsItera
 	return resIter, nil
 }
 
-// partitionKey checks constant keys before consuming the source.
-func (s *setWindowFields) partitionKey(ctx context.Context) (func(*types.Document) (any, error), error) {
-	if s.partitionBy == nil {
+// windowPartitionKey checks constant keys before consuming the source.
+func windowPartitionKey(ctx context.Context, partitionBy any) (func(*types.Document) (any, error), error) {
+	if partitionBy == nil {
 		return nil, nil
 	}
-	expr, constant, err := operators.FoldConstantExpressionContext(ctx, s.partitionBy)
+	expr, constant, err := operators.FoldConstantExpressionContext(ctx, partitionBy)
 	if err != nil {
 		return nil, err
 	}
@@ -762,7 +762,7 @@ func partitionWindowRows(ctx context.Context, docs []*types.Document, keyFor fun
 	return parts, nil
 }
 
-// partitionDocuments groups by private comparison keys so filling and densifying
+// partitionDocuments groups by private comparison keys so densifying
 // can reuse the original BSON values for output.
 func partitionDocuments(ctx context.Context, docs []*types.Document, keyFor func(*types.Document) (any, error)) ([][]*types.Document, error) {
 	locale := aggregations.ReadCollation(ctx)

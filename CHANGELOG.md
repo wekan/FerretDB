@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support dotted `$fill` outputs through nested objects and arrays. Check
+  conflicting paths separately for method and value outputs. Apply window
+  partition ordering, collation and array key validation to fill methods.
+
 - Write dotted `$setWindowFields` outputs into nested objects and arrays,
   preserve original input values for sibling outputs, and reject
   conflicting paths. Preserve nested arrays in computed assignments

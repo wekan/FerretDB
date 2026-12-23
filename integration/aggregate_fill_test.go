@@ -236,3 +236,77 @@ func TestAggregateFillPartitionKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateFillDottedPaths(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "a": bson.M{"b": 1, "q": 2}, "k": "z", "note": "Z"},
+		bson.M{"_id": 2, "a": bson.A{bson.M{"b": 5}, 6, nil, bson.A{bson.M{"q": 3}}}, "k": "a", "note": "A"},
+		bson.M{"_id": 3, "a": 4, "k": "a"}, bson.M{"_id": 4, "k": "z"}, bson.M{"_id": 5, "a": bson.A{}, "k": "z"},
+	})
+	require.NoError(t, err)
+	run := func(output bson.D, p any) ([]bson.M, error) {
+		spec := bson.M{"sortBy": bson.D{{"_id", 1}}, "output": output}
+		if p != nil {
+			spec["partitionBy"] = p
+		}
+		cur, err := c.Aggregate(ctx, mongo.Pipeline{bson.D{{"$sort", bson.D{{"_id", 1}}}}, bson.D{{"$fill", spec}}})
+		if err != nil {
+			return nil, err
+		}
+		var rows []bson.M
+		err = cur.All(ctx, &rows)
+		return rows, err
+	}
+	value := bson.M{"value": 9}
+	locf := bson.M{"method": "locf"}
+	for _, tc := range []struct {
+		name     string
+		output   bson.D
+		fallback any
+	}{
+		{"Value", bson.D{{"a.b", value}}, int32(9)},
+		{"Carry", bson.D{{"a.b", locf}}, bson.A{int32(5)}},
+		{"Mixed", bson.D{{"a", value}, {"a.b", locf}}, bson.A{int32(5)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := run(tc.output, nil)
+			require.NoError(t, err)
+			require.Len(t, rows, 5)
+			member := bson.M{"b": bson.A{int32(5)}}
+			require.Equal(t, bson.M{"b": int32(1), "q": int32(2)}, rows[0]["a"])
+			require.Equal(t, bson.A{member, member, member, bson.A{bson.M{"q": int32(3), "b": bson.A{int32(5)}}}}, rows[1]["a"])
+			for _, i := range []int{2, 3} {
+				require.Equal(t, bson.M{"b": tc.fallback}, rows[i]["a"])
+			}
+			require.Equal(t, bson.A{}, rows[4]["a"])
+		})
+	}
+	rows, err := run(bson.D{{"note", locf}}, "$k")
+	require.NoError(t, err)
+	require.Len(t, rows, 5)
+	for i, id := range []int32{2, 3, 1, 4, 5} {
+		require.Equal(t, id, rows[i]["_id"])
+	}
+	require.Equal(t, "A", rows[1]["note"])
+	require.Equal(t, "Z", rows[3]["note"])
+	for _, tc := range []struct {
+		name   string
+		output bson.D
+		p      any
+		code   int32
+	}{
+		{"ValueConflict", bson.D{{"a", value}, {"a.b", value}}, nil, 40176},
+		{"MethodConflict", bson.D{{"a.b", locf}, {"a", locf}}, nil, 6307900},
+		{"ArrayPartition", bson.D{{"note", locf}}, "$a", 14},
+		{"LinearArray", bson.D{{"a.b", bson.M{"method": "linear"}}}, nil, 14},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := run(tc.output, tc.p)
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce)
+			require.Equal(t, tc.code, ce.Code)
+		})
+	}
+}
