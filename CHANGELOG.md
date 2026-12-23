@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate field-dependent `$range` bounds on each projected document.
+  Empty pipelines still report invalid constant expressions. Preserve
+  long and Decimal128 values in `$range` diagnostics and match MongoDB
+  formatting for nonfinite `$arrayElemAt` indexes.
+
 - Support Decimal128 start and length arguments in `$substr`, `$substrBytes`
   and `$substrCP`. Byte bounds round to the nearest integer with ties to
   even. Code-point bounds require exact nonnegative 32-bit integers.

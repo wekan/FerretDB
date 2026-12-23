@@ -128,7 +128,7 @@ func (o *arrayElemAt) processWithContext(ctx context.Context, doc *types.Documen
 		if !numeric {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(28690, fmt.Sprintf("$arrayElemAt's second argument must be a numeric value, but is %s", handlerparams.AliasFromType(idxValue)), "$arrayElemAt")
 		}
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(28691, fmt.Sprintf("$arrayElemAt's second argument must be representable as a 32-bit integer: %.6g", n), "$arrayElemAt")
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(28691, fmt.Sprintf("$arrayElemAt's second argument must be representable as a 32-bit integer: %s", expressionDiagnostic(n)), "$arrayElemAt")
 	}
 
 	length := int64(arr.Len())
@@ -494,15 +494,7 @@ func sliceInteger(value any, third bool) (int64, error) {
 	if !numeric {
 		return 0, handlererrors.NewCommandErrorMsgWithArgument(code, fmt.Sprintf("%s argument to $slice must be %s, but is of type: %s", name, expected, handlerparams.AliasFromType(value)), "$slice")
 	}
-	display := strconv.FormatFloat(number, 'g', 6, 64)
-	switch {
-	case math.IsNaN(number):
-		display = "nan"
-	case math.IsInf(number, 1):
-		display = "inf"
-	case math.IsInf(number, -1):
-		display = "-inf"
-	}
+	display := expressionDiagnostic(number)
 	return 0, handlererrors.NewCommandErrorMsgWithArgument(code+1, fmt.Sprintf("%s argument to $slice can't be represented as a 32-bit integer: %s", name, display), "$slice")
 }
 
@@ -611,8 +603,7 @@ func (o *rangeOp) intArg(ctx context.Context, pos int, doc *types.Document) (int
 	}
 	name := [...]string{"starting", "ending", "step"}[pos]
 	code := handlererrors.ErrorCode(34443 + 2*pos)
-	value, numeric := PercentileNumericValue(v)
-	if !numeric {
+	if _, decimal := v.(types.Decimal128); !decimal && !numberValue(v) {
 		space := " "
 		if pos == 2 {
 			space = ""
@@ -623,7 +614,7 @@ func (o *rangeOp) intArg(ctx context.Context, pos int, doc *types.Document) (int
 	if pos == 1 {
 		article = "an"
 	}
-	return 0, handlererrors.NewCommandErrorMsgWithArgument(code+1, fmt.Sprintf("$range requires %s %s value that can be represented as a 32-bit integer, found value: %.6g", article, name, value), "$range")
+	return 0, handlererrors.NewCommandErrorMsgWithArgument(code+1, fmt.Sprintf("$range requires %s %s value that can be represented as a 32-bit integer, found value: %s", article, name, expressionDiagnostic(v)), "$range")
 }
 
 // indexOfArray represents `$indexOfArray` operator.

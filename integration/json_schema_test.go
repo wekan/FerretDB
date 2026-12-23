@@ -1845,3 +1845,87 @@ func TestExpressionIndexBounds(t *testing.T) {
 		}
 	}
 }
+
+// TestExpressionRangeBounds checks when bounds are read and how malformed
+// numbers appear in a validator's nested error.
+func TestExpressionRangeBounds(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	step, err := primitive.ParseDecimal128("2.00")
+	require.NoError(t, err)
+	fraction, err := primitive.ParseDecimal128("1.00000000000000000001")
+	require.NoError(t, err)
+	_, err = c.InsertOne(ctx, bson.M{"_id": 1, "lo": 1, "hi": 6, "step": step, "zero": 0, "bad": "a"})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name  string
+		args  bson.A
+		want  bson.A
+		code  int
+		early bool
+	}{
+		{"Ascending", bson.A{"$lo", "$hi", "$step"}, bson.A{int32(1), int32(3), int32(5)}, 0, false},
+		{"Descending", bson.A{"$hi", "$lo", -2}, bson.A{int32(6), int32(4), int32(2)}, 0, false},
+		{"Default", bson.A{0, "$lo"}, bson.A{int32(0)}, 0, false},
+		{"Direction", bson.A{"$hi", "$lo"}, bson.A{}, 0, false},
+		{"Missing", bson.A{"$missing", 2}, nil, 34443, false},
+		{"Zero", bson.A{"$lo", 5, 0}, nil, 34449, false},
+		{"StepType", bson.A{1, "$hi", "bad"}, nil, 34447, false},
+		{"Fraction", bson.A{"$lo", fraction}, nil, 34446, false},
+		{"StartFirst", bson.A{"$bad", 2, bson.M{"$divide": bson.A{1, "$zero"}}}, nil, 34443, false},
+		{"ConstantChild", bson.A{"$lo", 1, bson.M{"$divide": bson.A{1, 0}}}, nil, 2, true},
+		{"ConstantZero", bson.A{1, 2, 0}, nil, 34449, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, empty := range []bool{true, false} {
+				pipeline := bson.A{}
+				if empty {
+					pipeline = append(pipeline, bson.M{"$match": bson.M{"_id": -1}})
+				}
+				pipeline = append(pipeline, bson.M{"$project": bson.M{"_id": 0, "v": bson.M{"$range": tc.args}}})
+				cur, err := c.Aggregate(ctx, pipeline)
+				var rows []bson.M
+				if err == nil {
+					err = cur.All(ctx, &rows)
+				}
+				if tc.code != 0 && (!empty || tc.early) {
+					var ce mongo.ServerError
+					require.ErrorAs(t, err, &ce)
+					require.True(t, ce.HasErrorCode(tc.code), "%v", err)
+					continue
+				}
+				require.NoError(t, err, "empty=%v", empty)
+				if empty {
+					require.Empty(t, rows)
+				} else {
+					require.Equal(t, []bson.M{{"v": tc.want}}, rows)
+				}
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name           string
+		input          any
+		exact, rounded string
+	}{
+		{"Long", int64(1) << 32, "4294967296", "4.29497e+09"},
+		{"Decimal", fraction, "1.00000000000000000001", "1"},
+		{"NaN", math.NaN(), "nan", "nan"},
+		{"Infinity", math.Inf(1), "inf", "inf"},
+		{"NegativeInfinity", math.Inf(-1), "-inf", "-inf"},
+	} {
+		t.Run("Validator/"+tc.name, func(t *testing.T) {
+			for i, label := range []string{"a starting", "an ending", "a step"} {
+				args := bson.A{0, 1, 1}
+				args[i] = "$s"
+				expr := bson.M{"$eq": bson.A{bson.M{"$range": args}, 0}}
+				msg := "$range requires " + label + " value that can be represented as a 32-bit integer, found value: " + tc.exact
+				checkConversionFailure(t, ctx, c, expr, tc.input, int32(34444+2*i), msg)
+			}
+			expr := bson.M{"$eq": bson.A{bson.M{"$arrayElemAt": bson.A{bson.A{1}, "$s"}}, 0}}
+			checkConversionFailure(t, ctx, c, expr, tc.input, 28691, "$arrayElemAt's second argument must be representable as a 32-bit integer: "+tc.rounded)
+			expr = bson.M{"$eq": bson.A{bson.M{"$slice": bson.A{bson.A{1}, "$s"}}, 0}}
+			checkConversionFailure(t, ctx, c, expr, tc.input, 28726, "Second argument to $slice can't be represented as a 32-bit integer: "+tc.rounded)
+		})
+	}
+}

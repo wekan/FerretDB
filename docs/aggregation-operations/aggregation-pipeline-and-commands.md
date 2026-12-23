@@ -456,6 +456,14 @@ Constant array operands are folded for operators including `$indexOfArray`,
 evaluate when a document reaches the projection. FerretDB checks the estimated
 `$range` allocation against a 100 MiB limit before generating values.
 
+For example, `{ $project: { sequence: { $range: ["$lo", "$hi", "$step"] } } }`
+produces `sequence: [1, 3, 5]` for `{ lo: 1, hi: 6, step: 2 }`.
+The end is exclusive. A negative step generates a descending sequence.
+FerretDB checks the start, end and step in order for each document. If
+no rows match, a field-dependent range such as `{ $range: ["$lo", 5, 0] }`
+does not raise a zero-step error. A fully constant `{ $range: [1, 5, 0] }`
+raises 34449 even on empty input.
+
 `$indexOfArray` validates a constant input before reading documents, even
 when the search value or bounds refer to fields. A null input returns null.
 Bounds must be nonnegative integral 32-bit values. The search compares whole
