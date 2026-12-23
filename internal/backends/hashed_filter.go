@@ -687,12 +687,14 @@ func UnionPathCondition(field, expr, condition string) string {
 // UnionRangeBound describes one necessary comparison. Keep the original
 // value for ordered BSON keys and a wider endpoint for native SQL numbers.
 type UnionRangeBound struct {
-	Operator string
-	Value    any
-	SQL      string
-	Endpoint float64
-	Text     []byte
-	Date     bool
+	Operator   string
+	Value      any
+	SQL        string
+	Endpoint   float64
+	Text       []byte
+	Date       bool
+	QuotedOnly bool
+	AllFinite  bool
 }
 
 // OrdinaryUnionRange extracts positive comparisons from an expanded arm.
@@ -748,6 +750,11 @@ func OrdinaryUnionRange(index IndexInfo, branch *types.Document) (string, []Unio
 					continue
 				}
 				if math.IsNaN(n) || math.IsInf(n, 0) {
+					// NaN matches only NaN on inclusive comparisons. A bound
+					// beyond binary64 either admits every finite JSON number
+					// or none. Decimal128 and nonfinite doubles are quoted.
+					quotedOnly := math.IsNaN(n) || math.IsInf(n, 1) && sql == ">=" || math.IsInf(n, -1) && sql == "<="
+					bounds = append(bounds, UnionRangeBound{Operator: op, Value: value, QuotedOnly: quotedOnly, AllFinite: !quotedOnly})
 					continue
 				}
 				// JSON renderers and SQL casts can round differently. Widen
@@ -758,6 +765,7 @@ func OrdinaryUnionRange(index IndexInfo, branch *types.Document) (string, []Unio
 				}
 				n = math.Nextafter(n, direction)
 				if math.IsInf(n, 0) {
+					bounds = append(bounds, UnionRangeBound{Operator: op, Value: value, AllFinite: true})
 					continue
 				}
 				bounds = append(bounds, UnionRangeBound{Operator: op, Value: value, SQL: sql, Endpoint: n, Date: date})
@@ -794,4 +802,16 @@ func UnionTextRange(bounds []UnionRangeBound, decoded string, marker func() stri
 		args = append(args, bound.Text)
 	}
 	return strings.Join(checks, " AND "), args
+}
+
+// UnionNumericArms decides which SJSON representations can match before
+// allocating placeholders. A quoted-only bound rules out finite scalar
+// numbers even if a different bound would normally need a SQL parameter.
+func UnionNumericArms(bounds []UnionRangeBound) (finite, quoted bool) {
+	finite = true
+	for _, bound := range bounds {
+		finite = finite && !bound.QuotedOnly
+		quoted = quoted || !bound.Date
+	}
+	return finite, quoted
 }

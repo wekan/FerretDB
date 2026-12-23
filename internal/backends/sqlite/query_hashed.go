@@ -229,14 +229,23 @@ func unionRangeCondition(field string, bounds []backends.UnionRangeBound) (strin
 	}
 	var checks []string
 	var args []any
-	var numeric bool
+	finite, quoted := backends.UnionNumericArms(bounds)
 	for _, bound := range bounds {
-		numeric = numeric || !bound.Date
+		if !finite || bound.AllFinite {
+			continue
+		}
 		checks = append(checks, "CAST("+expr+" AS REAL) "+bound.SQL+" ?")
 		args = append(args, bound.Endpoint)
 	}
-	arms := []string{"(" + expr + " >= '-' AND " + expr + " < ':' AND " + strings.Join(checks, " AND ") + ")", "(" + expr + " >= '[' AND " + expr + " < '\\')"}
-	if numeric {
+	arms := []string{"(" + expr + " >= '[' AND " + expr + " < '\\')"}
+	if finite {
+		numbers := expr + " >= '-' AND " + expr + " < ':'"
+		if len(checks) > 0 {
+			numbers += " AND " + strings.Join(checks, " AND ")
+		}
+		arms = append(arms, "("+numbers+")")
+	}
+	if quoted {
 		arms = append(arms, "("+expr+" >= '\"' AND "+expr+" < '#')")
 	}
 	return backends.UnionPathCondition(field, expr, "("+strings.Join(arms, " OR ")+")"), args

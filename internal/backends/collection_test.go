@@ -906,9 +906,23 @@ func TestHashUnion(t *testing.T) {
 		require.Nil(t, values)
 	}
 	idx = backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "score"}}}
-	for _, predicate := range []any{doc("$not", doc("$gt", int32(7))), doc("$gt", math.NaN()), doc("$elemMatch", doc("$gt", int32(7))), must.NotFail(types.NewDocument("literal", true, "$gt", int32(7)))} {
+	for _, predicate := range []any{doc("$not", doc("$gt", int32(7))), doc("$elemMatch", doc("$gt", int32(7))), must.NotFail(types.NewDocument("literal", true, "$gt", int32(7)))} {
 		_, bounds := backends.OrdinaryUnionRange(idx, doc("score", predicate))
 		require.Empty(t, bounds)
+	}
+	for _, tc := range []struct {
+		op     string
+		value  any
+		quoted bool
+	}{
+		{"$gte", math.NaN(), true}, {"$gt", math.Inf(1), true}, {"$lte", math.Inf(-1), true},
+		{"$lt", math.Inf(1), false}, {"$gt", math.Inf(-1), false}, {"$lte", math.MaxFloat64, false},
+		{"$gte", must.NotFail(primitive.ParseDecimal128("1E+6144")), true},
+	} {
+		_, bounds := backends.OrdinaryUnionRange(idx, doc("score", doc(tc.op, tc.value)))
+		require.Len(t, bounds, 1)
+		require.Equal(t, tc.quoted, bounds[0].QuotedOnly)
+		require.Equal(t, !tc.quoted, bounds[0].AllFinite)
 	}
 	arms := must.NotFail(types.NewArray(doc("score", doc("$gte", int32(4))), doc("score", doc("$lt", int32(5)))))
 	_, bounds := backends.OrdinaryUnionRange(idx, doc("$and", arms))

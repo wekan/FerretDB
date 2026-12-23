@@ -1173,11 +1173,18 @@ func TestRangeHashUnion(t *testing.T) {
 	require.NoError(t, err)
 	date := time.UnixMilli(4000).UTC()
 	oid := func(n byte) primitive.ObjectID { return primitive.ObjectID{11: n} }
+	dec := func(s string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return d
+	}
 	for i, score := range []any{
 		1, 4, 4.5, 5, decimal, bson.A{1, 8}, date, date.Add(time.Millisecond), nil, "4", int64(9007199254740993), int64(9007199254740992),
 		"a", "a ", "a\n", "aé", "aΩ", "b", bson.A{"A", "z"},
 		oid(1), oid(2), oid(3), oid(2).Hex(), bson.A{oid(0), oid(4)},
 		"abcdefghijklmnop1", "abcdefghijklmnop2",
+		math.NaN(), dec("NaN"), math.Inf(-1), dec("-1E+6144"), -math.MaxFloat64,
+		math.MaxFloat64, dec("1E+6144"), math.Inf(1), dec("Infinity"), "NaN", bson.A{0, math.Inf(1)},
 	} {
 		v := 7.9
 		if i == 0 || i == 2 {
@@ -1199,14 +1206,22 @@ func TestRangeHashUnion(t *testing.T) {
 		operand bson.M
 		want    []int32
 	}{
-		{bson.M{"$gt": 4, "$lt": 5}, []int32{1, 3, 5, 6}},
-		{bson.M{"$gte": decimal, "$lte": 5}, []int32{1, 3, 4, 5, 6}},
+		{bson.M{"$gt": 4, "$lt": 5}, []int32{1, 3, 5, 6, 37}},
+		{bson.M{"$gte": decimal, "$lte": 5}, []int32{1, 3, 4, 5, 6, 37}},
 		{bson.M{"$gte": date, "$lt": date.Add(time.Millisecond)}, []int32{1, 3, 7}},
-		{bson.M{"$gt": int64(9007199254740992)}, []int32{1, 3, 11}},
+		{bson.M{"$gt": int64(9007199254740992)}, []int32{1, 3, 11, 32, 33, 34, 35, 37}},
 		{bson.M{"$gt": "a", "$lte": "aé"}, []int32{1, 3, 14, 15, 16, 19, 25, 26}},
 		{bson.M{"$gte": "a\n", "$lt": "a "}, []int32{1, 3, 15, 19}},
 		{bson.M{"$gt": "abcdefghijklmnop1", "$lte": "abcdefghijklmnop2"}, []int32{1, 3, 19, 26}},
 		{bson.M{"$gt": oid(1), "$lt": oid(3)}, []int32{1, 3, 21, 24}},
+		{bson.M{"$gt": math.NaN()}, []int32{1, 3}},
+		{bson.M{"$lte": dec("NaN")}, []int32{1, 3, 27, 28}},
+		{bson.M{"$lt": dec("-1E+6144")}, []int32{1, 3, 29}},
+		{bson.M{"$gte": math.Inf(1)}, []int32{1, 3, 34, 35, 37}},
+		{bson.M{"$gt": dec("1E+6144"), "$lte": dec("Infinity")}, []int32{1, 3, 34, 35, 37}},
+		{bson.M{"$gt": math.Inf(-1), "$lte": -math.MaxFloat64}, []int32{1, 3, 30, 31}},
+		{bson.M{"$gte": math.MaxFloat64, "$lt": math.Inf(1)}, []int32{1, 3, 32, 33, 37}},
+		{bson.M{"$gte": math.Inf(1), "$lt": int32(1)}, []int32{1, 3, 37}},
 	} {
 		filter := bson.M{"tenant": "a", "$or": bson.A{bson.M{"score": tc.operand}, bson.M{"v": 7.1}}}
 		cur, err := c.Find(ctx, filter, options.Find().SetSort(bson.D{{"_id", 1}}))

@@ -273,14 +273,22 @@ func unionRangeCondition(p *metadata.Placeholder, field string, bounds []backend
 	}
 	var checks []string
 	var args []any
-	var numeric bool
+	finite, quoted := backends.UnionNumericArms(bounds)
 	for _, bound := range bounds {
-		numeric = numeric || !bound.Date
+		if !finite || bound.AllFinite {
+			continue
+		}
 		checks = append(checks, expr+" "+bound.SQL+" "+p.Next()+"::jsonb")
 		args = append(args, string(must.NotFail(sjson.MarshalSingleValue(bound.Endpoint))))
 	}
-	arms := []string{"(" + strings.Join(checks, " AND ") + ")", "(" + expr + " >= '[null]'::jsonb AND " + expr + " < '{}'::jsonb)"}
-	if numeric {
+	arms := []string{"(" + expr + " >= '[null]'::jsonb AND " + expr + " < '{}'::jsonb)"}
+	if finite {
+		if len(checks) == 0 {
+			checks = append(checks, "jsonb_typeof("+expr+") = 'number'")
+		}
+		arms = append(arms, "("+strings.Join(checks, " AND ")+")")
+	}
+	if quoted {
 		arms = append(arms, "("+expr+" >= '\"\"'::jsonb AND "+expr+" < '0'::jsonb)")
 	}
 	return backends.UnionPathCondition(field, expr, "("+strings.Join(arms, " OR ")+")"), args

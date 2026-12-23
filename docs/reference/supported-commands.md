@@ -3233,8 +3233,13 @@ db.users.find({
 The range matches both `4.5` and the array `[1, 8]`. Separate elements
 can satisfy the two comparisons. Use `$elemMatch` to require both bounds
 on one element. SQL includes endpoint candidates for the exact BSON
-comparison. Nonfinite bounds and bounds that cannot be widened to a
-finite double stay in the BSON filter.
+comparison. The planner also handles NaN, infinity and Decimal128 bounds
+outside the finite double range. It keeps candidates for the exact BSON
+check without binding a nonfinite SQL number.
+
+For example, `{ score: { $gt: NumberDecimal("1E+6144") } }` matches
+positive infinity. A strict comparison against NaN matches nothing.
+Both `$gte` and `$lte` against NaN match double and Decimal128 NaN.
 
 For example, with `{ email: "hashed" }` and `{ handle: 1 }`, the following
 query combines a hashed lookup with a half-open string range.

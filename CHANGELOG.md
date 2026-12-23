@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Plan mixed hashed and ordinary index queries with NaN, infinity, and
+  Decimal128 range bounds beyond the double range. Preserve array matches
+  when separate elements satisfy the two endpoints.
+
 - Combine hashed equality with string and ObjectID ranges in `$or` queries.
   Compare string bytes independently of SQL collation and JSON escaping.
   Recheck BSON types and full values for shared prefixes and array matches.
