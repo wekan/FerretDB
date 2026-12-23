@@ -233,10 +233,10 @@ newest push, and the platforms each test image publishes from its registry.
   for pipeline updates. Double identity preserves NaN payloads and signed
   zero for new writes. The local journals use BSON delta sizes to choose
   between nested deltas, complete values, and replacement events.
-  Verify remaining change-stream match rewrites beyond metadata comparisons,
-  membership, negation, standalone metadata predicates, and nested `$cmp` in `$expr`
-  (including binary literals and explicit constants) and positive scalar, type, and regex predicates after
-  `$redact`, including eligible parts of same-field conjunctions. Paths
+  Verify change-stream metadata rewrites for scoped variables in
+  `$let` and `$map` and for date expressions in `$expr`. Check additional
+  predicates after `$redact` beyond scalar, type and regex comparisons
+  and eligible parts of same-field conjunctions. Paths
   with all-digit components stay after redaction. Scalar `$all`,
   `$elemMatch`, and `$mod` can participate in the early filter.
   Binary bit tests can also participate. Verify remaining redaction-safe

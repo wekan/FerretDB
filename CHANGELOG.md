@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Filter change stream events before required image lookup errors using
+  nested metadata expressions in `$expr`, including string, regex, type,
+  conditional, array and arithmetic operators. Defer input-dependent
+  expression errors until the field values are available.
 - Verify that a pending deployment watch can finish its authorized batch
   after revocation and that the next request is denied. Test resumption
   on SQLite and PostgreSQL and add `bash build.sh test-watch-replica`

@@ -967,6 +967,22 @@ Metadata-only `$expr` filters support standalone predicates, direct
 comparisons, membership, and negation. Metadata-only `$cmp` also works as a comparison
 operand. Comparisons and membership accept binary values such
 as collection UUIDs, as well as explicit `$literal` and `$const` operands.
+
+For example, the following stage can exclude updates before FerretDB
+requests a required image, even if the collection has no images enabled.
+
+```js
+{ $match: { $expr: { $eq: [{ $toUpper: "$operationType" }, "INSERT"] } } }
+```
+
+The early check can follow nested string, regex, arithmetic, array, type
+and conditional expressions over metadata, including direct projection
+aliases and paths such as `$$ROOT.operationType`. An independent comparison
+in `$and` can exclude an event even when another comparison reads an image.
+A `$cond` that references an image in either branch stays after image lookup.
+Events that pass the early check still raise error 47 if a required image
+is missing.
+
 After `$redact`, metadata filters can still exclude an event using positive
 scalar comparisons, `$type`, `$regex` with options, or `$in` with scalar
 values and regular expressions. A membership list containing null stays

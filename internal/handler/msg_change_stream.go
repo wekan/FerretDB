@@ -361,34 +361,88 @@ func changeMetadataSource(path string, prefix []aggregations.Stage, redactSafe b
 	}
 }
 
-// changeMetadataBooleanExpr rewrites a standalone boolean value or a metadata
-// expression. Bare values are kept out of partial logical branch extraction.
-func changeMetadataBooleanExpr(value any, prefix []aggregations.Stage, partial bool) any {
-	switch value := value.(type) {
-	case bool:
-		return value
+// changeMetadataValue rewrites a complete deterministic expression. An
+// image-dependent operand prevents moving the enclosing expression, even
+// inside an array, a named argument or an unselected conditional branch.
+func changeMetadataValue(value any, prefix []aggregations.Stage) any {
+	switch v := value.(type) {
 	case string:
-		if ref, ok := strings.CutPrefix(value, "$"); ok {
-			if path, ok := changeMetadataSource(ref, prefix, false); ok {
-				return "$" + path
+		if !strings.HasPrefix(v, "$") {
+			return v
+		}
+		ref := strings.TrimPrefix(v, "$")
+		for _, root := range []string{"$$ROOT.", "$$CURRENT."} {
+			if suffix, ok := strings.CutPrefix(v, root); ok {
+				ref = suffix
+				break
 			}
 		}
-	case *types.Document:
-		if value.Len() == 1 && (value.Has("$literal") || value.Has("$const")) {
-			return value
+		if path, ok := changeMetadataSource(ref, prefix, false); ok {
+			return "$" + path
 		}
-		if expr := changeMetadataExpr(value, prefix, partial); expr != nil {
+	case *types.Array:
+		out := types.MakeArray(v.Len())
+		for i := range v.Len() {
+			item := changeMetadataValue(must.NotFail(v.Get(i)), prefix)
+			if item == nil {
+				return nil
+			}
+			out.Append(item)
+		}
+		return out
+	case *types.Document:
+		if v.Len() == 1 && (v.Has("$literal") || v.Has("$const")) {
+			return v
+		}
+		out := types.MakeDocument(v.Len())
+		for _, key := range v.Keys() {
+			if strings.HasPrefix(key, "$") {
+				switch key {
+				case "$and", "$or", "$not", "$eq", "$ne", "$lt", "$lte", "$gt", "$gte", "$cmp", "$in",
+					"$cond", "$ifNull", "$switch", "$type", "$isArray", "$isNumber", "$size", "$arrayElemAt",
+					"$concat", "$strLenBytes", "$strLenCP", "$toUpper", "$toLower", "$regexMatch", "$regexFind", "$regexFindAll",
+					"$abs", "$add", "$subtract", "$multiply", "$divide", "$mod", "$toString", "$toBool":
+				default:
+					return nil
+				}
+			}
+			item := changeMetadataValue(must.NotFail(v.Get(key)), prefix)
+			if item == nil {
+				return nil
+			}
+			out.Set(key, item)
+		}
+		return out
+	default:
+		// BSON null has its own type. Go nil signals an unsafe rewrite.
+		return value
+	}
+	return nil
+}
+
+func changeMetadataBooleanExpr(value any, prefix []aggregations.Stage, partial bool) any {
+	if moved := changeMetadataValue(value, prefix); moved != nil {
+		return moved
+	}
+	if partial {
+		if expr := changeMetadataExpr(value, prefix, true); expr != nil {
 			return expr
 		}
 	}
 	return nil
 }
 
-// changeMetadataExpr preserves aggregation comparison semantics across
-// BSON types, arrays and missing values.
+// Only operator documents participate in partial logical extraction.
+// Bare field predicates may move when the whole expression is independent.
 func changeMetadataExpr(value any, prefix []aggregations.Stage, partial bool) *types.Document {
 	expr, ok := value.(*types.Document)
 	if !ok || expr.Len() != 1 {
+		return nil
+	}
+	if moved, ok := changeMetadataValue(expr, prefix).(*types.Document); ok {
+		return moved
+	}
+	if !partial {
 		return nil
 	}
 	name := expr.Command()
@@ -396,75 +450,29 @@ func changeMetadataExpr(value any, prefix []aggregations.Stage, partial bool) *t
 	if !ok || operands.Len() == 0 {
 		return nil
 	}
-	out := types.MakeArray(operands.Len())
+	var out *types.Array
 	switch name {
 	case "$and", "$or":
-		out = changeMetadataExprBranches(operands, prefix, name == "$and" && partial, partial)
+		out = changeMetadataExprBranches(operands, prefix, name == "$and", true)
 	case "$not":
 		if operands.Len() != 1 {
 			return nil
 		}
-		child := must.NotFail(operands.Get(0))
-		if doc, ok := child.(*types.Document); ok && doc.Len() == 1 && doc.Command() == "$or" {
-			if branches, ok := must.NotFail(doc.Get("$or")).(*types.Array); ok {
-				if moved := changeMetadataExprBranches(branches, prefix, partial, false); moved != nil && moved.Len() != 0 {
-					out.Append(must.NotFail(types.NewDocument("$or", moved)))
-				}
-			}
-		} else if moved := changeMetadataBooleanExpr(child, prefix, false); moved != nil {
-			out.Append(moved)
-		}
-	case "$eq", "$ne", "$lt", "$lte", "$gt", "$gte", "$cmp", "$in":
-		if operands.Len() != 2 {
+		child, ok := must.NotFail(operands.Get(0)).(*types.Document)
+		if !ok || child.Len() != 1 || !child.Has("$or") {
 			return nil
 		}
-		for i := range operands.Len() {
-			operand := must.NotFail(operands.Get(i))
-			if literal, ok := operand.(*types.Document); ok && literal.Len() == 1 &&
-				(literal.Has("$literal") || literal.Has("$const")) {
-				if name == "$in" && i == 1 {
-					if _, ok := must.NotFail(literal.Get(literal.Command())).(*types.Array); !ok {
-						return nil
-					}
-				}
-				out.Append(literal)
-				continue
-			}
-			if name == "$in" && i == 1 {
-				values, ok := operand.(*types.Array)
-				if !ok {
-					return nil
-				}
-				for j := range values.Len() {
-					value := must.NotFail(values.Get(j))
-					if !changeMetadataScalar(value) {
-						return nil
-					}
-					if ref, ok := value.(string); ok && strings.HasPrefix(ref, "$") {
-						return nil
-					}
-				}
-			} else if ref, ok := operand.(string); ok && strings.HasPrefix(ref, "$") {
-				path, ok := changeMetadataSource(ref[1:], prefix, false)
-				if !ok {
-					return nil
-				}
-				operand = "$" + path
-			} else if nested, ok := operand.(*types.Document); ok && nested.Has("$cmp") {
-				cmp := changeMetadataExpr(nested, prefix, false)
-				if cmp == nil {
-					return nil
-				}
-				operand = cmp
-			} else if !changeMetadataScalar(operand) {
-				return nil
-			}
-			out.Append(operand)
+		branches, ok := must.NotFail(child.Get("$or")).(*types.Array)
+		if !ok {
+			return nil
 		}
-	default:
-		return nil
+		moved := changeMetadataExprBranches(branches, prefix, true, false)
+		if moved.Len() == 0 {
+			return nil
+		}
+		out = must.NotFail(types.NewArray(must.NotFail(types.NewDocument("$or", moved))))
 	}
-	if out == nil || out.Len() == 0 {
+	if out.Len() == 0 {
 		return nil
 	}
 	return must.NotFail(types.NewDocument(name, out))

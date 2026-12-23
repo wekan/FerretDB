@@ -87,7 +87,11 @@ func (e *expr) validateExpr(ctx context.Context, exprValue any) error {
 			}
 			_, err = processOperatorContext(ctx, op, nil, false)
 			if err != nil {
-				// TODO https://github.com/FerretDB/FerretDB/issues/3129
+				// An empty input can cause a runtime type error for a valid
+				// field expression. Check syntax and constant operands separately.
+				if _, constant, foldErr := FoldConstantExpressionContext(ctx, exprValue); foldErr == nil && !constant {
+					return ValidateExpressionSyntax(ctx, exprValue)
+				}
 				return processExprOperatorErrors(err, e.errArgument)
 			}
 
