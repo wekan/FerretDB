@@ -28,6 +28,9 @@ func computeWindowPercentile(ctx context.Context, part, outputs []*types.Documen
 	if err != nil {
 		return err
 	}
+	if !out.window.removesRows() {
+		return computeGrowingPercentile(ctx, part, outputs, out, sortValues)
+	}
 	type observation struct {
 		value   float64
 		numeric bool
@@ -87,6 +90,44 @@ func computeWindowPercentile(ctx context.Context, part, outputs []*types.Documen
 		if lo > hi {
 			previousLo, previousHi = 0, -1
 		}
+	}
+	return nil
+}
+
+// Growing frames share a left edge. Evaluate each input once as the right edge advances.
+func computeGrowingPercentile(ctx context.Context, part, outputs []*types.Document, out windowOutput, sortValues []any) error {
+	var digest operators.PercentileDigest
+	next := 0
+	var result any
+	for i := range part {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, hi, err := frameBounds(i, len(part), out.window, sortValues)
+		if err != nil {
+			return err
+		}
+		dirty := result == nil
+		for ; next <= hi; next++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			value, err := operators.EvaluateExpressionContext(ctx, out.percentile.Input, part[next])
+			if err != nil {
+				return err
+			}
+			if n, ok := operators.PercentileNumber(value); ok {
+				digest.Add(n)
+				dirty = true
+			}
+		}
+		if dirty {
+			result, err = out.percentile.Approximate(ctx, &digest)
+			if err != nil {
+				return err
+			}
+		}
+		outputs[i].Set(out.field, result)
 	}
 	return nil
 }

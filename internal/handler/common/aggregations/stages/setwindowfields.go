@@ -441,11 +441,7 @@ func parseWindowOutput(ctx context.Context, field string, v any, sortFields int)
 		if err != nil {
 			return nil, err
 		}
-		if window.removesRows() {
-			out.percentile = spec
-		} else {
-			out.selection = accumulators.NewPercentileAccumulator(spec)
-		}
+		out.percentile = spec
 
 	case isRankSelection(opName):
 		selection, err := accumulators.NewWindowRankSelection(opName, opValue)

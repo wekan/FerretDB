@@ -21,6 +21,7 @@ import (
 	"github.com/cockroachdb/apd/v3"
 	"github.com/stretchr/testify/require"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -120,7 +121,7 @@ func TestWindowCancellationNestedInput(t *testing.T) {
 	zero, _ := newCalculusValue(int32(0))
 	one, _ := newCalculusValue(int32(1))
 	stage := setWindowFields{partitionBy: input}
-	for _, name := range []string{"partition", "shift", "integral", "derivative", "scaler", "covariance", "movingAverage", "$first", "$last", "$push", "$sum"} {
+	for _, name := range []string{"partition", "shift", "integral", "derivative", "scaler", "covariance", "movingAverage", "$first", "$last", "$push", "$sum", "$percentile"} {
 		t.Run(name, func(t *testing.T) {
 			run := func(ctx context.Context) error {
 				outputs := []*types.Document{types.MakeDocument(1)}
@@ -150,6 +151,9 @@ func TestWindowCancellationNestedInput(t *testing.T) {
 					return computeCovariance(ctx, docs, outputs, out)
 				case "movingAverage":
 					return computeExpMovingAvg(ctx, docs, outputs, out)
+				case "$percentile":
+					out.percentile = &operators.PercentileSpec{Input: input}
+					return computeWindowPercentile(ctx, docs, outputs, out)
 				case "$sum":
 					out.op, out.input = name, input
 					return stage.computeAccumulator(ctx, docs, outputs, out)

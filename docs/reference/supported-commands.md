@@ -3806,10 +3806,10 @@ the first in `$setWindowFields`. FerretDB follows that distinction.
 A client that constructs a JavaScript object can discard repeated keys
 before sending the command.
 
-For `$sum`, `$avg`, `$stdDevPop` and `$stdDevSamp` in
+For `$sum`, `$avg`, `$stdDevPop`, `$stdDevSamp`, `$median` and `$percentile` in
 `$setWindowFields`, each output evaluates its input once per contributing
 row in each partition. Frames that start at `"unbounded"` keep a running
-total or deviation. For example, the following query draws a sample
+total, deviation or percentile digest. For example, the following query draws a sample
 only for an active reading. An inactive reading leaves the previous
 total unchanged. A new sensor starts a fresh total.
 

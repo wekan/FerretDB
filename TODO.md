@@ -54,7 +54,8 @@ newest push, and the platforms each test image publishes from its registry.
   for growing and sliding frames, ranked selection
   operand ordering and tied rows in groups and windows,
   evaluation of selection, array and set inputs in overlapping frames,
-  and numeric operand reuse in growing and whole-partition frames,
+  numeric operand reuse in growing and whole-partition frames,
+  growing median and percentile sample reuse,
   `$shift` option validation, folding and missing defaults,
   linear interpolation and carry-forward input binding,
   and the partition keys and dotted outputs covered for `$setWindowFields`

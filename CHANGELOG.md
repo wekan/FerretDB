@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Keep one running digest per output and partition for growing
+  `$median` and `$percentile` windows. Adding a row no longer resamples
+  earlier `$rand` inputs. Rows beyond the frame remain unevaluated.
 - Evaluate each numeric window input once per output and partition for
   `$sum`, `$avg`, `$stdDevPop` and `$stdDevSamp`. Growing frames reuse
   the running result and retain earlier `$rand` samples. Whole partitions

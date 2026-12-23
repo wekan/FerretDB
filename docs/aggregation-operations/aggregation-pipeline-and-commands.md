@@ -1030,6 +1030,12 @@ with an unbounded lower edge use nearest ranks for small samples and a
 bounded t-digest for large ones. Estimates on large samples may differ
 slightly from MongoDB's.
 
+For a window such as `documents: ["unbounded", "current"]`, each output
+keeps its own digest for the partition. Each row contributes at most once,
+so an input containing `$rand` keeps its original value as the frame grows.
+With `documents: ["unbounded", -1]`, the first frame is empty and the last
+row never enters the digest.
+
 ```javascript
 db.stations.aggregate([
   { $group: {

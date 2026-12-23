@@ -3752,9 +3752,15 @@ func TestWindowNumericInputs(t *testing.T) {
 	}
 	_, err := c.InsertMany(ctx, docs)
 	require.NoError(t, err)
-	for _, op := range []string{"$sum", "$avg", "$stdDevPop", "$stdDevSamp"} {
+	for _, op := range []string{"$sum", "$avg", "$stdDevPop", "$stdDevSamp", "$median", "$percentile"} {
 		t.Run(op, func(t *testing.T) {
 			input := bson.M{"$cond": bson.A{bson.M{"$eq": bson.A{"$k", 0}}, bson.M{"$rand": bson.M{}}, nil}}
+			if op == "$median" || op == "$percentile" {
+				input = bson.M{"input": input, "method": "approximate"}
+				if op == "$percentile" {
+					input["p"] = bson.A{0, 0.5, 1}
+				}
+			}
 			out := bson.M{
 				"whole":   bson.M{op: input},
 				"growing": bson.M{op: input, "window": bson.M{"documents": bson.A{"unbounded", "current"}}},
@@ -3772,7 +3778,15 @@ func TestWindowNumericInputs(t *testing.T) {
 					if name == "growing" {
 						first++
 					}
-					require.IsType(t, float64(0), rows[first][name])
+					if op == "$percentile" {
+						require.IsType(t, bson.A{}, rows[first][name])
+						require.Len(t, rows[first][name], 3)
+						for _, value := range rows[first][name].(bson.A) {
+							require.IsType(t, float64(0), value)
+						}
+					} else {
+						require.IsType(t, float64(0), rows[first][name])
+					}
 					for j := first + 1; j < start+4; j++ {
 						require.Equal(t, rows[first][name], rows[j][name], "%s frame row %d", name, j)
 					}
@@ -3827,5 +3841,58 @@ func TestWindowNumericInputs(t *testing.T) {
 		require.Len(t, rows, 8)
 		require.Equal(t, int32(0), rows[0]["total"])
 		require.Equal(t, 1.0/7, rows[1]["total"])
+	}
+}
+
+// TestWindowPercentileGrowth covers empty frames, ignored samples and
+// successive reads of a digest after it starts compacting observations.
+func TestWindowPercentileGrowth(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	decimal, err := primitive.ParseDecimal128("1.2")
+	require.NoError(t, err)
+	values := []any{nil, math.NaN(), decimal, 4, math.Inf(1), math.NaN(), math.Inf(-1)}
+	var docs []any
+	for i, v := range values {
+		docs = append(docs, bson.M{"_id": i, "v": v, "part": 0})
+	}
+	for i := 1; i <= 500; i++ {
+		docs = append(docs, bson.M{"_id": i + 10, "v": i, "part": 1})
+	}
+	_, err = c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	field := func(op string, end any) bson.M {
+		spec := bson.M{"input": "$v", "method": "approximate"}
+		if op == "$percentile" {
+			spec["p"] = bson.A{0, 0.5, 1}
+		}
+		return bson.M{op: spec, "window": bson.M{"documents": bson.A{"unbounded", end}}}
+	}
+	stage := bson.M{"partitionBy": "$part", "sortBy": bson.M{"_id": 1}, "output": bson.M{
+		"p": field("$percentile", "current"), "previous": field("$percentile", -1), "m": field("$median", "current"),
+	}}
+	cur, err := c.Aggregate(ctx, bson.A{bson.M{"$setWindowFields": stage}, bson.M{"$sort": bson.M{"_id": 1}}})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, len(docs))
+	empty := bson.A{nil, nil, nil}
+	want := []bson.A{empty, empty, {1.2, 1.2, 1.2}, {1.2, 1.2, 4.0}, {1.2, 4.0, math.Inf(1)}, {1.2, 4.0, math.Inf(1)}, {math.Inf(-1), 1.2, math.Inf(1)}}
+	for i, row := range rows {
+		previous := any(empty)
+		if i != 0 && i != len(values) {
+			previous = rows[i-1]["p"]
+		}
+		require.Equal(t, previous, row["previous"], "row %d", i)
+		sample := row["p"].(bson.A)
+		require.Equal(t, sample[1], row["m"])
+		if i < len(want) {
+			require.Equal(t, want[i], sample)
+			continue
+		}
+		count := i - len(values) + 1
+		require.Equal(t, 1.0, sample[0])
+		require.Equal(t, float64(count), sample[2])
+		require.InDelta(t, float64((count+1)/2), sample[1], math.Max(1, 0.03*float64(count)))
 	}
 }
