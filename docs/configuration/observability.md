@@ -573,7 +573,12 @@ A document with pairs `("a", 3)`, `("a", 3)` and `("b", 1)` contributes
 two keys. The first pair matches two branches and appears twice, but
 counts once. A document with `("a", 1)` and `("b", 3)` contributes zero.
 Separate `$elemMatch` clauses can match different elements. The profiler
-does not combine them into a single compound bound.
+does not combine them into a single compound bound. When object
+`$elemMatch` clauses are nested, the innermost shared clause binds
+sibling fields. For example, an outer match on `orders` and an inner
+match on `items` can constrain both `orders.items.code` and
+`orders.items.qty`. Repeated matching pairs across orders contribute
+one distinct key per document.
 
 For example, consider an index on `{ tenant: 1, group: 1, score: 1 }`.
 One group lists 35 allowed tenant and group pairs. Another lists 35

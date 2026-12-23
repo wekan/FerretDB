@@ -3277,3 +3277,49 @@ func TestProfilerSiblingKeys(t *testing.T) {
 	require.NoError(t, db.Collection("system.profile").FindOne(ctx, bson.M{"op": "query"}).Decode(&row))
 	require.EqualValues(t, 2, row["keysExamined"], "%v", row)
 }
+
+// TestProfilerNestedKeys verifies that projection and profiling select
+// the same tuple when both the outer and inner arrays use $elemMatch.
+func TestProfilerNestedKeys(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) {
+		t.Skip("requires hinted ordinary index scans")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	item := func(code string, qty int) bson.M { return bson.M{"code": code, "qty": qty} }
+	order := func(items ...any) bson.M { return bson.M{"items": items} }
+	split := order(item("a", 1), item("b", 3))
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"orders": bson.A{split}},
+		bson.M{"orders": bson.A{split, order(item("a", 3), item("a", 3))}},
+	})
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"orders.items.code", 1}, {"orders.items.qty", 1}}, Options: options.Index().SetName("pairs")})
+	require.NoError(t, err)
+	filter := bson.M{"orders": bson.M{"$elemMatch": bson.M{"items": bson.M{"$elemMatch": item("a", 3)}}}}
+	opts := options.Find().SetHint("pairs")
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	cur, err := c.Find(ctx, filter, opts)
+	require.NoError(t, err)
+	var got []bson.M
+	require.NoError(t, cur.All(ctx, &got))
+	require.Len(t, got, 1)
+	orders := got[0]["orders"]
+	require.Len(t, orders, 2)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	var row bson.M
+	require.NoError(t, db.Collection("system.profile").FindOne(ctx, bson.M{"op": "query"}).Decode(&row))
+	require.EqualValues(t, 1, row["keysExamined"], "%v", row)
+	cur, err = c.Find(ctx, filter, opts.SetReturnKey(true))
+	require.NoError(t, err)
+	got = nil
+	require.NoError(t, cur.All(ctx, &got))
+	want := bson.M{"orders.items.code": "a", "orders.items.qty": int32(3)}
+	require.Equal(t, []bson.M{want}, got)
+	projection := bson.M{"_id": 0, "orders": 1, "key": bson.M{"$meta": "indexKey"}}
+	cur, err = c.Find(ctx, filter, options.Find().SetHint("pairs").SetProjection(projection))
+	require.NoError(t, err)
+	got = nil
+	require.NoError(t, cur.All(ctx, &got))
+	require.Equal(t, []bson.M{{"key": want, "orders": orders}}, got)
+}

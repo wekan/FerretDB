@@ -215,7 +215,7 @@ func projectionPrefix(filter *types.Document, keys []backends.IndexKeyPair) (equ
 			break
 		}
 		bound++
-		if scope != "" {
+		if scope.clause != nil {
 			break
 		}
 		switch value := v.(type) {
@@ -426,16 +426,22 @@ func indexCondition(filter *types.Document, field string) any {
 	return nil
 }
 
-// keyCondition returns a field bound and the path of its outermost
-// $elemMatch. An outer array condition alone cannot correlate inner siblings.
-func keyCondition(filter *types.Document, field string) (any, string) {
+// elementScope identifies the innermost $elemMatch. Separate clauses
+// on the same path can match different elements.
+type elementScope struct {
+	path   string
+	clause *types.Document
+}
+
+// keyCondition returns a field bound and its enclosing element scope.
+func keyCondition(filter *types.Document, field string) (any, elementScope) {
 	if v := indexCondition(filter, field); v != nil {
 		if expr, ok := v.(*types.Document); ok {
 			if elem := indexCondition(expr, "$elemMatch"); elem != nil {
-				return elem, field
+				return elem, elementScope{field, expr}
 			}
 		}
-		return v, ""
+		return v, elementScope{}
 	}
 	for prefix := field; ; {
 		i := strings.LastIndexByte(prefix, '.')
@@ -446,12 +452,16 @@ func keyCondition(filter *types.Document, field string) (any, string) {
 		outer, _ := indexCondition(filter, prefix).(*types.Document)
 		elem, _ := indexCondition(outer, "$elemMatch").(*types.Document)
 		if elem != nil {
-			if v, _ := keyCondition(elem, field[i+1:]); v != nil {
-				return v, prefix
+			if v, scope := keyCondition(elem, field[i+1:]); v != nil {
+				if scope.clause != nil {
+					scope.path = prefix + "." + scope.path
+					return v, scope
+				}
+				return v, elementScope{prefix, outer}
 			}
 		}
 	}
-	return nil, ""
+	return nil, elementScope{}
 }
 
 // indexKeyAlternatives describes a union of intervals on one field. An unbounded
@@ -496,12 +506,15 @@ func indexPredicate(keys []backends.IndexKeyPair, filter *types.Document) func([
 
 func projectionPredicate(keys []backends.IndexKeyPair, filter *types.Document, p *FindParams, mismatch bool) func([]any) bool {
 	var tests []*types.Document
-	type boundPath struct{ field, scope string }
+	type boundPath struct {
+		field string
+		scope elementScope
+	}
 	roots := map[string]boundPath{}
 	for _, key := range keys {
 		v, scope := keyCondition(filter, key.Field)
 		root, _, _ := strings.Cut(key.Field, ".")
-		if prior, seen := roots[root]; seen && (scope == "" || prior.scope != scope || !sharesBoundPath(key.Field, prior.field, scope)) {
+		if prior, seen := roots[root]; seen && (scope.clause == nil || prior.scope != scope || !sharesBoundPath(key.Field, prior.field, scope.path)) {
 			break
 		}
 		roots[root] = boundPath{key.Field, scope}
@@ -511,7 +524,7 @@ func projectionPredicate(keys []backends.IndexKeyPair, filter *types.Document, p
 			}
 			break
 		}
-		if expr, ok := v.(*types.Document); ok && scope == "" && expr.Len() > 1 {
+		if expr, ok := v.(*types.Document); ok && scope.clause == nil && expr.Len() > 1 {
 			// Without $elemMatch two range conditions may refer to different elements.
 			for _, op := range []string{"$lt", "$lte"} {
 				if upper := indexCondition(expr, op); upper != nil {
@@ -1653,45 +1666,65 @@ func (b *profileKeyBranch) accepts(ctx context.Context, doc *types.Document) (bo
 	return true, nil
 }
 
-// profileBoundFields exposes immediate children of an object $elemMatch
-// for index-prefix validation. The original filter still drives keyCondition
-// so sibling tests retain their common array scope.
-func profileBoundFields(filter *types.Document) (*types.Document, map[string]string) {
+// profileBoundFields exposes indexed leaves for prefix validation while
+// preserving the identity of each enclosing object $elemMatch.
+func profileBoundFields(filter *types.Document) (*types.Document, map[string]*types.Document) {
 	fields := filter
-	var scopes map[string]string
+	var scopes map[string]*types.Document
+	var expand func(string, *types.Document) bool
+	expand = func(parent string, child *types.Document) bool {
+		if _, dup := child.DuplicateKey(); dup {
+			return false
+		}
+		for _, name := range child.Keys() {
+			path := parent + "." + name
+			if name == "" || strings.HasPrefix(name, "$") || strings.Contains(name, ".") || fields.Has(path) {
+				return false
+			}
+			operand, _ := child.Get(name)
+			if nested := profileElement(operand); nested != nil {
+				if !expand(path, nested) {
+					return false
+				}
+				continue
+			}
+			if d, ok := operand.(*types.Document); ok && d.Has("$elemMatch") {
+				return false
+			}
+			fields.Set(path, operand)
+			scopes[path] = child
+		}
+		return true
+	}
 	for _, field := range filter.Keys() {
 		raw, _ := filter.Get(field)
-		expr, ok := raw.(*types.Document)
-		if !ok || expr.Len() != 1 || !expr.Has("$elemMatch") {
+		child := profileElement(raw)
+		if child == nil {
 			continue
-		}
-		value, _ := expr.Get("$elemMatch")
-		child, ok := value.(*types.Document)
-		if !ok || child.Len() == 0 || strings.HasPrefix(child.Command(), "$") {
-			continue
-		}
-		if _, dup := child.DuplicateKey(); dup {
-			return nil, nil
 		}
 		if scopes == nil {
-			scopes = make(map[string]string)
+			scopes = make(map[string]*types.Document)
 			fields = filter.DeepCopy()
 		}
 		fields.Remove(field)
-		for _, name := range child.Keys() {
-			path := field + "." + name
-			if name == "" || strings.HasPrefix(name, "$") || strings.Contains(name, ".") || fields.Has(path) {
-				return nil, nil
-			}
-			operand, _ := child.Get(name)
-			if d, ok := operand.(*types.Document); ok && d.Has("$elemMatch") {
-				return nil, nil
-			}
-			fields.Set(path, operand)
-			scopes[path] = field
+		if !expand(field, child) {
+			return nil, nil
 		}
 	}
 	return fields, scopes
+}
+
+func profileElement(raw any) *types.Document {
+	expr, ok := raw.(*types.Document)
+	if !ok || expr.Len() != 1 || !expr.Has("$elemMatch") {
+		return nil
+	}
+	value, _ := expr.Get("$elemMatch")
+	child, ok := value.(*types.Document)
+	if !ok || child.Len() == 0 || strings.HasPrefix(child.Command(), "$") {
+		return nil
+	}
+	return child
 }
 
 func compileProfileBranch(p *FindParams, index *backends.IndexInfo, decoded []string) *profileKeyBranch {
@@ -1737,7 +1770,7 @@ func compileProfileBranch(p *FindParams, index *backends.IndexInfo, decoded []st
 		return nil
 	}
 	var scalarRanges []profileRange
-	roots := map[string]string{}
+	roots := map[string]*types.Document{}
 	for i, k := range index.Key {
 		// Explicit bounds describe stored hash values. Equality lookups
 		// instead rely on the backend's confirmed bucket and prefix.
@@ -1757,7 +1790,7 @@ func compileProfileBranch(p *FindParams, index *backends.IndexInfo, decoded []st
 			continue
 		}
 		scope := scopes[k.Field]
-		if prior, seen := roots[root]; seen && (scope == "" || prior != scope) {
+		if prior, seen := roots[root]; seen && (scope == nil || prior != scope) {
 			return nil
 		}
 		roots[root] = scope
@@ -1775,7 +1808,7 @@ func compileProfileBranch(p *FindParams, index *backends.IndexInfo, decoded []st
 				}
 			}
 			if profileRangeExpression(expr) {
-				if !scoped && scope == "" && expr.Len() == 2 {
+				if !scoped && scope == nil && expr.Len() == 2 {
 					scalarRanges = append(scalarRanges, profileRange{path: strings.Split(k.Field, "."), filter: must.NotFail(types.NewDocument(k.Field, expr))})
 				}
 				continue

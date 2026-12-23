@@ -586,3 +586,29 @@ func TestProfileFindKeysSiblingElements(t *testing.T) {
 		require.Nil(t, FindKeyCounter(&FindParams{Filter: bad}, idx, nil), "%v", bad)
 	}
 }
+
+func TestProfileFindKeysNestedElements(t *testing.T) {
+	doc := func(kv ...any) *types.Document { return must.NotFail(types.NewDocument(kv...)) }
+	arr := func(v ...any) *types.Array { return must.NotFail(types.NewArray(v...)) }
+	idx := &backends.IndexInfo{Name: "pairs", Key: []backends.IndexKeyPair{{Field: "orders.items.code"}, {Field: "orders.items.qty"}}}
+	pair := func(code string, qty int32) *types.Document { return doc("code", code, "qty", qty) }
+	elem := func(field string, child *types.Document) *types.Document { return doc(field, doc("$elemMatch", child)) }
+	filter := elem("orders", elem("items", pair("a", 3)))
+	pred := indexPredicate(idx.Key, filter)
+	require.True(t, pred([]any{"a", int32(3)}))
+	require.False(t, pred([]any{"a", int32(1)}))
+	count := FindKeyCounter(&FindParams{Filter: filter}, idx, nil)
+	require.NotNil(t, count)
+	row := doc("orders", arr(doc("items", arr(pair("a", 1), pair("b", 3))), doc("items", arr(pair("a", 3), pair("a", 3)))))
+	n, err := count(t.Context(), row)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	// A common outer element alone cannot correlate nested siblings.
+	outer := elem("orders", doc("items.code", "a", "items.qty", int32(3)))
+	require.True(t, indexPredicate(idx.Key, outer)([]any{"a", int32(1)}))
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: outer}, idx, nil))
+	// Separate inner clauses can select different items at the same path.
+	separate := doc("$and", arr(elem("orders", elem("items", doc("code", "a"))), elem("orders.items", doc("qty", int32(3)))))
+	require.True(t, indexPredicate(idx.Key, separate)([]any{"a", int32(1)}))
+	require.Nil(t, FindKeyCounter(&FindParams{Filter: separate}, idx, nil))
+}

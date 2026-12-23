@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve nested object `$elemMatch` bounds for sibling fields in
+  `returnKey`, `$meta: "indexKey"`, locale-aware index selection and
+  profiler key counts. Keep separate clauses on the same path independent.
+
 - Count distinct compound index entries for sibling fields inside
   one object `$elemMatch`. Preserve the element scope across overlapping
   `$or` branches, including queries evaluated in separate groups.

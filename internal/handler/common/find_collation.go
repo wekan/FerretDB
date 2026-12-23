@@ -270,7 +270,10 @@ func (p *FindParams) SelectCollatedIndex(qp *backends.QueryParams, indexes []bac
 		var rank projectionRank
 		eligible := true
 		var predicates []func(string) bool
-		type pathScope struct{ field, scope string }
+		type pathScope struct {
+			field string
+			scope elementScope
+		}
 		roots := map[string]pathScope{}
 		for j, key := range idx.Key {
 			if key.Hashed || key.Text || key.Sphere2D || key.Plane2D {
@@ -284,7 +287,7 @@ func (p *FindParams) SelectCollatedIndex(qp *backends.QueryParams, indexes []bac
 			// $elemMatch at their immediate parent guarantees correlation.
 			root, _, _ := strings.Cut(key.Field, ".")
 			value, scope := keyCondition(p.Filter, key.Field)
-			if prior, ok := roots[root]; ok && (scope == "" || prior.scope != scope || !sharesBoundPath(key.Field, prior.field, scope)) {
+			if prior, ok := roots[root]; ok && (scope.clause == nil || prior.scope != scope || !sharesBoundPath(key.Field, prior.field, scope.path)) {
 				continue
 			}
 			roots[root] = pathScope{key.Field, scope}

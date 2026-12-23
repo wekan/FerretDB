@@ -1403,6 +1403,18 @@ Separate dotted predicates can match different elements. For a nested
 array such as `groups.items`, put `$elemMatch` on `groups.items` to
 combine bounds for `groups.items.sku` and `groups.items.price`.
 An outer match on `groups` alone leaves the inner elements independent.
+You can also nest the two array conditions. With an index on
+`{ "groups.items.sku": 1, "groups.items.price": 1 }`, this query selects
+the pair `(1, 4)` even when an earlier item has SKU 1 and price 2.
+
+```javascript
+db.orders.find({
+  groups: { $elemMatch: {
+    items: { $elemMatch: { sku: 1, price: 4 } }
+  } }
+}).hint({ "groups.items.sku": 1, "groups.items.price": 1 }).returnKey()
+```
+
 
 For ordinary indexes sharing a leading field, `returnKey` and
 `$meta: "indexKey"` favor the longest consecutive equality prefix.
