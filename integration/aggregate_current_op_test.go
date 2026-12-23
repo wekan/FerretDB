@@ -889,10 +889,45 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 			require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{global}}}).Err())
 		}
 		change(grantCatalog)
+		defer change(revokeCatalog)
 		more = open(observer, deployment, "$cmd.aggregate")
-		next(observer, more, 4)
+		// Wait for BeginBatch, after authorization. A pending batch uses
+		// its original grants, but the following request must see revocation.
+		idle := func() bool {
+			cur, err := observer.Aggregate(ctx, bson.A{
+				bson.M{"$currentOp": bson.M{"idleCursors": true}},
+				bson.M{"$match": bson.M{"type": "idleCursor", "cursor.cursorId": more[0].Value}},
+			})
+			require.NoError(t, err)
+			defer cur.Close(ctx)
+			found := cur.Next(ctx)
+			require.NoError(t, cur.Err())
+			return found
+		}
+		require.True(t, idle())
+		more[2].Value = 8000
+		result := make(chan error, 1)
+		var pending struct{ Cursor struct{ NextBatch []bson.M } }
+		wait, cancel := context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+		go func() { result <- observer.RunCommand(wait, more).Decode(&pending) }()
+		for deadline := time.Now().Add(4 * time.Second); idle(); {
+			require.True(t, time.Now().Before(deadline), "getMore never became active")
+			time.Sleep(20 * time.Millisecond)
+		}
 		change(revokeCatalog)
+		_, err = source.InsertOne(ctx, bson.M{"v": 4})
+		require.NoError(t, err)
+		require.NoError(t, <-result)
+		require.Len(t, pending.Cursor.NextBatch, 1)
+		event := pending.Cursor.NextBatch[0]
+		require.EqualValues(t, 4, event["fullDocument"].(bson.M)["v"])
 		denied(observer.RunCommand(ctx, more).Err())
+		resume := watch(1, true, event["_id"].(bson.M))
+		freshAdmin := reconnect.Database("admin")
+		denied(freshAdmin.RunCommand(ctx, resume).Err())
+		change(grantCatalog)
+		next(freshAdmin, open(freshAdmin, resume, "$cmd.aggregate"), 5)
 	})
 	t.Run("OperationalRoles", func(t *testing.T) {
 		local := client.Database(db.Name())

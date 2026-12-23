@@ -793,7 +793,8 @@ sales.runCommand({ grantRolesToUser: "observer", roles: ["orderObserver"] })
 A built-in read grant covering the watch also suffices. A pipeline
 filter on `ns` does not reduce the required scope. FerretDB checks grants
 when opening, explaining or resuming a watch and on every `getMore`.
-If access is revoked, the next request fails with error 13. After
+A `getMore` already waiting for an event can still deliver its batch
+after revocation. The next request fails with error 13. After
 access is restored, a newly authenticated client can reopen the same
 watch with `resumeAfter` and the last processed event token, provided
 the event history is still retained.
@@ -1127,6 +1128,18 @@ events. The document is empty when every reported path is unambiguous.
 For a field name containing a dot or a nested field name that looks like an
 array index, the path components distinguish numeric indexes from string keys.
 See the [MongoDB update event reference](https://www.mongodb.com/docs/manual/reference/change-events/update/).
+
+Run `bash build.sh test-watch-replica` to compare this behavior with
+MongoDB 8 and 9. The command needs Docker and local `mongo:8.0` and
+`mongo:9.0` images. It starts three replica members inside an isolated
+container for each version, revokes a deployment watch privilege during
+a pending request, checks the next request is denied, restores access
+and steps down the primary. A new client resumes with the previous token
+and verifies the insert made on the new primary.
+
+The FerretDB regression in `TestCustomDiagnosticRoles/WatchPrivileges`
+checks pending batches, revocation and resumption on SQLite and PostgreSQL.
+The primary election runs only in the MongoDB reference test.
 
 The Meteor reconnect regression can be run with `bash build.sh test-meteor`
 using Python 3 and the Meteor CLI. The test defaults to SQLite. Set

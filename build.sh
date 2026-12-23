@@ -30,6 +30,7 @@
 #   ./build.sh test-ibm-drivers        # opt-in Db2/Informix compatibility probes
 #   ./build.sh test-one <Test> [seq|par]   # one integration test (default parallel)
 #   ./build.sh test-proxy              # proxy TLS and wire translation tests
+#   ./build.sh test-watch-replica      # MongoDB 8 and 9 watch revocation and failover (Docker)
 #   ./build.sh test-meteor             # native Meteor change stream reconnect
 #
 #   ./build.sh test-db [backend [tag]]     # all databases, or one from test-db-list
@@ -1122,6 +1123,7 @@ case "${1:-}" in
   test-par)   shift; [ -n "${1:-}" ] && export TEST_PARALLEL="$1"; act_test par ;;
   test-one)   shift; act_test_one "${1:-}" "${2:-par}" ;;
   test-proxy) act_test_proxy ;;
+  test-watch-replica) bash "$ROOT/tests/watch-replica.sh" ;;
   test-meteor) act_test_meteor ;;
   test-oracle) act_test_sqlstore FERRETDB_ORACLE_URL Oracle oracle "${2:-}" ;;
   test-sqlserver) act_test_sqlstore FERRETDB_SQLSERVER_URL SQLServer sqlserver "${2:-}" ;;

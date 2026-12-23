@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Verify that a pending deployment watch can finish its authorized batch
+  after revocation and that the next request is denied. Test resumption
+  on SQLite and PostgreSQL and add `bash build.sh test-watch-replica`
+  for MongoDB 8 and 9 primary failover comparisons.
+
 - Support scoped `changeStream` grants alongside `find` for local SCRAM
   collection, database and deployment watches. Recheck both permissions
   when explaining or resuming a watch and before each cursor batch.

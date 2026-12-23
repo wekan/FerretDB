@@ -233,8 +233,6 @@ newest push, and the platforms each test image publishes from its registry.
   for pipeline updates. Double identity preserves NaN payloads and signed
   zero for new writes. The local journals use BSON delta sizes to choose
   between nested deltas, complete values, and replacement events.
-  Compare privilege revocation during an in-flight change-stream wait
-  with MongoDB replica sets, including failover and resumed deployment watches.
   Verify remaining change-stream match rewrites beyond metadata comparisons,
   membership, negation, standalone metadata predicates, and nested `$cmp` in `$expr`
   (including binary literals and explicit constants) and positive scalar, type, and regex predicates after
