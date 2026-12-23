@@ -4,6 +4,10 @@
 
 ## [v1.140.0](https://github.com/wekan/FerretDB/releases/tag/v1.140.0) (2026-12-23)
 
+- Narrow dotted `$lookup` equality and membership reads on PostgreSQL,
+  MySQL and MariaDB. Keep intermediate arrays for MongoDB path traversal
+  and preserve equivalent BSON numeric values at the leaf.
+
 - Filter Decimal128 candidates for correlated `$lookup` ranges on SQLite,
   PostgreSQL, MySQL and MariaDB without converting decimals to doubles.
   Existing data keeps its original encoding.
