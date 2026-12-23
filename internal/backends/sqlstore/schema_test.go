@@ -1696,9 +1696,38 @@ func testPeerIndexUsage(t *testing.T, ctx context.Context, db *sql.DB, dialect D
 			return cat.renameCollection(ctx, database, &backends.RenameCollectionParams{OldName: old, NewName: next, DropTarget: drop})
 		}))
 	}
+	// The collection and secondary index must belong to the same plan
+	// even when a peer reuses the namespace before accounting starts.
+	var automatic, hinted readPlan
+	filter := must.NotFail(types.NewDocument("a", "probe"))
+	_, _, err = reader.readIndex(ctx, &automatic, nil, filter, nil, nil, nil, false)
+	require.NoError(t, err)
+	_, _, err = reader.readIndex(ctx, &hinted, "a", filter, nil, nil, nil, false)
+	require.NoError(t, err)
+	automatic.add("a")
+	cold := *reader
+	cold.usage = &indexUsage{started: time.Now()}
 	rename(writer.name, "peer_moved", false)
 	create("a")
 	create("b")
+	captured := cold.prepareUsage(ctx, &automatic, cold.usageGeneration())
+	require.NotEmpty(t, hinted.identities["_id_"])
+	require.Equal(t, hinted.identities["_id_"], automatic.identities["_id_"])
+	require.Equal(t, hinted.identities["a"], automatic.identities["a"])
+	cold.recordUsage(captured, automatic)
+	for _, tc := range []struct {
+		name string
+		want int64
+	}{{writer.name, 0}, {"peer_moved", 1}} {
+		cold.name = tc.name
+		stats, err := cold.IndexAccessStats(ctx)
+		require.NoError(t, err)
+		got := map[string]int64{}
+		for _, entry := range stats {
+			got[entry.Index.Name] = entry.Ops
+		}
+		require.Equal(t, map[string]int64{"_id_": 0, "a": tc.want, "b": 0}, got)
+	}
 	query("b", nil)
 	check(0, 0, 1)
 	reader.name = "peer_moved"

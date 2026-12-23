@@ -193,10 +193,11 @@ func (c catalog) dropCollectionWithSnapshot(ctx context.Context, database, name 
 			return err
 		}
 		if expected != nil {
-			indexes, err := c.listIndexes(ctx, id, nil, nil)
+			indexes, err := c.indexDefinitions(ctx, id)
 			if err != nil {
 				return err
 			}
+			indexes = visibleIndexInfo(indexes, nil)
 			info := backends.CollectionInfo{UUID: options.UUID, CappedSize: options.CappedSize, Validation: options.Validation, CappedDocuments: options.CappedDocuments}
 			if !expected.Matches(info, indexes) {
 				return backends.ErrRenameTargetChanged

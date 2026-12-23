@@ -68,7 +68,7 @@ func (c *collection) ModifyIndex(ctx context.Context, expiration backends.IndexM
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "cannot modify the _id index")
 		}
 
-		indexes, err := (catalog{db: tx, dialect: c.dialect}).indexDefinitions(ctx, id, nil)
+		indexes, err := (catalog{db: tx, dialect: c.dialect}).indexDefinitions(ctx, id)
 		if err != nil {
 			return err
 		}

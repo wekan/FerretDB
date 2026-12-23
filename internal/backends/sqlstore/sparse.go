@@ -204,24 +204,11 @@ func (c *collection) preferredReadIndex(ctx context.Context, plan *readPlan, fil
 	if filter.Len() == 0 || len(exactDocumentIDs(filter)) != 0 {
 		return best, nil
 	}
-	p := c.dialect.bind
-	q := "SELECT i.definition FROM ferret_indexes i JOIN ferret_collections c ON c.collection_id=i.collection_id WHERE c.database_name=" + p(1) + " AND c.collection_name=" + p(2) + " AND i.equality_field IS NOT NULL"
-	rows, err := c.db.QueryContext(ctx, q, []byte(c.database), []byte(c.name))
+	indexes, _, err := c.readIndexCatalog(ctx, plan, true)
 	if err != nil {
 		return best, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return best, err
-		}
-		def, err := decodeIndex(raw)
-		if err != nil {
-			return best, err
-		}
-		index := def.IndexInfo
-		plan.identify(index.Name, def.UsageID)
+	for _, index := range indexes {
 		if index.Hidden || len(index.Key) == 0 || index.Collation != nil {
 			continue
 		}
@@ -262,7 +249,7 @@ func (c *collection) preferredReadIndex(ctx context.Context, plan *readPlan, fil
 		plan.candidates = candidates
 		plan.union = planHashUnion(candidates, hashFilter)
 	}
-	return best, rows.Err()
+	return best, nil
 }
 
 // An index can disappear or be recreated between planning and execution.

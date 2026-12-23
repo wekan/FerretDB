@@ -186,8 +186,14 @@ An instance detects another instance’s TTL and visibility edits or
 same-name index replacements when it next reads the index definition.
 A new collection UUID also separates the old and new `_id_` counters.
 For these changes, `accesses.since` can reflect the time this instance
-observed the change. Direct document-key probes and the first probe
-of an unfamiliar secondary index may need a separate UUID lookup.
+observed the change.
+
+Automatic and hinted secondary index plans read the collection UUID and
+index definitions in one SQL statement. If a peer renames a collection and
+reuses its name before the first probe is counted, the probe follows the
+UUID captured during planning. This records the logical plan. The document
+read runs separately and can see later changes. Direct document-key probes
+that bypass the index catalog still need a separate UUID lookup.
 
 When another instance renames a collection within the database, counters
 follow its UUID on the next indexed read or statistics request. If the old

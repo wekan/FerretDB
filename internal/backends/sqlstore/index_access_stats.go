@@ -53,24 +53,6 @@ func (p *readPlan) identify(name, id string) {
 	p.identities[name] = id
 }
 
-// A known secondary index identity also identifies its collection. Avoid
-// another catalog query on repeated probes of that index.
-func (c *collection) knownCollection(plan *readPlan) bool {
-	c.usage.Lock()
-	defer c.usage.Unlock()
-	current := c.usage.counters[namespace{c.database, c.name}]
-	if current == nil || current.uuid == "" {
-		return false
-	}
-	for name := range plan.used {
-		id := plan.identities[name]
-		if id == "" || id == "legacy" || current.counts[name].identity != id {
-			return false
-		}
-	}
-	return true
-}
-
 func (c *collection) prepareUsage(ctx context.Context, plan *readPlan, generation uint64) uint64 {
 	if c.usage == nil || len(plan.used) == 0 {
 		return generation
@@ -78,7 +60,8 @@ func (c *collection) prepareUsage(ctx context.Context, plan *readPlan, generatio
 	if id := plan.identities[backends.DefaultIndexName]; id != "" {
 		return c.followRename(ctx, id, generation)
 	}
-	if !plan.used[backends.DefaultIndexName] && c.knownCollection(plan) {
+	if !plan.used[backends.DefaultIndexName] {
+		plan.used = nil
 		return generation
 	}
 	p := c.dialect.bind

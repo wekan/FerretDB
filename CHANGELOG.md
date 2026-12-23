@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Read shared SQL collection UUIDs and index definitions together for
+  automatic queries, hints and index listings. Keep the first probe with
+  the original collection if a peer reuses its name during planning.
+  Thanks to xet7.
 - Protect shared SQL `$indexStats` counters from delayed queries after
   another instance replaces an index. Keep counting unchanged indexes
   in the same query and retry conflicting statistics reads. Thanks to xet7.

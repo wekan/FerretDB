@@ -100,31 +100,63 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 }
 
 func (c *collection) listIndexesForPlan(ctx context.Context, params *backends.ListIndexesParams, plan *readPlan) (*backends.ListIndexesResult, error) {
-	catalog := catalog{db: c.db, dialect: c.dialect}
-	id, err := catalog.collectionID(ctx, c.database, c.name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
-	}
+	indexes, options, err := c.readIndexCatalog(ctx, plan, false)
 	if err != nil {
 		return nil, err
 	}
-	indexes, err := catalog.listIndexes(ctx, id, params, plan)
-	if err != nil {
-		return nil, err
-	}
-	options, err := catalog.optionsByCollectionID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	plan.identify(backends.DefaultIndexName, options.UUID)
-	return &backends.ListIndexesResult{Indexes: indexes, TextIndexMetadata: true, Validation: options.Validation}, nil
+	return &backends.ListIndexesResult{Indexes: visibleIndexInfo(indexes, params), TextIndexMetadata: true, Validation: options.Validation}, nil
 }
 
-func (c catalog) listIndexes(ctx context.Context, id int64, params *backends.ListIndexesParams, plan *readPlan) ([]backends.IndexInfo, error) {
-	indexes, err := c.indexDefinitions(ctx, id, plan)
-	if err != nil {
-		return nil, err
+// Read the collection UUID and index versions together. A separate name lookup
+// can resolve to a different collection after a concurrent rename or drop.
+// Keep a row for collections with only the implicit document key.
+func (c *collection) readIndexCatalog(ctx context.Context, plan *readPlan, equalityOnly bool) ([]backends.IndexInfo, collectionOptions, error) {
+	var options collectionOptions
+	p := c.dialect.bind
+	q := "SELECT c.options, i.definition FROM ferret_collections c LEFT JOIN ferret_indexes i ON i.collection_id=c.collection_id"
+	if equalityOnly {
+		q += " AND i.equality_field IS NOT NULL"
 	}
+	q += " WHERE c.database_name=" + p(1) + " AND c.collection_name=" + p(2)
+	rows, err := c.db.QueryContext(ctx, q, []byte(c.database), []byte(c.name))
+	if err != nil {
+		return nil, options, err
+	}
+	defer rows.Close()
+	var indexes []backends.IndexInfo
+	found := false
+	for rows.Next() {
+		var raw, definition []byte
+		if err := rows.Scan(&raw, &definition); err != nil {
+			return nil, options, err
+		}
+		if !found {
+			if err := json.Unmarshal(raw, &options); err != nil {
+				return nil, options, err
+			}
+			plan.identify(backends.DefaultIndexName, options.UUID)
+			found = true
+		}
+		if definition == nil {
+			continue
+		}
+		def, err := decodeIndex(definition)
+		if err != nil {
+			return nil, options, err
+		}
+		plan.identify(def.Name, def.UsageID)
+		indexes = append(indexes, def.IndexInfo)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, options, err
+	}
+	if !found && !equalityOnly {
+		return nil, options, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+	}
+	return indexes, options, nil
+}
+
+func visibleIndexInfo(indexes []backends.IndexInfo, params *backends.ListIndexesParams) []backends.IndexInfo {
 	if params == nil || !params.CatalogOrder {
 		for i := range indexes {
 			indexes[i].CatalogOrder = 0
@@ -139,10 +171,10 @@ func (c catalog) listIndexes(ctx context.Context, id int64, params *backends.Lis
 		Name: backends.DefaultIndexName, Key: []backends.IndexKeyPair{{Field: "_id"}}, Unique: true,
 	})
 	slices.SortFunc(indexes, func(a, b backends.IndexInfo) int { return strings.Compare(a.Name, b.Name) })
-	return indexes, nil
+	return indexes
 }
 
-func (c catalog) indexDefinitions(ctx context.Context, id int64, plan *readPlan) ([]backends.IndexInfo, error) {
+func (c catalog) indexDefinitions(ctx context.Context, id int64) ([]backends.IndexInfo, error) {
 	rows, err := c.db.QueryContext(ctx,
 		"SELECT definition FROM ferret_indexes WHERE collection_id = "+c.dialect.bind(1), id)
 	if err != nil {
@@ -160,7 +192,6 @@ func (c catalog) indexDefinitions(ctx context.Context, id int64, plan *readPlan)
 		if err != nil {
 			return nil, err
 		}
-		plan.identify(def.Name, def.UsageID)
 		indexes = append(indexes, def.IndexInfo)
 	}
 	return indexes, rows.Err()
@@ -173,7 +204,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 		p := c.dialect.bind
 		query := "INSERT INTO ferret_indexes (collection_id, index_key, equality_field, definition) VALUES (" +
 			p(1) + ", " + p(2) + ", " + p(3) + ", " + p(4) + ")"
-		definitions, err := (catalog{db: tx, dialect: c.dialect}).indexDefinitions(ctx, id, nil)
+		definitions, err := (catalog{db: tx, dialect: c.dialect}).indexDefinitions(ctx, id)
 		if err != nil {
 			return err
 		}
