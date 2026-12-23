@@ -141,11 +141,11 @@ func (f *filter) processWithContext(ctx context.Context, doc *types.Document) (a
 			n, err := exactIntegerOperand(limitValue)
 			if err != nil || n < math.MinInt32 || n > math.MaxInt32 {
 				return nil, handlererrors.NewCommandErrorMsg(327391,
-					fmt.Sprintf("$filter: limit must be represented as a 32-bit integral value: %s", types.FormatAnyValue(limitValue)))
+					fmt.Sprintf("$filter: limit must be represented as a 32-bit integral value: %s", expressionDiagnostic(limitValue)))
 			}
 			if n < 1 {
 				return nil, handlererrors.NewCommandErrorMsg(327392,
-					fmt.Sprintf("$filter: limit must be greater than 0: %s", types.FormatAnyValue(limitValue)))
+					fmt.Sprintf("$filter: limit must be greater than 0: %s", expressionDiagnostic(limitValue)))
 			}
 
 			limit = n

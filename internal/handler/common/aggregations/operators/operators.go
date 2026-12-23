@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -225,6 +226,59 @@ func newOperatorContext(ctx context.Context, doc *types.Document) (Operator, err
 			operator,
 			fmt.Sprintf("Unrecognized expression %s", quoteDiagnostic(operator)),
 		)
+	}
+}
+
+// expressionDiagnostic uses aggregation Value formatting in execution
+// errors, including the exception embedded in document validation failures.
+func expressionDiagnostic(value any) string {
+	var out strings.Builder
+	writeExpressionDiagnostic(&out, value)
+	return out.String()
+}
+
+func writeExpressionDiagnostic(out *strings.Builder, value any) {
+	switch v := value.(type) {
+	case *types.Document:
+		out.WriteByte('{')
+		iter := v.Iterator()
+		defer iter.Close()
+		for i := range v.Len() {
+			k, child, err := iter.Next()
+			must.NoError(err)
+			if i > 0 {
+				out.WriteString(", ")
+			}
+			out.WriteString(k)
+			out.WriteString(": ")
+			writeExpressionDiagnostic(out, child)
+		}
+		out.WriteByte('}')
+	case *types.Array:
+		out.WriteByte('[')
+		for i := range v.Len() {
+			if i > 0 {
+				out.WriteString(", ")
+			}
+			writeExpressionDiagnostic(out, must.NotFail(v.Get(i)))
+		}
+		out.WriteByte(']')
+	case types.CodeWithScope:
+		fmt.Fprintf(out, "CodeWScope(%q, ", v.Code)
+		writeScopeValue(out, v.Scope, true)
+		out.WriteByte(')')
+	case types.Binary:
+		out.WriteString(binaryDiagnostic(v))
+	case types.ObjectID:
+		fmt.Fprintf(out, "%x", v[:])
+	case types.MinKeyType:
+		out.WriteString("MinKey")
+	case types.MaxKeyType:
+		out.WriteString("MaxKey")
+	case float64, types.Decimal128, time.Time:
+		out.WriteString(must.NotFail(coerceExpressionString(v)))
+	default:
+		out.WriteString(types.FormatAnyValue(v))
 	}
 }
 

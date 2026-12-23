@@ -480,7 +480,7 @@ func substrCodePointBound(value any, name string, typeCode, rangeCode handlererr
 	n, err := handlerparams.GetWholeNumberParam(value)
 	if err != nil || n < math.MinInt32 || n > math.MaxInt32 {
 		return 0, handlererrors.NewCommandErrorMsg(rangeCode,
-			fmt.Sprintf("$substrCP: %s cannot be represented as a 32-bit integral value: %s", name, types.FormatAnyValue(value)))
+			fmt.Sprintf("$substrCP: %s cannot be represented as a 32-bit integral value: %s", name, expressionDiagnostic(value)))
 	}
 	return n, nil
 }
@@ -750,7 +750,7 @@ func (o *trim) processWithContext(ctx context.Context, doc *types.Document) (any
 	if !isString {
 		return nil, handlererrors.NewCommandErrorMsg(50699,
 			fmt.Sprintf("%s requires its input to be a string, got %s (of type %s) instead.",
-				o.name, types.FormatAnyValue(input), handlerparams.AliasFromType(input)))
+				o.name, expressionDiagnostic(input), handlerparams.AliasFromType(input)))
 	}
 
 	cutset := defaultTrimChars
@@ -766,7 +766,7 @@ func (o *trim) processWithContext(ctx context.Context, doc *types.Document) (any
 		if !isString {
 			return nil, handlererrors.NewCommandErrorMsg(50700,
 				fmt.Sprintf("%s requires 'chars' to be a string, got %s (of type %s) instead.",
-					o.name, types.FormatAnyValue(chars), handlerparams.AliasFromType(chars)))
+					o.name, expressionDiagnostic(chars), handlerparams.AliasFromType(chars)))
 		}
 
 	}
@@ -1081,7 +1081,7 @@ func (o *replace) processWithContext(ctx context.Context, doc *types.Document) (
 		if !isNull && !isString {
 			return nil, handlererrors.NewCommandErrorMsg(
 				field.code,
-				fmt.Sprintf("%s requires that '%s' be a string, found: %s", o.name, field.key, types.FormatAnyValue(values[i])),
+				fmt.Sprintf("%s requires that '%s' be a string, found: %s", o.name, field.key, expressionDiagnostic(values[i])),
 			)
 		}
 		null = null || isNull

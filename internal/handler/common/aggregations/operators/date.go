@@ -646,7 +646,7 @@ func (o *dateFromString) processWithContext(ctx context.Context, doc *types.Docu
 	}
 	s, ok := sv.(string)
 	if !ok {
-		return o.errorResult(ctx, doc, handlererrors.NewCommandErrorMsg(conversionFailure, fmt.Sprintf("$dateFromString requires that 'dateString' be a string, found: %s with value %s", handlerparams.AliasFromType(sv), types.FormatAnyValue(sv))))
+		return o.errorResult(ctx, doc, handlererrors.NewCommandErrorMsg(conversionFailure, fmt.Sprintf("$dateFromString requires that 'dateString' be a string, found: %s with value %s", handlerparams.AliasFromType(sv), expressionDiagnostic(sv))))
 	}
 	if nullOption {
 		return types.Null, nil

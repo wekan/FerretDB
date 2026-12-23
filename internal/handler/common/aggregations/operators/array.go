@@ -968,7 +968,7 @@ func (o *zip) processWithContext(ctx context.Context, doc *types.Document) (any,
 		arr, ok := elem.(*types.Array)
 		if !ok {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrZipInputType,
-				fmt.Sprintf("$zip found a non-array expression in input: %s", types.FormatAnyValue(elem)))
+				fmt.Sprintf("$zip found a non-array expression in input: %s", expressionDiagnostic(elem)))
 		}
 
 		arrays[i] = arr

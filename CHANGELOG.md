@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Format rejected expression values in string, array and date errors
+  using MongoDB 8.0 aggregation conventions. Preserve Decimal128 scale
+  and nested field order in validation error 121. Redact sensitive,
+  encrypted and oversized binary values inside arrays and documents.
+
 - Match MongoDB 8.0.40 error ordering for dynamic `$regexMatch`,
   `$regexFind` and `$regexFindAll` operands. Evaluate input, pattern
   and options before checking their types. Preserve early compilation

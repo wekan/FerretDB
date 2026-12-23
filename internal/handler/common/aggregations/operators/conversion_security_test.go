@@ -402,7 +402,14 @@ func TestBinaryConversionDiagnostics(t *testing.T) {
 		{Subtype: 8, B: []byte{0xff}},
 		{B: make([]byte, 1025)},
 	} {
-		_, err := decodeBinary(b, "uuid")
+		scope, err := types.NewDocument("data", b)
+		require.NoError(t, err)
+		scoped := types.CodeWithScope{Code: "return data", Scope: scope}
+		require.Contains(t, expressionDiagnostic(scoped), "<redacted>")
+		text, err := convertCompositeString(scoped)
+		require.NoError(t, err)
+		require.NotContains(t, text, "<redacted>")
+		_, err = decodeBinary(b, "uuid")
 		require.ErrorContains(t, err, "<redacted>")
 		require.NotContains(t, err.Error(), "FF")
 	}

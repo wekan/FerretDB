@@ -1090,6 +1090,20 @@ Modulo by zero returns `Location16610` (16610) for integers and
 domain errors include the offending value. For example, a base of
 Decimal128 `1.00` produces `Location28759` even if the argument is NaN.
 
+When `$replaceOne`, `$replaceAll`, the trim operators, `$substrCP`,
+`$zip`, `$reduce`, `$filter`, `$mergeObjects`, `$dateFromParts` or
+`$dateFromString` reports an invalid operand value, the nested message
+can include the rejected document or array. For example, passing an
+object as `$replaceOne.input` yields `Location51746`. The message can
+end with `found: {name: "hello", items: [1.2300, 1.23457, null]}`.
+Here the first number is Decimal128 with its original scale and the
+second is a double rounded to six significant digits.
+
+FerretDB escapes special characters in string values. It redacts
+binary subtypes 6 and 8 and binary payloads over 1,024 bytes, including
+those nested in objects and arrays. Other binary values appear as
+hexadecimal, for example `BinData(0, "00FF")`.
+
 For string inputs, integer conversion distinguishes missing digits,
 trailing characters and overflow. Decimal conversion also reports
 underflow. ObjectId conversion checks for 24 bytes before reporting the

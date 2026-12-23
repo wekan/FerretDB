@@ -120,7 +120,7 @@ func (r *reduce) processWithContext(ctx context.Context, doc *types.Document) (a
 
 	arr, ok := input.(*types.Array)
 	if !ok {
-		return nil, handlererrors.NewCommandErrorMsg(40080, fmt.Sprintf("$reduce requires that 'input' be an array, found: %s", types.FormatAnyValue(input)))
+		return nil, handlererrors.NewCommandErrorMsg(40080, fmt.Sprintf("$reduce requires that 'input' be an array, found: %s", expressionDiagnostic(input)))
 	}
 
 	// A missing accumulator remains observable through $type on the

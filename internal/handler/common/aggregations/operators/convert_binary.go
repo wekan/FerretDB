@@ -196,8 +196,12 @@ func decodeBinaryNumber(input types.Binary, code handlerparams.TypeCode, order b
 
 // Avoid exposing encrypted and sensitive payloads or expanding large
 // binary values into unbounded diagnostic strings.
+func redactBinaryDiagnostic(input types.Binary) bool {
+	return input.Subtype == types.BinaryEncrypted || input.Subtype == 8 || len(input.B) > 1024
+}
+
 func binaryDiagnostic(input types.Binary) string {
-	if input.Subtype == types.BinaryEncrypted || input.Subtype == 8 || len(input.B) > 1024 {
+	if redactBinaryDiagnostic(input) {
 		return fmt.Sprintf("BinData(%d, <redacted>)", input.Subtype)
 	}
 	return fmt.Sprintf(`BinData(%d, "%X")`, input.Subtype, input.B)

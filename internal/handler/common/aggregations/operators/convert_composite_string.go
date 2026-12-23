@@ -84,7 +84,7 @@ func writeCompositeString(out *strings.Builder, value any, depth int) error {
 	case types.CodeWithScope:
 		var text strings.Builder
 		fmt.Fprintf(&text, `CodeWScope(%q, `, value.Code)
-		writeScopeValue(&text, value.Scope)
+		writeScopeValue(&text, value.Scope, false)
 		text.WriteByte(')')
 		writeCompositeQuoted(out, text.String())
 	case types.MinKeyType:
@@ -135,7 +135,7 @@ func writeCompositeString(out *strings.Builder, value any, depth int) error {
 
 // CodeWScope embeds BSON display text. Quote the complete result only
 // once, after rendering the scope with its original field order.
-func writeScopeValue(out *strings.Builder, value any) {
+func writeScopeValue(out *strings.Builder, value any, diagnostic bool) {
 	switch v := value.(type) {
 	case *types.Document:
 		out.WriteByte('{')
@@ -146,7 +146,7 @@ func writeScopeValue(out *strings.Builder, value any) {
 			out.WriteByte(' ')
 			out.WriteString(k)
 			out.WriteString(": ")
-			writeScopeValue(out, must.NotFail(v.Get(k)))
+			writeScopeValue(out, must.NotFail(v.Get(k)), diagnostic)
 		}
 		if v.Len() > 0 {
 			out.WriteByte(' ')
@@ -159,7 +159,7 @@ func writeScopeValue(out *strings.Builder, value any) {
 				out.WriteByte(',')
 			}
 			out.WriteByte(' ')
-			writeScopeValue(out, must.NotFail(v.Get(i)))
+			writeScopeValue(out, must.NotFail(v.Get(i)), diagnostic)
 		}
 		if v.Len() > 0 {
 			out.WriteByte(' ')
@@ -167,7 +167,7 @@ func writeScopeValue(out *strings.Builder, value any) {
 		out.WriteByte(']')
 	case types.CodeWithScope:
 		fmt.Fprintf(out, "CodeWScope( %s, ", v.Code)
-		writeScopeValue(out, v.Scope)
+		writeScopeValue(out, v.Scope, diagnostic)
 		out.WriteByte(')')
 	case types.DBPointer:
 		fmt.Fprintf(out, "DBRef('%s',%x)", v.Namespace, v.ID[:])
@@ -183,6 +183,10 @@ func writeScopeValue(out *strings.Builder, value any) {
 			out.WriteString(string(v))
 		}
 	case types.Binary:
+		if diagnostic && redactBinaryDiagnostic(v) {
+			out.WriteString(binaryDiagnostic(v))
+			return
+		}
 		b := v.B
 		if v.Subtype == types.BinaryUUID && len(b) == 16 {
 			fmt.Fprintf(out, `UUID("%x-%x-%x-%x-%x")`, b[:4], b[4:6], b[6:8], b[8:10], b[10:])

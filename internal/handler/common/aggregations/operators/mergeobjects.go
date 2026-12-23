@@ -82,6 +82,6 @@ func MergeObjectInto(ctx context.Context, result *types.Document, value any, inv
 	default:
 		return handlererrors.NewCommandErrorMsgWithArgument(invalidInputCode,
 			fmt.Sprintf("$mergeObjects requires object inputs, but input %s is of type %s",
-				types.FormatAnyValue(value), handlerparams.AliasFromType(value)), "$mergeObjects")
+				expressionDiagnostic(value), handlerparams.AliasFromType(value)), "$mergeObjects")
 	}
 }

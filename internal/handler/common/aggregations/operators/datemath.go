@@ -311,7 +311,7 @@ func (o *dateFromParts) partValue(ctx context.Context, key string, def int64, do
 
 	n, err := exactIntegerOperand(v)
 	if err != nil {
-		return 0, false, handlererrors.NewCommandErrorMsg(40515, fmt.Sprintf("'%s' must evaluate to an integer, found %s with value %s", key, handlerparams.AliasFromType(v), types.FormatAnyValue(v)))
+		return 0, false, handlererrors.NewCommandErrorMsg(40515, fmt.Sprintf("'%s' must evaluate to an integer, found %s with value %s", key, handlerparams.AliasFromType(v), expressionDiagnostic(v)))
 	}
 	switch key {
 	case "year", "isoWeekYear":

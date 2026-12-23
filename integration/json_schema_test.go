@@ -1689,3 +1689,45 @@ func TestExpressionOrdinalDates(t *testing.T) {
 		}
 	}
 }
+
+// TestExpressionValueFailures checks the exception inside write error 121.
+func TestExpressionValueFailures(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 0})
+	require.NoError(t, err)
+	decimal, err := primitive.ParseDecimal128("1.2300")
+	require.NoError(t, err)
+	value := bson.D{{"name", "hello"}, {"items", bson.A{decimal, 1.23456789, nil}}}
+	id, err := primitive.ObjectIDFromHex("123456789012345678901234")
+	require.NoError(t, err)
+	special := bson.A{id, primitive.MinKey{}, primitive.MaxKey{}, math.NaN(), math.Inf(1), math.Inf(-1), math.Copysign(0, -1)}
+	const rendered = `{name: "hello", items: [1.2300, 1.23457, null]}`
+	for _, tc := range []struct {
+		op         string
+		arg, input any
+		code       int32
+		message    string
+	}{
+		{"$replaceOne", bson.M{"input": "$s", "find": "a", "replacement": "b"}, primitive.CodeWithScope{Code: "return x", Scope: bson.D{{"x", 123}}}, 51746, `$replaceOne requires that 'input' be a string, found: CodeWScope("return x", { x: 123 })`},
+		{"$replaceOne", bson.M{"input": "$s", "find": "a", "replacement": "b"}, special, 51746, "$replaceOne requires that 'input' be a string, found: [123456789012345678901234, MinKey, MaxKey, nan, inf, -inf, -0]"},
+		{"$replaceOne", bson.M{"input": "$s", "find": "a", "replacement": "b"}, value, 51746, "$replaceOne requires that 'input' be a string, found: " + rendered},
+		{"$replaceAll", bson.M{"input": "a", "find": "$s", "replacement": "b"}, primitive.DateTime(0), 51745, "$replaceAll requires that 'find' be a string, found: 1970-01-01T00:00:00.000Z"},
+		{"$replaceAll", bson.M{"input": "a", "find": "a", "replacement": "$s"}, primitive.Binary{Data: []byte{0, 255}}, 51744, `$replaceAll requires that 'replacement' be a string, found: BinData(0, "00FF")`},
+		{"$trim", bson.M{"input": "a", "chars": "$s"}, 1.23456789, 50700, "$trim requires 'chars' to be a string, got 1.23457 (of type double) instead."},
+		{"$rtrim", bson.M{"input": "$s"}, decimal, 50699, "$rtrim requires its input to be a string, got 1.2300 (of type decimal) instead."},
+		{"$substrCP", bson.A{"abc", "$s", 1}, 1.23456789, 34451, "$substrCP: starting index cannot be represented as a 32-bit integral value: 1.23457"},
+		{"$zip", bson.M{"inputs": bson.A{"$s"}}, value, 34468, "$zip found a non-array expression in input: " + rendered},
+		{"$reduce", bson.M{"input": "$s", "initialValue": 0, "in": 0}, value, 40080, "$reduce requires that 'input' be an array, found: " + rendered},
+		{"$filter", bson.M{"input": bson.A{1}, "cond": true, "limit": "$s"}, value, 327391, "$filter: limit must be represented as a 32-bit integral value: " + rendered},
+		{"$mergeObjects", bson.A{"$s"}, 1.23456789, 40400, "$mergeObjects requires object inputs, but input 1.23457 is of type double"},
+		{"$dateFromParts", bson.M{"year": "$s"}, value, 40515, "'year' must evaluate to an integer, found object with value " + rendered},
+		{"$dateFromString", bson.M{"dateString": "$s"}, value, 241, "$dateFromString requires that 'dateString' be a string, found: object with value " + rendered},
+		{"$ltrim", bson.M{"input": "$s"}, bson.A{primitive.Binary{Subtype: 8, Data: []byte{1, 2}}}, 50699, "$ltrim requires its input to be a string, got [BinData(8, <redacted>)] (of type array) instead."},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			expr := bson.M{"$eq": bson.A{bson.M{tc.op: tc.arg}, "ok"}}
+			checkConversionFailure(t, ctx, c, expr, tc.input, tc.code, tc.message)
+		})
+	}
+}
