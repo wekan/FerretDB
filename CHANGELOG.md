@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Improve Decimal128 rounding for `$asin`, `$acos`, `$atan` and `$atan2`
+  near the endpoints and for small ratios. Check 113 exact results
+  against MongoDB 8 and 9.
+
 - Improve Decimal128 `$asinh` and `$acosh` rounding near one and for
   large exponents. Check 55 additional results against MongoDB 8 and 9.
 

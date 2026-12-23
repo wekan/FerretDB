@@ -3584,7 +3584,7 @@ numeric readings.
 | ------------------------- | ------ | --------------------------------------------------------- |
 | `$abs`                    | ✅     | Returns the absolute value. The minimum int32 input widens to int64. The minimum int64 input raises an overflow error. Supports Decimal128 and preserves its scale. |
 | `$accumulator` | ⚠️ | Supports string JavaScript function bodies in `$group`, `$bucket`, and `$bucketAuto`. `$bucketAuto` requires constant `initArgs`. Each group runs locally in the embedded JavaScript engine. The executor uses one state per complete group. It requires a `merge` field but never compiles or calls that callback locally. |
-| `$acos`                   | ✅     | Computes arccosine for inputs from -1 through 1. Decimal128 inputs return Decimal128. |
+| `$acos`                   | ✅     | Computes arccosine for inputs from -1 through 1. Decimal128 inputs return Decimal128. See [Decimal128 rounding](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-inverse-trigonometric-functions). |
 | `$acosh`                  | ✅     | Computes the inverse hyperbolic cosine for inputs of at least 1. See [Decimal128 rounding](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-inverse-hyperbolic-rounding). |
 | `$add` (arithmetic)       | ✅     | Adds numeric operands in order, promoting the running total to double when it encounters a double or overflows int64. A Decimal128 operand promotes the running total to Decimal128. |
 | `$add` (date)             | ✅     | Adds numeric millisecond offsets to one date. Fractional offsets round in evaluation order. Decimal128 offsets round ties to even. Duplicate dates or a date overflow raise an error. |
@@ -3594,10 +3594,10 @@ numeric readings.
 | `$anyElementTrue`         | ✅     | Requires an array (error 17041). An undefined element counts as false. Nested arrays count as true. |
 | `$arrayElemAt`            | ✅     | Supported |
 | `$arrayToObject`          | ✅     | Supported |
-| `$asin`                   | ✅     | Computes arcsine for inputs from -1 through 1. Decimal128 inputs return Decimal128. |
+| `$asin`                   | ✅     | Computes arcsine for inputs from -1 through 1. Decimal128 inputs return Decimal128. See [Decimal128 rounding](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-inverse-trigonometric-functions). |
 | `$asinh`                  | ✅     | Decimal128 inputs return Decimal128. See [tiny Decimal128 inputs](../aggregation-operations/aggregation-pipeline-and-commands.md#tiny-decimal128-inputs-to-asinh) for subnormal rounding and signed zero. |
-| `$atan`                   | ✅     | Decimal128 inputs return Decimal128. |
-| `$atan2`                  | ✅     | Computes the quadrant-aware arctangent of two numeric operands, supplied as y then x. Returns Decimal128 when either operand is Decimal128. |
+| `$atan`                   | ✅     | Decimal128 inputs return Decimal128. See [Decimal128 rounding](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-inverse-trigonometric-functions). |
+| `$atan2`                  | ✅     | Computes the quadrant-aware arctangent of two numeric operands, supplied as y then x. Returns Decimal128 when either operand is Decimal128. See [Decimal128 rounding](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-inverse-trigonometric-functions). |
 | `$atanh`                  | ✅     | Computes the inverse hyperbolic tangent for inputs from -1 through 1. The endpoints return signed infinities. Decimal128 inputs return Decimal128. See [hyperbolic rounding](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-hyperbolic-rounding). |
 | `$avg`                    | ✅     | Averages numeric values with compensated summation and returns null when none are numeric. Returns Decimal128 when any numeric operand is Decimal128. |
 | `$binarySize`             | ✅     | Returns null for null, missing, or BSON undefined inputs. Other inputs must be strings or binary data (error 51276). |

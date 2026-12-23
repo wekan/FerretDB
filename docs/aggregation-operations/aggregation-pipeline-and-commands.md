@@ -441,6 +441,32 @@ db.collection.aggregate([
 ])
 ```
 
+### Decimal128 inverse trigonometric functions
+
+`$asin`, `$acos`, `$atan` and `$atan2` return angles in radians.
+For `$atan2`, pass the vertical coordinate first. If either coordinate
+is Decimal128, the result is Decimal128.
+
+```javascript
+db.points.aggregate([
+  { $project: { angle: { $atan2: ["$y", "$x"] } } }
+])
+```
+
+With Decimal128 coordinates, `y = 1` and `x = -1` produce
+`2.356194490192344928846982537459627`. For positive `x` and
+`|y/x| < 1E-36`, the result preserves the Decimal128 quotient.
+At the threshold, the intermediate binary128 rounding can affect
+the last digit. For example, `y = 1E-36` and `x = 1` produce
+`9.999999999999999999999999999999999E-37`.
+
+For `$asin` and `$acos`, use inputs from −1 through 1.
+Above an absolute input of 0.7, FerretDB computes the difference
+between one and the squared input before converting to binary128.
+This preserves precision near both endpoints. The regression suite
+checks 113 results against MongoDB 8.0.40 and 9.0.9. Other inputs
+may still differ in the last digit.
+
 ### Decimal128 hyperbolic rounding
 
 Use Decimal128 inputs to keep the result in Decimal128. For example,

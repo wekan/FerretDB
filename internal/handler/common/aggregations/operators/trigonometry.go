@@ -96,9 +96,9 @@ func newAtanh(args ...any) (Operator, error) {
 	return newMathOp("$atanh", false, math.Atanh)(args...)
 }
 
-// roundHyperbolicBinary rounds a finite intermediate to the binary128
+// roundBinary128Significand rounds a finite intermediate to the binary128
 // significand. Callers handle exponents outside the normal range.
-func roundHyperbolicBinary(x *apd.Decimal) error {
+func roundBinary128Significand(x *apd.Decimal) error {
 	q, _, err := big.ParseFloat(x.String(), 10, 113, big.ToNearestEven)
 	if err != nil {
 		return err
@@ -154,7 +154,7 @@ func decimalHyperbolicSineCosine(name string, value types.Decimal128) (types.Dec
 		half := apd.New(5, -1)
 		switch {
 		case x.Cmp(one) <= 0:
-			if err := roundHyperbolicBinary(x); err != nil {
+			if err := roundBinary128Significand(x); err != nil {
 				return types.Decimal128{}, err
 			}
 			ops.Exp(x, x)
@@ -165,7 +165,7 @@ func decimalHyperbolicSineCosine(name string, value types.Decimal128) (types.Dec
 				ops.Add(x, x, &reciprocal)
 			}
 			ops.Mul(x, x, half)
-			if err := roundHyperbolicBinary(x); err != nil {
+			if err := roundBinary128Significand(x); err != nil {
 				return types.Decimal128{}, err
 			}
 		case x.Cmp(apd.New(64, 0)) <= 0:
@@ -194,18 +194,18 @@ func decimalHyperbolicSineCosine(name string, value types.Decimal128) (types.Dec
 			if scale {
 				ops.Sub(&whole, &whole, apd.New(11000, 0))
 			}
-			if err := roundHyperbolicBinary(&frac); err != nil {
+			if err := roundBinary128Significand(&frac); err != nil {
 				return types.Decimal128{}, err
 			}
 			for _, part := range []*apd.Decimal{&whole, &frac} {
 				ops.Exp(part, part)
-				if err := roundHyperbolicBinary(part); err != nil {
+				if err := roundBinary128Significand(part); err != nil {
 					return types.Decimal128{}, err
 				}
 			}
 			ops.Mul(x, &whole, &frac)
 			ops.Mul(x, x, half)
-			if err := roundHyperbolicBinary(x); err != nil {
+			if err := roundBinary128Significand(x); err != nil {
 				return types.Decimal128{}, err
 			}
 			if scale {
@@ -314,12 +314,12 @@ func decimalInverseHyperbolic(name string, value types.Decimal128) (types.Decima
 		ops.Add(x, x, x)
 		ops.Ln(x, x)
 		ops.Ln(&other, apd.New(10, 0))
-		if err := roundHyperbolicBinary(&other); err != nil {
+		if err := roundBinary128Significand(&other); err != nil {
 			return types.Decimal128{}, err
 		}
 		ops.Mul(&other, &other, apd.New(int64(exponent), 0))
 		for _, part := range []*apd.Decimal{x, &other} {
-			if err := roundHyperbolicBinary(part); err != nil {
+			if err := roundBinary128Significand(part); err != nil {
 				return types.Decimal128{}, err
 			}
 		}
@@ -338,7 +338,7 @@ func decimalInverseHyperbolic(name string, value types.Decimal128) (types.Decima
 			}
 			sine = true
 		}
-		if err := roundHyperbolicBinary(x); err != nil {
+		if err := roundBinary128Significand(x); err != nil {
 			return types.Decimal128{}, err
 		}
 		ops.Mul(&root, x, x)
@@ -354,7 +354,7 @@ func decimalInverseHyperbolic(name string, value types.Decimal128) (types.Decima
 	if err := ops.Err(); err != nil {
 		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(2, err.Error())
 	}
-	if err := roundHyperbolicBinary(x); err != nil {
+	if err := roundBinary128Significand(x); err != nil {
 		return types.Decimal128{}, err
 	}
 	x.Negative = negative
@@ -415,14 +415,14 @@ func decimalHyperbolicTangent(name string, value types.Decimal128) (types.Decima
 			if err := narrow.Err(); err != nil {
 				return types.Decimal128{}, err
 			}
-			if err := roundHyperbolicBinary(x); err != nil {
+			if err := roundBinary128Significand(x); err != nil {
 				return types.Decimal128{}, err
 			}
 			ops.Add(x, x, one)
 			ops.Ln(x, x)
 			ops.Quo(x, x, two)
 		} else {
-			if err := roundHyperbolicBinary(x); err != nil {
+			if err := roundBinary128Significand(x); err != nil {
 				return types.Decimal128{}, err
 			}
 			ops.Mul(x, x, two)
@@ -434,7 +434,7 @@ func decimalHyperbolicTangent(name string, value types.Decimal128) (types.Decima
 		if err := ops.Err(); err != nil {
 			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(2, err.Error())
 		}
-		if err := roundHyperbolicBinary(x); err != nil {
+		if err := roundBinary128Significand(x); err != nil {
 			return types.Decimal128{}, err
 		}
 	}
@@ -531,28 +531,45 @@ func decimalInverseCircular(name string, value types.Decimal128) (types.Decimal1
 		}
 		return primitive.ParseDecimal128(x.String())
 	}
-	if sine && x.Cmp(apd.New(1, -18)) <= 0 {
-		if !x.IsZero() {
-			return value, nil
+	if x.Cmp(apd.New(1, -40)) < 0 {
+		if !sine {
+			return primitive.ParseDecimal128(decimalHalfPi.String())
 		}
-		// MongoDB's tiny-input operation multiplies by a factor
-		// with exponent -40 before adding the original zero.
-		x.Exponent = max(primitive.MinDecimal128Exp, x.Exponent-40)
+		if x.IsZero() {
+			x.Exponent = max(primitive.MinDecimal128Exp, x.Exponent-40)
+		} else if err := fullDecimalMagnitude(x); err != nil {
+			return types.Decimal128{}, err
+		}
 		x.Negative = negative
 		return primitive.ParseDecimal128(x.String())
 	}
-	ctx := decimalContext.WithPrecision(64)
+	ctx := decimalContext.WithPrecision(100)
 	ops := apd.MakeErrDecimal(ctx)
-	var low, high, angle apd.Decimal
-	ops.Sub(&low, one, x)
-	ops.Add(&high, one, x)
-	if sine {
-		ops.Mul(&low, &low, &high)
-		ops.Sqrt(&low, &low)
-		ops.Quo(&angle, x, &low)
+	// Near the endpoints compute 1-x² before rounding the input to
+	// binary128. The resulting square root exchanges sine and cosine.
+	complement := x.Cmp(apd.New(7, -1)) > 0
+	if complement {
+		ops.Mul(x, x, x)
+		ops.Sub(x, one, x)
+		if _, err := decimalContext.Round(x, x); err != nil {
+			return types.Decimal128{}, err
+		}
+		if err := roundBinary128Significand(x); err != nil {
+			return types.Decimal128{}, err
+		}
+		ops.Sqrt(x, x)
+	}
+	if err := roundBinary128Significand(x); err != nil {
+		return types.Decimal128{}, err
+	}
+	var root, angle apd.Decimal
+	ops.Mul(&root, x, x)
+	ops.Sub(&root, one, &root)
+	ops.Sqrt(&root, &root)
+	if sine != complement {
+		ops.Quo(&angle, x, &root)
 	} else {
-		ops.Quo(&angle, &low, &high)
-		ops.Sqrt(&angle, &angle)
+		ops.Quo(&angle, &root, x)
 	}
 	if err := ops.Err(); err != nil {
 		return types.Decimal128{}, err
@@ -562,13 +579,23 @@ func decimalInverseCircular(name string, value types.Decimal128) (types.Decimal1
 	}
 	if sine {
 		angle.Negative = negative
-	} else {
-		ops.Mul(&angle, &angle, apd.New(2, 0))
-		if negative {
-			ops.Sub(&angle, decimalWorkingPi, &angle)
+	} else if negative {
+		var pi apd.Decimal
+		pi.Set(decimalWorkingPi)
+		if complement {
+			if err := roundBinary128Significand(&angle); err != nil {
+				return types.Decimal128{}, err
+			}
+			if err := roundBinary128Significand(&pi); err != nil {
+				return types.Decimal128{}, err
+			}
 		}
+		ops.Sub(&angle, &pi, &angle)
 	}
 	if err := ops.Err(); err != nil {
+		return types.Decimal128{}, err
+	}
+	if err := roundBinary128Significand(&angle); err != nil {
 		return types.Decimal128{}, err
 	}
 	if _, err := decimalContext.Round(&angle, &angle); err != nil {
@@ -619,10 +646,25 @@ func decimalAtan2(yValue, xValue any, unary bool) (types.Decimal128, error) {
 		if _, err := aggregations.DecimalQuo(&decimalContext, &result, y, x); err != nil {
 			return types.Decimal128{}, err
 		}
-		if result.Cmp(apd.New(1, 36)) > 0 {
+		switch {
+		case result.Cmp(apd.New(1, 36)) > 0:
 			result.Set(decimalHalfPi)
-		} else {
+		case unary && result.Cmp(apd.New(1, -40)) < 0:
+			if err := fullDecimalMagnitude(&result); err != nil {
+				return types.Decimal128{}, err
+			}
+		case !unary && result.Cmp(apd.New(1, -36)) < 0:
+			if xNegative {
+				result.Set(decimalPi)
+			}
+		default:
+			if err := roundBinary128Significand(&result); err != nil {
+				return types.Decimal128{}, err
+			}
 			if err := decimalAtanPositive(decimalContext.WithPrecision(64), &result); err != nil {
+				return types.Decimal128{}, err
+			}
+			if err := roundBinary128Significand(&result); err != nil {
 				return types.Decimal128{}, err
 			}
 			if _, err := decimalContext.Round(&result, &result); err != nil {

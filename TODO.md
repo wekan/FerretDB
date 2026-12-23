@@ -63,7 +63,7 @@ newest push, and the platforms each test image publishes from its registry.
   Verify Decimal128 behavior
   in remaining accumulators,
   indexed queries and mixed numeric comparisons across storage backends.
-  Verify last-place rounding parity for Decimal128 `$atan`, `$atan2`, `$asin`, `$acos`, `$sin`, `$cos`, and `$tan`.
+  Verify last-place rounding parity for Decimal128 `$sin`, `$cos`, and `$tan`.
   Verify MinKey and MaxKey storage on remote SQL backends.
   Array search, range, endpoint selection, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. Set expressions compare whole array elements.
