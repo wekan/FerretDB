@@ -43,6 +43,21 @@ type Accumulator interface {
 	accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error)
 }
 
+// UsesBucketInputOrder reports which accumulators observe pipeline order
+// even after $bucketAuto sorts documents to determine bucket boundaries.
+func UsesBucketInputOrder(acc Accumulator) bool {
+	switch a := acc.(type) {
+	case *firstLast, *push, *mergeObjects:
+		return true
+	case *arraySelection:
+		return a.name == "$firstN" || a.name == "$lastN"
+	case *collectArrays:
+		return a.name == "$concatArrays"
+	default:
+		return false
+	}
+}
+
 // NewAccumulator returns accumulator for provided value.
 func NewAccumulator(stage, key string, value any) (Accumulator, error) {
 	return NewAccumulatorContext(context.Background(), stage, key, value)

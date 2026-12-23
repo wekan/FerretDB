@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve pipeline order within each `$bucketAuto` bucket for `$first`,
+  `$last`, `$firstN`, `$lastN`, `$push`, `$concatArrays` and `$mergeObjects`.
+  Bucket boundaries still follow the grouping key.
+
 - Omit missing computed fields in compound and nested `$group` keys,
   `$replaceRoot` and `$replaceWith`. Preserve explicit nulls and use null
   for missing array elements and single-field group keys.

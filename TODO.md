@@ -41,6 +41,7 @@ newest push, and the platforms each test image publishes from its registry.
   MongoDB 8.0 string conversions to double, and
   `$convert` fallback results and operand ordering.
   Verify additional accumulator merge and window edge cases beyond
+  input ordering for `$bucketAuto` accumulators,
   minimum and maximum ties across numeric types,
   `$minN` and `$maxN` ties across numeric types and collated strings,
   percentile, set, array and object window input binding,

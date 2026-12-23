@@ -222,7 +222,7 @@ func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, clos
 			continue
 		}
 
-		doc, err := buildBucketOutput(ctx, b.boundaries[i].value, bucketDocs, b.output)
+		doc, err := buildBucketOutput(ctx, b.boundaries[i].value, bucketDocs, nil, b.output)
 		if err != nil {
 			return nil, err
 		}
@@ -231,7 +231,7 @@ func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, clos
 	}
 
 	if len(defaultDocs) > 0 {
-		doc, err := buildBucketOutput(ctx, b.defaultVal, defaultDocs, b.output)
+		doc, err := buildBucketOutput(ctx, b.defaultVal, defaultDocs, nil, b.output)
 		if err != nil {
 			return nil, err
 		}
@@ -360,11 +360,11 @@ func bucketAutoCount(value any) (int64, error) {
 	return count, nil
 }
 
-// bucketValue pairs the evaluated groupBy value with its document.
+// bucketValue pairs the evaluated groupBy value with its pipeline position.
 type bucketValue struct {
-	key   any
-	value any
-	doc   *types.Document
+	key      any
+	value    any
+	position int
 }
 
 // Process implements Stage interface.
@@ -391,7 +391,7 @@ func (b *bucketAuto) Process(ctx context.Context, iter types.DocumentsIterator, 
 				return nil, err
 			}
 		}
-		pairs[i] = bucketValue{key: locale.Key(v), value: v, doc: doc}
+		pairs[i] = bucketValue{key: locale.Key(v), value: v, position: i}
 	}
 
 	gosort.SliceStable(pairs, func(i, j int) bool {
@@ -455,12 +455,27 @@ func (b *bucketAuto) Process(ctx context.Context, iter types.DocumentsIterator, 
 
 		bucketDocs := make([]*types.Document, end-idx)
 		for i := idx; i < end; i++ {
-			bucketDocs[i-idx] = pairs[i].doc
+			bucketDocs[i-idx] = docs[pairs[i].position]
 		}
 
 		id := must.NotFail(types.NewDocument("min", min, "max", upper))
 
-		doc, err := buildBucketOutput(ctx, id, bucketDocs, b.output)
+		// The boundaries are final. Reuse this consumed part of pairs to
+		// recover input order once, retaining bucketDocs for other outputs.
+		var inputDocs []*types.Document
+		for _, output := range b.output {
+			if !accumulators.UsesBucketInputOrder(output.accumulator) {
+				continue
+			}
+			members := pairs[idx:end]
+			gosort.Slice(members, func(i, j int) bool { return members[i].position < members[j].position })
+			inputDocs = make([]*types.Document, len(members))
+			for i, member := range members {
+				inputDocs[i] = docs[member.position]
+			}
+			break
+		}
+		doc, err := buildBucketOutput(ctx, id, bucketDocs, inputDocs, b.output)
 		if err != nil {
 			return nil, err
 		}
@@ -510,12 +525,16 @@ func parseBucketOutput(ctx context.Context, stage string, output *types.Document
 
 // buildBucketOutput builds a single bucket output document with the given _id,
 // applying every accumulator over the bucket's documents.
-func buildBucketOutput(ctx context.Context, id any, docs []*types.Document, output []groupBy) (*types.Document, error) {
+func buildBucketOutput(ctx context.Context, id any, docs, inputDocs []*types.Document, output []groupBy) (*types.Document, error) {
 	doc := must.NotFail(types.NewDocument("_id", id))
 
 	for _, acc := range output {
 		// each accumulator consumes its own single-pass iterator.
-		groupIter := iterator.Values(iterator.ForSlice(docs))
+		rows := docs
+		if inputDocs != nil && accumulators.UsesBucketInputOrder(acc.accumulator) {
+			rows = inputDocs
+		}
+		groupIter := iterator.Values(iterator.ForSlice(rows))
 
 		out, err := accumulators.AccumulateGroup(ctx, acc.accumulator, groupIter, id)
 		groupIter.Close()

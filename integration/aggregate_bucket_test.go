@@ -542,3 +542,47 @@ func TestAggregateBucketArguments(t *testing.T) {
 	require.ErrorAs(t, err, &commandErr)
 	require.EqualValues(t, 7158303, commandErr.Code)
 }
+
+// TestAggregateBucketAutoInputOrder distinguishes incoming order from the
+// grouping sort and from the explicit sort used by ranked accumulators.
+func TestAggregateBucketAutoInputOrder(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	var docs []any
+	for i, v := range []int{6, 3, 4, 1, 5, 2} {
+		docs = append(docs, bson.M{"_id": i, "v": v, "a": bson.A{v}, "obj": bson.M{"v": v}})
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	concat := !setup.IsMongoDB(t) || mongoVersionAtLeast(t, ctx, c, 8, 1)
+	for _, direction := range []int{1, -1} {
+		out := bson.M{
+			"first": bson.M{"$first": "$v"}, "last": bson.M{"$last": "$v"},
+			"head": bson.M{"$firstN": bson.M{"input": "$v", "n": 2}},
+			"tail": bson.M{"$lastN": bson.M{"input": "$v", "n": 2}},
+			"all":  bson.M{"$push": "$v"}, "merged": bson.M{"$mergeObjects": "$obj"},
+			"rank": bson.M{"$top": bson.M{"sortBy": bson.M{"v": 1}, "output": "$v"}},
+		}
+		if concat {
+			out["concat"] = bson.M{"$concatArrays": "$a"}
+		}
+		cur, err := c.Aggregate(ctx, mongo.Pipeline{
+			{{"$sort", bson.M{"_id": direction}}},
+			{{"$bucketAuto", bson.M{"groupBy": "$v", "buckets": 2, "output": out}}},
+		})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		row := func(lo, hi, x, y, z int32) bson.M {
+			if direction < 0 {
+				x, z = z, x
+			}
+			r := bson.M{"_id": bson.M{"min": lo, "max": hi}, "first": x, "last": z, "head": bson.A{x, y}, "tail": bson.A{y, z}, "all": bson.A{x, y, z}, "merged": bson.M{"v": z}, "rank": lo}
+			if concat {
+				r["concat"] = bson.A{x, y, z}
+			}
+			return r
+		}
+		require.Equal(t, []bson.M{row(1, 4, 3, 1, 2), row(4, 6, 6, 4, 5)}, rows)
+	}
+}

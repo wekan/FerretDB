@@ -153,6 +153,34 @@ uses `expr` for that expression. A missing field path behaves the same way.
 
 Explicit nulls remain in the output. Arrays keep their element positions.
 
+## Input order in `$bucketAuto`
+
+The `groupBy` sort determines bucket membership and boundaries.
+Within each bucket, `$first`, `$last`, `$firstN`, `$lastN`, `$push`,
+`$concatArrays` and `$mergeObjects` use the order in which documents
+entered the stage. Use a preceding `$sort` with a unique tie breaker
+when the order matters. Ranked accumulators such as `$top` use their
+own `sortBy`.
+
+```javascript
+db.readings.aggregate([
+  { $sort: { _id: 1 } },
+  { $bucketAuto: {
+    groupBy: "$value",
+    buckets: 2,
+    output: {
+      readings: { $push: "$value" },
+      firstSeen: { $first: "$value" },
+      lowest: { $min: "$value" }
+    }
+  } }
+])
+```
+
+For values `[6, 3, 4, 1, 5, 2]` in ascending ID order, the lower bucket
+contains `[3, 1, 2]`. Its first reading is 3 and its lowest is 1.
+The upper bucket contains `[6, 4, 5]`.
+
 ## Fill
 
 Use `$fill` to populate null or missing fields in aggregation results. For
