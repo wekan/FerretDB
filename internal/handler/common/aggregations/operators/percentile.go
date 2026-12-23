@@ -17,10 +17,12 @@ package operators
 import (
 	stdcmp "cmp"
 	"context"
+	"fmt"
 	"math"
 	"strconv"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/FerretDB/FerretDB/internal/util/sortutil"
@@ -48,29 +50,59 @@ func ParsePercentileSpec(name string, value any) (*PercentileSpec, error) {
 
 func parsePercentileSpec(name string, value any) (*PercentileSpec, error) {
 	doc, ok := value.(*types.Document)
-	if !ok || !doc.Has("input") || !doc.Has("method") {
-		return nil, percentileError(name, "requires 'input' and 'method'")
+	if !ok {
+		code := handlererrors.ErrorCode(7429703)
+		if name == "$median" {
+			code = 7436100
+		}
+		return nil, handlererrors.NewCommandErrorMsg(code, "specification must be an object")
 	}
 	if key, duplicate := doc.DuplicateKey(); duplicate {
-		return nil, percentileError(name, "contains duplicate option "+key)
+		return nil, handlererrors.NewCommandErrorMsg(40413, fmt.Sprintf("BSON field '%s.%s' is a duplicate field", name, key))
 	}
-	method := must.NotFail(doc.Get("method"))
-	if method != "approximate" {
-		return nil, percentileError(name, "'method' must be 'approximate'")
-	}
-	spec := &PercentileSpec{Input: must.NotFail(doc.Get("input")), median: name == "$median"}
-	if spec.median {
-		if doc.Len() != 2 {
-			return nil, percentileError(name, "accepts only 'input' and 'method'")
+	spec := &PercentileSpec{median: name == "$median"}
+	// Check supplied options in BSON order before reporting absent fields.
+	var method string
+	for _, key := range doc.Keys() {
+		arg := must.NotFail(doc.Get(key))
+		switch key {
+		case "input":
+			spec.Input = arg
+			continue
+		case "p":
+			if !spec.median {
+				spec.p = arg
+				continue
+			}
+		case "method":
+			if isNullValue(arg) {
+				continue
+			}
+			method, ok = arg.(string)
+			if !ok {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, fmt.Sprintf("BSON field '%s.method' is the wrong type '%s', expected type 'string'", name, handlerparams.AliasFromType(arg)))
+			}
+			if method != "approximate" {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Currently only 'approximate' can be used as percentile 'method'.")
+			}
+			continue
 		}
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParseInput, fmt.Sprintf("BSON field '%s.%s' is an unknown field.", name, key))
+	}
+	missing := ""
+	switch {
+	case spec.Input == nil:
+		missing = "input"
+	case method == "":
+		missing = "method"
+	case spec.median:
 		spec.probabilities = []float64{0.5}
-		return spec, nil
+	case spec.p == nil:
+		missing = "p"
 	}
-	p, err := doc.Get("p")
-	if err != nil || doc.Len() != 3 {
-		return nil, percentileError(name, "requires exactly 'input', 'method', and 'p'")
+	if missing != "" {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrMissingField, fmt.Sprintf("BSON field '%s.%s' is missing but a required field", name, missing))
 	}
-	spec.p = p
 	return spec, nil
 }
 

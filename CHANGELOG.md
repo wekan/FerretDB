@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8 option validation for `$median` and `$percentile` in
+  projections, groups and windows. Report missing, duplicate, unknown and
+  mistyped fields separately and preserve stage-specific error codes for
+  non-object arguments.
+
 - Combine hashed lookups with ordinary indexes on explicit array
   positions such as `items.0.code` in `$or` queries. Equality, membership
   and range filters also match numeric object fields.

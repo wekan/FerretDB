@@ -2890,6 +2890,13 @@ initializers read the enclosing variable scope. In projections, `$percentile.p`
 must fold to a nonempty array of numbers between 0 and 1 before documents are
 read, including when a surrounding operator defers evaluation or drops the branch.
 The `input` for `$median` and `$percentile` is evaluated per document.
+In projections, `$group` and `$setWindowFields`, both operators require
+`input` and `method: "approximate"`. Only `$percentile` accepts and requires
+`p`. A null input is valid, while a null method counts as missing.
+For example, `{ $percentile: { input: "$latency", method: "approximate", p: [0.5, 0.95] } }`
+requests the median and 95th percentile. Unknown fields (40415) and
+incorrect method types (14) are checked in BSON order before missing
+fields (40414). Duplicate fields return 40413.
 
 | Operator                  | Status | Comments                                                  |
 | ------------------------- | ------ | --------------------------------------------------------- |

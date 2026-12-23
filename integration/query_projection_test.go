@@ -1621,3 +1621,55 @@ func TestLogicalExpressionConstantFolding(t *testing.T) {
 		})
 	}
 }
+
+func TestPercentileOptions(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"v": 1})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		op                      string
+		arg                     any
+		expression, accumulator int32
+	}{
+		{"$median", 1, 7436201, 7436100},
+		{"$median", bson.D{{"input", 1}, {"input", 2}, {"method", "approximate"}}, 40413, 40413},
+		{"$percentile", 1, 7436200, 7429703},
+		{"$median", bson.M{}, 40414, 40414},
+		{"$percentile", bson.M{"input": 1, "method": "approximate"}, 40414, 40414},
+		{"$median", bson.M{"input": 1, "method": nil}, 40414, 40414},
+		{"$percentile", bson.M{"method": 1}, 14, 14},
+		{"$median", bson.M{"method": "approximate", "input": 1, "p": bson.A{0.5}}, 40415, 40415},
+		{"$percentile", bson.D{{"other", 0}, {"method", "bad"}}, 40415, 40415},
+		{"$percentile", bson.D{{"method", "bad"}, {"other", 0}}, 2, 2},
+		{"$percentile", bson.M{"input": nil, "method": "approximate", "p": nil}, 7750301, 7750301},
+		{"$median", bson.M{"input": nil, "method": "approximate"}, 0, 0},
+		{"$percentile", bson.M{"input": "$v", "method": "approximate", "p": bson.A{0.5}}, 0, 0},
+	} {
+		expr := bson.M{tc.op: tc.arg}
+		for i, stage := range []bson.M{
+			{"$project": bson.M{"x": expr}},
+			{"$group": bson.M{"_id": nil, "x": expr}},
+			{"$setWindowFields": bson.M{"output": bson.M{"x": expr}}},
+		} {
+			want := tc.accumulator
+			if i == 0 {
+				want = tc.expression
+			}
+			cur, err := c.Aggregate(ctx, []bson.M{stage})
+			var rows []bson.M
+			if err == nil {
+				err = cur.All(ctx, &rows)
+			}
+			if want == 0 {
+				require.NoError(t, err, "%v", stage)
+				require.Len(t, rows, 1)
+				require.Contains(t, rows[0], "x")
+				continue
+			}
+			var cmd mongo.CommandError
+			require.ErrorAs(t, err, &cmd, "%v", stage)
+			require.Equal(t, want, cmd.Code, "%v: %v", stage, err)
+		}
+	}
+}
