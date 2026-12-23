@@ -131,7 +131,7 @@ func (c *collection) readIndex(ctx context.Context, plan *readPlan, hint any, fi
 		index, err := c.preferredReadIndex(ctx, plan, cmp.Or(sparseFilter, filter), filter)
 		return index, nil, err
 	}
-	result, err := c.ListIndexes(ctx, nil)
+	result, err := c.listIndexesForPlan(ctx, nil, plan)
 	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
 		return backends.IndexInfo{}, nil, nil
 	}
@@ -519,7 +519,7 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 			}
 			index := def.IndexInfo
 			if needsCollationRebuild(index) {
-				return c.rebuildCollation(ctx, tx, id, entry.key, index)
+				return c.rebuildCollation(ctx, tx, id, entry.key, index, def.UsageID)
 			}
 			if entry.repairMarker {
 				q := "UPDATE ferret_indexes SET equality_field=" + p(1) + " WHERE collection_id=" + p(2) + " AND index_key=" + p(3)
@@ -531,7 +531,7 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 				if def.GeoHistory || !tracksGeoHistory(index) {
 					return nil
 				}
-				return c.backfillGeoHistory(ctx, tx, id, index)
+				return c.backfillGeoHistory(ctx, tx, id, index, def.UsageID)
 			}
 			if !slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
 				return nil

@@ -125,6 +125,9 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		})
 	}
 
+	t.Run("PeerIndexUsage", func(t *testing.T) {
+		testPeerIndexUsage(t, ctx, db, dialect, database)
+	})
 	t.Run("WriteValidationSnapshot", func(t *testing.T) {
 		// Another client creates the collection after preflight but before the insert.
 		const name = "validated"
@@ -1604,4 +1607,67 @@ func TestCompoundHashCandidates(t *testing.T) {
 	require.Len(t, compoundHashCandidates(index, filter, 8), 8)
 	filter.Set("zone", doc("$ne", "west"))
 	require.Nil(t, compoundHashCandidates(index, filter, 10))
+}
+
+// Two backend instances share SQL catalog rows but not counter state.
+func testPeerIndexUsage(t *testing.T, ctx context.Context, db *sql.DB, dialect Dialect, database string) {
+	reader := &collection{usage: &indexUsage{started: time.Now()}, db: db, dialect: dialect, database: database, name: "peer_usage"}
+	writer := *reader
+	writer.usage = &indexUsage{started: time.Now()}
+	create := func(name string) {
+		t.Helper()
+		_, err := writer.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{Name: name, Key: []backends.IndexKeyPair{{Field: name}}}}})
+		require.NoError(t, err)
+	}
+	query := func(field string, hint any) {
+		t.Helper()
+		res, err := reader.Query(ctx, &backends.QueryParams{Filter: must.NotFail(types.NewDocument(field, "probe")), IndexHint: hint})
+		require.NoError(t, err)
+		res.Iter.Close()
+	}
+	check := func(id, a, b int64) {
+		t.Helper()
+		list, err := reader.IndexAccessStats(ctx)
+		require.NoError(t, err)
+		got := map[string]int64{}
+		for _, entry := range list {
+			got[entry.Index.Name] = entry.Ops
+		}
+		require.Equal(t, map[string]int64{"_id_": id, "a": a, "b": b}, got)
+	}
+	create("a")
+	create("b")
+	query("_id", nil)
+	query("a", nil)
+	query("b", "b")
+	check(1, 1, 1)
+	create("a")
+	check(1, 1, 1)
+	_, err := writer.SetIndexExpiration(ctx, backends.IndexExpiration{Name: "a", Seconds: 120})
+	require.NoError(t, err)
+	check(1, 0, 1)
+	query("a", "a")
+	check(1, 1, 1)
+	_, err = writer.SetIndexExpiration(ctx, backends.IndexExpiration{Name: "a", Seconds: 120})
+	require.NoError(t, err)
+	query("a", nil)
+	check(1, 1, 1)
+	visible := false
+	_, err = writer.ModifyIndex(ctx, backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: "a"}, Hidden: &visible})
+	require.NoError(t, err)
+	check(1, 1, 1)
+	_, err = writer.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{"b"}})
+	require.NoError(t, err)
+	create("b")
+	query("b", nil)
+	check(1, 1, 1)
+	hidden := true
+	_, err = writer.ModifyIndex(ctx, backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: "a"}, Hidden: &hidden})
+	require.NoError(t, err)
+	check(1, 0, 1)
+	require.NoError(t, updateCatalog(ctx, db, dialect, func(cat catalog) error { return cat.dropCollection(ctx, database, writer.name) }))
+	create("a")
+	create("b")
+	query("_id", nil)
+	check(1, 0, 0)
 }

@@ -25,15 +25,16 @@ import (
 )
 
 type geoHistory struct {
-	index backends.IndexInfo
-	check common.GeoExpressionIndex
+	index   backends.IndexInfo
+	usageID string
+	check   common.GeoExpressionIndex
 }
 
 func tracksGeoHistory(index backends.IndexInfo) bool {
 	return len(index.Key) > 1 && !index.Key[0].Sphere2D && slices.ContainsFunc(index.Key[1:], func(k backends.IndexKeyPair) bool { return k.Sphere2D })
 }
 
-func (indexes *documentIndexes) addGeoHistory(index backends.IndexInfo) error {
+func (indexes *documentIndexes) addGeoHistory(index backends.IndexInfo, usageID string) error {
 	if index.GeoPrefixMultikey || !tracksGeoHistory(index) {
 		return nil
 	}
@@ -41,13 +42,13 @@ func (indexes *documentIndexes) addGeoHistory(index backends.IndexInfo) error {
 	if err != nil {
 		return err
 	}
-	indexes.geo = append(indexes.geo, geoHistory{index, check})
+	indexes.geo = append(indexes.geo, geoHistory{index: index, usageID: usageID, check: check})
 	return nil
 }
 
 // The collection write lock protects both the definition and the document.
-func (c *collection) saveGeoHistory(ctx context.Context, tx *sql.Tx, id int64, index backends.IndexInfo) error {
-	raw, err := marshalIndex(index)
+func (c *collection) saveGeoHistory(ctx context.Context, tx *sql.Tx, id int64, index backends.IndexInfo, usageID string) error {
+	raw, err := marshalIndexVersion(index, usageID)
 	if err != nil {
 		return err
 	}
@@ -57,9 +58,9 @@ func (c *collection) saveGeoHistory(ctx context.Context, tx *sql.Tx, id int64, i
 	return err
 }
 
-func (c *collection) backfillGeoHistory(ctx context.Context, tx *sql.Tx, id int64, index backends.IndexInfo) error {
+func (c *collection) backfillGeoHistory(ctx context.Context, tx *sql.Tx, id int64, index backends.IndexInfo, usageID string) error {
 	var indexes documentIndexes
-	if err := indexes.addGeoHistory(index); err != nil {
+	if err := indexes.addGeoHistory(index, usageID); err != nil {
 		return err
 	}
 	if err := c.backfillIndex(ctx, tx, id, indexes); err != nil {
@@ -69,5 +70,5 @@ func (c *collection) backfillGeoHistory(ctx context.Context, tx *sql.Tx, id int6
 	if len(indexes.geo) > 0 && indexes.geo[0].index.GeoPrefixMultikey {
 		return nil
 	}
-	return c.saveGeoHistory(ctx, tx, id, index)
+	return c.saveGeoHistory(ctx, tx, id, index, usageID)
 }

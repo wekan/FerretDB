@@ -25,6 +25,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/backends/indexcollation"
@@ -34,14 +36,21 @@ import (
 )
 
 type indexDefinition struct {
-	GeoHistory bool `json:",omitempty"`
+	// UsageID changes on creation and collMod. Keep it out of the public
+	// specification and index option comparisons.
+	UsageID    string `json:",omitempty"`
+	GeoHistory bool   `json:",omitempty"`
 	backends.IndexInfo
 	Collation               []byte
 	PartialFilterExpression []byte
 }
 
 func marshalIndex(index backends.IndexInfo) ([]byte, error) {
-	def := indexDefinition{IndexInfo: index, GeoHistory: tracksGeoHistory(index)}
+	return marshalIndexVersion(index, "")
+}
+
+func marshalIndexVersion(index backends.IndexInfo, version string) ([]byte, error) {
+	def := indexDefinition{UsageID: version, IndexInfo: index, GeoHistory: tracksGeoHistory(index)}
 	var err error
 	if index.Collation != nil {
 		def.Collation, err = sjson.Marshal(index.Collation)
@@ -87,6 +96,10 @@ func decodeIndex(raw []byte) (indexDefinition, error) {
 func (c *collection) SupportsPlanarIndexes() bool { return true }
 
 func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndexesParams) (*backends.ListIndexesResult, error) {
+	return c.listIndexesForPlan(ctx, params, nil)
+}
+
+func (c *collection) listIndexesForPlan(ctx context.Context, params *backends.ListIndexesParams, plan *readPlan) (*backends.ListIndexesResult, error) {
 	catalog := catalog{db: c.db, dialect: c.dialect}
 	id, err := catalog.collectionID(ctx, c.database, c.name)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -95,7 +108,7 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 	if err != nil {
 		return nil, err
 	}
-	indexes, err := catalog.listIndexes(ctx, id, params)
+	indexes, err := catalog.listIndexes(ctx, id, params, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -103,11 +116,12 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 	if err != nil {
 		return nil, err
 	}
+	plan.identify(backends.DefaultIndexName, options.UUID)
 	return &backends.ListIndexesResult{Indexes: indexes, TextIndexMetadata: true, Validation: options.Validation}, nil
 }
 
-func (c catalog) listIndexes(ctx context.Context, id int64, params *backends.ListIndexesParams) ([]backends.IndexInfo, error) {
-	indexes, err := c.indexDefinitions(ctx, id)
+func (c catalog) listIndexes(ctx context.Context, id int64, params *backends.ListIndexesParams, plan *readPlan) ([]backends.IndexInfo, error) {
+	indexes, err := c.indexDefinitions(ctx, id, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +142,7 @@ func (c catalog) listIndexes(ctx context.Context, id int64, params *backends.Lis
 	return indexes, nil
 }
 
-func (c catalog) indexDefinitions(ctx context.Context, id int64) ([]backends.IndexInfo, error) {
+func (c catalog) indexDefinitions(ctx context.Context, id int64, plan *readPlan) ([]backends.IndexInfo, error) {
 	rows, err := c.db.QueryContext(ctx,
 		"SELECT definition FROM ferret_indexes WHERE collection_id = "+c.dialect.bind(1), id)
 	if err != nil {
@@ -142,11 +156,12 @@ func (c catalog) indexDefinitions(ctx context.Context, id int64) ([]backends.Ind
 		if err := rows.Scan(&raw); err != nil {
 			return nil, err
 		}
-		index, err := unmarshalIndex(raw)
+		def, err := decodeIndex(raw)
 		if err != nil {
 			return nil, err
 		}
-		indexes = append(indexes, index)
+		plan.identify(def.Name, def.UsageID)
+		indexes = append(indexes, def.IndexInfo)
 	}
 	return indexes, rows.Err()
 }
@@ -158,7 +173,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 		p := c.dialect.bind
 		query := "INSERT INTO ferret_indexes (collection_id, index_key, equality_field, definition) VALUES (" +
 			p(1) + ", " + p(2) + ", " + p(3) + ", " + p(4) + ")"
-		definitions, err := (catalog{db: tx, dialect: c.dialect}).indexDefinitions(ctx, id)
+		definitions, err := (catalog{db: tx, dialect: c.dialect}).indexDefinitions(ctx, id, nil)
 		if err != nil {
 			return err
 		}
@@ -227,12 +242,13 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			last++
 			index.CatalogOrder = last
 			created = append(created, index.Name)
-			raw, err = marshalIndex(index)
+			usageID := uuid.NewString()
+			raw, err = marshalIndexVersion(index, usageID)
 			if err != nil {
 				return err
 			}
 			var indexes documentIndexes
-			if err := indexes.addGeoHistory(index); err != nil {
+			if err := indexes.addGeoHistory(index, usageID); err != nil {
 				return err
 			}
 			if err := indexes.addIndexKeys(key[:], index); err != nil {

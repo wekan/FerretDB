@@ -22,6 +22,8 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/google/uuid"
+
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
@@ -66,7 +68,7 @@ func (c *collection) ModifyIndex(ctx context.Context, expiration backends.IndexM
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "cannot modify the _id index")
 		}
 
-		indexes, err := (catalog{db: tx, dialect: c.dialect}).indexDefinitions(ctx, id)
+		indexes, err := (catalog{db: tx, dialect: c.dialect}).indexDefinitions(ctx, id, nil)
 		if err != nil {
 			return err
 		}
@@ -122,7 +124,7 @@ func (c *collection) ModifyIndex(ctx context.Context, expiration backends.IndexM
 			return nil
 		}
 		modified = target.Name
-		definition, err := marshalIndex(*target)
+		definition, err := marshalIndexVersion(*target, uuid.NewString())
 		if err != nil {
 			return err
 		}

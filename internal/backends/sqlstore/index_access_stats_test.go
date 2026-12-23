@@ -24,14 +24,14 @@ func TestSharedIndexUsage(t *testing.T) {
 	plan.field("v")
 	plan.field("unindexed")
 	require.Equal(t, map[string]bool{"a": true}, plan.used)
-	c.recordUsage(generation, plan.used)
-	c.recordUsage(generation, map[string]bool{"b": true})
+	c.recordUsage(generation, plan)
+	c.recordUsage(generation, readPlan{used: map[string]bool{"b": true}})
 	c.resetUsage([]string{"a"}, true)
 	c.resetUsage([]string{"a"}, false)
-	c.recordUsage(generation, plan.used)
+	c.recordUsage(generation, plan)
 	counts := c.usage.counters[namespace{"db", "items"}].counts
 	require.Zero(t, counts["a"].ops)
 	require.EqualValues(t, 1, counts["b"].ops)
-	c.recordUsage(c.usageGeneration(), plan.used)
+	c.recordUsage(c.usageGeneration(), plan)
 	require.EqualValues(t, 1, counts["a"].ops)
 }

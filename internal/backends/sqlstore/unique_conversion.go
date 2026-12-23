@@ -191,7 +191,7 @@ func needsCollationRebuild(index backends.IndexInfo) bool {
 // Rebuild and publish the version under the collection lock. A new
 // equivalence may invalidate a unique index. Roll back the entire change
 // in that case, but retain existing conflicts on a prepared index.
-func (c *collection) rebuildCollation(ctx context.Context, tx *sql.Tx, id int64, key []byte, index backends.IndexInfo) error {
+func (c *collection) rebuildCollation(ctx context.Context, tx *sql.Tx, id int64, key []byte, index backends.IndexInfo, usageID string) error {
 	idx, err := makeSparseIndex(key, index)
 	if err != nil {
 		return err
@@ -205,7 +205,7 @@ func (c *collection) rebuildCollation(ctx context.Context, tx *sql.Tx, id int64,
 		return err
 	}
 	index.CollationKeyVersion = indexcollation.CollationKeyVersion
-	raw, err := marshalIndex(index)
+	raw, err := marshalIndexVersion(index, usageID)
 	if err != nil {
 		return err
 	}

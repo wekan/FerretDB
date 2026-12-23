@@ -42,6 +42,7 @@ type collection struct {
 const documentsByDatabase = " FROM ferret_documents d JOIN ferret_collections c ON d.collection_id = c.collection_id WHERE c.database_name = "
 
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
+	tracking := backends.IndexAccessTracking(ctx)
 	generation := c.usageGeneration()
 	var planInfo readPlan
 	index, bounds, err := c.readIndex(ctx, &planInfo, params.IndexHint, params.Filter, params.SparseFilter, params.Min, params.Max, params.OrderByIndex || params.IndexKeyFilter != nil)
@@ -126,11 +127,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		query += c.dialect.limitRows(p(len(args) + 1))
 		args = append(args, params.Limit)
 	}
-	rows, err := c.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, queryError(ctx, err)
-	}
-	if backends.IndexAccessTracking(ctx) {
+	if tracking {
 		switch {
 		case unionLookup:
 			for _, branch := range union {
@@ -141,7 +138,14 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		case params.IndexHint != nil || storedMembership(index) || ordinaryRange || hashLookup || hashRange:
 			planInfo.add(index.Name)
 		}
-		c.recordUsage(generation, planInfo.used)
+		c.identifyDocumentIndex(ctx, &planInfo)
+	}
+	rows, err := c.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, queryError(ctx, err)
+	}
+	if tracking {
+		c.recordUsage(generation, planInfo)
 	}
 	// Shared hash entries store the hashed component. Restrict its bucket
 	// to the requested compound prefix before counting candidates, retaining

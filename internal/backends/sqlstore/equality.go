@@ -367,11 +367,12 @@ func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int
 		if err := rows.Scan(&key, &raw); err != nil {
 			return result, err
 		}
-		index, err := unmarshalIndex(raw)
+		def, err := decodeIndex(raw)
 		if err != nil {
 			return result, err
 		}
-		if err := result.addGeoHistory(index); err != nil {
+		index := def.IndexInfo
+		if err := result.addGeoHistory(index, def.UsageID); err != nil {
 			return result, err
 		}
 		if paths := indexbounds.ValidationPaths(index); len(paths) != 0 {
@@ -438,7 +439,7 @@ func (c *collection) putDocumentIndexKeys(ctx context.Context, tx *sql.Tx, id in
 		}
 		if found {
 			entry.index.GeoPrefixMultikey = true
-			if err := c.saveGeoHistory(ctx, tx, id, entry.index); err != nil {
+			if err := c.saveGeoHistory(ctx, tx, id, entry.index, entry.usageID); err != nil {
 				return err
 			}
 		}

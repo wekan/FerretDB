@@ -5,6 +5,7 @@ package sqlstore
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -13,8 +14,9 @@ import (
 
 type namespace struct{ database, name string }
 type accessCounter struct {
-	ops   int64
-	since time.Time
+	identity string
+	ops      int64
+	since    time.Time
 }
 type collectionUsage struct {
 	generation uint64
@@ -30,9 +32,51 @@ type indexUsage struct {
 
 // readPlan collects the user-visible indexes behind shared candidate tables.
 type readPlan struct {
+	identities map[string]string
 	union      []hashBranch
 	candidates []backends.IndexInfo
 	used       map[string]bool
+}
+
+func (p *readPlan) identify(name, id string) {
+	if p == nil {
+		return
+	}
+	if p.identities == nil {
+		p.identities = make(map[string]string)
+	}
+	if id == "" {
+		id = "legacy"
+	}
+	p.identities[name] = id
+}
+
+// Direct document-key lookups bypass the secondary index catalog.
+// An unavailable identity should never prevent an otherwise valid read.
+func (c *collection) identifyDocumentIndex(ctx context.Context, plan *readPlan) {
+	if c.usage == nil || !plan.used[backends.DefaultIndexName] || plan.identities[backends.DefaultIndexName] != "" {
+		return
+	}
+	p := c.dialect.bind
+	var raw []byte
+	var opts struct{ UUID string }
+	query := "SELECT options FROM ferret_collections WHERE database_name = " + p(1) + " AND collection_name = " + p(2)
+	err := c.db.QueryRowContext(ctx, query, []byte(c.database), []byte(c.name)).Scan(&raw)
+	if err != nil || json.Unmarshal(raw, &opts) != nil {
+		delete(plan.used, backends.DefaultIndexName)
+		return
+	}
+	plan.identify(backends.DefaultIndexName, opts.UUID)
+}
+
+// Reconcile each counter before both increments and snapshots. A peer can
+// rebuild an identically named index between successive statistics reads.
+func (a accessCounter) reconcile(id string) accessCounter {
+	if a.identity != "" && a.identity != id {
+		return accessCounter{identity: id, since: time.Now().UTC()}
+	}
+	a.identity = id
+	return a
 }
 
 func (p *readPlan) add(name string) {
@@ -108,7 +152,8 @@ func (c *collection) resetUsage(names []string, drop bool) {
 	}
 }
 
-func (c *collection) recordUsage(generation uint64, names map[string]bool) {
+func (c *collection) recordUsage(generation uint64, plan readPlan) {
+	names := plan.used
 	if c.usage == nil || len(names) == 0 {
 		return
 	}
@@ -120,7 +165,7 @@ func (c *collection) recordUsage(generation uint64, names map[string]bool) {
 	}
 	counts := current.counts
 	for name := range names {
-		counter := counts[name]
+		counter := counts[name].reconcile(plan.identities[name])
 		counter.ops++
 		counts[name] = counter
 	}
@@ -129,7 +174,8 @@ func (c *collection) recordUsage(generation uint64, names map[string]bool) {
 // IndexAccessStats reports process-local logical probes, including those
 // made before the first request for statistics.
 func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAccessStats, error) {
-	list, err := c.ListIndexes(ctx, nil)
+	var plan readPlan
+	list, err := c.listIndexesForPlan(ctx, nil, &plan)
 	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
 		return nil, nil
 	}
@@ -142,9 +188,15 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 	c.usage.Lock()
 	defer c.usage.Unlock()
 	counts := c.usageLocked().counts
+	for name := range counts {
+		if _, ok := plan.identities[name]; !ok {
+			delete(counts, name)
+		}
+	}
 	result := make([]backends.IndexAccessStats, 0, len(list.Indexes))
 	for _, idx := range list.Indexes {
-		counter := counts[idx.Name]
+		counter := counts[idx.Name].reconcile(plan.identities[idx.Name])
+		counts[idx.Name] = counter
 		if counter.since.IsZero() {
 			counter.since = c.usage.started
 		}

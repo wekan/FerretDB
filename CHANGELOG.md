@@ -6,6 +6,10 @@
 
 - Add a Setup menu and `git-pull` and `git-push` commands to `build.sh` and
   `build.bat` by @xet7. Thanks to xet7.
+- Reset shared SQL `$indexStats` counters when another instance changes TTL
+  or visibility, replaces an index under the same name or recreates the
+  collection. Preserve counts for unaffected indexes and visibility no-ops.
+
 - Add `$indexStats` to shared SQL storage, tested on Turso and DuckDB.
   Count logical index accesses per backend instance, including write
   selectors and mixed hash unions. Preserve counts across collection

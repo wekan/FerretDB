@@ -216,10 +216,12 @@ func (c *collection) preferredReadIndex(ctx context.Context, plan *readPlan, fil
 		if err := rows.Scan(&raw); err != nil {
 			return best, err
 		}
-		index, err := unmarshalIndex(raw)
+		def, err := decodeIndex(raw)
 		if err != nil {
 			return best, err
 		}
+		index := def.IndexInfo
+		plan.identify(index.Name, def.UsageID)
 		if index.Hidden || len(index.Key) == 0 || index.Collation != nil {
 			continue
 		}

@@ -179,8 +179,20 @@ sparse and partial membership scans, and hash lookups use the selected index.
 `accesses.since` starts at backend startup for existing indexes or local
 creation for new ones. Local renames preserve counts. Recreating an index,
 setting its TTL or changing its visibility resets its counter. A visibility
-no-op preserves it. Restarting the instance resets all counts. Other
-instances’ reads and catalog changes are outside this local history.
+no-op preserves it. Restarting the instance resets all counts.
+
+When several instances share a catalog, each counts only its own reads.
+An instance detects another instance’s TTL and visibility edits or
+same-name index replacements when it next reads the index definition.
+A new collection UUID also separates the old and new `_id_` counters.
+For these changes, `accesses.since` can reflect the time this instance
+observed the change. Direct document-key probes may read the collection
+UUID separately. This adds a catalog lookup when the plan lacks that UUID.
+
+Existing definitions remain readable. To detect replacements reliably,
+upgrade all writers so they store the internal index identity. A rename
+by another instance may lose the earlier count. Queries overlapping a
+catalog change may be counted against an earlier definition.
 
 ### Expression validation in read filters
 
