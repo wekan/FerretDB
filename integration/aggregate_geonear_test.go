@@ -932,13 +932,16 @@ func TestAggregateGeoNearPartialIndexNonNumericBounds(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
 	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
-	_, err := collection.InsertOne(ctx, bson.D{{"location", point}, {"active", true}, {"data", []byte{2}}})
+	_, err := collection.InsertOne(ctx, bson.D{{"location", point}, {"active", true}, {"obj", bson.D{{"a", 2}}}, {"arr", bson.A{2}}, {"js", primitive.JavaScript("b")}, {"data", []byte{2}}})
 	require.NoError(t, err)
 	_, err = collection.Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{"location", "2dsphere"}, {"active", 1}}, Options: options.Index().SetName("active_geo").
 			SetPartialFilterExpression(bson.D{{"active", bson.D{{"$gte", false}}}})},
 		{Keys: bson.D{{"location", "2dsphere"}, {"data", 1}}, Options: options.Index().SetName("data_geo").
 			SetPartialFilterExpression(bson.D{{"data", bson.D{{"$gte", []byte{1}}}}})},
+		{Keys: bson.D{{"location", "2dsphere"}, {"obj", 1}}, Options: options.Index().SetName("obj_geo").SetPartialFilterExpression(bson.M{"obj": bson.M{"$gte": bson.D{{"a", 1}}}})},
+		{Keys: bson.D{{"location", "2dsphere"}, {"arr", 1}}, Options: options.Index().SetName("arr_geo").SetPartialFilterExpression(bson.M{"arr": bson.M{"$gte": bson.A{1}}})},
+		{Keys: bson.D{{"location", "2dsphere"}, {"js", 1}}, Options: options.Index().SetName("js_geo").SetPartialFilterExpression(bson.M{"js": bson.M{"$gte": primitive.JavaScript("a")}})},
 	})
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -946,6 +949,15 @@ func TestAggregateGeoNearPartialIndexNonNumericBounds(t *testing.T) {
 		query      bson.D
 		code       int32
 	}{
+		{"DocumentRange", "obj_geo", bson.D{{"obj", bson.M{"$gte": bson.D{{"a", 2}}}}}, 0},
+		{"DocumentEquality", "obj_geo", bson.D{{"obj", bson.D{{"a", 2}}}}, 0},
+		{"LooserDocument", "obj_geo", bson.D{{"obj", bson.M{"$gte": bson.D{{"a", 0}}}}}, 291},
+		{"ArrayRange", "arr_geo", bson.D{{"arr", bson.M{"$gte": bson.A{2}}}}, 0},
+		{"ArrayEquality", "arr_geo", bson.D{{"arr", bson.A{2}}}, 0},
+		{"LooserArray", "arr_geo", bson.D{{"arr", bson.M{"$gte": bson.A{0}}}}, 291},
+		{"TighterJavaScript", "js_geo", bson.D{{"js", bson.M{"$gte": primitive.JavaScript("b")}}}, 0},
+		{"LooserJavaScript", "js_geo", bson.D{{"js", bson.M{"$gte": primitive.JavaScript("0")}}}, 291},
+		{"JavaScript", "js_geo", bson.D{{"js", primitive.JavaScript("b")}}, 0},
 		{"TighterBoolean", "active_geo", bson.D{{"active", bson.D{{"$gte", true}}}}, 0},
 		{"OppositeBooleanRange", "active_geo", bson.D{{"active", bson.D{{"$lte", true}}}}, 291},
 		{"TighterBinary", "data_geo", bson.D{{"data", bson.D{{"$gte", []byte{2}}}}}, 0},
@@ -959,7 +971,14 @@ func TestAggregateGeoNearPartialIndexNonNumericBounds(t *testing.T) {
 				if mode != "aggregate" {
 					request = bson.D{{"explain", cmd}, {"verbosity", mode}}
 				}
-				err := collection.Database().RunCommand(ctx, request).Err()
+				var result bson.Raw
+				err := collection.Database().RunCommand(ctx, request).Decode(&result)
+				if tc.code == 0 && mode == "aggregate" {
+					require.NoError(t, err)
+					rows, err := result.Lookup("cursor", "firstBatch").Array().Values()
+					require.NoError(t, err)
+					require.Len(t, rows, 1)
+				}
 				if tc.code == 0 {
 					require.NoError(t, err, "%s", mode)
 					continue

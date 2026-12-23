@@ -5,6 +5,7 @@ package common
 
 import (
 	"context"
+	"reflect"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
@@ -210,6 +211,33 @@ func comparisonOperands(ctx context.Context, left, right any) (any, any) {
 
 func compareFilterOrder(ctx context.Context, left, right any, order types.SortType) types.CompareResult {
 	left, right = comparisonOperands(ctx, left, right)
+	// For a composite bound compare complete values in the same BSON
+	// bracket. Both the array itself and its direct children can match.
+	switch right.(type) {
+	case *types.Array, *types.Document:
+		best := types.Less
+		if order == types.Ascending {
+			best = types.Greater
+		}
+		consider := func(candidate any) {
+			if reflect.TypeOf(candidate) != reflect.TypeOf(right) {
+				return
+			}
+			cmp := types.CompareForAggregation(candidate, right)
+			if order == types.Ascending {
+				best = min(best, cmp)
+			} else {
+				best = max(best, cmp)
+			}
+		}
+		consider(left)
+		if array, ok := left.(*types.Array); ok {
+			for i := range array.Len() {
+				consider(must.NotFail(array.Get(i)))
+			}
+		}
+		return best
+	}
 	return types.CompareOrderForOperator(left, right, order)
 }
 

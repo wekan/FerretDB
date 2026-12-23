@@ -347,22 +347,19 @@ func filterDocumentPair(ctx context.Context, doc *types.Document, filterKey stri
 // array or an exact array element, without recursively flattening elements.
 func matchesEquality(ctx context.Context, fieldValue, operand any) bool {
 	fieldValue, operand = comparisonOperands(ctx, fieldValue, operand)
-	if query, ok := operand.(*types.Array); ok {
-		if field, ok := fieldValue.(*types.Array); ok {
-			return field.Contains(query)
+	switch operand.(type) {
+	case *types.Array, *types.Document:
+		if types.CompareForAggregation(fieldValue, operand) == types.Equal {
+			return true
 		}
-	}
-	if query, ok := operand.(*types.Document); ok {
 		if array, ok := fieldValue.(*types.Array); ok {
-			for i := 0; i < array.Len(); i++ {
-				element := must.NotFail(array.Get(i))
-				if types.CompareForAggregation(element, query) == types.Equal {
+			for i := range array.Len() {
+				if types.CompareForAggregation(must.NotFail(array.Get(i)), operand) == types.Equal {
 					return true
 				}
 			}
-			return false
 		}
-		return types.CompareForAggregation(fieldValue, query) == types.Equal
+		return false
 	}
 	return types.Compare(fieldValue, operand) == types.Equal
 }

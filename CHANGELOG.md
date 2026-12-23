@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Compare document, array and BSON JavaScript bounds when selecting
+  partial indexes, including hinted `$geoNear` queries and explain.
+  Apply locale rules to nested string values without changing the source
+  filter. Array range queries now compare the whole array and each
+  immediate array element of the requested BSON type.
+
 - Preserve nested array matches for numeric child names inside
   `$elemMatch`. Sparse plans distinguish literal names such as `"01"`
   from possible array positions. SQLite, PostgreSQL and MySQL skip

@@ -414,3 +414,36 @@ func TestFindPartialIndexExists(t *testing.T) {
 	require.EqualValues(t, 7, docs[1]["_id"])
 
 }
+
+func TestFindCompositeBounds(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	values := bson.A{bson.A{1}, bson.A{2}, bson.A{3}, bson.A{}, bson.A{bson.A{1}}, bson.A{bson.A{2}}, bson.A{bson.A{3}}, bson.A{1, bson.A{2}}, bson.A{3, bson.A{1}}, bson.M{"a": bson.A{1}}, bson.M{"a": bson.A{2}}, bson.A{bson.M{"a": bson.A{1}}}, bson.M{"a": 1}, bson.A{bson.A{bson.A{1}}}}
+	var docs []any
+	for i, v := range values {
+		docs = append(docs, bson.M{"_id": i + 1, "v": v})
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	check := func(op string, bound any, want ...int32) {
+		t.Helper()
+		cur, err := c.Find(ctx, bson.M{"v": bson.M{op: bound}}, options.Find().SetSort(bson.M{"_id": 1}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		var ids []int32
+		for _, row := range rows {
+			ids = append(ids, row["_id"].(int32))
+		}
+		require.Equal(t, want, ids, "%s %v", op, bound)
+	}
+	check("$eq", bson.A{2}, 2, 6, 8)
+	check("$lt", bson.A{2}, 1, 4, 5, 8, 9)
+	check("$gte", bson.A{2}, 2, 3, 5, 6, 7, 8, 9, 12, 14)
+	check("$gt", bson.A{2}, 3, 5, 6, 7, 9, 12, 14)
+	check("$lte", bson.A{2}, 1, 2, 4, 5, 6, 8, 9)
+	check("$eq", bson.A{bson.A{2}}, 6)
+	check("$gte", bson.A{bson.A{2}}, 6, 7, 14)
+	check("$lt", bson.M{"a": bson.A{2}}, 10, 12, 13)
+	check("$gte", bson.M{"a": bson.A{2}}, 11)
+}

@@ -191,6 +191,16 @@ paths, compare results with a MongoDB collection scan using
 `.hint({ $natural: 1 })`. In tests with MongoDB 8.0.40 and 9.0.9,
 automatic index selection could omit the nested array.
 
+### Array and document range predicates
+
+For an array bound, FerretDB compares the whole field array and each
+direct child array in BSON order. For example, `{ v: [[1]] }` matches
+both `{ v: { $lt: [2] } }` and `{ v: { $gt: [2] } }`. The child `[1]`
+is less than `[2]`, while the outer array starts with an array, which
+sorts after a number. The comparison does not recursively flatten
+the field. A document bound compares complete documents, including
+field order and the BSON types of their values.
+
 ### MinKey and MaxKey range predicates
 
 The query operators `$gt`, `$gte`, `$lt` and `$lte` compare across BSON
@@ -4413,6 +4423,14 @@ rules out automatic selection of this index.
 ```javascript
 db.accounts.find({ tenant: 7, active: true }).explain("queryPlanner")
 ```
+
+The planner compares document, array and BSON JavaScript bounds within
+their respective types. For a partial index with
+`{ scope: { $gte: [1] } }`, a query requiring `{ scope: { $gte: [2] } }`
+qualifies. A lower bound of `[0]` would admit additional rows. When a
+hinted `$geoNear` has no eligible index, both execution and explain
+return error 291. With a matching locale, nested string values use
+the operation’s collation while document field names retain byte order.
 
 A partial filter can require a field to exist. Use `$exists: true` for
 clarity. Truthy operands such as `1` work too. A filter that selects

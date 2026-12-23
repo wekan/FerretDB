@@ -44,7 +44,7 @@ func FilterImpliesContext(ctx context.Context, query, partial *types.Document) (
 }
 
 type filterImplication struct {
-	transform func(any) any
+	transform aggregations.Collation
 	err       error
 }
 
@@ -501,13 +501,22 @@ func (check *filterImplication) fieldTermImplies(queryOp string, query any, op s
 		return isInclusiveNaNComparison(queryOp) && isInclusiveNaNComparison(op)
 	}
 
-	// Compare only literal string bounds. Operator names, type aliases and
-	// regular expressions must retain their original syntax.
-	if check.transform != nil {
-		_, left := query.(string)
-		_, right := value.(string)
-		if left && right {
-			query, value = check.transform(query), check.transform(value)
+	switch queryOp {
+	case "$eq", "$gt", "$gte", "$lt", "$lte":
+	default:
+		return false
+	}
+	switch op {
+	case "$eq", "$gt", "$gte", "$lt", "$lte":
+	default:
+		return false
+	}
+	// Key copies composite literals before transforming nested strings.
+	// Field names and operator syntax must keep their original bytes.
+	if check.transform != nil && reflect.TypeOf(query) == reflect.TypeOf(value) {
+		switch value.(type) {
+		case string, *types.Document, *types.Array:
+			query, value = check.transform.Key(query), check.transform.Key(value)
 		}
 	}
 	comparison, ok := compareFilterBounds(query, value)
@@ -577,7 +586,7 @@ func compareFilterBounds(a, b any) (types.CompareResult, bool) {
 	}
 	if reflect.TypeOf(a) == reflect.TypeOf(b) {
 		switch a.(type) {
-		case bool, string, time.Time, types.Timestamp, types.ObjectID, types.Binary:
+		case bool, string, time.Time, types.Timestamp, types.ObjectID, types.Binary, types.JavaScript, *types.Document, *types.Array:
 			return types.CompareForAggregation(a, b), true
 		}
 	}
