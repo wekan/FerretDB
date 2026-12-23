@@ -81,11 +81,7 @@ func (t *NumericTotal) Add(value any) {
 		if !t.hasDouble {
 			t.integers.Add(&t.integers, big.NewInt(n))
 		}
-		// Split a long into two exactly representable doubles.
-		const part = int64(1) << 32
-		high := n / part * part
-		t.addDouble(float64(n - high))
-		t.addDouble(float64(high))
+		t.addLong(n)
 	case types.Decimal128:
 		// Decimal inputs are summed separately from integer and double inputs.
 		if t.decimal == nil {
@@ -100,6 +96,14 @@ func (t *NumericTotal) Add(value any) {
 		return
 	}
 	t.count++
+}
+
+func (t *NumericTotal) addLong(n int64) {
+	// Split a long into two exactly representable doubles.
+	const part = int64(1) << 32
+	high := n / part * part
+	t.addDouble(float64(n - high))
+	t.addDouble(float64(high))
 }
 
 // addDouble maintains a rounded sum and its residual with Fast2Sum and 2Sum.

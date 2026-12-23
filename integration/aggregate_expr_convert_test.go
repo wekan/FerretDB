@@ -1845,3 +1845,69 @@ func TestAggregateConvertOptionOrder(t *testing.T) {
 		t.Run("Validate/"+tc.name, func(t *testing.T) { check(t, tc.spec, 1, tc.code) })
 	}
 }
+
+// TestAggregateSlidingTotals verifies scale and type transitions as rows expire.
+func TestAggregateSlidingTotals(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	d := func(v string) primitive.Decimal128 {
+		n, err := primitive.ParseDecimal128(v)
+		require.NoError(t, err)
+		return n
+	}
+	cases := []struct{ values, sums, avgs bson.A }{
+		{
+			bson.A{d("1.20"), 1, 2, d("1")},
+			bson.A{d("1.20"), d("2.20"), int32(3), d("3.00")},
+			bson.A{d("1.20"), d("1.10"), 1.5, d("1.50")},
+		},
+		{
+			bson.A{int64(1), int64(3000000000), int64(1), int64(2)},
+			bson.A{int32(1), int64(3000000001), int64(3000000001), int32(3)},
+			bson.A{1.0, 1500000000.5, 1500000000.5, 1.5},
+		},
+		{
+			bson.A{d("Infinity"), d("1.2"), 1, 2},
+			bson.A{d("Infinity"), d("Infinity"), d("2.2"), int32(3)},
+			bson.A{d("Infinity"), d("Infinity"), d("1.1"), 1.5},
+		},
+		{
+			bson.A{d("1.20"), "x", "y", d("1")},
+			bson.A{d("1.20"), d("1.20"), int32(0), d("1.00")},
+			bson.A{d("1.20"), d("1.20"), nil, d("1.00")},
+		},
+		{
+			bson.A{int64(math.MinInt64), int64(7), 0.5, 2},
+			bson.A{int64(math.MinInt64), int64(math.MinInt64 + 7), 7.5, 2.5},
+			bson.A{float64(math.MinInt64), float64(math.MinInt64) / 2, 3.75, 1.25},
+		},
+	}
+	for p, tc := range cases {
+		for i, v := range tc.values {
+			_, err := c.InsertOne(ctx, bson.M{"_id": p*10 + i, "p": p, "i": i, "v": v})
+			require.NoError(t, err)
+		}
+	}
+	for _, kind := range []string{"documents", "range"} {
+		t.Run(kind, func(t *testing.T) {
+			w := bson.M{kind: bson.A{-1, 0}}
+			cur, err := c.Aggregate(ctx, bson.A{bson.M{"$setWindowFields": bson.M{
+				"partitionBy": "$p", "sortBy": bson.M{"i": 1}, "output": bson.M{
+					"s": bson.M{"$sum": "$v", "window": w}, "a": bson.M{"$avg": "$v", "window": w},
+				},
+			}}, bson.M{"$sort": bson.M{"_id": 1}}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Len(t, rows, len(cases)*4)
+			for p, tc := range cases {
+				for i := range tc.values {
+					row := rows[p*4+i]
+					require.Equal(t, tc.sums[i], row["s"], "partition %d row %d", p, i)
+					require.Contains(t, row, "a")
+					require.Equal(t, tc.avgs[i], row["a"], "partition %d row %d", p, i)
+				}
+			}
+		})
+	}
+}

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Update sliding `$sum` and `$avg` as rows enter and leave document and
+  range windows. Preserve Decimal128 scale, narrow integer sums and
+  recover finite results when NaN or infinity leaves the frame.
+
 - Preserve trailing zeros at Decimal128 precision when `$sum` and `$avg`
   combine decimals and doubles. Check exact BSON results in projections,
   groups and windows.

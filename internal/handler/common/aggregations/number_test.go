@@ -58,3 +58,34 @@ func TestDecimalNumericTotal(t *testing.T) {
 		}
 	}
 }
+
+func TestSlidingTotalRemoval(t *testing.T) {
+	var s SlidingTotal
+	s.Add(int64(math.MinInt64))
+	s.Add(int64(7))
+	s.Add(0.5)
+	s.Remove(int64(math.MinInt64))
+	if got := s.Result(false); got != 7.5 {
+		t.Fatalf("after MinInt64 expired: %v", got)
+	}
+	s.Remove(0.5)
+	if got := s.Result(false); got != int32(7) {
+		t.Fatalf("after double expired: %T %v", got, got)
+	}
+	s.Add(math.Inf(1))
+	s.Add(math.Inf(-1))
+	s.Add(math.NaN())
+	for _, v := range []float64{math.NaN(), math.Inf(1)} {
+		if !math.IsNaN(s.Result(true).(float64)) {
+			t.Fatal("expected NaN average")
+		}
+		s.Remove(v)
+	}
+	if s.Result(false) != math.Inf(-1) {
+		t.Fatal("expected negative infinity")
+	}
+	s.Remove(math.Inf(-1))
+	if got := s.Result(true); got != 7.0 {
+		t.Fatalf("after infinities expired: %v", got)
+	}
+}

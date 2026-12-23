@@ -793,6 +793,15 @@ For example, if the last two values are Int32 1 and Int64 1, a
 the Int64 for `$max`. Both operators keep the first equal value when
 the lower bound is `"unbounded"`. The same rules apply to range windows.
 
+Sliding `$sum` and `$avg` update a running total as rows enter and leave a
+document or range window. Each partition starts with a fresh total.
+For example, with `documents: [-1, 0]` and inputs `NumberDecimal("1.20")`,
+`1`, `2`, `NumberDecimal("1")`, the sums are Decimal128 `1.20`, Decimal128
+`2.20`, Int32 `3` and Decimal128 `3.00`. The current inputs determine the
+result type, while earlier decimal arithmetic can affect the scale.
+NaN and infinities stop affecting the result once they leave the frame.
+With no numeric inputs the sum is zero and the average is null.
+
 Use `["unbounded", "current"]` for a running total. At the extreme
 lower offset `-2147483648`, MongoDB 8.0.40 and 9.0.9 discard preceding
 rows for sliding accumulators including `$sum`, `$integral`, covariance,

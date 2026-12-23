@@ -1128,6 +1128,9 @@ func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs 
 	if err != nil {
 		return err
 	}
+	if out.window.removesRows() && (out.op == "$sum" || out.op == "$avg") {
+		return computeSlidingTotal(ctx, part, outputs, out, sortValues)
+	}
 	var fullPartition any
 	for i := range part {
 		if err := ctx.Err(); err != nil {
@@ -1167,6 +1170,51 @@ func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs 
 		outputs[i].Set(out.field, value)
 	}
 
+	return nil
+}
+
+// computeSlidingTotal evaluates each entering operand once and removes the
+// same value when it expires. Both bounds advance in partition order.
+func computeSlidingTotal(ctx context.Context, part, outputs []*types.Document, out windowOutput, sortValues []any) error {
+	var total aggregations.SlidingTotal
+	values := make([]any, len(part))
+	first, next := 0, 0
+	for i := range part {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		lo, hi, err := frameBounds(i, len(part), out.window, sortValues)
+		if err != nil {
+			return err
+		}
+		for first < next && (first < lo || lo > hi) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			total.Remove(values[first])
+			values[first] = nil
+			first++
+		}
+		if lo <= hi {
+			if next < lo {
+				first, next = lo, lo
+			}
+			for ; next <= hi; next++ {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				v, found, err := evaluateOperand(ctx, out.input, part[next])
+				if err != nil {
+					return err
+				}
+				if found {
+					values[next] = v
+					total.Add(v)
+				}
+			}
+		}
+		outputs[i].Set(out.field, total.Result(out.op == "$avg"))
+	}
 	return nil
 }
 
