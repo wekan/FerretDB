@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Protect shared SQL `$indexStats` counters from delayed queries after
+  another instance replaces an index. Keep counting unchanged indexes
+  in the same query and retry conflicting statistics reads. Thanks to xet7.
 - Make NaN payload bounds and truncation explicit in numeric conversions
   and escape single quotes in binary diagnostics. Add regression tests for
   both cases by @xet7. Thanks to xet7.

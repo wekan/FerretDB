@@ -196,8 +196,13 @@ collection list to locate the original collection. The replacement starts
 with independent counts. Renaming over a target discards the target’s counts.
 
 Existing definitions remain readable. To detect replacements reliably,
-upgrade all writers so they store the internal index identity. Queries overlapping a
-catalog change may go uncounted or count against an earlier definition.
+upgrade all writers so they store the internal index identity. Once a probe
+or statistics request observes a replacement, a late probe using the old
+definition cannot reset the replacement’s count. For a query using several
+indexes, probes of unchanged indexes with matching identities still count.
+A statistics request retries a conflicting catalog read up to twice.
+Queries racing a catalog change can still go uncounted, particularly
+when a writer omits index identities.
 
 ### Expression validation in read filters
 

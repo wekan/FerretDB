@@ -1656,15 +1656,34 @@ func testPeerIndexUsage(t *testing.T, ctx context.Context, db *sql.DB, dialect D
 	_, err = writer.ModifyIndex(ctx, backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: "a"}, Hidden: &visible})
 	require.NoError(t, err)
 	check(1, 1, 1)
+	// Hold a planned probe until after a peer replaces its index and the
+	// reader has already counted a probe against the replacement.
+	before := reader.usageGeneration()
+	var delayed readPlan
+	_, err = reader.listIndexesForPlan(ctx, nil, &delayed)
+	require.NoError(t, err)
+	delayed.add("b")
 	_, err = writer.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{"b"}})
 	require.NoError(t, err)
 	create("b")
 	query("b", nil)
+	reader.recordUsage(before, delayed)
 	check(1, 1, 1)
+
+	// A statistics request can also be the first to observe the edit.
+	before = reader.usageGeneration()
+	delayed = readPlan{}
+	_, err = reader.listIndexesForPlan(ctx, nil, &delayed)
+	require.NoError(t, err)
+	delayed.add("a")
+	delayed.add("b")
 	hidden := true
 	_, err = writer.ModifyIndex(ctx, backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: "a"}, Hidden: &hidden})
 	require.NoError(t, err)
 	check(1, 0, 1)
+	reader.recordUsage(before, delayed)
+	require.NotEqual(t, before, reader.usageGeneration())
+	check(1, 0, 2)
 	require.NoError(t, updateCatalog(ctx, db, dialect, func(cat catalog) error { return cat.dropCollection(ctx, database, writer.name) }))
 	create("a")
 	create("b")

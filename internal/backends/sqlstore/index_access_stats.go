@@ -19,9 +19,10 @@ type accessCounter struct {
 	since    time.Time
 }
 type collectionUsage struct {
-	uuid       string
-	generation uint64
-	counts     map[string]accessCounter
+	uuid        string
+	generation  uint64
+	lastRemoval uint64
+	counts      map[string]accessCounter
 }
 
 type indexUsage struct {
@@ -112,8 +113,7 @@ func (c *collection) followRename(ctx context.Context, id string, generation uin
 		for old, other := range u.counters {
 			if old.database == c.database && other.uuid == id {
 				delete(u.counters, old)
-				u.sequence++
-				other.generation = u.sequence
+				u.advanceLocked(other, true)
 				u.counters[key] = other
 				return other.generation
 			}
@@ -149,6 +149,7 @@ func (c *collection) followRename(ctx context.Context, id string, generation uin
 		u.sequence++
 		if name != "" {
 			other.generation = u.sequence
+			other.lastRemoval = u.sequence
 			moved[namespace{c.database, name}] = other
 		}
 	}
@@ -158,8 +159,7 @@ func (c *collection) followRename(ctx context.Context, id string, generation uin
 	current = c.usageLocked()
 	if current.uuid == "" {
 		current.uuid = id
-		u.sequence++
-		current.generation = u.sequence
+		u.advanceLocked(current, true)
 	}
 	return current.generation
 }
@@ -228,6 +228,16 @@ func (c *collection) usageLocked() *collectionUsage {
 	return c.usage.counters[key]
 }
 
+// advanceLocked invalidates older catalog snapshots. New identities alone
+// need not invalidate a concurrent first probe of a different index.
+func (u *indexUsage) advanceLocked(current *collectionUsage, removed bool) {
+	u.sequence++
+	current.generation = u.sequence
+	if removed {
+		current.lastRemoval = u.sequence
+	}
+}
+
 func (c *collection) resetUsage(names []string, drop bool) {
 	if c.usage == nil || len(names) == 0 {
 		return
@@ -235,8 +245,7 @@ func (c *collection) resetUsage(names []string, drop bool) {
 	c.usage.Lock()
 	defer c.usage.Unlock()
 	current := c.usageLocked()
-	c.usage.sequence++
-	current.generation = c.usage.sequence
+	c.usage.advanceLocked(current, true)
 	counts := current.counts
 	for _, name := range names {
 		if drop {
@@ -254,24 +263,53 @@ func (c *collection) recordUsage(generation uint64, plan readPlan) {
 	}
 	c.usage.Lock()
 	defer c.usage.Unlock()
+	if generation != 0 && c.usage.counters[namespace{c.database, c.name}] == nil {
+		return
+	}
 	current := c.usageLocked()
 	if id := plan.identities[backends.DefaultIndexName]; id != "" && current.uuid != "" && current.uuid != id {
 		return
 	}
-	if generation != current.generation {
-		return
-	}
-	counts := current.counts
+	changed := false
 	for name := range names {
-		counter := counts[name].reconcile(plan.identities[name])
+		id := plan.identities[name]
+		counter := current.counts[name]
+		if generation != current.generation {
+			// A delayed plan may still use an unchanged index. Never let it
+			// replace a newer identity or resurrect a removed index.
+			if counter.identity != "" {
+				if id == "" || id == "legacy" || counter.identity != id {
+					continue
+				}
+			} else if generation < current.lastRemoval {
+				continue
+			}
+		}
+		changed = changed || counter.identity != id
+		counter = counter.reconcile(id)
 		counter.ops++
-		counts[name] = counter
+		current.counts[name] = counter
+	}
+	if changed {
+		c.usage.advanceLocked(current, false)
 	}
 }
 
 // IndexAccessStats reports process-local logical probes, including those
 // made before the first request for statistics.
 func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAccessStats, error) {
+	// A probe can discover a replacement while the catalog is being read.
+	// Refresh the snapshot instead of reconciling against stale definitions.
+	for range 3 {
+		stats, err := c.indexAccessSnapshot(ctx)
+		if err != backends.ErrIndexAccessStatsUnavailable || c.usage == nil {
+			return stats, err
+		}
+	}
+	return nil, backends.ErrIndexAccessStatsUnavailable
+}
+
+func (c *collection) indexAccessSnapshot(ctx context.Context) ([]backends.IndexAccessStats, error) {
 	generation := c.usageGeneration()
 	var plan readPlan
 	list, err := c.listIndexesForPlan(ctx, nil, &plan)
@@ -293,19 +331,25 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 		return nil, backends.ErrIndexAccessStatsUnavailable
 	}
 	counts := current.counts
+	removed, changed := false, false
 	for name := range counts {
 		if _, ok := plan.identities[name]; !ok {
 			delete(counts, name)
+			removed = true
 		}
 	}
 	result := make([]backends.IndexAccessStats, 0, len(list.Indexes))
 	for _, idx := range list.Indexes {
+		changed = changed || counts[idx.Name].identity != plan.identities[idx.Name]
 		counter := counts[idx.Name].reconcile(plan.identities[idx.Name])
 		counts[idx.Name] = counter
 		if counter.since.IsZero() {
 			counter.since = c.usage.started
 		}
 		result = append(result, backends.IndexAccessStats{Index: idx, Ops: counter.ops, Since: counter.since})
+	}
+	if removed || changed {
+		c.usage.advanceLocked(current, removed)
 	}
 	return result, nil
 }

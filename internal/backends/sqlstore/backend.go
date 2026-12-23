@@ -202,8 +202,7 @@ func (d *database) RenameCollection(ctx context.Context, params *backends.Rename
 		old, next := namespace{d.name, params.OldName}, namespace{d.name, params.NewName}
 		delete(u.counters, next)
 		if counts := u.counters[old]; counts != nil {
-			u.sequence++
-			counts.generation = u.sequence
+			u.advanceLocked(counts, true)
 			u.counters[next] = counts
 		}
 		delete(u.counters, old)
