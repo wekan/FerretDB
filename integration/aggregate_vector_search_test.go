@@ -872,3 +872,72 @@ func TestAggregateVectorSimilarityOperands(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateMariaDBVectorIndex(t *testing.T) {
+	t.Parallel()
+	if !setup.IsMySQL(t) {
+		t.Skip("requires MySQL backend")
+	}
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": "blocked", "v": bson.M{"data": bson.A{1, 0}}, "tenant": "other"},
+		bson.M{"_id": "near", "v": bson.M{"data": bson.A{1, 1}}, "tenant": "mine"},
+		bson.M{"_id": "far", "v": bson.M{"data": bson.A{0, 1}}, "tenant": "mine"},
+		bson.M{"_id": "invalid", "v": bson.M{"data": bson.A{0}}},
+		bson.M{"_id": "missing"},
+	})
+	require.NoError(t, err)
+	definition := func(metric string) bson.M {
+		return bson.M{"fields": bson.A{bson.M{"type": "vector", "path": "v.data", "numDimensions": 2, "similarity": metric, "indexingMethod": "hnsw"}, bson.M{"type": "filter", "path": "tenant"}}}
+	}
+	create := func(name, metric string) error {
+		return db.RunCommand(ctx, bson.D{{"createSearchIndexes", coll.Name()}, {"indexes", bson.A{bson.M{"type": "vectorSearch", "name": name, "definition": definition(metric)}}}}).Err()
+	}
+	require.ErrorContains(t, create("unsupported", "dotProduct"), "HNSW indexes require")
+	err = create("ann", "euclidean")
+	if err != nil && os.Getenv("TEST_MARIADB_VECTOR") == "" {
+		require.ErrorContains(t, err, "HNSW indexes require")
+		return
+	}
+	require.NoError(t, err)
+	search := func(name string, filtered bool) []bson.M {
+		t.Helper()
+		spec := bson.M{"index": name, "path": "v.data", "queryVector": bson.A{1, 0}, "limit": 1, "numCandidates": 1}
+		if filtered {
+			spec["filter"] = bson.M{"tenant": "mine"}
+		}
+		cur, err := coll.Aggregate(ctx, mongo.Pipeline{{{"$vectorSearch", spec}}})
+		require.NoError(t, err)
+		var docs []bson.M
+		require.NoError(t, cur.All(ctx, &docs))
+		return docs
+	}
+	check := func(name string, filtered bool, id string) {
+		t.Helper()
+		docs := search(name, filtered)
+		require.Len(t, docs, 1)
+		require.Equal(t, id, docs[0]["_id"])
+	}
+	check("ann", false, "blocked")
+	check("ann", true, "near")
+	require.NoError(t, create("angle", "cosine"))
+	_, err = coll.InsertOne(ctx, bson.M{"_id": "binary", "tenant": "mine", "v": bson.M{"data": primitive.Binary{Subtype: 9, Data: []byte{0x27, 0, 0, 0, 0x40, 0x40, 0, 0, 0, 0}}}})
+	require.NoError(t, err)
+	check("angle", true, "binary")
+	check("ann", true, "near")
+	_, err = coll.UpdateOne(ctx, bson.M{"_id": "binary"}, bson.M{"$set": bson.M{"v.data": bson.A{1, 0}}})
+	require.NoError(t, err)
+	check("ann", true, "binary")
+	_, err = coll.DeleteOne(ctx, bson.M{"_id": "binary"})
+	require.NoError(t, err)
+	check("ann", true, "near")
+	_, err = coll.UpdateOne(ctx, bson.M{"_id": "near"}, bson.M{"$unset": bson.M{"v": 1}})
+	require.NoError(t, err)
+	check("angle", true, "far")
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"updateSearchIndex", coll.Name()}, {"name", "ann"}, {"definition", definition("cosine")}}).Err())
+	check("ann", true, "far")
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"dropSearchIndex", coll.Name()}, {"name", "angle"}}).Err())
+	check("ann", true, "far")
+	require.NoError(t, coll.Drop(ctx))
+}

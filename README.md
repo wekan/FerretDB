@@ -72,6 +72,12 @@ made public once after its first release.
 See [text search](docs/text-search.md) for ranked queries, counts, and
 combining text and vector results.
 
+# Vector search
+
+See [vector search](docs/vector-search.md) for exact ranking on local storage
+backends, tenant filters and native approximate indexes on PostgreSQL with
+pgvector and [MariaDB 11.7+](docs/vector-search.md#approximate-search-on-mariadb).
+
 # Amazon DocumentDB 8.0
 
 FerretDB v1 can proxy MongoDB wire traffic to an existing Amazon DocumentDB

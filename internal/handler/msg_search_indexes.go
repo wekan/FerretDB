@@ -529,7 +529,7 @@ func (c searchIndexCatalog) createVectorIndex(ctx context.Context, spec backends
 			return err
 		}
 	}
-	return handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "HNSW indexes require PostgreSQL with pgvector")
+	return handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "HNSW indexes require PostgreSQL with pgvector or MariaDB 11.7+ with cosine or euclidean distance")
 }
 
 func (h *Handler) cleanupVectorIndex(ctx context.Context, catalog searchIndexCatalog, spec backends.VectorIndexSpec) {

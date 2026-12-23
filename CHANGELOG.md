@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Support native MariaDB Vector indexes for named cosine and Euclidean
+  searches through the MySQL backend. Backfill existing embeddings,
+  track writes transactionally, filter neighbors before counting candidates,
+  and remove physical storage on index or collection replacement and drop.
+  See [MariaDB vector search](docs/vector-search.md#approximate-search-on-mariadb).
+
 - Narrow dotted numeric and date ranges in named vector searches on MySQL
   and MariaDB. Keep intermediate and leaf arrays when separate elements
   can satisfy the lower and upper bounds.

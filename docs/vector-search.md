@@ -29,8 +29,8 @@ equal scores and applies `limit` to the combined results. Temporary space
 can exceed the size of the final results. Set `allowDiskUse: false` on
 the aggregation to return a memory-limit error instead of spilling.
 
-This applies to local ranking, including fusion branches. PostgreSQL
-streams native HNSW candidates into the same ranker one document at a
+This applies to local ranking, including fusion branches. PostgreSQL and MariaDB
+stream native HNSW candidates into the same ranker one document at a
 time. Remote proxy queries use the remote server's limits.
 
 Query and stored embeddings can be
@@ -81,7 +81,7 @@ db.items.aggregate([
 The locale affects string comparisons in the filter. Vector distances
 and similarity scores use the same numerical calculations as a binary
 query. A non-simple collation disables binary SQL prefiltering, including
-in nested pipelines. PostgreSQL HNSW checks the locale-aware filter
+in nested pipelines. PostgreSQL and MariaDB check the locale-aware filter
 before counting a hit toward `numCandidates`.
 
 ### Named vector search indexes
@@ -202,6 +202,58 @@ the BSON filter. FerretDB checks the full filter before scoring, so candidate
 counts can exceed the number of matching documents. Live DocStore verification
 is pending. Set `FERRETDB_HANA_URL` when running `./build.sh unit` to check
 candidate counts and compare named searches with unindexed searches.
+
+### Approximate search on MariaDB
+
+Use the MySQL backend with [MariaDB Vector](https://mariadb.com/docs/server/reference/sql-structure/vectors/create-table-with-vectors)
+on MariaDB 11.7 or later. The database user needs permission to create
+and drop tables and triggers, and to read and write the index tables.
+FerretDB requires a collection with its internal record ID column.
+Create the collection first, then run these commands in a MongoDB shell.
+
+```javascript
+db.runCommand({
+  createSearchIndexes: "items",
+  indexes: [{
+    name: "items_ann",
+    type: "vectorSearch",
+    definition: { fields: [
+      { type: "vector", path: "embedding", numDimensions: 3,
+        similarity: "cosine", indexingMethod: "hnsw" },
+      { type: "filter", path: "tenantId" }
+    ] }
+  }]
+})
+db.items.aggregate([{ $vectorSearch: {
+  index: "items_ann", path: "embedding", queryVector: [1, 0, 0],
+  filter: { tenantId: "west" }, numCandidates: 100, limit: 5
+} }])
+```
+
+Choose `cosine` or `euclidean` and 1 to 2,000 dimensions. Use a flat
+index for `dotProduct`. FerretDB decodes numeric arrays and BSON subtype 9
+embeddings and stores float32 vectors. It normalizes cosine inputs first.
+Missing, malformed, wrong-sized and unrepresentable vectors are skipped,
+as are zero vectors for cosine. The ranker scores the original BSON values.
+
+Each named native index uses a separate vector table and a change queue.
+Triggers store the latest document image or deletion marker for each
+changed record in the same transaction as the write. Index creation
+backfills existing documents. An approximate query applies queued changes
+before reading neighbors. Allow disk space for queued documents per index
+and extra latency on the first approximate read after a write burst.
+An index rebuild temporarily needs storage for both generations.
+
+Filtered searches examine up to 1,000 neighbors and count only matching
+documents toward `numCandidates`. Selective filters may return fewer than
+`limit` hits. For exhaustive search, replace `numCandidates` with
+`exact: true`. Requests above 1,000 candidates use the exact ranker.
+MySQL itself continues to support flat searches.
+
+To test a dedicated MariaDB instance, set `TEST_MYSQL_URL` to its test
+connection URI and run `TEST_MARIADB_VECTOR=1 bash build.sh unit`.
+The flag requires native indexing to work. The storage test checks the
+physical plan with `EXPLAIN`, rollback, concurrent inserts and cleanup.
 
 ### Approximate search on PostgreSQL
 

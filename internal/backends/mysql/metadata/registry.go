@@ -914,6 +914,11 @@ func (r *Registry) dropCollectionTables(ctx context.Context, p *fsql.DB, dbName 
 	if _, err := p.ExecContext(ctx, q); err != nil {
 		return err
 	}
+	if r.textJSON && c.UUID != "" {
+		if err := dropVectorTables(ctx, p, dbName, c.UUID); err != nil {
+			return err
+		}
+	}
 	return r.dropMultikey(ctx, p, dbName, c.TableName, c.Indexes, nil)
 }
 
