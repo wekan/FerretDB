@@ -724,6 +724,25 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 	require.Len(t, listing.Roles, 1)
 	require.Equal(t, name, listing.Roles[0]["role"])
 	denied(observer.RunCommand(ctx, bson.D{{"rolesInfo", 1}}).Err())
+	changePrivileges := func(cmd string) bson.D {
+		return define(cmd, "listSessions", "listSessions")[:2]
+	}
+	grant := changePrivileges("grantPrivilegesToRole")
+	revoke := changePrivileges("revokePrivilegesFromRole")
+	denied(observer.RunCommand(ctx, grant).Err())
+	denied(observer.RunCommand(ctx, revoke).Err())
+	for range 2 {
+		require.NoError(t, admin.RunCommand(ctx, grant).Err())
+		require.NoError(t, current())
+		require.NoError(t, sessions())
+	}
+	require.Error(t, admin.RunCommand(ctx, define("revokePrivilegesFromRole", "listSessions", "unknown")[:2]).Err())
+	require.NoError(t, sessions())
+	for range 2 {
+		require.NoError(t, admin.RunCommand(ctx, revoke).Err())
+		require.NoError(t, current())
+		denied(sessions())
+	}
 	require.NoError(t, admin.RunCommand(ctx, define("updateRole", "listSessions")).Err())
 	denied(current())
 	require.NoError(t, sessions())

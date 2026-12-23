@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support `grantPrivilegesToRole` and `revokePrivilegesFromRole` for
+  custom diagnostic roles. Validate all actions before changing a role
+  and preserve unrelated grants.
+
 - Add local SCRAM `createRole`, `updateRole` and `dropRole` for direct
   cluster privileges on `admin`. Grant `inprog` and `listSessions`
   independently, inspect custom roles and effective privileges, and

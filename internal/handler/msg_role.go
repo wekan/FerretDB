@@ -145,7 +145,7 @@ func (h *Handler) MsgRole(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, er
 	if err != nil {
 		return nil, err
 	}
-	_, exists := common.DiagnosticRoles(ctx)[name]
+	current, exists := common.DiagnosticRoles(ctx)[name]
 	if cmd == "createRole" && exists {
 		return nil, handlererrors.NewCommandErrorMsg(51002, "Role already exists")
 	}
@@ -179,6 +179,14 @@ func (h *Handler) MsgRole(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, er
 		actions, e := diagnosticActions(doc)
 		if e != nil {
 			return nil, e
+		}
+		switch cmd {
+		case "grantPrivilegesToRole":
+			actions = slices.Concat(current, actions)
+			slices.Sort(actions)
+			actions = slices.Compact(actions)
+		case "revokePrivilegesFromRole":
+			actions = slices.DeleteFunc(slices.Clone(current), func(action string) bool { return slices.Contains(actions, action) })
 		}
 		privileges := types.MakeArray(1)
 		if len(actions) > 0 {

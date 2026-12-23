@@ -1928,6 +1928,16 @@ db.getSiblingDB("reports").runCommand({
 admin.runCommand({ rolesInfo: "operationObserver", showPrivileges: true })
 ```
 
+To change only session visibility, use the same privilege document
+for grants and revocations. Repeating either command has no further
+effect. Both commands preserve the existing `inprog` grant.
+
+```javascript
+const privileges = [{ resource: { cluster: true }, actions: ["listSessions"] }]
+admin.runCommand({ grantPrivilegesToRole: "operationObserver", privileges })
+admin.runCommand({ revokePrivilegesFromRole: "operationObserver", privileges })
+```
+
 Use `updateRole` to replace the entire privilege list. This example
 keeps operation visibility and adds cross-user session listing.
 
@@ -1967,8 +1977,8 @@ collection resources are unsupported.
 | `dropAllRolesFromDatabase` |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1530) |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `grantPrivilegesToRole`    |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1531) |
-|                            | `privileges`                 | ⚠️     |                                                           |
+| `grantPrivilegesToRole`    |                              | ⚠️     | Custom diagnostic roles on admin |
+|                            | `privileges`                 | ⚠️     | Direct cluster actions only |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantRolesToRole`         |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1532) |
@@ -1976,8 +1986,8 @@ collection resources are unsupported.
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `invalidateUserCache`      |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1533) |
-| `revokePrivilegesFromRole` |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1534) |
-|                            | `privileges`                 | ⚠️     |                                                           |
+| `revokePrivilegesFromRole` |                              | ⚠️     | Custom diagnostic roles on admin |
+|                            | `privileges`                 | ⚠️     | Direct cluster actions only |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `revokeRolesFromRole`      |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1535) |

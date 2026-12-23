@@ -324,7 +324,7 @@ func (h *Handler) initCommands() {
 
 	if h.EnableNewAuth {
 		// sorted alphabetically
-		for _, cmd := range []string{"createRole", "updateRole", "dropRole"} {
+		for _, cmd := range []string{"createRole", "updateRole", "dropRole", "grantPrivilegesToRole", "revokePrivilegesFromRole"} {
 			h.commands[cmd] = &command{Handler: h.MsgRole, Help: "Manage local diagnostic roles."}
 		}
 		h.commands["createUser"] = &command{
@@ -473,7 +473,7 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to execute "+name)
 	}
 	switch name {
-	case "createRole", "updateRole", "dropRole", "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase",
+	case "createRole", "updateRole", "dropRole", "grantPrivilegesToRole", "revokePrivilegesFromRole", "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase",
 		"replSetInitiate",
 		"getFreeMonitoringStatus", "setFreeMonitoring":
 		if !setup {
