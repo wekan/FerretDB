@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support database-scoped `viewUser` and `viewRole` on local SCRAM
+  roles. Check every account and role selector against its defining
+  database before filtering results. Match usernames and databases
+  separately, including usernames containing dots.
+
 - Support scoped `compact`, `validate` and `collMod` grants and database
   grants for `enableProfiler`, `dropDatabase` and `renameCollectionSameDB`.
   Check both namespaces on rename, including replacement permissions,

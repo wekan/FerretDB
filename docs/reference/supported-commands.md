@@ -1679,9 +1679,9 @@ closing any cursor. The privilege does not authorize `getMore`.
 
 Use `reports.runCommand({ rolesInfo: "read" })` to inspect a direct grant.
 A selector can also be a `{ role, db }` document or an array mixing both
-forms. If any requested grant is missing from an ordinary account, the
-whole request fails with Unauthorized. The setup user can inspect any
-supported role and list the local built-ins for the current database with
+forms. Each role must be assigned to the caller or covered by `viewRole`
+on its defining database. One unauthorized selector fails the entire request.
+The setup user or a caller with `viewRole` can list local built-ins with
 `reports.runCommand({ rolesInfo: 1, showBuiltinRoles: true })`. Without
 `showBuiltinRoles`, the listing includes only custom roles defined on that database.
 
@@ -1974,12 +1974,42 @@ db.runCommand({
 })
 ```
 
-Every selector in an array must identify the same authenticated account.
-A request that includes another account fails even when a filter would
-exclude it. Listing users, inspecting other accounts and changing accounts
-require the setup user. Credentials are hidden by default. Explicit
-`showCredentials: true` returns sensitive SCRAM data for the selected account.
-Keep that output out of logs.
+Without `viewUser`, every selector must identify the authenticated
+account. FerretDB checks every selector before applying a filter.
+
+#### Delegate account and role inspection
+
+The setup account can create a custom role for a reviewer on one database.
+
+```javascript
+const reports = db.getSiblingDB("reports")
+reports.runCommand({
+  createRole: "accessReviewer",
+  roles: [],
+  privileges: [{
+    resource: { db: "reports", collection: "" },
+    actions: ["viewUser", "viewRole"]
+  }]
+})
+reports.runCommand({ grantRolesToUser: "reviewer", roles: ["accessReviewer"] })
+```
+
+As the reviewer, run these commands on `reports`.
+
+```javascript
+db.runCommand({ usersInfo: 1, showCustomData: false })
+db.runCommand({ rolesInfo: 1, showBuiltinRoles: true })
+```
+
+Grant `viewUser` for account inspection or `viewRole` for role inspection.
+Each requires a database resource with an empty collection name. Qualified
+selectors use the database named in the selector. A grant on `reports`
+does not authorize inspecting another database's accounts. Changing users
+or roles and listing users with `forAllDBs: true` require the setup account.
+
+**Treat `viewUser` as sensitive.** Credentials are hidden by default.
+Explicit `showCredentials: true` returns sensitive SCRAM data for selected
+accounts. Keep that output out of logs.
 
 #### Local user metadata
 
@@ -2307,7 +2337,7 @@ cleanup and definition deletion are separate writes.
 | Command                    | Argument                     | Status | Comments                                                  |
 | -------------------------- | ---------------------------- | ------ | --------------------------------------------------------- |
 | `createRole`               |                              | ⚠️     | Create a local SCRAM role |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog inspection and management, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account and role inspection, cursor cancellation |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
@@ -2319,7 +2349,7 @@ cleanup and definition deletion are separate writes.
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantPrivilegesToRole`    |                              | ⚠️     | Local custom roles |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog inspection and management, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account and role inspection, cursor cancellation |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantRolesToRole`         |                              | ⚠️     | Local SCRAM roles |
@@ -2328,7 +2358,7 @@ cleanup and definition deletion are separate writes.
 |                            | `comment`                    | ⚠️     |                                                           |
 | `invalidateUserCache`      |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1533) |
 | `revokePrivilegesFromRole` |                              | ⚠️     | Local custom roles |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog inspection and management, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account and role inspection, cursor cancellation |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `revokeRolesFromRole`      |                              | ⚠️     | Local SCRAM roles |
@@ -2341,7 +2371,7 @@ cleanup and definition deletion are separate writes.
 |                            | `showBuiltinRoles`           | ✅     | Lists supported built-ins for rolesInfo: 1                |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `updateRole`               |                              | ⚠️     | Replace parents, privileges or address rules |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog inspection and management, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog management, account and role inspection, cursor cancellation |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |

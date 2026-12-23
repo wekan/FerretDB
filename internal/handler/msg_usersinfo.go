@@ -145,20 +145,28 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	}
 	var iter types.DocumentsIterator
 	if self, ok := connCtx.Value(selfUserInfoKey{}).(*types.Document); ok {
-		// Never scan the catalog on behalf of an ordinary user. Check every
-		// selector before applying a filter, even if it would exclude other users.
+		// Authorize every selector before consulting the catalog or applying
+		// the caller's filter. A self-only request uses the authenticated record.
 		username, _ := self.Get("user")
 		scope, _ := self.Get("db")
-		if singleDB || allDBs || len(users) == 0 {
+		if allDBs || singleDB && !common.HasCollectionAction(connCtx, dbName, "", "viewUser") {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to list users")
 		}
+		selfOnly := !singleDB
 		for _, u := range users {
-			if u.username != username || u.db != scope {
+			if u.username == username && u.db == scope {
+				continue
+			}
+			if !common.HasCollectionAction(connCtx, u.db, "", "viewUser") {
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to inspect another user")
 			}
+			selfOnly = false
 		}
-		iter = iterator.Values(iterator.ForSlice([]*types.Document{self.DeepCopy()}))
-	} else {
+		if selfOnly {
+			iter = iterator.Values(iterator.ForSlice([]*types.Document{self.DeepCopy()}))
+		}
+	}
+	if iter == nil {
 		adminDB, err := h.b.Database("admin")
 		if err != nil {
 			return nil, lazyerrors.Error(err)
@@ -180,9 +188,11 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	}
 	defer iter.Close()
 
-	filter, err := usersInfoFilter(allDBs, singleDB, dbName, users)
-	if err != nil {
-		return nil, lazyerrors.Error(err)
+	// Match database and username independently so a dotted selector
+	// cannot match an account from a different authorized namespace.
+	requested := make(map[usersInfoPair]bool, len(users))
+	for _, u := range users {
+		requested[u] = true
 	}
 
 	var res *types.Array
@@ -202,13 +212,14 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 			return nil, lazyerrors.Error(err)
 		}
 
-		matches, err := common.FilterDocument(v, filter)
-		if err != nil {
-			return nil, lazyerrors.Error(err)
-		}
-
-		if !matches {
-			continue
+		if !allDBs {
+			db, _ := v.Get("db")
+			scope, _ := db.(string)
+			raw, _ := v.Get("user")
+			username, _ := raw.(string)
+			if singleDB && scope != dbName || !singleDB && !requested[usersInfoPair{username: username, db: scope}] {
+				continue
+			}
 		}
 		if !showCustomData {
 			v.Remove("customData")

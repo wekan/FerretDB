@@ -813,6 +813,48 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{privilege}}}).Err())
 	}
 	const grantCatalog, revokeCatalog = "grantPrivilegesToRole", "revokePrivilegesFromRole"
+	t.Run("InspectAccounts", func(t *testing.T) {
+		reader := client.Database(db.Name())
+		const other = "local.reviewer"
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"createUser", other}, {"pwd", "test-pass"}, {"roles", bson.A{"read"}}}).Err())
+		defer db.RunCommand(ctx, bson.D{{"dropUser", other}})
+		listUsers := bson.D{{"usersInfo", 1}}
+		listRoles := bson.D{{"rolesInfo", 1}, {"showBuiltinRoles", true}}
+		editCatalog(grantCatalog, "reports", "viewUser", "viewRole")
+		denied(reader.RunCommand(ctx, listUsers).Err())
+		denied(reader.RunCommand(ctx, listRoles).Err())
+		editCatalog(revokeCatalog, "reports", "viewUser", "viewRole")
+		editCatalog(grantCatalog, "", "viewUser")
+		denied(reader.RunCommand(ctx, listRoles).Err())
+		denied(observer.RunCommand(ctx, listUsers).Err())
+		denied(reader.RunCommand(ctx, bson.D{{"usersInfo", bson.M{"forAllDBs": true}}}).Err())
+		denied(reader.RunCommand(ctx, bson.D{{"usersInfo", bson.A{other, bson.M{"user": user, "db": "admin"}}}, {"filter", bson.M{"user": other}}}).Err())
+		var accounts struct{ Users []bson.M }
+		require.NoError(t, reader.RunCommand(ctx, listUsers).Decode(&accounts))
+		require.Len(t, accounts.Users, 2)
+		for _, account := range accounts.Users {
+			require.Equal(t, db.Name(), account["db"])
+			require.NotContains(t, account, "credentials")
+		}
+		require.NoError(t, observer.RunCommand(ctx, bson.D{{"usersInfo", bson.M{"user": other, "db": db.Name()}}, {"showPrivileges", true}}).Decode(&accounts))
+		require.Len(t, accounts.Users, 1)
+		require.Equal(t, other, accounts.Users[0]["user"])
+		require.NotEmpty(t, accounts.Users[0]["inheritedPrivileges"])
+		denied(reader.RunCommand(ctx, bson.D{{"updateUser", other}, {"customData", bson.M{}}}).Err())
+		editCatalog(revokeCatalog, "", "viewUser")
+		editCatalog(grantCatalog, "", "viewRole")
+		denied(reader.RunCommand(ctx, listUsers).Err())
+		denied(reader.RunCommand(ctx, bson.D{{"usersInfo", other}}).Err())
+		require.NoError(t, reader.RunCommand(ctx, bson.D{{"usersInfo", user}}).Err())
+		var roles struct{ Roles []bson.M }
+		require.NoError(t, reader.RunCommand(ctx, listRoles).Decode(&roles))
+		require.NotEmpty(t, roles.Roles)
+		denied(observer.RunCommand(ctx, listRoles).Err())
+		denied(reader.RunCommand(ctx, bson.D{{"rolesInfo", bson.A{"read", bson.M{"role": "read", "db": "admin"}}}}).Err())
+		require.NoError(t, observer.RunCommand(ctx, bson.D{{"rolesInfo", bson.M{"role": "read", "db": db.Name()}}}).Err())
+		editCatalog(revokeCatalog, "", "viewRole")
+		denied(reader.RunCommand(ctx, listRoles).Err())
+	})
 	t.Run("ScopedMaintenance", func(t *testing.T) {
 		const coll = "maintenance"
 		reader := client.Database(db.Name())

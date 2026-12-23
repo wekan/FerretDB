@@ -226,10 +226,10 @@ func CanListAllDatabases(ctx context.Context) bool {
 	return false
 }
 
-// CanInspectRole requires an exact grant. Listing all roles requires setup access.
+// CanInspectRole permits assigned roles and database-wide role inspection.
 func CanInspectRole(ctx context.Context, db, name string) bool {
 	roles, restricted := ctx.Value(roleKey{}).(*types.Array)
-	if !restricted {
+	if !restricted || HasCollectionAction(ctx, db, "", "viewRole") {
 		return true
 	}
 	for i := range roles.Len() {
@@ -280,7 +280,7 @@ func (r CollectionResource) matches(db, collection string) bool {
 // SupportedCollectionAction lists actions enforced on namespace resources.
 func SupportedCollectionAction(action string) bool {
 	switch action {
-	case "collMod", "compact", "validate", "enableProfiler", "dropDatabase", "renameCollectionSameDB",
+	case "viewUser", "viewRole", "collMod", "compact", "validate", "enableProfiler", "dropDatabase", "renameCollectionSameDB",
 		"insert", "remove", "update", "bypassDocumentValidation",
 		"find", "killAnyCursor", "listCollections", "listIndexes", "dbStats", "collStats",
 		"createIndex", "dropIndex", "createCollection", "dropCollection", "indexStats",

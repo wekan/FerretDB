@@ -488,16 +488,15 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	if setup {
 		return ctx, nil
 	}
-	if name == "usersInfo" {
-		// Only this command may inspect the authenticated catalog record.
-		return context.WithValue(ctx, selfUserInfoKey{}, user), nil
-	}
 	raw, _ := user.Get("roles")
 	ctx, roles, err := h.resolveUserRoles(ctx, db, raw)
 	if err != nil {
 		return deny()
 	}
 	ctx = common.WithUserRoles(ctx, roles)
+	if name == "usersInfo" {
+		return context.WithValue(ctx, selfUserInfoKey{}, user), nil
+	}
 	switch name {
 	case "getCmdLineOpts", "getDefaultRWConcern", "getLog", "getParameter", "hostInfo", "serverStatus", "replSetGetConfig", "replSetGetStatus",
 		"killAllSessions", "killAllSessionsByPattern":
