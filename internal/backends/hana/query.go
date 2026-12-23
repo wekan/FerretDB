@@ -145,6 +145,10 @@ func makeFilter(table, key, op string, value any) string {
 }
 
 func prepareWhereClause(table string, filter *types.Document) (string, error) {
+	return whereWithProbes(table, filter, nil)
+}
+
+func whereWithProbes(table string, filter *types.Document, fields probeFields) (string, error) {
 	var filters []string
 
 	iter := filter.Iterator()
@@ -187,6 +191,7 @@ func prepareWhereClause(table string, filter *types.Document) (string, error) {
 				switch k {
 				case "$eq":
 					if f := makeFilter(table, rootKey, "=", v); f != "" {
+						fields.add(rootKey)
 						filters = append(filters, f)
 					}
 
@@ -196,6 +201,7 @@ func prepareWhereClause(table string, filter *types.Document) (string, error) {
 					// exact $in. Parity with the other backends.
 					if arr, ok := v.(*types.Array); ok {
 						if f, ok := filterIn(table, rootKey, arr); ok {
+							fields.add(rootKey)
 							filters = append(filters, f)
 						}
 					}
@@ -239,6 +245,7 @@ func prepareWhereClause(table string, filter *types.Document) (string, error) {
 
 		case float64, string, types.ObjectID, bool, time.Time, int32, int64:
 			if f := makeFilter(table, rootKey, "=", v); f != "" {
+				fields.add(rootKey)
 				filters = append(filters, f)
 			}
 
@@ -277,6 +284,10 @@ func prepareOrderByClause(sort *types.Document) (string, error) {
 }
 
 func (c *collection) readQuery(p *backends.QueryParams) (string, []any, error) {
+	return c.readWithProbes(p, nil)
+}
+
+func (c *collection) readWithProbes(p *backends.QueryParams, fields probeFields) (string, []any, error) {
 	dottedLookup := p.Lookup && p.Filter.Len() == 1 && strings.Contains(p.Filter.Command(), ".")
 	if (p.VectorPrefilter && p.Filter.Len() > 0) || dottedLookup {
 		var conditions []string
@@ -286,6 +297,9 @@ func (c *collection) readQuery(p *backends.QueryParams) (string, []any, error) {
 			// Only necessary conjuncts reach this path. An unsupported field
 			// cannot invalidate the other conditions.
 			if condition != "" {
+				if len(bindings) > 0 {
+					fields.add(field)
+				}
 				conditions = append(conditions, condition)
 				args = append(args, bindings...)
 			}
@@ -297,7 +311,7 @@ func (c *collection) readQuery(p *backends.QueryParams) (string, []any, error) {
 		order, err := prepareOrderByClause(p.Sort)
 		return q + order, args, err
 	}
-	q, err := c.generateQuery(p.Filter, p.Sort)
+	q, err := c.generateQuery(p.Filter, p.Sort, fields)
 	return q, nil, err
 }
 

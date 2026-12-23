@@ -31,6 +31,7 @@ import (
 
 // backend implements backends.Backend interface.
 type backend struct {
+	usage    *indexUsage
 	hdb      *fsql.DB
 	l        *slog.Logger
 	sessions backends.SessionCatalog
@@ -57,6 +58,7 @@ func NewBackend(params *NewBackendParams) (backends.Backend, error) {
 	hdb.BatchSize = params.BatchSize
 
 	return backends.BackendContract(&backend{
+		usage:    newIndexUsage(),
 		hdb:      hdb,
 		l:        params.L,
 		sessions: sqlstore.NewHANASessionCatalog(db),
@@ -93,7 +95,7 @@ func (b *backend) Status(ctx context.Context, params *backends.StatusParams) (*b
 			return nil, lazyerrors.Error(err)
 		}
 
-		list, errDB := newDatabase(b.hdb, dbName, b.l).ListCollections(ctx, new(backends.ListCollectionsParams))
+		list, errDB := newDatabase(b.hdb, dbName, b.l, b.usage).ListCollections(ctx, new(backends.ListCollectionsParams))
 		if errDB != nil {
 			return nil, lazyerrors.Error(errDB)
 		}
@@ -116,7 +118,7 @@ func (b *backend) Status(ctx context.Context, params *backends.StatusParams) (*b
 
 // Database implements backends.Backend interface.
 func (b *backend) Database(name string) (backends.Database, error) {
-	return newDatabase(b.hdb, name, b.l), nil
+	return newDatabase(b.hdb, name, b.l, b.usage), nil
 }
 
 // ListDatabases implements backends.Backend interface.
@@ -162,6 +164,7 @@ func (b *backend) DropDatabase(ctx context.Context, params *backends.DropDatabas
 		return backends.NewError(backends.ErrorCodeDatabaseDoesNotExist, err)
 	}
 
+	b.usage.drop(params.Name, "")
 	return nil
 }
 

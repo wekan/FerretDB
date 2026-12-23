@@ -150,6 +150,31 @@ An `$expr` filter uses aggregation comparisons. For example,
 documents where `v` is absent. A missing operand compares equal to BSON
 undefined and sorts before null in these comparisons.
 
+### HANA DocStore index statistics
+
+The `hana` backend reports process-local logical hash index probes through
+`$indexStats`. The separate `hana-sql` backend uses [shared SQL statistics](#shared-sql-index-statistics).
+
+```javascript
+db.items.createIndex({ sku: 1 }, { name: "sku_1" })
+db.items.find({ sku: { $in: ["A", "B"] } }).toArray()
+db.items.aggregate([{ $indexStats: {} }, { $match: { name: "sku_1" } }])
+```
+
+A successful query that sends a scalar equality, `$eq` or supported `$in`
+to DocStore counts once, even if it matches no documents. When several
+visible hash indexes qualify, FerretDB credits the first by index name.
+These counts measure eligible predicates. HANA's optimizer may use a
+different physical plan. Range-only filters, untracked internal reads and
+hidden indexes receive no credit. Logical text definitions appear with
+zero hash probes.
+
+Counts start at backend startup and reset on restart, index replacement
+or an observed visibility change. The collection UUID and native index
+object ID distinguish reused names. Tracking adds catalog reads before
+eligible queries. If a tracking lookup fails, the document read can still
+succeed without a count. Live DocStore verification is pending.
+
 ### Shared SQL index statistics
 
 On shared SQL backends, including Turso and DuckDB, use the following
@@ -3571,7 +3596,7 @@ starts a new batch, processing stops with the missing match error
 | `$geoNear`           | 🟡     | [Orders documents by distance](../aggregation-operations/aggregation-stages.md#geo-near) and supports distance bounds, output fields, and eligible `2d` and `2dsphere` indexes. Supports locale-aware query predicates and partial index selection. The query handler computes distances from backend records. Native spatial index execution is pending. |
 | `$graphLookup`       | ✅     | Traverses a collection in the same database, with a disk-backed index when needed. Supports whole Decimal128 depth limits and mixed BSON numeric keys. |
 | `$group`             | ⚠️    | Supported; accumulators limited to `$sum` and `$count` |
-| `$indexStats`        | ⚠️     | [Shared SQL](#shared-sql-index-statistics) counts logical accesses per backend instance. PostgreSQL reports native scans with `track_counts` enabled. After a TTL or visibility change, it reports scans relative to the published count at the edit and sets `accesses.since`. A later database-wide `pg_stat_reset()` starts a new reporting period at `pg_stat_database.stats_reset`. A selective reset can advance that same timestamp. When `last_idx_scan` predates the reset, FerretDB retains the baseline for that index across subsequent reads. Reuse the same [state directory](../configuration/flags.md) to retain observations across restarts. Check `$indexStats` before scanning again. If the timestamp is unavailable or already overwritten, several resets go unobserved, or a restart loses the local history, unrelated indexes may report their full native counts. Native scan reporting can lag behind query completion. SQLite reports process-local document query-plan counts from collection registration, including queries before the first `$indexStats` call. Indexes created in the current process report their creation time as `accesses.since`. Hinted document counts and indexed write selectors contribute to these counters. Multikey side-table lookups are attributed to the first eligible registered index on the leading field. The internal fetch of the matching document does not count as an `_id_` access. An explicit `_id` index selector still contributes to the `_id_` counter. Explain, TTL cleanup, and unhinted whole-collection fast counts leave them unchanged. MySQL reports Performance Schema `COUNT_FETCH` when table I/O instrumentation is enabled and the backend user can read its statistics. After a TTL edit with statistics available, it reports fetches relative to the count at the edit and returns `accesses.since`. |
+| `$indexStats`        | ⚠️     | [HANA DocStore](#hana-docstore-index-statistics) counts eligible hash probes. [Shared SQL](#shared-sql-index-statistics) counts logical accesses per backend instance. PostgreSQL reports native scans with `track_counts` enabled. After a TTL or visibility change, it reports scans relative to the published count at the edit and sets `accesses.since`. A later database-wide `pg_stat_reset()` starts a new reporting period at `pg_stat_database.stats_reset`. A selective reset can advance that same timestamp. When `last_idx_scan` predates the reset, FerretDB retains the baseline for that index across subsequent reads. Reuse the same [state directory](../configuration/flags.md) to retain observations across restarts. Check `$indexStats` before scanning again. If the timestamp is unavailable or already overwritten, several resets go unobserved, or a restart loses the local history, unrelated indexes may report their full native counts. Native scan reporting can lag behind query completion. SQLite reports process-local document query-plan counts from collection registration, including queries before the first `$indexStats` call. Indexes created in the current process report their creation time as `accesses.since`. Hinted document counts and indexed write selectors contribute to these counters. Multikey side-table lookups are attributed to the first eligible registered index on the leading field. The internal fetch of the matching document does not count as an `_id_` access. An explicit `_id` index selector still contributes to the `_id_` counter. Explain, TTL cleanup, and unhinted whole-collection fast counts leave them unchanged. MySQL reports Performance Schema `COUNT_FETCH` when table I/O instrumentation is enabled and the backend user can read its statistics. After a TTL edit with statistics available, it reports fetches relative to the count at the edit and returns `accesses.since`. |
 | `$limit`             | ✅    | Supported |
 | `$listLocalSessions` | ⚠️     | First stage of a database-level pipeline. Lists active in-memory sessions for the current identity. See [session listing privileges](#session-listing-privileges) for cross-user access. |
 | `$listSearchIndexes` | ⚠️ | Lists local [text definitions with field mappings, language analyzers and custom analyzers](../text-search.md) and [vector](../vector-search.md) definitions. |
@@ -5170,7 +5195,7 @@ table of BSON keys for the lifetime of the constraint.
 |                                   |                                | `keyPattern`              | ⚠️     |                                                           |
 |                                   |                                | `name`                    | ⚠️     |                                                           |
 |                                   |                                | `expireAfterSeconds`      | ⚠️     |                                                           |
-|                                   |                                | `hidden`                  | ⚠️     | SAP HANA DocStore supports logical text and hash index visibility (live verification pending). Ordinary collections on SQLite, native PostgreSQL, MySQL (tested on MySQL 8.4.13 and MariaDB 13.1.2) and shared SQL (tested on Turso and DuckDB). For example, `db.runCommand({collMod: "items", index: {name: "sku_1", hidden: true}})`. Use `hidden: false` to restore visibility. A change returns `hidden_old` and `hidden_new` and resets that index’s `$indexStats` on SQLite, native PostgreSQL and instrumented MySQL. PostgreSQL uses the last published scan count as its baseline. MySQL uses Performance Schema fetch counts, which can increase more than once per query. Shared SQL does not expose usage counters. Repeating the same visibility alone preserves existing counters and omits both fields. The `_id` index cannot be hidden. |
+|                                   |                                | `hidden`                  | ⚠️     | SAP HANA DocStore supports logical text and hash index visibility (live verification pending). Ordinary collections on SQLite, native PostgreSQL, MySQL (tested on MySQL 8.4.13 and MariaDB 13.1.2) and shared SQL (tested on Turso and DuckDB). For example, `db.runCommand({collMod: "items", index: {name: "sku_1", hidden: true}})`. Use `hidden: false` to restore visibility. A change returns `hidden_old` and `hidden_new` and resets that index’s `$indexStats` on SQLite, native PostgreSQL and instrumented MySQL. PostgreSQL uses the last published scan count as its baseline. MySQL uses Performance Schema fetch counts, which can increase more than once per query. Shared SQL and HANA DocStore reset logical counters for affected indexes. Repeating the same visibility alone preserves existing counters and omits both fields. The `_id` index cannot be hidden. |
 |                                   |                                | `prepareUnique`           | ⚠️     | [Stage or cancel uniqueness on SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL](#convert-an-existing-index-to-unique). |
 |                                   |                                | `unique`                  | ⚠️     | Finalize a prepared SQLite, native PostgreSQL, MySQL, MariaDB or shared SQL index with `true`. |
 |                                   | `dryRun`                       |                           | ⚠️     | Check a prepared SQLite, native PostgreSQL, MySQL, MariaDB or shared SQL index for duplicates with `index.unique: true`. Also checks [legacy shared SQL unique indexes](#upgrading-shared-sql-scalar-unique-indexes). |

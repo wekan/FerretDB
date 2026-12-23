@@ -265,25 +265,58 @@ func TestHANAHashVisibilityLifecycle(t *testing.T) {
 		}
 		t.Fatal("missing hash index")
 	}
+	probe := func(tracked bool) {
+		t.Helper()
+		readCtx := ctx
+		if !tracked {
+			readCtx = backends.WithoutIndexAccessTracking(ctx)
+		}
+		result, err := c.Query(readCtx, &backends.QueryParams{Filter: must.NotFail(types.NewDocument("sku", "abc"))})
+		require.NoError(t, err)
+		result.Iter.Close()
+	}
+	count := func(want int64) {
+		t.Helper()
+		other, err := db.Collection("items")
+		require.NoError(t, err)
+		stats, err := backends.ReadIndexAccessStats(ctx, other)
+		require.NoError(t, err)
+		for _, entry := range stats {
+			if entry.Index.Name == index.Name {
+				require.Equal(t, want, entry.Ops)
+				return
+			}
+		}
+		t.Fatal("missing hash index statistics")
+	}
 	create()
 	check(true)
+	probe(true)
+	count(0)
 	hidden := false
 	change := backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: index.Name}, Hidden: &hidden}
 	old, err := backends.ModifyIndex(ctx, c, change)
 	require.NoError(t, err)
 	require.True(t, *old.Hidden)
 	check(false)
+	probe(false)
+	count(0)
+	probe(true)
+	count(1)
 	old, err = backends.ModifyIndex(ctx, c, change)
 	require.NoError(t, err)
 	require.Nil(t, old.Hidden)
+	count(1)
 	hidden = true
 	old, err = backends.ModifyIndex(ctx, c, change)
 	require.NoError(t, err)
 	require.False(t, *old.Hidden)
 	check(true)
+	count(0)
 	_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{index.Name}})
 	require.NoError(t, err)
 	index.Hidden = false
 	create()
 	check(false)
+	count(0)
 }

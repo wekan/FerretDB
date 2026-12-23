@@ -32,23 +32,25 @@ import (
 
 // database implements backends.Database.
 type database struct {
-	hdb  *fsql.DB
-	name string
-	l    *slog.Logger
+	usage *indexUsage
+	hdb   *fsql.DB
+	name  string
+	l     *slog.Logger
 }
 
 // newDatabase creates a new Database.
-func newDatabase(hdb *fsql.DB, name string, l *slog.Logger) backends.Database {
+func newDatabase(hdb *fsql.DB, name string, l *slog.Logger, usage *indexUsage) backends.Database {
 	return backends.DatabaseContract(&database{
-		hdb:  hdb,
-		name: name,
-		l:    l,
+		usage: usage,
+		hdb:   hdb,
+		name:  name,
+		l:     l,
 	})
 }
 
 // Collection implements backends.Database interface.
 func (db *database) Collection(name string) (backends.Collection, error) {
-	return newCollection(db.hdb, db.name, name), nil
+	return newCollection(db.hdb, db.name, name, db.usage), nil
 }
 
 // ListCollections implements backends.Database interface.
@@ -185,6 +187,7 @@ func (db *database) DropCollection(ctx context.Context, params *backends.DropCol
 	}
 
 	if owner != "" {
+		db.usage.drop(db.name, owner)
 		if err := removeHashVisibility(ctx, db.hdb, db.name, owner, nil); err != nil {
 			db.l.WarnContext(ctx, "Failed to clean up dropped collection hash visibility", slog.Any("error", err))
 		}

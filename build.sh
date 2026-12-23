@@ -564,7 +564,7 @@ act_test() {
   go test -count=1 -run '^Test(NumericEqualityAlternatives|PreparedAggregationLookup|Regex)' ./internal/types || return 1
   (cd "$ROOT/integration" && go test -count=1 -timeout=90s -target-tls -target-backend=ferretdb-sqlite \
     -sqlite-url="file:../tmp/?mode=memory" -run '^TestAggregateDeploymentChangeStream$' .) || return 1
-  go test -count=1 -run '^Test(PrepareWhereClause|MultikeyWhere|MySQLVectorPrefilter|MariaDBVectorEncoding|HANADottedLookup|HANAVectorPrefilter|HANASearchRevision|BatchRollback|SQLiteSearchIndexPublication|SQLiteProfileAppendOrder|SQLiteProfileDecodeFields|CanceledInsertEncoding|UniqueConversionRestart|HANAHashVisibility|HANAHashVisibilityCatalog|HANATextIndexDefinition|HANATextIndexVisibility)$' ./internal/backends/sqlite ./internal/backends/postgresql ./internal/backends/mysql ./internal/backends/hana || return 1
+  go test -count=1 -run '^Test(PrepareWhereClause|MultikeyWhere|MySQLVectorPrefilter|MariaDBVectorEncoding|HANAIndexUsage|HANADottedLookup|HANAVectorPrefilter|HANASearchRevision|BatchRollback|SQLiteSearchIndexPublication|SQLiteProfileAppendOrder|SQLiteProfileDecodeFields|CanceledInsertEncoding|UniqueConversionRestart|HANAHashVisibility|HANAHashVisibilityCatalog|HANATextIndexDefinition|HANATextIndexVisibility)$' ./internal/backends/sqlite ./internal/backends/postgresql ./internal/backends/mysql ./internal/backends/hana || return 1
   go test -count=1 -run '^TestCollectionValidationMetadata$' ./internal/backends/mysql/metadata || return 1
   go test -count=1 -run '^TestDelegatedLog$' ./internal/util/logging || return 1
   go test -count=1 -run '^Test(DecimalExclusions|IntegerExpressionRange|SparseElementMembership|SharedValidationCatalog|ProfileRecordOrder|SingleIDEquality|HashedDocumentCandidates|HashUnion|HashedKeyAccounting|ProfileLookupConjunction)$' ./internal/backends || return 1
@@ -629,7 +629,7 @@ act_unit() {
   fi
   if [ -n "${FERRETDB_HANA_URL:-}" ]; then
     go test -count=1 -tags ferretdb_debug,ferretdb_hana -run '^(TestHANADottedLookupLive|TestHANABatchRollback|TestHANACollectionUUIDLifecycle|TestHANAHashVisibilityLifecycle|TestHANATextIndexLifecycle|TestSessionCatalogPersistence)$' ./internal/backends/hana || return
-    (cd "$ROOT/integration" && go test -count=1 -tags ferretdb_hana -run '^TestAggregateVectorSearchIndexedPrefilter$' . -target-backend=ferretdb-hana -target-tls -hana-url="$FERRETDB_HANA_URL") || return 1
+    (cd "$ROOT/integration" && go test -count=1 -tags ferretdb_hana -run '^Test(AggregateVectorSearchIndexedPrefilter|AggregateIndexStats)$' . -target-backend=ferretdb-hana -target-tls -hana-url="$FERRETDB_HANA_URL") || return 1
   fi
   if [ -n "${TEST_POSTGRESQL_URL:-}" ]; then
     go test -count=1 -tags=ferretdb_debug -run '^Test(ChangeJournalTransactions|DatabaseChangeJournalCommitOrder|ChangeJournalImageTriggerUpgrade|GeoHistoryUpgrade|PostgreSQLHashedKey(Upgrade)?|SparseIndexPredicate)$' ./internal/backends/postgresql/metadata || return

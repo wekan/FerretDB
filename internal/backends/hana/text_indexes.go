@@ -148,7 +148,11 @@ func (c *collection) ModifyIndex(ctx context.Context, change backends.IndexModif
 		if err := ensureHashCatalog(ctx, c.hdb, c.database); err != nil {
 			return nil, err
 		}
-		return modifyHashVisibility(ctx, c.hdb, c.database, c.name, owner, change)
+		previous, err := modifyHashVisibility(ctx, c.hdb, c.database, c.name, owner, change)
+		if err == nil && previous.Hidden != nil {
+			c.usage.reset(c.database, owner, change)
+		}
+		return previous, err
 	}
 	if err != nil {
 		return nil, err

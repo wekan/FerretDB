@@ -36,14 +36,16 @@ import (
 // A collection in HANA is either stored in a table or as a column of a table. The column representation
 // not supported yet.
 type collection struct {
+	usage    *indexUsage
 	hdb      *fsql.DB
 	database string
 	name     string
 }
 
 // newCollection creates a new Collection.
-func newCollection(hdb *fsql.DB, database, name string) backends.Collection {
+func newCollection(hdb *fsql.DB, database, name string, usage *indexUsage) backends.Collection {
 	return backends.CollectionContract(&collection{
+		usage:    usage,
 		hdb:      hdb,
 		database: database,
 		name:     name,
@@ -51,10 +53,10 @@ func newCollection(hdb *fsql.DB, database, name string) backends.Collection {
 }
 
 // generateQuery generates the HANA SQL query for the given filter and sort.
-func (c *collection) generateQuery(filter, sort *types.Document) (string, error) {
+func (c *collection) generateQuery(filter, sort *types.Document, fields probeFields) (string, error) {
 	selectClause := prepareSelectClause(c.database, c.name)
 
-	whereClause, err := prepareWhereClause(c.name, filter)
+	whereClause, err := whereWithProbes(c.name, filter, fields)
 	if err != nil {
 		return "", lazyerrors.Error(err)
 	}
@@ -95,16 +97,24 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}, nil
 	}
 
-	sql, args, err := c.readQuery(params)
+	var fields probeFields
+	if c.usage != nil && backends.IndexAccessTracking(ctx) && params.Filter.Len() > 0 {
+		fields = make(probeFields)
+	}
+	sql, args, err := c.readWithProbes(params, fields)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
 
+	counter := c.planUsage(ctx, fields)
 	rows, err := c.hdb.QueryContext(ctx, sql, args...)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
 
+	if counter != nil {
+		counter.ops.Add(1)
+	}
 	return &backends.QueryResult{
 		Iter:              newQueryIterator(ctx, rows),
 		CollectionScanned: params.MeasureCollectionScan,
@@ -358,7 +368,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	// Generate uuid for explain plan statement name.
 	explainUUID := c.database + "_" + c.name + "_" + uuid.New().String()
 
-	querySQL, err := c.generateQuery(params.Filter, params.Sort)
+	querySQL, err := c.generateQuery(params.Filter, params.Sort, nil)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}

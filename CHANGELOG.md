@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Add logical `$indexStats` counters for equality and membership probes
+  on visible SAP HANA DocStore hash indexes. Include local tests and live
+  lifecycle and aggregation checks in `build.sh`. Live verification is
+  pending. Thanks to xet7.
 - Read shared SQL collection UUIDs and index definitions together for
   automatic queries, hints and index listings. Keep the first probe with
   the original collection if a peer reuses its name during planning.

@@ -60,7 +60,7 @@ func TestAggregateIndexStats(t *testing.T) {
 	}
 
 	source := bson.M{"$indexStats": bson.M{}}
-	if !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) {
+	if !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsHANA(t) {
 		_, err := collection.Aggregate(ctx, bson.A{source})
 		require.ErrorContains(t, err, "native index usage counters")
 		return
@@ -123,7 +123,7 @@ func TestAggregateIndexStats(t *testing.T) {
 		return err == nil && len(records) == 1 && records[0].Accesses.Ops > initial[0].Accesses.Ops
 	}, 5*time.Second, 80*time.Millisecond)
 
-	if setup.IsSQLite(t) || setup.IsSQLStore(t) {
+	if setup.IsSQLite(t) || setup.IsSQLStore(t) || setup.IsHANA(t) {
 		before, err := list()
 		require.NoError(t, err)
 		require.Len(t, before, 1)
