@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/mysql/metadata"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -259,6 +260,10 @@ func (m *multikey) elemMatchIDs(array string, v any) (string, []any, bool) {
 	}
 
 	for _, field := range elem.Keys() {
+		// Object-only predicates miss matching nested array slots.
+		if _, numeric := backends.NumericIndexPosition(field); numeric {
+			continue
+		}
 		known := false
 		for _, f := range fields {
 			known = known || f == field

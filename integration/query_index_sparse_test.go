@@ -824,3 +824,64 @@ func TestFindExistsOperands(t *testing.T) {
 		check(bson.M{"$not": bson.M{"$exists": "yes"}}, tc.missing)
 	}
 }
+
+func TestFindSparseNumericElement(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires sparse indexes")
+	}
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "a": bson.A{bson.M{"1": 2, "tag": true, "01": 3}}},
+		bson.M{"_id": 2, "a": bson.A{bson.A{0, 2}}},
+		bson.M{"_id": 6, "a": bson.A{bson.A{0, "slot"}}},
+		bson.M{"_id": 3, "a": bson.A{bson.M{"tag": true}}},
+		bson.M{"_id": 4, "a": bson.A{}},
+		bson.M{"_id": 5, "a": bson.A{bson.M{"1": 2}}},
+	})
+	require.NoError(t, err)
+	for _, key := range []string{"a.1", "a.01"} {
+		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{key, 1}}, Options: options.Index().SetName(key).SetSparse(true)})
+		require.NoError(t, err)
+	}
+	check := func(child bson.M, index string, want ...int32) {
+		t.Helper()
+		filter := bson.M{"a": bson.M{"$elemMatch": child}}
+		opts := options.Find().SetSort(bson.M{"_id": 1})
+		if setup.IsMongoDB(t) {
+			// MongoDB 8 and 9 can omit the nested array for {1:2, tag:null}
+			// with automatic planning. Compare against exhaustive matching.
+			opts.SetHint(bson.D{{"$natural", 1}})
+		}
+		cur, err := c.Find(ctx, filter, opts)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		var ids []int32
+		for _, row := range rows {
+			ids = append(ids, row["_id"].(int32))
+		}
+		require.Equal(t, want, ids, "%v", filter)
+		if setup.IsMongoDB(t) || setup.IsPostgreSQL(t) {
+			return
+		}
+		var out struct {
+			Stats struct {
+				Indexes []string `bson:"indexesUsed"`
+			} `bson:"executionStats"`
+		}
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", bson.D{{"find", c.Name()}, {"filter", filter}}}, {"verbosity", "executionStats"}}).Decode(&out))
+		if index == "" {
+			require.Empty(t, out.Stats.Indexes, "%v", filter)
+		} else {
+			require.Contains(t, out.Stats.Indexes, index, "%v", filter)
+		}
+	}
+	check(bson.M{"01": 3}, "a.01", 1)
+	check(bson.M{"1": "slot"}, "", 6)
+	check(bson.M{"1": bson.M{"$in": bson.A{"slot"}}}, "", 6)
+	check(bson.M{"1": 2}, "", 1, 2, 5)
+	check(bson.M{"1": 2, "tag": true}, "a.1", 1)
+	check(bson.M{"1": 2, "tag": nil}, "", 2, 5)
+	check(bson.M{"$or": bson.A{bson.M{"1": 2}, bson.M{"tag": true}}}, "", 1, 2, 3, 5)
+}

@@ -30,7 +30,8 @@ func TestSparseElementMembership(t *testing.T) {
 	either := func(left, right *types.Document) *types.Document {
 		return doc("$or", must.NotFail(types.NewArray(left, right)))
 	}
-	fields := []string{"orders.lines.sku", "orders.2fa", "orders.0.sku", "outside"}
+	fields := []string{"orders.lines.sku", "orders.2fa", "orders.0.sku", "orders.01", "orders.1", "outside"}
+	require.True(t, SparseFilterImpliesMembership(elem("orders", doc("0", types.Null)), []string{"orders.0"}))
 	line := elem("lines", doc("sku", "A"))
 	for _, tc := range []struct {
 		name  string
@@ -40,6 +41,12 @@ func TestSparseElementMembership(t *testing.T) {
 		{"nested array", line, true},
 		{"relative disjunction", either(line, doc("2fa", false)), true},
 		{"unrelated root field", either(line, doc("outside", false)), false},
+		{"literal leading zero", doc("01", "A"), true},
+		{"inner slot alone", doc("1", "A"), false},
+		{"missing sibling", must.NotFail(types.NewDocument("1", "A", "tag", types.Null)), false},
+		{"required sibling", must.NotFail(types.NewDocument("1", "A", "tag", true)), true},
+		{"required sibling applies across logical branches", must.NotFail(types.NewDocument("tag", true, "$or", must.NotFail(types.NewArray(doc("1", "A"), line)))), true},
+		{"nested zero loses outer proof", elem("0", doc("sku", "A")), false},
 		{"numeric child", doc("0.sku", "A"), false},
 		{"nested missing", elem("lines", doc("sku", types.Null)), false},
 		{"negated nested null", elem("lines", doc("sku", doc("$ne", types.Null))), false},

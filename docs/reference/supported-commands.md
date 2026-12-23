@@ -172,8 +172,24 @@ db.orders.find({ items: { $elemMatch: { sku: "A" } } }).explain("executionStats"
 
 With `$or` inside `$elemMatch`, every branch must require an indexed
 field. Replacing `{ sku: "A" }` with `{ sku: null }` allows an item with
-no SKU, so the planner skips this index. It also avoids inferring
-membership from a numeric child name that could be an array position.
+no SKU, so the planner skips this index.
+
+Inside `$elemMatch`, `"01"` is a literal name. A canonical number such
+as `"1"` can also mean the second slot in a nested array. For example,
+both documents below match `{ a: { $elemMatch: { "1": 2 } } }`.
+
+```javascript
+{ a: [{ "1": 2, tag: true }] }
+{ a: [[0, 2]] }
+```
+
+Only the first document contributes a key to a sparse index on `a.1`.
+FerretDB therefore skips that index for this query. Adding `tag: true`
+inside the same `$elemMatch` requires a document and allows the index.
+Adding `tag: null` still allows a missing field. For these ambiguous
+paths, compare results with a MongoDB collection scan using
+`.hint({ $natural: 1 })`. In tests with MongoDB 8.0.40 and 9.0.9,
+automatic index selection could omit the nested array.
 
 ### MinKey and MaxKey range predicates
 

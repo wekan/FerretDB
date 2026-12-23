@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Preserve nested array matches for numeric child names inside
+  `$elemMatch`. Sparse plans distinguish literal names such as `"01"`
+  from possible array positions. SQLite, PostgreSQL and MySQL skip
+  object-only SQL conditions for numeric positions so matching rows
+  reach the BSON matcher.
+
 - Select sparse indexes for `$elemMatch` on indexed arrays and their
   indexed child fields. Track relative paths through nested elements,
   conjunctions and disjunctions. Also recognize `$size`, `$type`, `$mod`

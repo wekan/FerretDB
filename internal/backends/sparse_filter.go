@@ -26,12 +26,25 @@ import (
 // A dotted predicate can prove membership when query and index traversal
 // interpret each path component in the same way.
 func SparseFilterImpliesMembership(filter *types.Document, fields []string) bool {
-	return sparseFilterAt(filter, fields, "")
+	return sparseFilterAt(filter, fields, "", false)
 }
 
 // Inside an object $elemMatch the field names are relative to its array.
 // Logical operators keep that scope, including each alternative of an $or.
-func sparseFilterAt(filter *types.Document, fields []string, prefix string) bool {
+func sparseFilterAt(filter *types.Document, fields []string, prefix string, objectOnly bool) bool {
+	if prefix != "" && !objectOnly {
+		// A nested array presents only canonical position names to $elemMatch.
+		// A required literal sibling therefore proves this element is a document.
+		for _, name := range filter.Keys() {
+			if strings.HasPrefix(name, "$") || strings.Contains(name, ".") || name == "" {
+				continue
+			}
+			if _, numeric := NumericIndexPosition(name); !numeric && requiresSparseField(must.NotFail(filter.Get(name)), false) {
+				objectOnly = true
+				break
+			}
+		}
+	}
 	for _, field := range filter.Keys() {
 		value := must.NotFail(filter.Get(field))
 		switch field {
@@ -44,7 +57,7 @@ func sparseFilterAt(filter *types.Document, fields []string, prefix string) bool
 			implied := all
 			for i := 0; i < clauses.Len(); i++ {
 				clause, valid := must.NotFail(clauses.Get(i)).(*types.Document)
-				proven := valid && sparseFilterAt(clause, fields, prefix)
+				proven := valid && sparseFilterAt(clause, fields, prefix, objectOnly)
 				if proven != all {
 					implied = proven
 					break
@@ -57,11 +70,15 @@ func sparseFilterAt(filter *types.Document, fields []string, prefix string) bool
 			if strings.HasPrefix(field, "$") {
 				continue
 			}
-			// Numeric child names can refer to an array position or a literal
-			// key. Do not infer the outer index path from such a relative key.
-			if prefix != "" {
+			// A matched inner array may have slot N even when the
+			// outer array does not. Slot zero itself is always present
+			// on a nonempty outer array, but its descendants need not be.
+			if prefix != "" && !objectOnly {
 				first, _, _ := strings.Cut(field, ".")
-				if strings.Trim(first, "0123456789") == "" {
+				if _, numeric := NumericIndexPosition(first); numeric {
+					if field == "0" && slices.Contains(fields, prefix+"0") && sparsePathCompatible(prefix+"0") {
+						return true
+					}
 					continue
 				}
 			}
@@ -80,7 +97,7 @@ func sparseFilterAt(filter *types.Document, fields []string, prefix string) bool
 				continue
 			}
 			childPrefix := field + "."
-			if slices.ContainsFunc(fields, func(key string) bool { return strings.HasPrefix(key, childPrefix) }) && sparseFilterAt(child, fields, childPrefix) {
+			if slices.ContainsFunc(fields, func(key string) bool { return strings.HasPrefix(key, childPrefix) }) && sparseFilterAt(child, fields, childPrefix, false) {
 				return true
 			}
 		}

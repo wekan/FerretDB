@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -820,6 +821,10 @@ func elemMatchCondition(expr string, doc *types.Document) (string, []any, bool) 
 	var args []any
 
 	for _, key := range doc.Keys() {
+		// A numeric child may name a slot in a nested array.
+		if _, numeric := backends.NumericIndexPosition(key); numeric {
+			return "", nil, false
+		}
 		if key == "" || strings.HasPrefix(key, "$") || strings.ContainsRune(key, '.') {
 			return "", nil, false
 		}

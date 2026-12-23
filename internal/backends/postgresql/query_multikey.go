@@ -17,6 +17,7 @@ package postgresql
 import (
 	"strings"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -192,6 +193,10 @@ func elemMatchCandidates(p *metadata.Placeholder, arrays map[string][]string, ar
 	}
 
 	for _, field := range elem.Keys() {
+		// Object-only predicates miss matching nested array slots.
+		if _, numeric := backends.NumericIndexPosition(field); numeric {
+			continue
+		}
 		known := false
 		for _, f := range fields {
 			known = known || f == field

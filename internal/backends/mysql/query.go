@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/mysql/metadata"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -167,6 +168,10 @@ func elemMatchFields(v any) ([][2]string, bool) {
 	var res [][2]string
 
 	for _, field := range doc.Keys() {
+		// Object-only predicates miss matching nested array slots.
+		if _, numeric := backends.NumericIndexPosition(field); numeric {
+			continue
+		}
 		if field == "" || strings.HasPrefix(field, "$") || strings.ContainsRune(field, '.') {
 			continue
 		}
