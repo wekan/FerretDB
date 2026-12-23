@@ -808,6 +808,59 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, current())
 		denied(sessions())
 	}
+	editCatalog := func(cmd, coll string, actions ...any) {
+		privilege := bson.M{"resource": bson.M{"db": db.Name(), "collection": coll}, "actions": bson.A(actions)}
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{privilege}}}).Err())
+	}
+	const grantCatalog, revokeCatalog = "grantPrivilegesToRole", "revokePrivilegesFromRole"
+	t.Run("ScopedIndexManagement", func(t *testing.T) {
+		const coll = "scoped_indexes"
+		reader := client.Database(db.Name())
+		defer db.Collection(coll).Drop(ctx)
+		run := func(cmd bson.D) error { return reader.RunCommand(ctx, cmd).Err() }
+		manage := func(action string, cmd bson.D) {
+			t.Helper()
+			denied(run(cmd))
+			editCatalog(grantCatalog, coll, action)
+			other := append(bson.D{}, cmd...)
+			other[0].Value = "other"
+			denied(run(other))
+			denied(run(bson.D{{"find", coll}}))
+			require.NoError(t, run(cmd), action)
+			editCatalog(revokeCatalog, coll, action)
+			denied(run(cmd))
+		}
+		manage("createIndex", bson.D{{"createIndexes", coll}, {"indexes", bson.A{bson.M{"key": bson.M{"v": 1}, "name": "v_1"}}}})
+		manage("dropIndex", bson.D{{"dropIndexes", coll}, {"index", "v_1"}})
+		def := bson.M{"fields": bson.A{bson.M{"type": "vector", "path": "embedding", "numDimensions": 2, "similarity": "cosine"}}}
+		manage("createSearchIndexes", bson.D{{"createSearchIndexes", coll}, {"indexes", bson.A{bson.M{"name": "nearest", "type": "vectorSearch", "definition": def}}}})
+		manage("updateSearchIndex", bson.D{{"updateSearchIndex", coll}, {"name", "nearest"}, {"definition", def}})
+		for _, action := range []string{"indexStats", "listSearchIndexes", "collStats"} {
+			stage := bson.M{"$" + action: bson.M{}}
+			cmd := bson.D{{"aggregate", coll}, {"pipeline", bson.A{stage, bson.M{"$limit": 1}}}, {"cursor", bson.M{"batchSize": 0}}}
+			denied(run(cmd))
+			editCatalog(grantCatalog, coll, action)
+			denied(run(bson.D{{"aggregate", coll}, {"pipeline", bson.A{stage, bson.M{"$unionWith": "other"}}}, {"cursor", bson.M{}}}))
+			var result struct {
+				Cursor struct {
+					ID        int64
+					NextBatch []bson.M
+				}
+			}
+			require.NoError(t, reader.RunCommand(ctx, cmd).Decode(&result), action)
+			require.NotZero(t, result.Cursor.ID)
+			more := bson.D{{"getMore", result.Cursor.ID}, {"collection", coll}}
+			editCatalog(revokeCatalog, coll, action)
+			denied(run(more))
+			editCatalog(grantCatalog, coll, action)
+			require.NoError(t, reader.RunCommand(ctx, more).Decode(&result))
+			require.Len(t, result.Cursor.NextBatch, 1)
+			editCatalog(revokeCatalog, coll, action)
+		}
+		manage("dropSearchIndex", bson.D{{"dropSearchIndex", coll}, {"name", "nearest"}})
+		manage("dropCollection", bson.D{{"drop", coll}})
+		manage("createCollection", bson.D{{"create", coll}})
+	})
 	t.Run("ScopedCatalog", func(t *testing.T) {
 		reader := client.Database(db.Name())
 		for _, coll := range []string{"visible", "private"} {
@@ -815,11 +868,8 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 			require.NoError(t, err)
 			defer db.Collection(coll).Drop(ctx)
 		}
-		edit := func(cmd, coll string, actions ...any) {
-			privilege := bson.M{"resource": bson.M{"db": db.Name(), "collection": coll}, "actions": bson.A(actions)}
-			require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{privilege}}}).Err())
-		}
-		const grant, revoke = "grantPrivilegesToRole", "revokePrivilegesFromRole"
+		edit := editCatalog
+		const grant, revoke = grantCatalog, revokeCatalog
 		list := bson.D{{"listCollections", 1}, {"nameOnly", true}, {"authorizedCollections", true}}
 		databases := func() []bson.M {
 			var result struct{ Databases []bson.M }

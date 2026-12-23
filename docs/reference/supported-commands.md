@@ -1702,7 +1702,7 @@ The setup account's implicit access is outside the grant list.
 Built-in roles have no inherited authentication restrictions.
 
 Coverage is partial. Administrative operations and system namespaces have
-additional restrictions. Direct write privileges
+additional restrictions. Direct document write privileges
 and complete command and cursor authorization remain unsupported.
 Do not use these checks as a tenant security boundary.
 
@@ -1858,6 +1858,46 @@ all ordinary collection names visible with both flags above. Add
 `listCollections` to the database resource to allow full listings with
 collection options. Both `dbStats` and full `listCollections` require a
 database resource with an empty collection name or a suitable built-in role.
+
+#### Manage collections and indexes with a local role
+
+Use the action names in the left column when creating or updating a
+custom SCRAM role. Each grant applies to the named collection or to
+ordinary collections in a database when the collection name is empty.
+
+| Action | Command or first aggregation stage |
+| --- | --- |
+| `createCollection` | `create` |
+| `dropCollection` | `drop` |
+| `createIndex` | `createIndexes`, including implicit collection creation |
+| `dropIndex` | `dropIndexes` |
+| `createSearchIndexes` | `createSearchIndexes` |
+| `updateSearchIndex` | `updateSearchIndex` |
+| `dropSearchIndex` | `dropSearchIndex` |
+| `listSearchIndexes` | `$listSearchIndexes` |
+| `indexStats` | `$indexStats` |
+| `collStats` | `collStats` or `$collStats` |
+
+For example, the setup account can let an operator create and inspect
+ordinary indexes on `reports.daily` without granting document reads,
+index removal or search index management.
+
+```javascript
+db.getSiblingDB("reports").runCommand({
+  createRole: "dailyIndexer",
+  roles: [],
+  privileges: [{
+    resource: { db: "reports", collection: "daily" },
+    actions: ["createIndex", "listIndexes", "indexStats"]
+  }]
+})
+```
+
+A metadata stage can be followed by transformations such as `$match`,
+`$project` and `$limit`. The stage grant alone excludes additional
+collection sources and writes. FerretDB checks the stage privilege
+again on each `getMore`. Revoking it stops further batches unless
+another role still authorizes the operation.
 
 #### Inspect your own account
 
@@ -2205,7 +2245,7 @@ cleanup and definition deletion are separate writes.
 | Command                    | Argument                     | Status | Comments                                                  |
 | -------------------------- | ---------------------------- | ------ | --------------------------------------------------------- |
 | `createRole`               |                              | ⚠️     | Create a local SCRAM role |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog access and cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog inspection and management, cursor cancellation |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
@@ -2217,7 +2257,7 @@ cleanup and definition deletion are separate writes.
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantPrivilegesToRole`    |                              | ⚠️     | Local custom roles |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog access and cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog inspection and management, cursor cancellation |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantRolesToRole`         |                              | ⚠️     | Local SCRAM roles |
@@ -2226,7 +2266,7 @@ cleanup and definition deletion are separate writes.
 |                            | `comment`                    | ⚠️     |                                                           |
 | `invalidateUserCache`      |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1533) |
 | `revokePrivilegesFromRole` |                              | ⚠️     | Local custom roles |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog access and cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog inspection and management, cursor cancellation |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `revokeRolesFromRole`      |                              | ⚠️     | Local SCRAM roles |
@@ -2239,7 +2279,7 @@ cleanup and definition deletion are separate writes.
 |                            | `showBuiltinRoles`           | ✅     | Lists supported built-ins for rolesInfo: 1                |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `updateRole`               |                              | ⚠️     | Replace parents, privileges or address rules |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog access and cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog inspection and management, cursor cancellation |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support collection-scoped creation and removal of collections and
+  indexes, plus search index creation, updates and removal on custom
+  SCRAM roles. Check `indexStats`, `collStats` and `listSearchIndexes`
+  for metadata pipelines and their subsequent cursor batches.
+
 - Support `listIndexes`, `collStats`, `listCollections` and `dbStats` on
   local SCRAM roles. Include collection grants in authorized database
   listings and filter collection names by privilege when both

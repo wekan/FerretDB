@@ -238,7 +238,9 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		}
 	}
 	var sources []string
+	var catalogAction string
 	if common.HasLocalRoleRestrictions(connCtx) {
+		catalogAction = pipelineCatalogAction(pipeline)
 		sources = scopedPipelineSources(connCtx, pipeline)
 	}
 	aggregationStages := must.NotFail(iterator.ConsumeValues(pipeline.Iterator()))
@@ -876,17 +878,18 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		summary = reads.plan.Summary
 	}
 	cursor := h.cursors.NewCursor(ctx, iterator.WithClose(results, closer.Close), &cursor.NewParams{
-		Data:        listingData,
-		Owner:       owner,
-		Origin:      "aggregate",
-		ReadSources: sources,
-		Aggregate:   execution,
-		Candidates:  candidates,
-		PlanSummary: summary,
-		Budget:      budget,
-		Cancel:      cancelCursor,
-		DB:          dbName,
-		Collection:  cName,
+		Data:          listingData,
+		Owner:         owner,
+		Origin:        "aggregate",
+		ReadSources:   sources,
+		CatalogAction: catalogAction,
+		Aggregate:     execution,
+		Candidates:    candidates,
+		PlanSummary:   summary,
+		Budget:        budget,
+		Cancel:        cancelCursor,
+		DB:            dbName,
+		Collection:    cName,
 
 		Type:        cursor.Normal,
 		Session:     cursorSession,

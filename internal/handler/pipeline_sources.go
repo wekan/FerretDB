@@ -126,6 +126,26 @@ func scopedPipelineSources(ctx context.Context, pipeline *types.Array) []string 
 	return sources
 }
 
+// pipelineCatalogAction allows only transformations of the metadata itself.
+// A later stage must never introduce a document source or a write.
+func pipelineCatalogAction(pipeline *types.Array) string {
+	if pipeline.Len() == 0 {
+		return ""
+	}
+	raw, _ := pipeline.Get(0)
+	stage, ok := raw.(*types.Document)
+	if !ok || stage.Len() != 1 {
+		return ""
+	}
+	switch stage.Command() {
+	case "$listSearchIndexes", "$indexStats", "$collStats":
+		if diagnosticTransforms(pipeline, 1, true) {
+			return stage.Command()[1:]
+		}
+	}
+	return ""
+}
+
 // hasScopedRead uses the outer command database even for explain.
 func (h *Handler) hasScopedRead(ctx context.Context, db string, doc *types.Document) bool {
 	explain := doc.Command() == "explain"
@@ -136,9 +156,10 @@ func (h *Handler) hasScopedRead(ctx context.Context, db string, doc *types.Docum
 			return false
 		}
 	}
-	canRead := func(coll string) bool {
-		return coll != "" && !strings.HasPrefix(coll, "system.") && !strings.HasPrefix(coll, "$") && common.HasCollectionAction(ctx, db, coll, "find")
+	hasAction := func(coll, action string) bool {
+		return coll != "" && !strings.HasPrefix(coll, "system.") && !strings.HasPrefix(coll, "$") && common.HasCollectionAction(ctx, db, coll, action)
 	}
+	canRead := func(coll string) bool { return hasAction(coll, "find") }
 	name := doc.Command()
 	raw, _ := doc.Get(name)
 	coll, _ := raw.(string)
@@ -147,12 +168,15 @@ func (h *Handler) hasScopedRead(ctx context.Context, db string, doc *types.Docum
 	case "find", "count", "distinct":
 		return canRead(coll)
 	case "aggregate":
-		if !canRead(coll) {
-			return false
-		}
 		value, _ := doc.Get("pipeline")
 		pipeline, ok := value.(*types.Array)
 		if !ok {
+			return false
+		}
+		if action := pipelineCatalogAction(pipeline); action != "" {
+			return hasAction(coll, action)
+		}
+		if !canRead(coll) {
 			return false
 		}
 		sources = scopedPipelineSources(ctx, pipeline)
@@ -164,7 +188,13 @@ func (h *Handler) hasScopedRead(ctx context.Context, db string, doc *types.Docum
 		value, _ := doc.Get("collection")
 		coll, _ = value.(string)
 		c := h.cursors.Get(id)
-		if c == nil || c.DB != db || c.Collection != coll || !canRead(coll) {
+		if c == nil || c.DB != db || c.Collection != coll {
+			return false
+		}
+		if c.Origin == "aggregate" && c.CatalogAction != "" {
+			return hasAction(coll, c.CatalogAction)
+		}
+		if !canRead(coll) {
 			return false
 		}
 		if c.Origin == "find" {

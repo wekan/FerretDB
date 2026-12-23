@@ -586,8 +586,19 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 		if common.HasCollectionAction(ctx, target, "", "dbStats") {
 			return ctx, nil
 		}
-	case "listIndexes", "collStats":
-		if collection != "" && common.HasCollectionAction(ctx, target, collection, name) {
+	case "listIndexes", "collStats", "createIndexes", "dropIndexes", "create", "drop", "createSearchIndexes", "updateSearchIndex", "dropSearchIndex":
+		action := name
+		switch name {
+		case "createIndexes":
+			action = "createIndex"
+		case "dropIndexes":
+			action = "dropIndex"
+		case "create":
+			action = "createCollection"
+		case "drop":
+			action = "dropCollection"
+		}
+		if collection != "" && common.HasCollectionAction(ctx, target, collection, action) {
 			return ctx, nil
 		}
 	}
