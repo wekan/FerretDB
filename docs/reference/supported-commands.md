@@ -2752,6 +2752,26 @@ January 5, 2021 at 09:34:05.321 UTC. Offsets such as `+05`, `+530` and
 weeks and offset minutes cause conversion error 241 unless handled by
 `onError` in `$dateFromString` or `$convert`.
 
+Automatic compact clocks have some surprising results in MongoDB 8 and 9.
+For predictable minute precision, use `T12:34` or `T123400`. The table
+shows how the shared parser interprets these inputs in UTC.
+
+| Input | Result |
+| --- | --- |
+| `20240101T12Z` | January 1, 2024 at 12:00:00 |
+| `20240101T1234Z` | January 1, 2024 at 12:33:50 |
+| `20240101T0000Z` | December 31, 2023 at 23:59:50 |
+| `20240101T1234+02:00` | January 1, 2024 at 10:33:50 |
+| `20240101T12345Z` | January 1, 2024 at 12:34:05 |
+| `2024031T010000` | January 31, 2024 at 01:00:00 |
+
+Four-digit clocks resolve ten seconds before the indicated minute.
+For fractional seconds use a colon-separated clock such as
+`T12:34:56.123Z`. The compact form `T123456.123Z` raises error 241.
+Seven-digit dates treat the last three digits as a day in January, so
+`2024032` fails. Use an explicit `%Y-%j` format for zero-based day-of-year
+input.
+
 In an explicit `$dateFromString` format, `%H` accepts one or two digits.
 Both `%M` and `%S` require exactly two. With `%Y-%m-%dT%H:%M:%S.%L`,
 `2024-01-02T1:02:03.4` represents 01:02:03.400 UTC by default. A one-digit

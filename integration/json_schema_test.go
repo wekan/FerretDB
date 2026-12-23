@@ -1217,3 +1217,45 @@ func TestExpressionDateDigits(t *testing.T) {
 		require.NoError(t, err, tc.input)
 	}
 }
+
+func TestExpressionCompactTimestamps(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	check := calendarValidator(t, ctx, c)
+	for _, tc := range []struct{ input, message string }{
+		{"20240101T2400", "14: The parsed time was invalid '\x00'"},
+		{"20240101T235960Z", "17: The parsed time was invalid '\x00'"},
+		{"20240101T250000", "14: Unexpected character '0'; 16: The parsed time was invalid '\x00'"},
+		{"20240101T126100", "14: Unexpected character '0'; 16: The parsed time was invalid '\x00'"},
+		{"20240101T123461", "14: Unexpected character '1'"},
+		{"20240101T123456.123Z", "16: Unexpected character '1'; 17: Unexpected character '2'; 18: Unexpected character '3'"},
+		{"20240230T240000Z", "17: The parsed time was invalid '\x00'; 17: The parsed date was invalid '\x00'"},
+		{"2024032", "8: The parsed date was invalid '\x00'"},
+		{"20240132", "7: Unexpected character '2'"},
+		{"20241301", "7: Unexpected character '1'; 9: The parsed date was invalid '\x00'"},
+	} {
+		check(bson.M{"$toDate": "$s"}, tc.input, tc.message)
+	}
+	const midnight = 1704067200000
+	for _, tc := range []struct {
+		input   string
+		seconds int64
+	}{
+		{"2024031T010000", 30*86400 + 3600},
+		{"20240101T1", 3600},
+		{"20240101T12Z", 12 * 3600},
+		{"20240101T0000Z", -10},
+		{"20240101T0000+05:30", -19810},
+		{"2024-01-01t1234", 12*3600 + 34*60 - 10},
+		{"20240101T1234+02:00", 10*3600 + 34*60 - 10},
+		{"20240101T12:34", 12*3600 + 34*60},
+		{"20240101T12345Z", 12*3600 + 34*60 + 5},
+		{"20240101T123456Z", 12*3600 + 34*60 + 56},
+	} {
+		expr := bson.M{"$dateFromString": bson.M{"dateString": "$s"}}
+		filter := bson.M{"$expr": bson.M{"$eq": bson.A{expr, primitive.DateTime(midnight + tc.seconds*1000)}}}
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", filter}}).Err())
+		_, err := c.InsertOne(ctx, bson.M{"s": tc.input})
+		require.NoError(t, err, tc.input)
+	}
+}

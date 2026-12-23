@@ -676,12 +676,12 @@ func (o *dateFromString) errorResult(ctx context.Context, doc *types.Document, e
 // clock. Week dates must first be mapped to a calendar day in UTC so a
 // local offset cannot move them into the previous day.
 var automaticISO = regexp.MustCompile(
-	`^([0-9]{4})(?:-?W([0-9]{2})(?:-?([0-7]))?|-([0-9]{1,2})-([0-9]{1,2})|([0-9]{2})([0-9]{2}))` +
-		`(?:[Tt ]([0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.,][0-9]+)?)?|[0-9]{6}))?` +
+	`^([0-9]{4})(?:-?W([0-9]{2})(?:-?([0-7]))?|-([0-9]{1,2})-([0-9]{1,2})|([0-9]{2})([0-9]{1,2}))` +
+		`(?:[Tt ]([0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.,][0-9]+)?)?|[0-9]+(?:\.[0-9]+)?))?` +
 		`([Zz]|[+-][0-9]{1,2}(?::?[0-9]{2})?| UTC| GMT)?$`)
 var automaticMonth = regexp.MustCompile(`^([0-9]{4})-([0-9]{1,2})([Zz]?)$`)
 
-func normalizeAutomaticISO(s string) (string, error) {
+func normalizeAutomaticISO(s, original string) (string, error) {
 	if month := automaticMonth.FindStringSubmatch(s); month != nil {
 		s = month[1] + "-" + month[2] + "-01" + month[3]
 	}
@@ -705,14 +705,51 @@ func normalizeAutomaticISO(s string) (string, error) {
 	case m[4] != "":
 		date = fmt.Sprintf("%s-%02s-%02s", m[1], m[4], m[5])
 	default:
+		// A seven-digit token is read as a year and a day in January.
+		// An invalid MMDD can leave that token followed by one stray digit.
+		if len(m[7]) == 1 || m[6] > "12" || m[7] > "31" {
+			ordinal, _ := strconv.Atoi(m[6] + m[7][:1])
+			if ordinal >= 1 && ordinal <= 366 {
+				var issues dateParseIssues
+				if len(m[7]) == 2 {
+					issues.add(7, "Unexpected character", m[7][1])
+				}
+				if err := issues.finish(original, len(original)+1, false, ordinal > 31); err != nil {
+					return "", err
+				}
+				date = fmt.Sprintf("%s-01-%02d", m[1], ordinal)
+				break
+			}
+			if len(m[7]) == 1 {
+				return "", fmt.Errorf("Invalid compact date %q", original)
+			}
+		}
 		date = m[1] + "-" + m[6] + "-" + m[7]
 	}
 	clock, zone := m[8], m[9]
 	if strings.Contains(clock, ",") {
 		return "", fmt.Errorf("invalid fractional seconds in %q", s)
 	}
-	if len(clock) == 6 {
-		clock = clock[:2] + ":" + clock[2:4] + ":" + clock[4:]
+	if clock != "" && !strings.Contains(clock, ":") {
+		start := len(s) - len(zone) - len(clock)
+		var issues dateParseIssues
+		var badTime bool
+		clock, badTime = issues.compactClock(clock, start, s[start-1] != ' ')
+		if issues.Len() > 0 || badTime {
+			_, err := time.Parse("2006-01-02", date)
+			return "", issues.finish(original, len(original)+1, badTime, err != nil)
+		}
+		// MongoDB's four-digit automatic clock is ten seconds before
+		// HH:MM:00. Adjust wall time before resolving a zone or offset.
+		if len(clock) == 4 {
+			wall, err := time.Parse("2006-01-02T1504", date+"T"+clock)
+			if err == nil {
+				adjusted := wall.Add(-10 * time.Second)
+				date, clock = adjusted.Format("2006-01-02"), adjusted.Format("15:04:05")
+			} else {
+				clock = clock[:2] + ":" + clock[2:]
+			}
+		}
 	}
 	if clock == "" && zone != "" {
 		clock = "00:00"
@@ -759,7 +796,7 @@ func parseDateString(s string, loc *time.Location) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	s, err = normalizeAutomaticISO(s)
+	s, err = normalizeAutomaticISO(s, original)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -828,12 +865,14 @@ func parseDateString(s string, loc *time.Location) (time.Time, error) {
 // Collect scanner errors before reporting time and calendar validation.
 // Automatic parsing advances past the terminator. Explicit formats stop
 // at the first unconsumed byte.
+const maxDateDiagnosticBytes = 64 * 1024
+
 type dateParseIssues struct{ strings.Builder }
 
 func (d *dateParseIssues) add(pos int, reason string, ch byte) {
 	// A long sequence of mismatched literals can generate one diagnostic
 	// per byte. Bound the expansion to the validation details budget.
-	if d.Len() >= 64*1024 {
+	if d.Len() >= maxDateDiagnosticBytes {
 		return
 	}
 	fmt.Fprintf(&d.Builder, "; %d: %s '%c'", pos, reason, ch)
@@ -855,6 +894,41 @@ func (d *dateParseIssues) finish(input string, pos int, badTime, badDay bool) er
 		return nil
 	}
 	return fmt.Errorf("Error parsing date string '%s'%s", input, d.String())
+}
+
+// compactClock consumes the longest recognized compact time token.
+// The five-digit token matches HMMSS but is read as HHMM followed by
+// one second digit. A four-digit token needs a separate wall adjustment.
+func (d *dateParseIssues) compactClock(clock string, start int, hasT bool) (string, bool) {
+	digits, _, _ := strings.Cut(clock, ".")
+	two := func(i int) int { return int(digits[i]-'0')*10 + int(digits[i+1]-'0') }
+	n := len(digits)
+	used := 0
+	var normalized string
+	switch {
+	case n >= 6 && two(0) <= 24 && two(2) < 60 && two(4) <= 60:
+		used = 6
+		normalized = digits[:2] + ":" + digits[2:4] + ":" + digits[4:6]
+	case hasT && n >= 5 && two(1) < 60 && two(3) <= 60:
+		used = 5
+		normalized = digits[:2] + ":" + digits[2:4] + ":0" + digits[4:5]
+	case n >= 4 && two(0) <= 24 && two(2) < 60:
+		used = 4
+		normalized = digits[:4]
+	case hasT && n >= 2 && two(0) <= 24:
+		used = 2
+		normalized = digits[:2] + ":00"
+	case hasT:
+		used = 1
+		normalized = "0" + digits[:1] + ":00"
+	}
+	for i := used; i < len(clock) && d.Len() < maxDateDiagnosticBytes; i++ {
+		if clock[i] != '.' {
+			d.add(start+i, "Unexpected character", clock[i])
+		}
+	}
+	badTime := used >= 2 && two(0) > 23 || used >= 4 && two(2) > 59 || used == 6 && two(4) > 59
+	return normalized, badTime
 }
 
 // automaticISO guarantees two digits per component. When a token

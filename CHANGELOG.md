@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support short compact clocks in automatic date conversions. Match
+  MongoDB's four-digit clock adjustment across midnight and UTC offsets,
+  seven-digit January dates and validation errors for compact clock
+  overflow, fractional suffixes and stray digits.
+
 - Require two digits for minutes and seconds in explicit `$dateFromString`
   formats. Match numeric field diagnostics, handle ISO week field prefixes
   and require a year before the ordinal day. Preserve conversion failures
