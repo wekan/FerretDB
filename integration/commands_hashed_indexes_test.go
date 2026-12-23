@@ -778,3 +778,38 @@ func TestCompoundHashBranchCandidates(t *testing.T) {
 		}
 	}
 }
+
+func TestHashedDocumentEquality(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires hashed indexes")
+	}
+	ctx, c := setup.Setup(t)
+	decimal, err := primitive.ParseDecimal128("7.5")
+	require.NoError(t, err)
+	nested := func(a, b any) bson.D { return bson.D{{"z", a}, {"x", bson.A{bson.D{{"n", b}}}}} }
+	literal := nested(7.5, decimal)
+	for i, v := range []any{literal, nested(decimal, 7.5), nested(decimal, decimal), nested(7.5, 7.5), nested(7.1, 7.5), bson.D{literal[1], literal[0]}, nested(7.5, 8)} {
+		_, err = c.InsertOne(ctx, bson.M{"_id": i + 1, "v": v})
+		require.NoError(t, err)
+	}
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", "hashed"}}, Options: options.Index().SetName("v_hash")})
+	require.NoError(t, err)
+	for _, operand := range []any{literal, bson.M{"$eq": nested(decimal, decimal)}, bson.M{"$in": bson.A{nested(7.5, 7.5), false}}} {
+		opts := options.Find().SetSort(bson.D{{"_id", 1}})
+		if setup.IsMongoDB(t) {
+			opts.SetHint(bson.D{{"$natural", 1}})
+		} else {
+			opts.SetHint("v_hash")
+		}
+		cur, err := c.Find(ctx, bson.M{"v": operand}, opts)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		var ids []int32
+		for _, row := range rows {
+			ids = append(ids, row["_id"].(int32))
+		}
+		require.Equal(t, []int32{1, 2, 3, 4}, ids)
+	}
+}

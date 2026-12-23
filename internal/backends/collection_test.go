@@ -21,8 +21,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -839,5 +841,26 @@ func TestProfileLookupConjunction(t *testing.T) {
 		result := q.ProfileLookup(index, func(*types.Document) bool { return true })
 		require.Nil(t, q.PlanStats.LookupFilter)
 		require.Same(t, q.Filter, result.Filter)
+	}
+}
+
+func TestHashedDocumentCandidates(t *testing.T) {
+	doc := func(args ...any) *types.Document { return must.NotFail(types.NewDocument(args...)) }
+	arr := func(args ...any) *types.Array { return must.NotFail(types.NewArray(args...)) }
+	decimal := must.NotFail(primitive.ParseDecimal128("7.5"))
+	nested := func(a, b any) *types.Document { return doc("z", a, "x", arr(doc("n", b))) }
+	literal := nested(7.5, decimal)
+	filter := doc("v", literal)
+	original := filter.DeepCopy()
+	hashes := backends.ScalarEqualityHashes(backends.HashedEqualityValues(filter, "v"))
+	require.Len(t, hashes, 4)
+	for _, a := range []any{decimal, 7.5} {
+		for _, b := range []any{decimal, 7.5} {
+			require.Contains(t, hashes, must.NotFail(bson.HashedIndexKey(nested(a, b))))
+		}
+	}
+	require.Equal(t, original, filter)
+	for _, bad := range []any{doc("a", arr(7.5, 7.5, 7.5, 7.5, 7.5)), doc("a", math.NaN()), doc("a", types.Binary{B: make([]byte, 65536)}), arr(1.0)} {
+		require.Nil(t, backends.ScalarEqualityHashes([]any{literal, bad}))
 	}
 }

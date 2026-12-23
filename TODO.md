@@ -291,8 +291,8 @@ newest push, and the platforms each test image publishes from its registry.
   clauses can supply index keys. Bounded `$or` filters work when every branch
   supplies the required keys. Extend planning to unions of different indexes. Verify multikey
   restrictions and index behavior against MongoDB. Verify legacy hashed
-  values in compound prefix planning and check candidate equality for values
-  with nested numeric types.
+  values in compound prefix planning. Verify nested numeric document
+  equality on hosted SQL engines.
 - **Index statistics parity:** track index use on remaining backends and
   align native SQL counter lifetimes and operation counts with MongoDB, including
   externally reset PostgreSQL counters.

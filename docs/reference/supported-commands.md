@@ -3146,6 +3146,25 @@ Dropping an index also removes its virtual column.
 
 ### Hashed indexes
 
+SQLite, PostgreSQL, MySQL and shared SQL storage can use hash candidates
+for literal embedded documents, including operands of `$eq` and `$in`.
+For example, the following query checks a complete document in BSON
+field order.
+
+```js
+db.readings.createIndex({ sample: "hashed" })
+db.readings.find({ sample: { z: 7.5, x: [{ n: NumberDecimal("7.5") }] } })
+```
+
+Equal doubles and decimals can produce different hashes. FerretDB checks
+all combinations for up to four positions with alternate hashes and
+applies the original BSON filter to the results. It skips this optimization
+for document operands over 64 KiB, more than 256 visited values, unsupported
+types or larger combinations. Arrays inside a document retain their order.
+An array directly on the indexed path is still invalid. For the example
+above, MongoDB 8.0.40 collection scans matched all four combinations of
+double and Decimal128 values for direct equality, `$eq` and `$in`.
+
 SQLite and PostgreSQL support single-field and compound hashed indexes with one hashed key,
 such as `{ "tenant": 1, "account.id": "hashed" }`. Hashed indexes must be
 non-unique, and no indexed path may traverse or end in an array. Sparse or

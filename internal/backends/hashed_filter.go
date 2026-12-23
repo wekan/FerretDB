@@ -29,7 +29,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// HashedEqualityValues returns bounded scalar equality operands for index lookups.
+// HashedEqualityValues returns bounded equality operands for index lookups.
 func HashedEqualityValues(filter *types.Document, field string) []any {
 	if strings.HasPrefix(field, "$") {
 		return nil
@@ -79,7 +79,7 @@ func HashedEqualityValues(filter *types.Document, field string) []any {
 // requires a standalone equality, and the handler checks every operator.
 func hashedCandidateOperands(value any) []any {
 	spec, ok := value.(*types.Document)
-	if !ok || spec.Len() <= 1 {
+	if !ok || spec.Len() <= 1 || !strings.HasPrefix(spec.Command(), "$") {
 		return hashedEqualityOperands(value)
 	}
 	if _, dup := spec.DuplicateKey(); dup {
@@ -113,7 +113,7 @@ func hashedMembership(value any) []any {
 
 func hashedEqualityOperands(value any) []any {
 	spec, ok := value.(*types.Document)
-	if !ok {
+	if !ok || !strings.HasPrefix(spec.Command(), "$") {
 		return []any{value}
 	}
 	if spec.Len() != 1 {
@@ -176,32 +176,131 @@ func removeHashedIndexFields(filter *types.Document, fields []string) {
 	}
 }
 
+// alternateHashOperand gives a second spelling when numerically equal
+// BSON types can hash differently. Unsupported values disable pruning.
+func alternateHashOperand(value any) (any, bool) {
+	var alternate any
+	switch v := value.(type) {
+	case float64:
+		switch {
+		case math.IsNaN(v):
+			return nil, false
+		case v == 0x1p63:
+			alternate = int64(math.MaxInt64)
+		case v > -0x1p63 && v < 0x1p63 && math.RoundToEven(v) != math.Trunc(v) && hasExactDecimalFraction(v):
+			alternate = int64(math.RoundToEven(v))
+		}
+	case types.Decimal128:
+		if v.IsNaN() {
+			return nil, false
+		}
+		// A double equal to this decimal can hash differently. A rounded
+		// double that isn't equal only adds an extra candidate.
+		alternate, _ = strconv.ParseFloat(v.String(), 64)
+	case int32, int64, string, bool, time.Time, types.NullType, types.ObjectID, types.Binary, types.Timestamp,
+		types.Symbol, types.MinKeyType, types.MaxKeyType, types.JavaScript, types.DBPointer:
+	default:
+		return nil, false
+	}
+	return alternate, true
+}
+
+// documentEqualityHashes keeps field order and array positions intact.
+// Collect substitutions on a private copy and bound the whole product,
+// falling back instead of returning an incomplete set of candidates.
+func documentEqualityHashes(doc *types.Document) []any {
+	if bson.DocumentSize(doc) > 64*1024 {
+		return nil
+	}
+	copyDoc := doc.DeepCopy()
+	var changes []func(bool)
+	budget := 256
+	var visit func(any, func(any)) bool
+	visit = func(value any, set func(any)) bool {
+		budget--
+		if budget < 0 {
+			return false
+		}
+		switch v := value.(type) {
+		case *types.Document:
+			if _, dup := v.DuplicateKey(); dup {
+				return false
+			}
+			for _, key := range v.Keys() {
+				if !visit(must.NotFail(v.Get(key)), func(x any) { v.Set(key, x) }) {
+					return false
+				}
+			}
+		case *types.Array:
+			for i := range v.Len() {
+				if !visit(must.NotFail(v.Get(i)), func(x any) {
+					must.NoError(v.Set(i, x))
+				}) {
+					return false
+				}
+			}
+		default:
+			alt, ok := alternateHashOperand(value)
+			if !ok {
+				return false
+			}
+			if alt != nil {
+				first, err := bson.HashedIndexKey(value)
+				if err != nil {
+					return false
+				}
+				second, err := bson.HashedIndexKey(alt)
+				if err != nil {
+					return false
+				}
+				if first != second {
+					if len(changes) >= 4 {
+						return false
+					}
+					changes = append(changes, func(use bool) {
+						if use {
+							set(alt)
+						} else {
+							set(value)
+						}
+					})
+				}
+			}
+		}
+		return true
+	}
+	if !visit(copyDoc, nil) {
+		return nil
+	}
+	hashes := make([]any, 1<<len(changes))
+	for mask := range hashes {
+		for i, apply := range changes {
+			apply(mask&(1<<i) != 0)
+		}
+		hash, err := bson.HashedIndexKey(copyDoc)
+		if err != nil {
+			return nil
+		}
+		hashes[mask] = hash
+	}
+	return hashes
+}
+
 // ScalarEqualityHashes returns candidate hashes for a complete match operand
-// list. A nil result means the filter must be evaluated without hash pruning.
+// list, including literal documents. A nil result disables hash pruning.
 func ScalarEqualityHashes(values []any) []any {
 	hashes := make([]any, 0, len(values))
 	for _, value := range values {
-		var alternate any
-		switch v := value.(type) {
-		case float64:
-			switch {
-			case math.IsNaN(v):
-				return nil
-			case v == 0x1p63:
-				alternate = int64(math.MaxInt64)
-			case v > -0x1p63 && v < 0x1p63 && math.RoundToEven(v) != math.Trunc(v) && hasExactDecimalFraction(v):
-				alternate = int64(math.RoundToEven(v))
-			}
-		case types.Decimal128:
-			if v.IsNaN() {
+		if doc, ok := value.(*types.Document); ok {
+			variants := documentEqualityHashes(doc)
+			if len(variants) == 0 || len(hashes)+len(variants) > 256 {
 				return nil
 			}
-			// A double equal to this decimal can hash differently. A rounded
-			// double that isn't equal only adds an extra candidate.
-			alternate, _ = strconv.ParseFloat(v.String(), 64)
-		case int32, int64, string, bool, time.Time, types.NullType, types.ObjectID, types.Binary, types.Timestamp,
-			types.Symbol, types.MinKeyType, types.MaxKeyType, types.JavaScript, types.DBPointer:
-		default:
+			hashes = append(hashes, variants...)
+			continue
+		}
+		alternate, ok := alternateHashOperand(value)
+		if !ok {
 			return nil
 		}
 		hash, err := bson.HashedIndexKey(value)

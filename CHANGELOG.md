@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use hashed indexes for bounded embedded-document equality and membership.
+  Include alternate hashes for equal Decimal128 and double values inside
+  documents and nested arrays, preserving field order and array positions.
+
 - Backfill missing compound hashed index keys on shared SQL startup,
   including catalogs that already have ordered hash keys. Roll back a
   failed index upgrade and skip completed entries on restart.
