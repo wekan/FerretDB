@@ -163,10 +163,26 @@ Numeric `_id` predicates still use BSON comparison. Aggregation
 `explain("executionStats")` reports `nCandidatesRead` for `$vectorSearch`,
 which counts documents delivered to the ranker.
 The storage query retains array candidates and FerretDB rechecks
-the full prefilter before scoring. MySQL accelerates top-level predicates
-on strings, booleans, and ObjectIDs. It retains numeric and dotted predicates
-for full BSON comparison. Positional paths also stay in the BSON filter. Local definitions support `quantization: "none"` and
+the full prefilter before scoring. Positional paths stay in the BSON filter.
+Local definitions support `quantization: "none"` and
 default to `indexingMethod: "flat"`. See the [MongoDB search index command reference](https://www.mongodb.com/docs/manual/reference/command/createsearchindexes/).
+
+### MySQL and MariaDB
+
+Named vector searches support equality and `$in` prefilters on declared
+top-level and dotted fields containing strings, booleans, ObjectIds, dates
+and all four BSON numeric types. An array at an intermediate path stays
+eligible for BSON traversal. Long mixed membership lists can fall back to
+BSON evaluation.
+
+Top-level numeric and date fields also support `$gt`, `$gte`, `$lt` and `$lte`.
+For example, declare both `tenantId` and `published` as filter fields to use
+`filter: { tenantId: "west", published: { $gte: ISODate("2026-01-01") } }`.
+Date comparisons use signed milliseconds. Numeric comparisons preserve
+possible matches near double and Decimal128 boundaries. Bounds outside the
+supported integer interval and dotted ranges stay in the BSON filter.
+The same rules apply to a collection-backed `$unionWith` branch. Use
+`nCandidatesRead` to check how many rows reached the exact ranker.
 
 ### Legacy SAP HANA DocStore
 

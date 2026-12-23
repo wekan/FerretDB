@@ -273,11 +273,18 @@ func IntegerExpressionRange(filter *types.Document) (ExpressionRange, bool) {
 	if !ok || !strings.HasPrefix(ref, "$") || len(ref) < 2 || strings.ContainsAny(ref[1:], ".$\x00") {
 		return r, false
 	}
-	bound, integral, ok := types.NumericInt64Ceiling(must.NotFail(args.Get(1)))
+	return NumericQueryRange(ref[1:], op, must.NotFail(args.Get(1)))
+}
+
+// NumericQueryRange converts a BSON comparison to an equivalent integer
+// interval. The caller handles arrays and non-integer values separately.
+func NumericQueryRange(field, op string, value any) (ExpressionRange, bool) {
+	var r ExpressionRange
+	bound, integral, ok := types.NumericInt64Ceiling(value)
 	if !ok {
 		return r, false
 	}
-	r.Field = ref[1:]
+	r.Field = field
 	r.Bound = bound
 	switch op {
 	case "$gt":

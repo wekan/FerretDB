@@ -418,7 +418,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 		require.Equal(t, "scalar-tenant", hits[0]["_id"])
 	}
 
-	if setup.IsSQLStore(t) || setup.IsHANA(t) {
+	if setup.IsSQLStore(t) || setup.IsHANA(t) || setup.IsMySQL(t) {
 		candidates := func(index string, filter bson.M) int64 {
 			t.Helper()
 			spec := bson.M{
@@ -454,6 +454,14 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 				require.EqualValues(t, 5, candidates("embedding_by_tenant", filter))
 			}
 			return
+		}
+		if setup.IsMySQL(t) {
+			require.EqualValues(t, 4, candidates("embedding_by_tenant", bson.M{"access.tenant": "public"}))
+			for _, v := range []any{int32(7), int64(7), float64(7), priority} {
+				filter := bson.M{"priority": v}
+				require.EqualValues(t, 1, candidates("embedding_by_tenant", filter))
+				require.Equal(t, search(coll, "", filter), search(coll, "embedding_by_tenant", filter))
+			}
 		}
 		priority := bson.M{"priority": bson.M{"$in": bson.A{int64(7), float64(8.5)}}}
 		require.EqualValues(t, 6, candidates("", priority))
@@ -510,7 +518,11 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 		require.Equal(t, []bson.M{{"_id": objectID, "score": float64(1)}}, search(coll, "embedding_by_tenant", mixedIDs))
 
 		numericID := bson.M{"_id": bson.M{"$in": bson.A{"scalar-tenant", int32(7)}}}
-		require.EqualValues(t, 7, candidates("embedding_by_tenant", numericID))
+		if setup.IsMySQL(t) {
+			require.EqualValues(t, 1, candidates("embedding_by_tenant", numericID))
+		} else {
+			require.EqualValues(t, 7, candidates("embedding_by_tenant", numericID))
+		}
 
 		const boundary = int64(9007199254740992)
 		decimal, err := primitive.ParseDecimal128("9007199254740992.1")
@@ -531,6 +543,30 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 			require.Equal(t, search(coll, "", filter), hits)
 			require.Equal(t, "fraction", hits[0]["_id"])
 			require.Equal(t, search(source, "", filter), search(source, "embedding_by_tenant", filter))
+		}
+
+		if setup.IsMySQL(t) {
+			_, err = coll.InsertMany(ctx, []any{
+				bson.M{"_id": "negative", "published": date, "priority": int64(-2), "access": bson.M{"tenant": int32(12)}, "embedding": bson.A{1, 0}},
+				bson.M{"_id": "positive", "published": primitive.DateTime(1234), "priority": int32(2), "access": bson.M{"tenant": date}, "embedding": bson.A{1, 1}},
+			})
+			require.NoError(t, err)
+			for _, tc := range []struct {
+				filter bson.M
+				id     string
+				count  int
+			}{
+				{bson.M{"published": bson.M{"$lt": primitive.DateTime(0)}}, "negative", 2},
+				{bson.M{"priority": bson.M{"$lte": -1.5}}, "negative", 2},
+				{bson.M{"access.tenant": int64(12)}, "negative", 3},
+				{bson.M{"access.tenant": bson.M{"$in": bson.A{date}}}, "positive", 3},
+			} {
+				require.EqualValues(t, tc.count, candidates("embedding_by_tenant", tc.filter), "%v", tc.filter)
+				hits := search(coll, "embedding_by_tenant", tc.filter)
+				require.Equal(t, search(coll, "", tc.filter), hits)
+				require.Equal(t, tc.id, hits[0]["_id"])
+				require.Equal(t, search(source, "", tc.filter), search(source, "embedding_by_tenant", tc.filter))
+			}
 		}
 
 	}

@@ -534,3 +534,44 @@ func TestExplainRowUsesIndex(t *testing.T) {
 		assert.Equal(t, tc.indexed, explainRowUsesIndex(tc.columns, values), "%v", tc.values)
 	}
 }
+
+func TestMySQLVectorPrefilter(t *testing.T) {
+	t.Parallel()
+	doc := func(field string, v any) *types.Document { return must.NotFail(types.NewDocument(field, v)) }
+	for _, tc := range []struct {
+		field     string
+		condition any
+	}{
+		{"priority", doc("$gt", math.Inf(1))},
+		{"priority", doc("$gte", math.NaN())},
+		{"priority", doc("$lt", math.MaxFloat64)},
+		{"access.priority", doc("$gte", int32(1))},
+		{"access.0.priority", int32(1)},
+		{"access.date", doc("$lte", time.UnixMilli(-1))},
+	} {
+		filter := doc(tc.field, tc.condition)
+		q, args, err := prepareWhereClauseWith(filter, whereOptions{vector: true})
+		require.NoError(t, err)
+		require.Empty(t, q)
+		require.Empty(t, args)
+		// An unsupported clause should not disable an independent tenant check.
+		filter.Set("tenant", "west")
+		q, args, err = prepareWhereClauseWith(filter, whereOptions{vector: true})
+		require.NoError(t, err)
+		require.Contains(t, q, "JSON_CONTAINS")
+		require.Equal(t, []any{jsonPath("tenant"), jsonValue("west")}, args)
+	}
+	for _, tc := range []struct {
+		op, cmp string
+		bound   float64
+		want    int64
+	}{
+		{"$lt", "<", 1.25, 2}, {"$lte", "<", -1.25, -1}, {"$gt", ">=", -1.25, -1}, {"$gte", ">=", 1.25, 2},
+	} {
+		q, args, err := prepareWhereClauseWith(doc("priority", doc(tc.op, tc.bound)), whereOptions{vector: true})
+		require.NoError(t, err)
+		require.Contains(t, q, "AS DECIMAL(20,0)) "+tc.cmp+" CAST(?")
+		require.Equal(t, tc.want, args[2])
+		require.Contains(t, q, "'array'")
+	}
+}

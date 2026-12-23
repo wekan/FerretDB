@@ -402,7 +402,8 @@ newest push, and the platforms each test image publishes from its registry.
   HANA catalog identity and named index lifecycle on a live server. Verify search catalog cleanup on remote shared SQL engines and legacy
   HANA DocStore. Verify lifecycle
   and ranking across backends. Exact nested conjunction ranking is covered
-  on SQLite and PostgreSQL. PostgreSQL HNSW coverage includes conjunctions
+  on SQLite, PostgreSQL, MySQL, MariaDB, Turso, and DuckDB. PostgreSQL
+  HNSW coverage includes conjunctions
   with a bounded candidate count and collection-backed union branches.
 - **Collection rename:** extend atomic `dropTarget` replacement to the remaining backends.
   Verify replacement on remote shared SQL engines.

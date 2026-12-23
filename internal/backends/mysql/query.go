@@ -283,6 +283,7 @@ func prepareWhereClause(sqlFilters *types.Document) (string, []any, error) {
 
 // whereOptions are what prepareWhereClauseWith needs to know about the server.
 type whereOptions struct {
+	vector bool
 	// textJSON: the server keeps JSON as text (MariaDB, where JSON is LONGTEXT),
 	// so every JSON function call parses the whole document again. MySQL keeps
 	// it binary. Measured on due cards, 61,507 cards: pushing the $and, $or and
@@ -296,17 +297,8 @@ type whereOptions struct {
 // prepareWhereClauseWith is prepareWhereClause for a server of the given kind.
 func prepareWhereClauseWith(sqlFilters *types.Document, opts whereOptions) (string, []any, error) {
 	if r, ok := backends.IntegerExpressionRange(sqlFilters); ok {
-		kind, path := schemaTypePath(r.Field), jsonPath(r.Field)
-		op, bound := r.DoubleComparison()
-		clause := fmt.Sprintf(` WHERE CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) IN ('int','long')`+
-			` THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS DECIMAL(20,0)) %[2]s CAST(? AS DECIMAL(20,0))`+
-			` WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) = 'double' AND JSON_TYPE(JSON_EXTRACT(%[1]s, ?)) IN `+jsonNumberTypes+
-			` THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS DOUBLE) %[3]s ?`+
-			` WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) = 'decimal' THEN NOT EXISTS`+
-			` (SELECT 1 FROM JSON_TABLE(?, '$[*]' COLUMNS (lo CHAR(32) PATH '$[0]', hi CHAR(32) PATH '$[1]')) AS dec_range`+
-			` WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS BINARY) BETWEEN dec_range.lo AND dec_range.hi)`+
-			` WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) IN %[4]s THEN FALSE ELSE TRUE END`, metadata.DefaultColumn, r.Operator, op, r.ExcludedSJSONTypes())
-		return clause, []any{kind, path, r.Bound, kind, path, path, bound, kind, r.DecimalExclusions(), path, kind}, nil
+		clause, args := numericRangeCondition(r, false)
+		return " WHERE " + clause, args, nil
 	}
 	var filters []string
 	var args []any
@@ -356,6 +348,13 @@ func prepareWhereClauseWith(sqlFilters *types.Document, opts whereOptions) (stri
 
 		switch {
 		case err == nil:
+			if opts.vector {
+				if clause, bindings, ok := vectorCondition(path.Slice(), rootVal); ok {
+					filters = append(filters, clause)
+					args = append(args, bindings...)
+				}
+				continue
+			}
 			// Handle dot notation
 			if path.Len() > 1 {
 				if clause, bindings, ok := dottedMembership(path.Slice(), rootVal); ok {
@@ -536,24 +535,89 @@ func prepareWhereClauseWith(sqlFilters *types.Document, opts whereOptions) (stri
 // maxJSONInValues is the longest $in list compared with JSON functions.
 const maxJSONInValues = 32
 
-// dottedMembership narrows simple equalities and $in. A JSON path
-// cannot traverse every array element, so retain every prefix array.
+// Expression comparisons use BSON type ordering. Vector filters use
+// query type bracketing and can match an element of an array.
+func numericRangeCondition(r backends.ExpressionRange, vector bool) (string, []any) {
+	fallback := fmt.Sprintf("COALESCE(JSON_UNQUOTE(JSON_EXTRACT(%s, ?)) NOT IN %s, TRUE)", metadata.DefaultColumn, r.ExcludedSJSONTypes())
+	if vector {
+		fallback = fmt.Sprintf("JSON_UNQUOTE(JSON_EXTRACT(%s, ?)) IN ('array','double')", metadata.DefaultColumn)
+	}
+	kind, path := schemaTypePath(r.Field), jsonPath(r.Field)
+	op, bound := r.DoubleComparison()
+	clause := fmt.Sprintf(`CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) IN ('int','long')`+
+		` THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS DECIMAL(20,0)) %[2]s CAST(? AS DECIMAL(20,0))`+
+		` WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) = 'double' AND JSON_TYPE(JSON_EXTRACT(%[1]s, ?)) IN `+jsonNumberTypes+
+		` THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS DOUBLE) %[3]s ?`+
+		` WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) = 'decimal' THEN NOT EXISTS`+
+		` (SELECT 1 FROM JSON_TABLE(?, '$[*]' COLUMNS (lo CHAR(32) PATH '$[0]', hi CHAR(32) PATH '$[1]')) AS dec_range`+
+		` WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS BINARY) BETWEEN dec_range.lo AND dec_range.hi)`+
+		` ELSE %[4]s END`, metadata.DefaultColumn, r.Operator, op, fallback)
+	return clause, []any{kind, path, r.Bound, kind, path, path, bound, kind, r.DecimalExclusions(), path, kind}
+}
+
+// vectorCondition shares the array and decimal guards of $in for scalar
+// equality. Range bounds can match different elements of the same array.
+func vectorCondition(parts []string, value any) (string, []any, bool) {
+	op, ok := value.(*types.Document)
+	if !ok {
+		return membershipCondition(parts, must.NotFail(types.NewArray(value)))
+	}
+	if arr, ok := membershipValues(op); ok {
+		return membershipCondition(parts, arr)
+	}
+	if len(parts) != 1 {
+		return "", nil, false
+	}
+	field := parts[0]
+	var clauses []string
+	var args []any
+	for _, key := range op.Keys() {
+		bound := must.NotFail(op.Get(key))
+		if date, ok := bound.(time.Time); ok {
+			cmp := map[string]string{"$lt": "<", "$lte": "<=", "$gt": ">", "$gte": ">="}[key]
+			if cmp == "" {
+				return "", nil, false
+			}
+			clause := fmt.Sprintf(`CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) = 'date'`+
+				` THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS DECIMAL(20,0)) %[2]s CAST(? AS DECIMAL(20,0))`+
+				` ELSE JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) = 'array' END`, metadata.DefaultColumn, cmp)
+			clauses = append(clauses, clause)
+			args = append(args, schemaTypePath(field), jsonPath(field), date.UnixMilli(), schemaTypePath(field))
+			continue
+		}
+		r, ok := backends.NumericQueryRange(field, key, bound)
+		if !ok {
+			continue
+		}
+		clause, bindings := numericRangeCondition(r, true)
+		clauses = append(clauses, clause)
+		args = append(args, bindings...)
+	}
+	return strings.Join(clauses, " AND "), args, len(clauses) > 0
+}
+
+func membershipValues(op *types.Document) (*types.Array, bool) {
+	raw, _ := op.Get("$in")
+	arr, ok := raw.(*types.Array)
+	return arr, ok && op.Len() == 1
+}
+
 func dottedMembership(parts []string, value any) (string, []any, bool) {
-	var terms *types.Array
 	switch v := value.(type) {
 	case *types.Document:
-		if v.Len() != 1 {
-			return "", nil, false
-		}
-		raw, _ := v.Get("$in")
-		terms, _ = raw.(*types.Array)
-		if terms == nil {
-			return "", nil, false
+		if arr, ok := membershipValues(v); ok {
+			return membershipCondition(parts, arr)
 		}
 	case string, types.ObjectID, bool:
-		terms = must.NotFail(types.NewArray(v))
-	default:
-		return "", nil, false
+		return membershipCondition(parts, must.NotFail(types.NewArray(v)))
+	}
+	return "", nil, false
+}
+
+// A JSON path cannot traverse every array element, so retain every prefix array.
+func membershipCondition(parts []string, terms *types.Array) (string, []any, bool) {
+	if len(parts) == 1 {
+		return filterIn(parts[0], terms)
 	}
 	path := jsonPath(parts[0])
 	var prefixes []any

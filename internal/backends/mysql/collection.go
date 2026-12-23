@@ -256,7 +256,7 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 	}
 
 	hashEquality := hashes != ""
-	where, args, err := prepareWhereClauseWith(filter, whereOptions{textJSON: c.r.TextJSON()})
+	where, args, err := prepareWhereClauseWith(filter, whereOptions{textJSON: c.r.TextJSON(), vector: params.VectorPrefilter})
 	if err != nil {
 		return query, fallback, lazyerrors.Error(err)
 	}

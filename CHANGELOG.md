@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Narrow named vector searches on MySQL and MariaDB using numeric and date
+  equality, `$in`, and top-level range filters. Preserve array matches,
+  mixed numeric types, and Decimal128 values near range boundaries.
+
 - Apply declared vector search filters in legacy HANA DocStore before
   ranking, including dotted fields and collection-backed `$unionWith`
   branches. Recheck the complete BSON filter before scoring.
