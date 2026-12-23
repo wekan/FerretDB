@@ -8,6 +8,10 @@
   PostgreSQL, MySQL and MariaDB without converting decimals to doubles.
   Existing data keeps its original encoding.
 
+- Escape embedded quotes in composite conversions, preserve binary error
+  formatting and clarify numeric bounds and SQLite range expressions.
+- Disable Go telemetry before compiling the watch image tests.
+
 ## [v1.139.0](https://github.com/wekan/FerretDB/releases/tag/v1.139.0) (2026-12-23)
 
 - Narrow correlated `$lookup` reads for finite doubles on SQLite,

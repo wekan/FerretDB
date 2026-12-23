@@ -680,7 +680,7 @@ func parseWindowBound(ctx context.Context, v any) (windowBound, error) {
 		return windowBound{}, err
 	}
 	n, ok := windowOffset(v)
-	if !ok {
+	if !ok || n < math.MinInt || n > math.MaxInt {
 		return windowBound{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "Numeric document-based bounds must be an integer")
 	}
 	return windowBound{offset: int(n)}, nil

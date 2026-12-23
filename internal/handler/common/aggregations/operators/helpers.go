@@ -179,7 +179,7 @@ func evaluateExpressionValue(ctx context.Context, arg any, doc *types.Document, 
 			case "$$SEARCH_META", "$$REMOVE":
 				arg = "$$REMOVE"
 			case "$$NOW", "$$CLUSTER_TIME", "$$USER_ROLES", "$$JS_SCOPE":
-				return nil, handlererrors.NewCommandErrorMsg(51144, "Builtin variable '"+name+"' is not available")
+				return nil, handlererrors.NewCommandErrorMsg(51144, "Builtin variable "+quoteDiagnostic(name)+" is not available")
 			}
 		}
 		if arg == "$$REMOVE" {

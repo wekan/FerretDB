@@ -170,7 +170,7 @@ func doubleToInt64(v float64, target string) (int64, error) {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0, convertError(fmt.Sprintf("Attempt to convert %v to %s", v, target))
 	}
-	if v < float64(math.MinInt64) || v >= float64(math.MaxInt64) {
+	if v < -0x1p63 || v >= 0x1p63 {
 		return 0, convertError(fmt.Sprintf("Conversion would overflow target type: %v", v))
 	}
 	return int64(v), nil

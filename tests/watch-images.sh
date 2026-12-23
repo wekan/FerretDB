@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../integration"
 work=$(mktemp -d "${GOTMPDIR:-${TMPDIR:-../tmp}}/watch-images.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+go telemetry off
 go test -c -o "$work/watch.test" .
 
 run_version() (

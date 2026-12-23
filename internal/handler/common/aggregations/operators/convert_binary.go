@@ -80,7 +80,7 @@ func parseBinaryFormat(value any) (string, error) {
 func convertBinary(input any, code handlerparams.TypeCode, rawSubtype any, format string, order binary.ByteOrder) (any, error) {
 	_, stringInput := input.(string)
 	if format == "" && (code == handlerparams.TypeCodeString || stringInput) {
-		return nil, handlererrors.NewCommandErrorMsg(4341115, fmt.Sprintf("Format must be speficied when converting from '%s' to '%s'", handlerparams.AliasFromType(input), code.String()))
+		return nil, handlererrors.NewCommandErrorMsg(4341115, fmt.Sprintf("Format must be speficied when converting from %s to %s", quoteDiagnostic(handlerparams.AliasFromType(input)), quoteDiagnostic(code.String())))
 	}
 	switch code {
 	case handlerparams.TypeCodeString:
@@ -210,15 +210,21 @@ func binaryOptionTypeError(name string, value any) string {
 	} else {
 		formatted = types.FormatAnyValue(value)
 	}
-	return fmt.Sprintf("$convert requires that '%s' be a string, found: %s with value %s", name, handlerparams.AliasFromType(value), formatted)
+	return fmt.Sprintf("$convert requires that %s be a string, found: %s with value %s", quoteDiagnostic(name), handlerparams.AliasFromType(value), formatted)
+}
+
+// Only decimal subtype digits, hex bytes and fixed punctuation occur in
+// binaryDiagnostic. Preserve the literal double quotes around the bytes.
+func quotedBinaryDiagnostic(input types.Binary) string {
+	return "'" + binaryDiagnostic(input) + "'"
 }
 
 func binaryNumericLengthError(input types.Binary) error {
-	return convertError(fmt.Sprintf("Failed to convert '%s' to number in $convert because of invalid length: %d", binaryDiagnostic(input), len(input.B)))
+	return convertError(fmt.Sprintf("Failed to convert %s to number in $convert because of invalid length: %d", quotedBinaryDiagnostic(input), len(input.B)))
 }
 
 func binaryStringError(input types.Binary, expected string) error {
-	return convertError(fmt.Sprintf("Failed to convert '%s' to string in $convert with no onError value: BinData does not represent a valid %s", binaryDiagnostic(input), expected))
+	return convertError(fmt.Sprintf("Failed to convert %s to string in $convert with no onError value: BinData does not represent a valid %s", quotedBinaryDiagnostic(input), expected))
 }
 
 func binaryParseError(input, reason string) error {

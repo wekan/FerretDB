@@ -15,6 +15,7 @@
 package sqlite
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -201,7 +202,7 @@ func hashEqualityCondition(field string, values []any, ordinary bool) (string, [
 			// Keep the type fallback searchable through the JSON expression
 			// index. Decimal128 is quoted hex and finite JSON numbers start
 			// with a minus sign or decimal digit.
-			bounds := expr + ` >= '"00000000000000000000000000000000"' AND ` + expr + ` <= '"ffffffffffffffffffffffffffffffff"'`
+			bounds := fmt.Sprintf(`%[1]s >= '"00000000000000000000000000000000"' AND %[1]s <= '"ffffffffffffffffffffffffffffffff"'`, expr)
 			kind := typeExpr + "->>'t'" + backends.HashedNumericTypeCondition(decimal)
 			clauses = append(clauses, "("+bounds+" AND "+kind+")")
 			if decimal {

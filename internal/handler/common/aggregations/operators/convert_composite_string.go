@@ -80,10 +80,10 @@ func writeCompositeString(out *strings.Builder, value any, depth int) error {
 	case types.JavaScript:
 		writeCompositeQuoted(out, string(value))
 	case types.DBPointer:
-		writeCompositeQuoted(out, fmt.Sprintf(`DBRef("%s", %x)`, value.Namespace, value.ID[:]))
+		writeCompositeQuoted(out, fmt.Sprintf(`DBRef(%q, %x)`, value.Namespace, value.ID[:]))
 	case types.CodeWithScope:
 		var text strings.Builder
-		fmt.Fprintf(&text, `CodeWScope("%s", `, value.Code)
+		fmt.Fprintf(&text, `CodeWScope(%q, `, value.Code)
 		writeScopeValue(&text, value.Scope)
 		text.WriteByte(')')
 		writeCompositeQuoted(out, text.String())
