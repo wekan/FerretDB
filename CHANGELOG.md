@@ -4,6 +4,8 @@
 
 ## Upcoming FerretDB release
 
+- Add a Setup menu and `git-pull` and `git-push` commands to `build.sh` and
+  `build.bat` by @xet7. Thanks to xet7.
 - Add `$indexStats` to shared SQL storage, tested on Turso and DuckDB.
   Count logical index accesses per backend instance, including write
   selectors and mixed hash unions. Preserve counts across collection
