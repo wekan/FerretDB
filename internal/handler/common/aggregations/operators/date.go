@@ -677,13 +677,21 @@ func (o *dateFromString) errorResult(ctx context.Context, doc *types.Document, e
 // local offset cannot move them into the previous day.
 var automaticISO = regexp.MustCompile(
 	`^([0-9]{4})(?:-?W([0-9]{2})(?:-?([0-7]))?|-([0-9]{1,2})-([0-9]{1,2})|([0-9]{2})([0-9]{1,2}))` +
-		`(?:[Tt ]([0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.,][0-9]+)?)?|[0-9]+(?:\.[0-9]+)?))?` +
+		`(?:[Tt ]([0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.,][0-9]+)?)?|[0-9]+(?:[. ][0-9]+)?))?` +
 		`([Zz]|[+-][0-9]{1,2}(?::?[0-9]{2})?| UTC| GMT)?$`)
 var automaticMonth = regexp.MustCompile(`^([0-9]{4})-([0-9]{1,2})([Zz]?)$`)
+
+// A compact calendar date may be followed directly by a compact clock.
+// Preserve the original byte offsets for conversion diagnostics.
+var joinedCalendarClock = regexp.MustCompile(`^[0-9]{9}`)
 
 func normalizeAutomaticISO(s, original string) (string, error) {
 	if month := automaticMonth.FindStringSubmatch(s); month != nil {
 		s = month[1] + "-" + month[2] + "-01" + month[3]
+	}
+	joined := joinedCalendarClock.MatchString(s)
+	if joined {
+		s = s[:8] + " " + s[8:]
 	}
 	m := automaticISO.FindStringSubmatch(s)
 	if m == nil {
@@ -732,12 +740,16 @@ func normalizeAutomaticISO(s, original string) (string, error) {
 	}
 	if clock != "" && !strings.Contains(clock, ":") {
 		start := len(s) - len(zone) - len(clock)
+		hasT := s[start-1] != ' '
+		if joined {
+			start--
+		}
 		var issues dateParseIssues
 		var badTime bool
-		clock, badTime = issues.compactClock(clock, start, s[start-1] != ' ')
-		if issues.Len() > 0 || badTime {
-			_, err := time.Parse("2006-01-02", date)
-			return "", issues.finish(original, len(original)+1, badTime, err != nil)
+		clock, badTime = issues.compactClock(clock, start, hasT, &date)
+		_, dayErr := time.Parse("2006-01-02", date)
+		if err := issues.finish(original, len(original)+1, badTime, dayErr != nil); err != nil {
+			return "", err
 		}
 		// MongoDB's four-digit automatic clock is ten seconds before
 		// HH:MM:00. Adjust wall time before resolving a zone or offset.
@@ -899,8 +911,11 @@ func (d *dateParseIssues) finish(input string, pos int, badTime, badDay bool) er
 // compactClock consumes the longest recognized compact time token.
 // The five-digit token matches HMMSS but is read as HHMM followed by
 // one second digit. A four-digit token needs a separate wall adjustment.
-func (d *dateParseIssues) compactClock(clock string, start int, hasT bool) (string, bool) {
-	digits, _, _ := strings.Cut(clock, ".")
+func (d *dateParseIssues) compactClock(clock string, start int, hasT bool, date *string) (string, bool) {
+	digits := clock
+	if i := strings.IndexAny(clock, ". "); i >= 0 {
+		digits = clock[:i]
+	}
 	two := func(i int) int { return int(digits[i]-'0')*10 + int(digits[i+1]-'0') }
 	n := len(digits)
 	used := 0
@@ -922,12 +937,29 @@ func (d *dateParseIssues) compactClock(clock string, start int, hasT bool) (stri
 		used = 1
 		normalized = "0" + digits[:1] + ":00"
 	}
-	for i := used; i < len(clock) && d.Len() < maxDateDiagnosticBytes; i++ {
-		if clock[i] != '.' {
+	badTime := used >= 2 && two(0) > 23 || used >= 4 && two(2) > 59 || used == 6 && two(4) > 59
+	// Without T an invalid HHMM token can instead supply a year.
+	// Once a clock has been consumed a second four-digit token
+	// also replaces the year, even when it follows a period.
+	pos := used
+	if pos < len(clock) && (clock[pos] == '.' || clock[pos] == ' ') {
+		pos++
+	}
+	rest := clock[pos:]
+	if len(rest) >= 4 && (used == 0 || used == 6) && !strings.ContainsAny(rest[:4], ". ") {
+		if used == 6 && len(rest) >= 6 && rest[:2] <= "24" && rest[2:4] <= "59" && rest[4:6] <= "60" {
+			d.add(start+pos, "Double time specification", rest[0])
+			pos += 6
+		} else {
+			*date = rest[:4] + (*date)[4:]
+			pos += 4
+		}
+	}
+	for i := pos; i < len(clock) && d.Len() < maxDateDiagnosticBytes; i++ {
+		if clock[i] != '.' && clock[i] != ' ' {
 			d.add(start+i, "Unexpected character", clock[i])
 		}
 	}
-	badTime := used >= 2 && two(0) > 23 || used >= 4 && two(2) > 59 || used == 6 && two(4) > 59
 	return normalized, badTime
 }
 

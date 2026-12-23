@@ -3384,12 +3384,25 @@ shows how the shared parser interprets these inputs in UTC.
 
 | Input | Result |
 | --- | --- |
+| `20240101123456` | January 1, 2024 at 12:34:56 |
+| `20240101123456+0530` | January 1, 2024 at 07:04:56 |
+| `202401011234Z` | January 1, 2024 at 12:33:50 |
+| `202406152500` | June 15, 2500 at midnight |
+| `202406151234562025` | June 15, 2025 at 12:34:56 |
 | `20240101T12Z` | January 1, 2024 at 12:00:00 |
 | `20240101T1234Z` | January 1, 2024 at 12:33:50 |
 | `20240101T0000Z` | December 31, 2023 at 23:59:50 |
 | `20240101T1234+02:00` | January 1, 2024 at 10:33:50 |
 | `20240101T12345Z` | January 1, 2024 at 12:34:05 |
 | `2024031T010000` | January 31, 2024 at 01:00:00 |
+
+After an eight-digit date, `$toDate`, `$convert` and `$dateFromString`
+recognize a four- or six-digit clock without a separator. A four-digit
+token such as `2500` that cannot form a clock can replace the year.
+A four-digit token after a six-digit clock can also replace the year,
+even after a period. For example, `20240615123456.1234` uses year 1234.
+Use `$dateFromString` with an explicit format such as `%Y%m%d%H%M%S`
+when the input must follow a fixed layout.
 
 Four-digit clocks resolve ten seconds before the indicated minute.
 For fractional seconds use a colon-separated clock such as

@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
@@ -1214,6 +1215,55 @@ func TestExpressionDateDigits(t *testing.T) {
 		filter := bson.M{"$expr": bson.M{"$eq": bson.A{expr, tc.want}}}
 		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", filter}}).Err())
 		_, err := c.InsertOne(ctx, bson.M{"s": tc.input})
+		require.NoError(t, err, tc.input)
+	}
+}
+
+func TestExpressionJoinedTimestamps(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	check := calendarValidator(t, ctx, c)
+	for _, tc := range []struct{ input, message string }{
+		{"202401011", "8: Unexpected character '1'"},
+		{"20240101123", "8: Unexpected character '1'; 9: Unexpected character '2'; 10: Unexpected character '3'"},
+		{"2024010112345", "12: Unexpected character '5'"},
+		{"20240101123461", "12: Unexpected character '6'; 13: Unexpected character '1'"},
+		{"202401011234567", "14: Unexpected character '7'"},
+		{"20240101123456.123Z", "15: Unexpected character '1'; 16: Unexpected character '2'; 17: Unexpected character '3'"},
+		{"202401012400", "13: The parsed time was invalid '\x00'"},
+		{"20240101235960", "15: The parsed time was invalid '\x00'"},
+		{"20240230123456", "15: The parsed date was invalid '\x00'"},
+		{"202402292500", "13: The parsed date was invalid '\x00'"},
+		{"20240615123456121212", "14: Double time specification '1'"},
+	} {
+		check(bson.M{"$toDate": "$s"}, tc.input, tc.message)
+	}
+	for _, tc := range []struct{ input, utc string }{
+		{"202401010000", "2023-12-31T23:59:50Z"},
+		{"202401011234Z", "2024-01-01T12:33:50Z"},
+		{"20240101123456", "2024-01-01T12:34:56Z"},
+		{"20240101123456+0530", "2024-01-01T07:04:56Z"},
+		{"202406152500", "2500-06-15T00:00:00Z"},
+		{"20240615 2025", "2024-06-15T20:24:50Z"},
+		{"2024-06-15 2500", "2500-06-15T00:00:00Z"},
+		{"202406151234562025", "2025-06-15T12:34:56Z"},
+		{"20240615T1234562025", "2025-06-15T12:34:56Z"},
+		{"20240615 123456 2025", "2025-06-15T12:34:56Z"},
+		{"20240615123456.1234", "1234-06-15T12:34:56Z"},
+	} {
+		want, err := time.Parse(time.RFC3339, tc.utc)
+		require.NoError(t, err)
+		var checks bson.A
+		for _, expr := range []bson.M{
+			{"$toDate": "$s"},
+			{"$dateFromString": bson.M{"dateString": "$s"}},
+			{"$convert": bson.M{"input": "$s", "to": "date"}},
+		} {
+			checks = append(checks, bson.M{"$eq": bson.A{expr, primitive.NewDateTimeFromTime(want)}})
+		}
+		filter := bson.M{"$expr": bson.M{"$and": checks}}
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", filter}}).Err())
+		_, err = c.InsertOne(ctx, bson.M{"s": tc.input})
 		require.NoError(t, err, tc.input)
 	}
 }

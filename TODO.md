@@ -82,7 +82,8 @@ newest push, and the platforms each test image publishes from its registry.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
   Extend error 121 exception coverage to compact date tokens outside
-  the seven-digit fallback range, ambiguous trailing year tokens,
+  the seven-digit fallback range, repeated calendar tokens beyond
+  the joined clock and trailing year cases in TestExpressionJoinedTimestamps,
   automatic parsing of nonnumeric clock fields, other conversion errors
   and nested operands beyond TestExpressionCalendarFailures,
   TestExpressionClockFailures and TestExpressionDateDigits.

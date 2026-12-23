@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Parse compact clocks directly after eight-digit dates in `$toDate`,
+  `$convert` and `$dateFromString`. Resolve ambiguous trailing years and
+  preserve byte positions in conversion errors nested in validation failures.
+
 - Track `$stdDevPop` and `$stdDevSamp` incrementally in sliding document
   and range windows. Match MongoDB rounding and BSON zero types as rows
   expire. Include standard deviation tests in the backend suites.
