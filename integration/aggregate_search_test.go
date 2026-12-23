@@ -734,6 +734,13 @@ func TestAggregateLocalTextSearchSynonyms(t *testing.T) {
 	query["phrase"] = text
 	check("red motor car", 1, 2)
 	check("New York", 4)
+	text["slop"] = 1
+	check("nyc", 4, 6)
+	check("vehicle red")
+	check("car car")
+	text["slop"] = 2
+	check("vehicle red", 1, 2)
+	delete(text, "slop")
 	delete(query, "phrase")
 	query["text"] = text
 	text["matchCriteria"] = "any"
@@ -983,5 +990,58 @@ func TestAggregateSearchWildcardPaths(t *testing.T) {
 	for _, path := range []any{wild(""), wild("a**b"), bson.M{"wildcard": 1}, bson.M{"wildcard": "*", "multi": "words"}, bson.M{"wildcard": "*", "value": "title"}} {
 		_, err := c.Aggregate(ctx, bson.A{bson.M{"$search": query(path)}})
 		require.Error(t, err)
+	}
+}
+
+func TestAggregateSynonymSlop(t *testing.T) {
+	t.Parallel()
+	if setup.IsMongoDB(t) {
+		t.Skip("requires local search mappings")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	rules := db.Collection(c.Name() + "_syn")
+	defer rules.Drop(ctx)
+	_, err := rules.InsertMany(ctx, []any{
+		bson.M{"mappingType": "explicit", "input": bson.A{"nyc"}, "synonyms": bson.A{"new york", "big apple"}},
+		bson.M{"mappingType": "equivalent", "synonyms": bson.A{"car", "vehicle", "motor car"}},
+	})
+	require.NoError(t, err)
+	for i, title := range []any{"new york car", "new busy york car", "new york small vehicle", "new apple vehicle", "nyc car", "new york motor fast car", "new york fast motor fast car", "big apple car", "big apple car vehicle", bson.A{"new york", "car"}, "york new car"} {
+		_, err = c.InsertOne(ctx, bson.M{"_id": i + 1, "title": title})
+		require.NoError(t, err)
+	}
+	mapping := bson.M{"name": "aliases", "analyzer": "lucene.standard", "source": bson.M{"collection": rules.Name()}}
+	def := bson.M{"mappings": bson.M{"dynamic": true}, "synonyms": bson.A{mapping}}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"createSearchIndexes", c.Name()}, {"indexes", bson.A{bson.M{"name": "words", "definition": def}}}}).Err())
+	for _, tc := range []struct {
+		query any
+		slop  int
+		ids   []int32
+	}{
+		{"nyc vehicle", 0, []int32{1, 8, 9}},
+		{"nyc vehicle", 1, []int32{1, 2, 3, 6, 8, 9}},
+		{"nyc vehicle", 2, []int32{1, 2, 3, 6, 7, 8, 9, 11}},
+		{"nyc vehicle car", 2, []int32{9}},
+		{bson.A{"nyc vehicle", "nyc car"}, 1, []int32{1, 2, 3, 6, 8, 9}},
+	} {
+		spec := bson.M{"index": "words", "phrase": bson.M{"path": bson.M{"wildcard": "tit*"}, "query": tc.query, "synonyms": "aliases", "slop": tc.slop}}
+		run := func(stage string) []bson.M {
+			cur, err := c.Aggregate(ctx, bson.A{bson.M{stage: spec}}, options.Aggregate().SetBatchSize(1))
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			return rows
+		}
+		rows := run("$search")
+		var ids []int32
+		for _, row := range rows {
+			ids = append(ids, row["_id"].(int32))
+		}
+		require.ElementsMatch(t, tc.ids, ids, tc)
+		if tc.slop == 1 {
+			require.Contains(t, []int32{1, 8}, ids[0])
+		}
+		require.Equal(t, []bson.M{{"count": bson.M{"lowerBound": int64(len(tc.ids))}}}, run("$searchMeta"))
 	}
 }

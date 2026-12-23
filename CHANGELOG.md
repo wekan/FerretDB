@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support nonzero `slop` with named synonyms in local `phrase` queries
+  for `$search` and `$searchMeta`. Apply one distance allowance across
+  all expanded words, including multiword replacements and transpositions.
+
 - Support wildcard field paths in local `text` and `phrase` queries for
   `$search` and `$searchMeta`. Resolve nested strings through arrays,
   respect index mappings and avoid counting overlapping paths twice.

@@ -311,9 +311,6 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 			return nil, searchError("Unsupported text option: " + key)
 		}
 	}
-	if s.slop > 0 && s.synonym != "" {
-		return nil, searchError("Local synonym phrases require zero slop")
-	}
 	rawPaths, _ := text.Get("path")
 	paths, err := stage.parseTextPaths(rawPaths)
 	if err != nil {

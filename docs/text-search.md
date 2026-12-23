@@ -66,8 +66,8 @@ match by 1 divided by one plus that spread before BM25 scoring.
 The English analyzer preserves a gap for removed stopwords. The Ukrainian
 analyzer treats alternative dictionary forms as one position. Ordinary
 Ukrainian `text` queries with `matchCriteria: "all"` also accept any lemma
-of each word. Local synonym phrases require zero slop and use the synonym
-matcher described below. `fuzzy` and `matchCriteria` are
+of each word. Named synonyms also support `slop` as described
+[below](#match-synonyms). `fuzzy` and `matchCriteria` are
 unavailable on local `phrase` queries.
 
 ## Collation and search scores
@@ -717,7 +717,29 @@ The example matches `red car`. Equivalent rules work in both directions.
 Explicit rules replace their inputs. Here `nyc` finds `new york`. Add
 `nyc` to the output list to match the abbreviation as well.
 
-- Choose `any` or `all` to combine query terms. Each synonym group counts
+To allow gaps in a synonym phrase, use `phrase` with `slop`.
+
+```javascript
+db.articles.aggregate([{ $search: {
+  index: "withTerms",
+  phrase: { path: "title", query: "nyc vehicle", synonyms: "aliases", slop: 1 }
+} }]);
+```
+
+With the rules above, this matches `new busy york car` and
+`new york small vehicle`. The expanded phrase shares a single allowance.
+Matching `new busy york small vehicle` requires a slop of 2. Words from
+different replacements of the same input cannot be combined, and one
+word occurrence cannot satisfy two positions. A positive slop gives each
+starting occurrence the weight of its closest match. The default of zero
+still requires contiguous words.
+
+For nonzero slop, FerretDB tracks partial position assignments in memory.
+Each active set has an estimated 25 MiB limit. Exceeding it returns a
+search error even when the synonym dictionary can spill to disk. A
+smaller slop reduces the number of assignments for repeated words.
+
+- For `text`, choose `any` or `all` to combine query terms. Each synonym group counts
   as one condition. Without `matchCriteria`, each query string must match
   in order as a contiguous phrase within one field value. An array of
   query strings offers alternative phrases.

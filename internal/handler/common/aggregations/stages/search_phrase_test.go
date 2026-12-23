@@ -49,3 +49,48 @@ func TestSearchPhraseDistance(t *testing.T) {
 		}
 	}
 }
+
+// Compare grouped synonym outputs to the independent ordinary phrase
+// matcher over every short two-word document and every anchor.
+func TestSearchSynonymDistance(t *testing.T) {
+	ctx := context.Background()
+	q := &synonymQuery{ctx: ctx, starts: map[string][]synonymMatch{
+		"a": {{"first", []string{"a"}}, {"first", []string{"a", "b"}}},
+		"b": {{"last", []string{"b"}}, {"last", []string{"b", "a"}}},
+	}}
+	for mask := range 64 {
+		f := synonymField{postings: map[string][]int{}}
+		for i := range 6 {
+			word := "a"
+			if mask&(1<<i) != 0 {
+				word = "b"
+			}
+			f.words = append(f.words, word)
+			f.postings[word] = append(f.postings[word], i)
+		}
+		for start, word := range f.words {
+			if word != "a" {
+				continue
+			}
+			for slop := 1; slop <= 5; slop++ {
+				best := slop + 1
+				for _, expanded := range []string{"ab", "aba", "abb", "abba"} {
+					seq := make([]phrasePosition, len(expanded))
+					positions := make([][]int, len(expanded))
+					for i, r := range expanded {
+						seq[i].offset = i
+						positions[i] = f.postings[string(r)]
+					}
+					best = min(best, phraseDistance(ctx, seq, positions, start, slop))
+				}
+				if best > slop {
+					best = -1
+				}
+				got := f.distance(q, []string{"first", "last"}, start, slop)
+				if got != best || q.err != nil {
+					t.Fatalf("%v at %d slop %d got %d want %d err %v", f.words, start, slop, got, best, q.err)
+				}
+			}
+		}
+	}
+}

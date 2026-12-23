@@ -148,6 +148,7 @@ type synonymMatch struct {
 }
 
 type synonymQuery struct {
+	slop         int
 	slots        []int64
 	starts       map[string][]synonymMatch
 	sequences    [][]string
@@ -262,19 +263,20 @@ func (q *synonymQuery) at(i int) fusionHit {
 
 // Binary-search the sorted alternatives by first word. Identical rules
 // are adjacent, including duplicates from separate spill runs.
-func (q *synonymQuery) matches(words []string, visit func(string, int)) {
+func (q *synonymQuery) alternativesFor(first string, visit func(string, []string)) {
 	if q.err != nil {
 		return
 	}
 	if q.starts != nil {
-		for _, match := range q.starts[words[0]] {
-			if len(match.words) <= len(words) && slices.Equal(match.words, words[:len(match.words)]) {
-				visit(match.group, len(match.words))
+		for _, match := range q.starts[first] {
+			visit(match.group, match.words)
+			if q.err != nil {
+				return
 			}
 		}
 		return
 	}
-	prefix := synonymKey(words[:1])
+	prefix := synonymKey([]string{first})
 	prefix = prefix[:len(prefix)-1]
 	n := q.alternatives.result.count
 	lo, hi := 0, n
@@ -309,15 +311,28 @@ func (q *synonymQuery) matches(words []string, visit func(string, int)) {
 		if q.err = json.Unmarshal([]byte(key), &phrase); q.err != nil {
 			return
 		}
-		if len(phrase) <= len(words) && slices.Equal(phrase, words[:len(phrase)]) {
-			visit(strconv.Itoa(group), len(phrase))
+		visit(strconv.Itoa(group), phrase)
+		if q.err != nil {
+			return
 		}
 	}
+}
+
+func (q *synonymQuery) matches(words []string, visit func(string, int)) {
+	q.alternativesFor(words[0], func(group string, phrase []string) {
+		if len(phrase) <= len(words) && slices.Equal(phrase, words[:len(phrase)]) {
+			visit(group, len(phrase))
+		}
+	})
 }
 
 func (q *synonymQuery) count(value string, a *textAnalyzer, freq *searchMatches) int {
 	var words []string
 	a.analyze(value, func(word string) { words = append(words, word) })
+	if q.slop > 0 {
+		q.countSloppy(words, freq)
+		return len(words)
+	}
 	if len(q.sequences) > 0 {
 		// Track reachable end positions instead of enumerating the Cartesian
 		// product of alternatives for a multi-term phrase.
@@ -418,7 +433,7 @@ func (s *textSearch) compileSynonyms(ctx context.Context, state *searchState, st
 		}
 	}
 	for clause, plan := range plans {
-		q := &synonymQuery{ctx: ctx, alternatives: fusionSorter{policy: s.disk, stats: stats, compareKeys: compareSynonyms}}
+		q := &synonymQuery{slop: clause.slop, ctx: ctx, alternatives: fusionSorter{policy: s.disk, stats: stats, compareKeys: compareSynonyms}}
 		state.synonyms[clause] = q
 		if err := q.compile(plan, clause.phrase, src, rules); err != nil {
 			return err

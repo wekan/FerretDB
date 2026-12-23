@@ -49,12 +49,18 @@ func TestSearchSynonymSpill(t *testing.T) {
 	for _, title := range []string{"new york vehicle", "nyc motor car", "city car", "car city", "huge apple car", "big apple car", "new york busy car", "new yorker car"} {
 		rows = append(rows, d("title", title))
 	}
+	slop := 0
 	run := func(name string, phrase bool, policy fusionDiskPolicy, source []*types.Document) ([]*types.Document, int64, error) {
 		text := d("path", "title", "query", "big apple car", "synonyms", "places")
 		if !phrase {
 			text.Set("matchCriteria", "all")
 		}
-		stage, err := newSearch(d(name, d("text", text)))
+		operator := "text"
+		if slop > 0 {
+			operator = "phrase"
+			text.Set("slop", int32(slop))
+		}
+		stage, err := newSearch(d(name, d(operator, text)))
 		require.NoError(t, err)
 		search := stage.(*textSearch)
 		search.disk = policy
@@ -96,6 +102,21 @@ func TestSearchSynonymSpill(t *testing.T) {
 			require.Equal(t, want, got)
 		}
 	}
+	slop = 1
+	for _, name := range []string{"$search", "$searchMeta"} {
+		want, _, err := run(name, true, defaultFusionDiskPolicy(), rules)
+		require.NoError(t, err)
+		if name == "$search" {
+			require.Len(t, want, 4)
+		} else {
+			require.Equal(t, []*types.Document{d("count", d("lowerBound", int64(4)))}, want)
+		}
+		got, spills, err := run(name, true, tiny, append(rules, rules[1]))
+		require.NoError(t, err)
+		require.Positive(t, spills)
+		require.Equal(t, want, got)
+	}
+	slop = 0
 	_, _, err := run("$searchMeta", false, fusionDiskPolicy{memoryLimit: 1}, rules)
 	var cmd *handlererrors.CommandError
 	require.ErrorAs(t, err, &cmd)

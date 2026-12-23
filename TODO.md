@@ -388,8 +388,8 @@ newest push, and the platforms each test image publishes from its registry.
   indexes against concurrent writers in other server processes. Verify remaining dotted and compound key cases,
   collation, pipeline bindings, index write validation, and backend failure
   behavior. Check individual destination actions for custom roles and collection grants.
-- **Search:** implement physical inverted indexes. Extend `phrase` to
-  nonzero slop with synonyms. Verify wildcard path scores and mixed
+- **Search:** implement physical inverted indexes. Verify synonym phrase distances
+  and scores against Atlas. Verify wildcard path scores and mixed
   analyzer groups against Atlas. Verify stopword gaps,
   ambiguous Ukrainian dictionary entries and BM25 scoring against Atlas.
   Extend position-aware alternatives to fuzzy and synonym expansion.
