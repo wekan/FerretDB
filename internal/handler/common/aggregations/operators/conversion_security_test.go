@@ -369,15 +369,30 @@ func TestDateBinSizeQuotedDiagnostic(t *testing.T) {
 	assert.NotContains(t, err.Error(), value)
 }
 
-func TestNaNPayloadLongConversionRejected(t *testing.T) {
+func TestDoubleToInt64Bounds(t *testing.T) {
 	t.Parallel()
 
-	value, err := parseDoubleString("NaN(0xffffffffffffffff)")
-	require.NoError(t, err)
-	require.True(t, math.IsNaN(value))
+	const limit = float64(1 << 63)
+	for input, want := range map[float64]int64{
+		-limit:                   math.MinInt64,
+		math.Nextafter(limit, 0): math.MaxInt64 - 1023,
+		-1.75:                    -1,
+	} {
+		got, err := doubleToInt64(input, "long")
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	}
 
-	_, err = toLongValueConv(value)
-	require.Error(t, err)
+	payload, err := parseDoubleString("NaN(0xffffffffffffffff)")
+	require.NoError(t, err)
+	require.True(t, math.IsNaN(payload))
+
+	for _, input := range []float64{payload, limit, math.Nextafter(-limit, math.Inf(-1)), math.Inf(1), math.Inf(-1)} {
+		_, err := toLongValueConv(input)
+		require.Error(t, err, "long: %v", input)
+		_, err = toDateValueConv(input)
+		require.Error(t, err, "date: %v", input)
+	}
 }
 
 func TestBinaryConversionDiagnostics(t *testing.T) {

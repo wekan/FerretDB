@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Make the signed 64-bit bounds explicit when converting doubles to longs
+  or dates (CodeQL alert #79). Test both limits and rejection of infinities
+  and NaN values carrying an unsigned 64-bit payload.
+
 - Extend numeric `$lookup` batches to the full signed 64-bit range and
   Decimal128 keys without exact double representations. Preserve alternate
   JSON spellings of equal numbers and decimal values inside arrays.
