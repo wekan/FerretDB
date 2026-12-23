@@ -50,8 +50,9 @@ func TestSearchSynonymSpill(t *testing.T) {
 		rows = append(rows, d("title", title))
 	}
 	slop := 0
+	query, analyzer := "big apple car", "lucene.standard"
 	run := func(name string, phrase bool, policy fusionDiskPolicy, source []*types.Document) ([]*types.Document, int64, error) {
-		text := d("path", "title", "query", "big apple car", "synonyms", "places")
+		text := d("path", "title", "query", query, "synonyms", "places")
 		if !phrase {
 			text.Set("matchCriteria", "all")
 		}
@@ -64,8 +65,8 @@ func TestSearchSynonymSpill(t *testing.T) {
 		require.NoError(t, err)
 		search := stage.(*textSearch)
 		search.disk = policy
-		mapping := d("name", "places", "analyzer", "lucene.standard", "source", d("collection", "rules"))
-		require.NoError(t, search.bindTextIndex(d("mappings", d("dynamic", true), "synonyms", arr(mapping))))
+		mapping := d("name", "places", "analyzer", analyzer, "source", d("collection", "rules"))
+		require.NoError(t, search.bindTextIndex(d("analyzer", analyzer, "mappings", d("dynamic", true), "synonyms", arr(mapping))))
 		search.open = func(_ context.Context, name string) (types.DocumentsIterator, error) {
 			require.Equal(t, "rules", name)
 			return iterator.Values(iterator.ForSlice(source)), nil
@@ -123,4 +124,17 @@ func TestSearchSynonymSpill(t *testing.T) {
 	require.Equal(t, handlererrors.ErrQueryExceededMemoryLimitNoDiskUseAllowed, cmd.Code())
 	_, _, err = run("$searchMeta", false, tiny, append(rules, rule("unrelated", "")))
 	require.ErrorContains(t, err, "Invalid synonym phrase")
+
+	query, analyzer = "Київ книга", "lucene.ukrainian"
+	rules = []*types.Document{rule("Києва книги", "Київ Київ")}
+	rows = []*types.Document{d("title", "Києва Київ"), d("title", "Київ"), d("title", "Київ книга Києва")}
+	for _, slop = range []int{0, 1} {
+		want, _, err := run("$search", true, defaultFusionDiskPolicy(), rules)
+		require.NoError(t, err)
+		require.Len(t, want, 1+slop)
+		got, spills, err := run("$search", true, tiny, rules)
+		require.NoError(t, err)
+		require.Positive(t, spills)
+		require.Equal(t, want, got)
+	}
 }

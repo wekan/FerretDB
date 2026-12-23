@@ -55,8 +55,8 @@ func TestSearchPhraseDistance(t *testing.T) {
 func TestSearchSynonymDistance(t *testing.T) {
 	ctx := context.Background()
 	q := &synonymQuery{ctx: ctx, starts: map[string][]synonymMatch{
-		"a": {{"first", []string{"a"}}, {"first", []string{"a", "b"}}},
-		"b": {{"last", []string{"b"}}, {"last", []string{"b", "a"}}},
+		"a": {{"first", synonymWords{{"a"}}}, {"first", synonymWords{{"a"}, {"b"}}}},
+		"b": {{"last", synonymWords{{"b"}}}, {"last", synonymWords{{"b"}, {"a"}}}},
 	}}
 	for mask := range 64 {
 		f := synonymField{postings: map[string][]int{}}
@@ -65,11 +65,11 @@ func TestSearchSynonymDistance(t *testing.T) {
 			if mask&(1<<i) != 0 {
 				word = "b"
 			}
-			f.words = append(f.words, word)
+			f.words = append(f.words, []string{word})
 			f.postings[word] = append(f.postings[word], i)
 		}
 		for start, word := range f.words {
-			if word != "a" {
+			if word[0] != "a" {
 				continue
 			}
 			for slop := 1; slop <= 5; slop++ {

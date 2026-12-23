@@ -1098,3 +1098,59 @@ func TestAggregateFuzzyLemmaPositions(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateSynonymLemmaPositions(t *testing.T) {
+	t.Parallel()
+	if setup.IsMongoDB(t) {
+		t.Skip("requires local search mappings")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	rules := db.Collection(c.Name() + "_syn")
+	defer rules.Drop(ctx)
+	_, err := rules.InsertMany(ctx, []any{
+		bson.M{"mappingType": "explicit", "input": bson.A{"столиця"}, "synonyms": bson.A{"Київ"}},
+		bson.M{"mappingType": "explicit", "input": bson.A{"Києва книга"}, "synonyms": bson.A{"читати"}},
+	})
+	require.NoError(t, err)
+	for i, body := range []string{"Київ", "Києва", "Києва книги", "Київ книги", "читали", "Київ місто книги"} {
+		_, err = c.InsertOne(ctx, bson.M{"_id": i + 1, "body": body})
+		require.NoError(t, err)
+	}
+	mapping := bson.M{"name": "aliases", "analyzer": "lucene.ukrainian", "source": bson.M{"collection": rules.Name()}}
+	def := bson.M{"mappings": bson.M{"dynamic": true}, "analyzer": "lucene.ukrainian", "synonyms": bson.A{mapping}}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"createSearchIndexes", c.Name()}, {"indexes", bson.A{bson.M{"name": "words", "definition": def}}}}).Err())
+	for _, tc := range []struct {
+		query string
+		slop  int
+		ids   []int32
+	}{
+		{"столиця", -1, []int32{1, 2, 3, 4, 6}},
+		{"Київ книга", 0, []int32{5}},
+		{"столиця книга", 0, []int32{3, 4}},
+		{"столиця книга", 1, []int32{3, 4, 6}},
+		{"столиця столиця", 2, nil},
+		{"Київ", 0, []int32{1, 2, 3, 4, 6}},
+	} {
+		op := "phrase"
+		spec := bson.M{"path": "body", "query": tc.query, "synonyms": "aliases"}
+		if tc.slop < 0 {
+			op = "text"
+			spec["matchCriteria"] = "all"
+		} else {
+			spec["slop"] = tc.slop
+		}
+		cur, err := c.Aggregate(ctx, bson.A{bson.M{"$search": bson.M{"index": "words", op: spec}}, bson.M{"$project": bson.M{"s": bson.M{"$meta": "searchScore"}}}, bson.M{"$sort": bson.M{"_id": 1}}})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		var ids []int32
+		for _, row := range rows {
+			ids = append(ids, row["_id"].(int32))
+		}
+		require.Equal(t, tc.ids, ids, tc.query)
+		if len(rows) > 1 {
+			require.Equal(t, rows[0]["s"], rows[1]["s"])
+		}
+	}
+}

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve Ukrainian word positions in synonym rules, queries and fields
+  for `$search` and `$searchMeta`. Inflected forms can match the same
+  replacement without increasing phrase distance or counting a match twice.
+
 - Group Ukrainian dictionary forms by word in fuzzy `text` queries.
   Accept any matching lemma for each required word and use the strongest
   similarity per occurrence in both in-memory and disk-backed searches.

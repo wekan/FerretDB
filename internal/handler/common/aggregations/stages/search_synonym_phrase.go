@@ -93,36 +93,38 @@ func (ws *synonymWindows) add(w synonymWindow) error {
 }
 
 type synonymField struct {
-	words    []string
+	words    synonymWords
 	postings map[string][]int
 }
 
 // Once a first word selects an alternative, consume only that rule's
 // remaining words. Never combine fragments of different replacements.
-func (f synonymField) follow(q *synonymQuery, first synonymWindow, tail []string, slop int, next *synonymWindows) error {
+func (f synonymField) follow(q *synonymQuery, first synonymWindow, tail synonymWords, slop int, next *synonymWindows) error {
 	if len(tail) == 0 {
 		return next.add(first)
 	}
 	states := synonymWindows{states: map[synonymWindow]struct{}{first: {}}}
-	for i, word := range tail {
+	for i, forms := range tail {
 		following := new(synonymWindows)
 		if i == len(tail)-1 {
 			following = next
 		}
-		positions := f.postings[word]
-		for partial := range states.states {
-			if err := q.ctx.Err(); err != nil {
-				return err
-			}
-			left, right := partial.bounds(len(f.words), slop)
-			j, _ := slices.BinarySearch(positions, left)
-			for _, p := range positions[j:] {
-				if p >= right {
-					break
+		for _, word := range forms {
+			positions := f.postings[word]
+			for partial := range states.states {
+				if err := q.ctx.Err(); err != nil {
+					return err
 				}
-				if extended, ok := partial.extend(p, slop); ok {
-					if err := following.add(extended); err != nil {
-						return err
+				left, right := partial.bounds(len(f.words), slop)
+				j, _ := slices.BinarySearch(positions, left)
+				for _, p := range positions[j:] {
+					if p >= right {
+						break
+					}
+					if extended, ok := partial.extend(p, slop); ok {
+						if err := following.add(extended); err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -152,7 +154,7 @@ func (f synonymField) distance(q *synonymQuery, sequence []string, start, slop i
 				if !ok {
 					continue
 				}
-				q.alternativesFor(f.words[pos], func(id string, alternative []string) {
+				q.atPosition(f.words[pos], func(id string, alternative synonymWords) {
 					if id != group || w.offset+len(alternative)+len(sequence)-index-1 > len(f.words) {
 						return
 					}
@@ -177,10 +179,12 @@ func (f synonymField) distance(q *synonymQuery, sequence []string, start, slop i
 
 // Count each anchor once at its best distance. Try narrow windows first
 // so a large allowance does not make an exact match expensive.
-func (q *synonymQuery) countSloppy(words []string, freq *searchMatches) {
+func (q *synonymQuery) countSloppy(words synonymWords, freq *searchMatches) {
 	f := synonymField{words: words, postings: map[string][]int{}}
-	for i, word := range words {
-		f.postings[word] = append(f.postings[word], i)
+	for i, forms := range words {
+		for _, word := range forms {
+			f.postings[word] = append(f.postings[word], i)
+		}
 	}
 	for slot, sequence := range q.sequences {
 		if len(sequence) > len(words) {

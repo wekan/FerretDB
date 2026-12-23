@@ -746,6 +746,12 @@ smaller slop reduces the number of assignments for repeated words.
 - FerretDB expands the longest matching input once and counts alternatives
   together for local BM25. Phrases use analyzed tokens. Overlapping rules
   and positions around removed stopwords can differ from Atlas.
+- With `lucene.ukrainian`, each word in the query, rule and field can
+  have several dictionary forms. One shared form at each position is
+  enough. For example, an explicit rule with `input: ["столиця"]` and
+  `synonyms: ["Київ"]` lets the phrase `столиця книга` match `Києва книги`
+  with zero slop. Multiple forms of one word cannot satisfy two positions
+  or increase the frequency of the same match.
 - Use the same analyzer for the mapping, field and query. Gram analyzers
   and the `fuzzy` option cannot be combined with synonym expansion.
 - Each search stage scans the selected source once at execution time.
