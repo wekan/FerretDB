@@ -492,8 +492,12 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			role.Set("inheritedPrivileges", inherited)
 		}
 		if restrictions {
-			role.Set("authenticationRestrictions", types.MakeArray(0))
-			role.Set("inheritedAuthenticationRestrictions", types.MakeArray(0))
+			refs := types.MakeArray(0)
+			if !builtin {
+				refs = common.DiagnosticReferences([]string{name})
+			}
+			role.Set("authenticationRestrictions", roleRestrictionGroups(ctx, refs, name))
+			role.Set("inheritedAuthenticationRestrictions", roleRestrictionGroups(ctx, common.ExpandDiagnosticRoles(ctx, refs), name))
 		}
 		result.Append(role)
 	}
@@ -519,7 +523,7 @@ func addInheritedDetails(ctx context.Context, user *types.Document, roles *types
 	user.Set("inheritedRoles", inherited)
 	user.Set("inheritedPrivileges", databasePrivileges(ctx, inherited))
 	if restrictions {
-		user.Set("inheritedAuthenticationRestrictions", types.MakeArray(0))
+		user.Set("inheritedAuthenticationRestrictions", roleRestrictionGroups(ctx, inherited, ""))
 	}
 }
 

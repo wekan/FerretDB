@@ -15,11 +15,13 @@
 package handler
 
 import (
+	"context"
 	"net/netip"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // authenticationRestrictions validates every rule, including alternatives after
@@ -38,6 +40,9 @@ func authenticationRestrictions(doc *types.Document, peer, local netip.Addr) (*t
 		rule, ok := raw.(*types.Document)
 		if !ok || rule.Len() == 0 {
 			return nil, false, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Expected a non-empty authentication restriction document")
+		}
+		if _, dup := rule.DuplicateKey(); dup {
+			return nil, false, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Duplicate authentication restriction")
 		}
 		matches := true
 		for _, field := range rule.Keys() {
@@ -81,4 +86,70 @@ func authenticationRestrictions(doc *types.Document, peer, local netip.Addr) (*t
 		allowed = allowed || matches
 	}
 	return rules, allowed, nil
+}
+
+// A login must match at least one alternative in every restricted role.
+func (h *Handler) roleLoginAllowed(ctx context.Context, user *types.Document, db string, peer, local netip.Addr) bool {
+	raw, _ := user.Get("roles")
+	if raw == nil {
+		return true
+	}
+	ctx, roles, err := h.resolveUserRoles(ctx, db, raw)
+	if err != nil {
+		return false
+	}
+	roles = common.ExpandDiagnosticRoles(ctx, roles)
+	for i := range roles.Len() {
+		ref := must.NotFail(roles.Get(i)).(*types.Document)
+		if must.NotFail(ref.Get("db")) != "admin" {
+			continue
+		}
+		name := must.NotFail(ref.Get("role")).(string)
+		rules := common.DiagnosticRoles(ctx)[name].Restrictions
+		if rules.Len() == 0 {
+			continue
+		}
+		doc := must.NotFail(types.NewDocument("authenticationRestrictions", rules))
+		if _, allowed, err := authenticationRestrictions(doc, peer, local); err != nil || !allowed {
+			return false
+		}
+	}
+	return true
+}
+
+// MongoDB preserves direct role rules and renders inherited hosts as CIDRs.
+func roleRestrictionGroups(ctx context.Context, roles *types.Array, direct string) *types.Array {
+	result := types.MakeArray(roles.Len())
+	for i := range roles.Len() {
+		ref := must.NotFail(roles.Get(i)).(*types.Document)
+		if must.NotFail(ref.Get("db")) != "admin" {
+			continue
+		}
+		name := must.NotFail(ref.Get("role")).(string)
+		rules := common.DiagnosticRoles(ctx)[name].Restrictions
+		if rules.Len() == 0 {
+			continue
+		}
+		group := rules.DeepCopy()
+		if name != direct {
+			normalizeRoleHosts(group)
+		}
+		result.Append(group)
+	}
+	return result
+}
+
+func normalizeRoleHosts(group *types.Array) {
+	for j := range group.Len() {
+		rule := must.NotFail(group.Get(j)).(*types.Document)
+		for _, field := range rule.Keys() {
+			values := must.NotFail(rule.Get(field)).(*types.Array)
+			for k := range values.Len() {
+				value := must.NotFail(values.Get(k)).(string)
+				if addr, err := netip.ParseAddr(value); err == nil {
+					must.NoError(values.Set(k, netip.PrefixFrom(addr, addr.BitLen()).String()))
+				}
+			}
+		}
+	}
 }

@@ -1894,8 +1894,9 @@ and empty rule documents before saving them.
 Checks use the actual socket endpoints, so a proxy can change which address
 FerretDB sees. Unix sockets have no matching IP address. Existing sessions
 remain open after updates. Test a new connection before closing your
-administrative session. Restrictions apply to local users only. Role-based
-restrictions remain unsupported.
+administrative session. These checks apply to local SCRAM accounts.
+[Custom diagnostic roles](#custom-diagnostic-roles) can add address rules
+to the user's own restrictions.
 
 ### Authentication Commands
 
@@ -1983,8 +1984,40 @@ links from other roles as well as users.
 
 Use `updateRole` with just `roles` to replace the parents while keeping
 direct actions. A missing parent fails with error 31. Direct and indirect
-cycles fail with error 49. Role authentication restrictions and inheritance
-of database or collection permissions remain unsupported.
+cycles fail with error 49. Inheritance of database or collection permissions
+remains unsupported.
+
+#### Restricting diagnostic roles by address
+
+Use `authenticationRestrictions` on `createRole` or `updateRole` to
+limit new SCRAM logins. The following example permits a connection
+from either of two documentation networks. Replace the example ranges
+with your actual client networks before applying it.
+
+```javascript
+admin.runCommand({
+  updateRole: "operationObserver",
+  authenticationRestrictions: [
+    { clientSource: ["192.0.2.0/24"] },
+    { clientSource: ["2001:db8::/32"] }
+  ]
+})
+admin.runCommand({
+  rolesInfo: "onCall",
+  showAuthenticationRestrictions: true
+})
+```
+
+A new connection must satisfy the user's own rules and each restricted
+role, including parents of `onCall`. Within each group, one complete
+rule must match. Incompatible groups prevent login even if another
+role has no restrictions. Existing connections stay open.
+
+Inspect `inheritedAuthenticationRestrictions` to see the separate rule
+groups. Inherited host addresses appear as single-host CIDR ranges.
+Omitting the option preserves a role's rules. Pass
+`authenticationRestrictions: []` to remove that role's direct rules.
+The user's rules and other roles' rules still apply.
 
 ### Role Management Commands
 
@@ -1993,7 +2026,7 @@ of database or collection permissions remain unsupported.
 | `createRole`               |                              | ⚠️     | Create a custom diagnostic role on admin |
 |                            | `privileges`                 | ⚠️     | Direct cluster actions only |
 |                            | `roles`                      | ⚠️     | Admin diagnostic roles only |
-|                            | `authenticationRestrictions` | ❌     | Unsupported |
+|                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `dropRole`                 |                              | ⚠️     | Remove a diagnostic role and its assignments |
@@ -2021,13 +2054,13 @@ of database or collection permissions remain unsupported.
 |                            | `comment`                    | ⚠️     |                                                           |
 | `rolesInfo`                |                              | ⚠️     | Data roles and custom diagnostic roles                       |
 |                            | `showPrivileges`             | ⚠️     | Boolean or asUserFragment for local roles                 |
-|                            | `showAuthenticationRestrictions` | ⚠️  | Empty lists for local roles                               |
+|                            | `showAuthenticationRestrictions` | ⚠️  | Direct and inherited address rules                               |
 |                            | `showBuiltinRoles`           | ✅     | Lists supported built-ins for rolesInfo: 1                |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `updateRole`               |                              | ⚠️     | Replace a diagnostic role's privileges |
 |                            | `privileges`                 | ⚠️     | Direct cluster actions only |
 |                            | `roles`                      | ⚠️     | Admin diagnostic roles only |
-|                            | `authenticationRestrictions` | ❌     | Unsupported |
+|                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 

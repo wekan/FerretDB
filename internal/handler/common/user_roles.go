@@ -265,8 +265,9 @@ func SupportedClusterAction(action string) bool {
 // DiagnosticRole stores direct grants only. Resolve parent links from the
 // current command's catalog so revocations reach existing connections.
 type DiagnosticRole struct {
-	Actions []string
-	Parents []string
+	Restrictions *types.Array
+	Actions      []string
+	Parents      []string
 }
 
 // DiagnosticReferences qualifies local diagnostic names for wire replies and storage.

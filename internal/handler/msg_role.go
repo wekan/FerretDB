@@ -17,6 +17,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -70,6 +71,21 @@ func diagnosticActions(doc *types.Document) ([]string, error) {
 	return slices.Compact(actions), nil
 }
 
+// resolveUserRoles shares catalog resolution between SCRAM and command dispatch.
+// Built-in grants alone require no catalog lookup.
+func (h *Handler) resolveUserRoles(ctx context.Context, db string, raw any) (context.Context, *types.Array, error) {
+	roles, err := common.ParseUserRoles(ctx, db, raw)
+	if err == nil || common.DiagnosticRoles(ctx) != nil {
+		return ctx, roles, err
+	}
+	ctx, err = h.roleCatalog(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	roles, err = common.ParseUserRoles(ctx, db, raw)
+	return ctx, roles, err
+}
+
 // Read a fresh snapshot for each command using custom grants, including getMore.
 func (h *Handler) roleCatalog(ctx context.Context) (context.Context, error) {
 	db, err := h.b.Database("admin")
@@ -111,7 +127,11 @@ func (h *Handler) roleCatalog(ctx context.Context) (context.Context, error) {
 		if err != nil {
 			return nil, err
 		}
-		roles[name] = common.DiagnosticRole{Actions: actions, Parents: parents}
+		rules, _, err := authenticationRestrictions(doc, netip.Addr{}, netip.Addr{})
+		if err != nil {
+			return nil, err
+		}
+		roles[name] = common.DiagnosticRole{Actions: actions, Parents: parents, Restrictions: rules}
 	}
 	ctx = common.WithDiagnosticRoles(ctx, roles)
 	for _, role := range roles {
@@ -150,8 +170,8 @@ func (h *Handler) MsgRole(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, er
 	if _, builtin := common.LookupDatabaseRole("admin", name); builtin || name == "" || strings.ContainsRune(name, 0) || strings.HasPrefix(name, "__") {
 		return nil, roleError("Invalid or reserved role name")
 	}
-	if _, dup := doc.DuplicateKey(); dup || doc.Has("authenticationRestrictions") {
-		return nil, roleError("Duplicate fields and role restrictions are unsupported")
+	if _, dup := doc.DuplicateKey(); dup || doc.Has("authenticationRestrictions") && cmd != "createRole" && cmd != "updateRole" {
+		return nil, roleError("Duplicate fields or invalid authenticationRestrictions option")
 	}
 	ctx, err = h.roleCatalog(ctx)
 	if err != nil {
@@ -264,7 +284,11 @@ func diagnosticDocument(name string, role common.DiagnosticRole) *types.Document
 	if len(role.Actions) > 0 {
 		appendDiagnosticPrivileges(privileges, role.Actions)
 	}
-	return must.NotFail(types.NewDocument("_id", "admin."+name, "role", name, "db", "admin", "roles", common.DiagnosticReferences(role.Parents), "privileges", privileges))
+	doc := must.NotFail(types.NewDocument("_id", "admin."+name, "role", name, "db", "admin", "roles", common.DiagnosticReferences(role.Parents), "privileges", privileges))
+	if role.Restrictions.Len() > 0 {
+		doc.Set("authenticationRestrictions", role.Restrictions.DeepCopy())
+	}
+	return doc
 }
 
 func diagnosticParents(doc *types.Document) ([]string, error) {
@@ -292,8 +316,15 @@ func changeDiagnosticRole(ctx context.Context, doc *types.Document, name string,
 	cmd := doc.Command()
 	editParents := cmd == "grantRolesToRole" || cmd == "revokeRolesFromRole"
 	editActions := cmd == "grantPrivilegesToRole" || cmd == "revokePrivilegesFromRole"
-	if editParents && doc.Has("privileges") || editActions && doc.Has("roles") || cmd == "updateRole" && !doc.Has("roles") && !doc.Has("privileges") {
+	if editParents && doc.Has("privileges") || editActions && doc.Has("roles") || cmd == "updateRole" && !doc.Has("roles") && !doc.Has("privileges") && !doc.Has("authenticationRestrictions") {
 		return role, roleError("Invalid role update fields")
+	}
+	if doc.Has("authenticationRestrictions") {
+		rules, _, err := authenticationRestrictions(doc, netip.Addr{}, netip.Addr{})
+		if err != nil {
+			return role, err
+		}
+		role.Restrictions = rules
 	}
 	if cmd == "createRole" || editParents || doc.Has("roles") {
 		parents, err := diagnosticParents(doc)

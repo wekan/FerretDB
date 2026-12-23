@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Enforce `clientSource` and `serverAddress` rules on custom diagnostic
+  roles at local SCRAM login. Check each direct and inherited role
+  alongside the user's own restrictions. Report role restriction groups
+  through `usersInfo` and `rolesInfo`.
+
 - Support nested diagnostic roles on `admin` with `grantRolesToRole`,
   `revokeRolesFromRole`, `createRole` and `updateRole`. Report direct and
   inherited privileges separately, reject cycles and remove parent links

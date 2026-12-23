@@ -492,14 +492,7 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 		return context.WithValue(ctx, selfUserInfoKey{}, user), nil
 	}
 	raw, _ := user.Get("roles")
-	roles, err := common.ParseUserRoles(ctx, db, raw)
-	if err != nil && common.DiagnosticRoles(ctx) == nil {
-		ctx, err = h.roleCatalog(ctx)
-		if err != nil {
-			return deny()
-		}
-		roles, err = common.ParseUserRoles(ctx, db, raw)
-	}
+	ctx, roles, err := h.resolveUserRoles(ctx, db, raw)
 	if err != nil {
 		return deny()
 	}

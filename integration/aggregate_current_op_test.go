@@ -743,6 +743,55 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, current())
 		denied(sessions())
 	}
+	t.Run("AddressRestrictions", func(t *testing.T) {
+		const parent = "limitedNetwork"
+		blocked := bson.A{bson.M{"clientSource": bson.A{"192.0.2.1"}}}
+		allowed := bson.A{bson.M{"clientSource": bson.A{"192.0.2.1"}}, bson.M{"serverAddress": bson.A{"0.0.0.0/0", "::/0"}}}
+		login := func(ok bool) {
+			t.Helper()
+			c, err := mongo.Connect(ctx, options.Client().ApplyURI(s.MongoDBURI).SetAuth(options.Credential{AuthSource: db.Name(), Username: user, Password: "test-pass", AuthMechanism: "SCRAM-SHA-256"}))
+			require.NoError(t, err)
+			defer c.Disconnect(ctx)
+			err = c.Ping(ctx, nil)
+			if ok {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "AuthenticationFailed")
+			}
+		}
+		set := func(target string, rules bson.A) error {
+			return admin.RunCommand(ctx, bson.D{{"updateRole", target}, {"authenticationRestrictions", rules}}).Err()
+		}
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"createRole", parent}, {"roles", bson.A{}}, {"privileges", bson.A{}}, {"authenticationRestrictions", blocked}}).Err())
+		defer func() { require.NoError(t, admin.RunCommand(ctx, bson.D{{"dropRole", parent}}).Err()) }()
+		require.NoError(t, set(name, allowed))
+		login(true)
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"grantRolesToRole", name}, {"roles", bson.A{parent}}}).Err())
+		login(false)
+		require.NoError(t, current())
+		var details struct{ Roles []bson.M }
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"rolesInfo", name}, {"showAuthenticationRestrictions", true}}).Decode(&details))
+		require.Len(t, details.Roles, 1)
+		require.Equal(t, bson.A{allowed}, details.Roles[0]["authenticationRestrictions"])
+		normalized := bson.A{bson.M{"clientSource": bson.A{"192.0.2.1/32"}}}
+		require.Equal(t, bson.A{allowed, normalized}, details.Roles[0]["inheritedAuthenticationRestrictions"])
+		var accounts struct{ Users []bson.M }
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"usersInfo", user}, {"showAuthenticationRestrictions", true}}).Decode(&accounts))
+		require.Len(t, accounts.Users, 1)
+		require.ElementsMatch(t, bson.A{bson.A{normalized[0], allowed[1]}, normalized}, accounts.Users[0]["inheritedAuthenticationRestrictions"])
+		require.Error(t, set(parent, bson.A{bson.M{"clientSource": bson.A{"bad-address"}}}))
+		login(false)
+		require.NoError(t, set(parent, allowed))
+		login(true)
+		require.NoError(t, set(name, blocked))
+		login(false)
+		require.NoError(t, set(name, bson.A{}))
+		login(true)
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"updateUser", user}, {"authenticationRestrictions", blocked}}).Err())
+		login(false)
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"updateUser", user}, {"authenticationRestrictions", bson.A{}}}).Err())
+		login(true)
+	})
 	t.Run("Inheritance", func(t *testing.T) {
 		const parent = "sessionObserver"
 		const child = "combinedObserver"
