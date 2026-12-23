@@ -189,6 +189,8 @@ func timeSeriesStatsDocument(db, collection string, stats *backends.TimeSeriesBu
 		doc.Set("numBucketsClosedDueToCount", stats.ClosedDueToCount)
 		doc.Set("numBucketsClosedDueToSchemaChange", stats.ClosedDueToSchema)
 		doc.Set("numBucketsClosedDueToSize", stats.ClosedDueToSize)
+		doc.Set("numBucketsArchivedDueToMemoryThreshold", stats.ArchivedDueToMemoryThreshold)
+		doc.Set("numBucketsClosedDueToMemoryThreshold", stats.ClosedDueToMemoryThreshold)
 		doc.Set("numBucketsClosedDueToCachePressure", stats.ClosedDueToCachePressure)
 		doc.Set("numBucketsKeptOpenDueToLargeMeasurements", stats.KeptOpenDueToLargeMeasurements)
 		doc.Set("numBucketsClosedDueToTimeForward", stats.ClosedDueToTimeForward)

@@ -565,7 +565,7 @@ act_test() {
   go test -count=1 -run '^TestCollectionValidationMetadata$' ./internal/backends/mysql/metadata || return 1
   go test -count=1 -run '^TestDelegatedLog$' ./internal/util/logging || return 1
   go test -count=1 -run '^Test(SharedValidationCatalog|ProfileRecordOrder|SingleIDEquality|HashedKeyAccounting|ProfileLookupConjunction)$' ./internal/backends || return 1
-  go test -count=1 -run '^Test(TimeSeriesBucketCachePressure|LegacySecondaryUniqueUpgrade|CollationKeyUpgrade|CollectionValidationSettings|ChangeJournal|DatabaseChangeJournal|TransactionCollectionMutations|TransactionDurability|TransactionEmptyDatabase)' ./internal/backends/sqlite ./internal/backends/sqlite/metadata || return 1
+  go test -count=1 -run '^Test(TimeSeriesBucketMemoryThreshold|TimeSeriesBucketCachePressure|LegacySecondaryUniqueUpgrade|CollationKeyUpgrade|CollectionValidationSettings|ChangeJournal|DatabaseChangeJournal|TransactionCollectionMutations|TransactionDurability|TransactionEmptyDatabase)' ./internal/backends/sqlite ./internal/backends/sqlite/metadata || return 1
   go test -count=1 -run '^TestByteLimitedBatchPreservesCheckpoint$' ./internal/clientconn/cursor || return 1
   go test -count=1 -run '^Test(TrialKeyCount|TransformedBoundsSpill|ConflictSorter)$' ./internal/backends/indexbounds || return 1
   go test -count=1 -run '^Test(SortCollatedLeaves|ProfileFindKeys|ProfileFilter|ProfileExpressions|ProfileExpressionScopes|ProfileSystemVariables|ProfileRegex|RegexFilterCancellation|IndexUnionStore|RomanianSearchLanguage|ArabicIrishSearchLanguages|GreekSearchLanguage|ArmenianBasqueSearchLanguages|CatalanLithuanianSearchLanguages|IndicSearch|SlavicSearch|LatvianSearch|IndonesianSearch|GalicianSearch|SoraniSearch)' ./internal/handler/common || return 1

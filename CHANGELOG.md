@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Archive and close least recently written SQLite time-series buckets when
+  the estimated catalog working set exceeds its budget. Report both
+  memory-threshold counters in `collStats` and `$collStats` and preserve
+  direct and indexed reopening across insert batches.
+
 - Adjust SQLite time-series bucket targets using the page cache budget and
   active bucket count. Report `numBucketsClosedDueToCachePressure` separately
   from ordinary size closures in `collStats` and `$collStats`.

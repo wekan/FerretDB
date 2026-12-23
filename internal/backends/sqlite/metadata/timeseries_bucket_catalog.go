@@ -30,7 +30,7 @@ func timeSeriesBucketCatalog(table string) string {
 const (
 	timeSeriesCatalogSuffix  = "__ferretdb_bucket_catalog"
 	timeSeriesCounterSuffix  = "__ferretdb_bucket_counters"
-	timeSeriesClosureTrigger = "__ferretdb_bucket_closed_cache_pressure"
+	timeSeriesClosureTrigger = "__ferretdb_bucket_closed_memory"
 )
 
 func timeSeriesBucketCounters(table string) string {
@@ -47,6 +47,7 @@ func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table stri
 		fetched INTEGER NOT NULL DEFAULT 0, queried INTEGER NOT NULL DEFAULT 0, queries_failed INTEGER NOT NULL DEFAULT 0,
 		opened_metadata INTEGER NOT NULL DEFAULT 0, kept_open_large INTEGER NOT NULL DEFAULT 0,
 		converted_unsorted INTEGER NOT NULL DEFAULT 0, closed_cache INTEGER NOT NULL DEFAULT 0,
+ archived_memory INTEGER NOT NULL DEFAULT 0, closed_memory INTEGER NOT NULL DEFAULT 0,
  cache_target INTEGER NOT NULL DEFAULT 0, batch_watermark INTEGER
 	) STRICT`)
 	return err
@@ -55,7 +56,7 @@ func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table stri
 // ensureTimeSeriesCounterColumns adds counters introduced after the table
 // was created without resetting its existing totals.
 func ensureTimeSeriesCounterColumns(ctx context.Context, tx *fsql.Tx, table string) error {
-	for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened", "archived_time_backward", "closed_reopening", "fetched", "queried", "queries_failed", "opened_metadata", "kept_open_large", "converted_unsorted", "closed_cache", "cache_target"} {
+	for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened", "archived_time_backward", "closed_reopening", "fetched", "queried", "queries_failed", "opened_metadata", "kept_open_large", "converted_unsorted", "closed_cache", "cache_target", "archived_memory", "closed_memory"} {
 		var exists bool
 		q := "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)"
 		if err := tx.QueryRowContext(ctx, q, table+timeSeriesCounterSuffix, column).Scan(&exists); err != nil {
@@ -82,20 +83,21 @@ func ensureTimeSeriesCounterColumns(ctx context.Context, tx *fsql.Tx, table stri
 
 func ensureTimeSeriesClosureTrigger(ctx context.Context, tx *fsql.Tx, table string) error {
 	trigger := journalIdentifier(table + timeSeriesClosureTrigger)
-	for _, suffix := range []string{"__ferretdb_bucket_closed_reopen_schema", "__ferretdb_bucket_closed", "__ferretdb_bucket_closed_lookup_stats"} {
+	for _, suffix := range []string{"__ferretdb_bucket_closed_cache_pressure", "__ferretdb_bucket_closed_reopen_schema", "__ferretdb_bucket_closed", "__ferretdb_bucket_closed_lookup_stats"} {
 		if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+suffix)); err != nil {
 			return err
 		}
 	}
 	q := fmt.Sprintf(`CREATE TRIGGER IF NOT EXISTS %[1]s AFTER UPDATE OF closure_reason ON %[2]s
 		WHEN OLD.closure_reason <> NEW.closure_reason BEGIN
-			INSERT INTO %[3]s (id, inserts, updates, measurements, closed_count, closed_schema, closed_size, closed_time_forward, reopened, archived_time_backward, closed_reopening, fetched, queried,closed_cache)
+			INSERT INTO %[3]s (id, inserts, updates, measurements, closed_count, closed_schema, closed_size, closed_time_forward, reopened, archived_time_backward, closed_reopening, fetched, queried,closed_cache,archived_memory,closed_memory)
 			VALUES (1, 0, 0, 0, NEW.closure_reason = %[4]d, NEW.closure_reason IN (%[5]d, %[10]d), NEW.closure_reason = %[6]d,
-				NEW.closure_reason = %[7]d, OLD.closure_reason IN (%[7]d, %[8]d, %[9]d) AND NEW.closure_reason IN (0, %[10]d),
+				NEW.closure_reason = %[7]d, OLD.closure_reason IN (%[7]d, %[8]d, %[9]d,%[12]d,%[13]d) AND NEW.closure_reason IN (0, %[10]d),
 				NEW.closure_reason = %[8]d, NEW.closure_reason = %[9]d,
-				OLD.closure_reason = %[8]d AND NEW.closure_reason IN (0, %[10]d),
-				OLD.closure_reason IN (%[7]d, %[9]d) AND NEW.closure_reason IN (0, %[10]d), NEW.closure_reason = %[11]d)
+				OLD.closure_reason IN (%[8]d,%[12]d) AND NEW.closure_reason IN (0, %[10]d),
+				OLD.closure_reason IN (%[7]d, %[9]d,%[13]d) AND NEW.closure_reason IN (0, %[10]d), NEW.closure_reason = %[11]d, NEW.closure_reason = %[12]d, NEW.closure_reason = %[13]d)
 			ON CONFLICT(id) DO UPDATE SET closed_count = closed_count + excluded.closed_count, closed_cache=closed_cache+excluded.closed_cache,
+ archived_memory=archived_memory+excluded.archived_memory, closed_memory=closed_memory+excluded.closed_memory,
 				closed_schema = closed_schema + excluded.closed_schema, closed_size = closed_size + excluded.closed_size,
 				closed_time_forward = closed_time_forward + excluded.closed_time_forward, reopened = reopened + excluded.reopened,
 				archived_time_backward = archived_time_backward + excluded.archived_time_backward,
@@ -103,7 +105,7 @@ func ensureTimeSeriesClosureTrigger(ctx context.Context, tx *fsql.Tx, table stri
 				fetched = fetched + excluded.fetched, queried = queried + excluded.queried;
 		END`, trigger, timeSeriesBucketCatalog(table), timeSeriesBucketCounters(table),
 		timeSeriesClosedByCount, timeSeriesClosedBySchema, timeSeriesClosedBySize, timeSeriesClosedByTimeForward,
-		timeSeriesArchivedByTimeBackward, timeSeriesClosedByReopening, timeSeriesClosedBySchemaOnReopen, timeSeriesClosedByCache)
+		timeSeriesArchivedByTimeBackward, timeSeriesClosedByReopening, timeSeriesClosedBySchemaOnReopen, timeSeriesClosedByCache, timeSeriesArchivedByMemory, timeSeriesClosedByMemory)
 	_, err := tx.ExecContext(ctx, q)
 	return err
 }
@@ -122,10 +124,10 @@ func TimeSeriesInsertWatermark(ctx context.Context, tx *fsql.Tx, table string) (
 	q = fmt.Sprintf(`INSERT INTO %s (id,inserts,updates,measurements,batch_watermark,cache_target)
  VALUES (1,0,0,0,?,(SELECT min(%d,max(1,
  (CASE WHEN cache_size < 0 THEN -cache_size * 1024 ELSE cache_size * page_size END)
- / 2 / max(1,(SELECT count(*) FROM %s WHERE closure_reason IN (0,%d)))))
+ / 2 / max(1,(SELECT count(*) FROM %s WHERE closure_reason IN (0,%d,%d)))))
  FROM pragma_cache_size, pragma_page_size))
  ON CONFLICT(id) DO UPDATE SET batch_watermark=excluded.batch_watermark,cache_target=excluded.cache_target`,
-		timeSeriesBucketCounters(table), timeSeriesBucketTargetSize, timeSeriesBucketCatalog(table), timeSeriesArchivedByTimeBackward)
+		timeSeriesBucketCounters(table), timeSeriesBucketTargetSize, timeSeriesBucketCatalog(table), timeSeriesArchivedByTimeBackward, timeSeriesArchivedByMemory)
 	_, err := tx.ExecContext(ctx, q, watermark)
 	return watermark, err
 }
@@ -162,8 +164,10 @@ func RecordTimeSeriesInserts(ctx context.Context, tx *fsql.Tx, table string, opt
 			updates = updates + excluded.updates, measurements = measurements + excluded.measurements,
 			converted_unsorted = converted_unsorted + excluded.converted_unsorted, batch_watermark = NULL`,
 		timeSeriesBucketCounters(table), timeSeriesBucketID, journalIdentifier(table), RecordIDColumn)
-	_, err = tx.ExecContext(ctx, q, watermark, converted)
-	return err
+	if _, err = tx.ExecContext(ctx, q, watermark, converted); err != nil {
+		return err
+	}
+	return trimBucketCatalog(ctx, tx, table)
 }
 
 // measurementBytes excludes the metadata value and its SJSON schema entry
@@ -341,15 +345,17 @@ func (r *Registry) TimeSeriesStats(ctx context.Context, dbName, name string) (*b
 		COALESCE((SELECT opened_metadata FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT kept_open_large FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT converted_unsorted FROM %[3]s WHERE id = 1), 0),
-		count(*) FILTER (WHERE b.closure_reason IN (0, %[4]d))
+		COALESCE((SELECT archived_memory FROM %[3]s WHERE id=1),0),
+ COALESCE((SELECT closed_memory FROM %[3]s WHERE id=1),0),
+ count(*) FILTER (WHERE b.closure_reason IN (0, %[4]d,%[5]d))
 		FROM %[2]s AS b`, bucketBytes, timeSeriesBucketCatalog(c.TableName), timeSeriesBucketCounters(c.TableName),
-		timeSeriesArchivedByTimeBackward)
+		timeSeriesArchivedByTimeBackward, timeSeriesArchivedByMemory)
 	var stats backends.TimeSeriesBucketStats
 	if err := db.QueryRowContext(ctx, q).Scan(
 		&stats.Count, &stats.AverageSize, &stats.Inserts, &stats.Updates, &stats.MeasurementsCommitted, &stats.ClosedDueToCount,
 		&stats.ClosedDueToSchema, &stats.ClosedDueToSize, &stats.ClosedDueToCachePressure, &stats.ClosedDueToTimeForward, &stats.Reopened,
 		&stats.ArchivedDueToTimeBackward, &stats.ClosedDueToReopening, &stats.Fetched, &stats.Queried, &stats.QueriesFailed,
-		&stats.OpenedDueToMetadata, &stats.KeptOpenDueToLargeMeasurements, &stats.ConvertedToUnsorted, &stats.Active,
+		&stats.OpenedDueToMetadata, &stats.KeptOpenDueToLargeMeasurements, &stats.ConvertedToUnsorted, &stats.ArchivedDueToMemoryThreshold, &stats.ClosedDueToMemoryThreshold, &stats.Active,
 	); err != nil {
 		return nil, err
 	}
@@ -391,4 +397,44 @@ func (r *Registry) timeSeriesBucketSource(ctx context.Context, dbName, name stri
 	}
 
 	return db, c, nil
+}
+
+// trimBucketCatalog models the working set of the persistent catalog. An
+// open entry holds its schema and summary. An archived entry retains only
+// the identity and window needed for a direct fetch. Neither transition
+// removes the stored summary or measurements.
+func trimBucketCatalog(ctx context.Context, tx *fsql.Tx, table string) error {
+	const archivedBytes = 32
+	const summaryBytes = 128
+	catalog := timeSeriesBucketCatalog(table)
+	q := fmt.Sprintf(`SELECT count(*),coalesce(sum(CASE WHEN closure_reason=0 THEN %d+length(CAST(schema AS BLOB)) ELSE 0 END),0),
+ (SELECT max(0,CASE WHEN cache_size<0 THEN -cache_size*1024 ELSE cache_size*page_size END)/8 FROM pragma_cache_size,pragma_page_size)
+ FROM %s WHERE closure_reason IN (0,%d,%d)`, summaryBytes-archivedBytes, catalog, timeSeriesArchivedByTimeBackward, timeSeriesArchivedByMemory)
+	var active, extra, budget int64
+	if err := tx.QueryRowContext(ctx, q).Scan(&active, &extra, &budget); err != nil {
+		return err
+	}
+	excess := active*archivedBytes + extra - budget
+	if excess <= 0 {
+		return nil
+	}
+	// Archive the smallest least-recently-used prefix that frees enough
+	// space. The window excludes the current row so the crossing row counts.
+	if extra > 0 {
+		q = fmt.Sprintf(`UPDATE %[1]s SET closure_reason=%[2]d WHERE id IN (
+ SELECT id FROM (SELECT id,sum(%[3]d+length(CAST(schema AS BLOB))) OVER
+ (ORDER BY last_used,id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS freed
+ FROM %[1]s WHERE closure_reason=0) WHERE coalesce(freed,0) < ?)`, catalog, timeSeriesArchivedByMemory, summaryBytes-archivedBytes)
+		if _, err := tx.ExecContext(ctx, q, excess); err != nil {
+			return err
+		}
+	}
+	if closeCount := active - budget/archivedBytes; closeCount > 0 {
+		q = fmt.Sprintf(`UPDATE %[1]s SET closure_reason=%[2]d WHERE id IN (
+ SELECT id FROM %[1]s WHERE closure_reason IN (%[3]d,%[4]d)
+ ORDER BY last_used,id LIMIT ?)`, catalog, timeSeriesClosedByMemory, timeSeriesArchivedByTimeBackward, timeSeriesArchivedByMemory)
+		_, err := tx.ExecContext(ctx, q, closeCount)
+		return err
+	}
+	return nil
 }

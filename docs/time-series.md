@@ -97,7 +97,8 @@ measurements, use `countDocuments({})` on the logical collection.
 
 After the first successful write, both statistics forms report
 `numActiveBuckets`. It counts currently open buckets and buckets archived
-when a write needed an earlier window. Both forms also report
+when a write needed an earlier window or the catalog exceeded its memory
+budget. Both forms also report
 `numBucketInserts`, `numBucketUpdates`, `numCommits`,
 `numMeasurementsCommitted`, `avgNumMeasurementsPerCommit`, and the closure
 counters `numBucketsClosedDueToCount`, `numBucketsClosedDueToSize`, and
@@ -127,6 +128,24 @@ reduced target. A write exceeding the normal size limit counts under
 stage report these counters. The [MongoDB bucket catalog](https://www.mongodb.com/docs/v8.0/reference/command/serverstatus/#mongodb-serverstatus-serverstatus.bucketCatalog)
 uses storage engine cache information. SQLite's page cache budget is a
 local approximation, so rollover points can differ.
+
+SQLite also models the memory used by each collection's bucket catalog.
+At the end of an insert batch it compares the estimated working set with
+one eighth of the connection's configured page cache. Each open bucket
+counts as 128 bytes plus its stored schema size. SQLite archives the least
+recently written open buckets first, charging 32 bytes per archived identity.
+If those identities alone exceed the budget, it closes the oldest ones.
+The underlying measurements and summaries remain available.
+
+- `numBucketsArchivedDueToMemoryThreshold` counts transitions to archived
+  state. These buckets remain active and can reopen by ID.
+- `numBucketsClosedDueToMemoryThreshold` counts archived identities removed
+  from the active set. Reopening one in a later batch requires a usable
+  index. A bucket can contribute to both counters in the same batch.
+
+Both counters commit with the measurements. The byte estimates model
+catalog entries and do not measure process memory.
+
 `numBucketsKeptOpenDueToLargeMeasurements` counts a bucket once when it
 first accepts a write past its target size under the minimum-count
 exception. SQLite uses its own stored measurement sizes for this decision.

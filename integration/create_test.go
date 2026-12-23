@@ -1278,6 +1278,8 @@ func TestTimeSeriesBucketCachePressure(t *testing.T) {
 	for _, stats := range []bson.Raw{result.Lookup("timeseries").Document(), rows[0].Lookup("storageStats", "timeseries").Document()} {
 		require.EqualValues(t, 513, stats.Lookup("bucketCount").AsInt64())
 		require.EqualValues(t, 1, stats.Lookup("numBucketsClosedDueToCachePressure").AsInt64())
+		require.Zero(t, stats.Lookup("numBucketsArchivedDueToMemoryThreshold").AsInt64())
+		require.Zero(t, stats.Lookup("numBucketsClosedDueToMemoryThreshold").AsInt64())
 		require.Zero(t, stats.Lookup("numBucketsClosedDueToSize").AsInt64())
 	}
 }

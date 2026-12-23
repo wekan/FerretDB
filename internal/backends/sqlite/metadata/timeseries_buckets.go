@@ -23,7 +23,8 @@ import (
 )
 
 const (
-	timeSeriesBucketAssign           = "__ferretdb_bucket_assign_cache_pressure"
+	timeSeriesBucketAssign           = "__ferretdb_bucket_assign_memory"
+	timeSeriesPreviousCacheAssign    = "__ferretdb_bucket_assign_cache_pressure"
 	timeSeriesPreviousSchemaAssign   = "__ferretdb_bucket_assign_reopen_schema"
 	timeSeriesPreviousPendingAssign  = "__ferretdb_bucket_assign_pending"
 	timeSeriesPreviousReopenAssign   = "__ferretdb_bucket_assign_reopen_index"
@@ -44,6 +45,8 @@ const (
 	timeSeriesClosedByReopening      = 6
 	timeSeriesClosedBySchemaOnReopen = 7
 	timeSeriesClosedByCache          = 8
+	timeSeriesArchivedByMemory       = 9
+	timeSeriesClosedByMemory         = 10
 	timeSeriesBucketStart            = "_ferretdb_bucket_start"
 	timeSeriesBucketID               = "_ferretdb_bucket_id"
 	timeSeriesBucketLimit            = 1000
@@ -94,14 +97,14 @@ func ensureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?),
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?),
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?),
-		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name IN (?, ?, ?, ?, ?, ?, ?, ?))`,
-		table+timeSeriesPreviousCountAssign, table+timeSeriesPreviousClosureAssign, table+timeSeriesPreviousTimeAssign, table+timeSeriesPreviousWindowAssign, table+timeSeriesPreviousQueryAssign, table+timeSeriesPreviousMetadataAssign, table+timeSeriesPreviousLargeAssign, table+timeSeriesPreviousUnsortedAssign, table+timeSeriesPreviousReopenAssign, table+timeSeriesPreviousPendingAssign, table+timeSeriesPreviousSchemaAssign).
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name IN (?, ?, ?, ?, ?, ?, ?, ?, ?))`,
+		table+timeSeriesPreviousCountAssign, table+timeSeriesPreviousClosureAssign, table+timeSeriesPreviousTimeAssign, table+timeSeriesPreviousWindowAssign, table+timeSeriesPreviousQueryAssign, table+timeSeriesPreviousMetadataAssign, table+timeSeriesPreviousLargeAssign, table+timeSeriesPreviousUnsortedAssign, table+timeSeriesPreviousReopenAssign, table+timeSeriesPreviousPendingAssign, table+timeSeriesPreviousSchemaAssign, table+timeSeriesPreviousCacheAssign).
 		Scan(&previousCountClosure, &previousClosure, &previousTimeRollover, &previousWindow); err != nil {
 		return err
 	}
 
 	tableID := journalIdentifier(table)
-	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once", "__ferretdb_bucket_assign_schema", timeSeriesPreviousCountAssign, timeSeriesPreviousClosureAssign, timeSeriesPreviousTimeAssign, timeSeriesPreviousWindowAssign, timeSeriesPreviousQueryAssign, timeSeriesPreviousMetadataAssign, timeSeriesPreviousLargeAssign, timeSeriesPreviousUnsortedAssign, timeSeriesPreviousReopenAssign, timeSeriesPreviousPendingAssign, timeSeriesPreviousSchemaAssign, timeSeriesBucketAssign} {
+	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once", "__ferretdb_bucket_assign_schema", timeSeriesPreviousCountAssign, timeSeriesPreviousClosureAssign, timeSeriesPreviousTimeAssign, timeSeriesPreviousWindowAssign, timeSeriesPreviousQueryAssign, timeSeriesPreviousMetadataAssign, timeSeriesPreviousLargeAssign, timeSeriesPreviousUnsortedAssign, timeSeriesPreviousReopenAssign, timeSeriesPreviousPendingAssign, timeSeriesPreviousSchemaAssign, timeSeriesPreviousCacheAssign, timeSeriesBucketAssign} {
 		if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+suffix)); err != nil {
 			return err
 		}
@@ -173,7 +176,7 @@ func ensureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 			return err
 		}
 	}
-	for _, column := range []string{"kept_open_large", "unsorted"} {
+	for _, column := range []string{"kept_open_large", "unsorted", "last_used"} {
 		var exists bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)",
 			table+timeSeriesCatalogSuffix, column).Scan(&exists); err != nil {
@@ -189,7 +192,10 @@ func ensureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		return err
 	}
 
-	activeIndex := fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (closure_reason) WHERE closure_reason IN (0,%d)", journalIdentifier(table+"__ferretdb_bucket_active"), catalog, timeSeriesArchivedByTimeBackward)
+	if _, err := tx.ExecContext(ctx, "DROP INDEX IF EXISTS "+journalIdentifier(table+"__ferretdb_bucket_active")); err != nil {
+		return err
+	}
+	activeIndex := fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (closure_reason, length(CAST(schema AS BLOB))) WHERE closure_reason IN (0,%d,%d)", journalIdentifier(table+"__ferretdb_bucket_memory"), catalog, timeSeriesArchivedByTimeBackward, timeSeriesArchivedByMemory)
 	if _, err := tx.ExecContext(ctx, activeIndex); err != nil {
 		return err
 	}
@@ -203,7 +209,7 @@ func ensureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 	// dropIndexes and hideIndex affect the next bucket lookup.
 	queryIndex := timeSeriesReopeningIndex(table, opts, false)
 	usableIndex := timeSeriesReopeningIndex(table, opts, true)
-	reopenable := fmt.Sprintf("(%d, %d, %d)", timeSeriesClosedByTimeForward, timeSeriesArchivedByTimeBackward, timeSeriesClosedByReopening)
+	reopenable := fmt.Sprintf("(%d, %d, %d,%d,%d)", timeSeriesClosedByTimeForward, timeSeriesArchivedByTimeBackward, timeSeriesClosedByReopening, timeSeriesArchivedByMemory, timeSeriesClosedByMemory)
 	counters := timeSeriesBucketCounters(table)
 	pending := func(alias string) string {
 		return fmt.Sprintf(`EXISTS (
@@ -214,8 +220,8 @@ func ensureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		)`, tableID, timeSeriesBucketID, alias, RecordIDColumn, counters)
 	}
 	canReopen := func(alias string) string {
-		return fmt.Sprintf("(%[1]s.closure_reason = %[2]d OR (%[1]s.closure_reason IN (%[3]d, %[4]d) AND (%[5]s OR %[6]s)))",
-			alias, timeSeriesArchivedByTimeBackward, timeSeriesClosedByTimeForward, timeSeriesClosedByReopening, usableIndex, pending(alias))
+		return fmt.Sprintf("(%[1]s.closure_reason IN (%[2]d,%[7]d) OR (%[1]s.closure_reason IN (%[3]d, %[4]d,%[8]d) AND (%[5]s OR %[6]s)))",
+			alias, timeSeriesArchivedByTimeBackward, timeSeriesClosedByTimeForward, timeSeriesClosedByReopening, usableIndex, pending(alias), timeSeriesArchivedByMemory, timeSeriesClosedByMemory)
 	}
 
 	// The active bucket can close as time advances, or be archived when
@@ -303,7 +309,10 @@ func ensureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		UPDATE %[11]s SET closure_reason = 0 WHERE closure_reason IN %[18]s AND NOT (%[31]s) AND id = (
 			SELECT %[4]s FROM %[2]s WHERE %[9]s = NEW.%[9]s
 		);
-	END`, journalIdentifier(trigger), tableID, timeSeriesBucketStart, timeSeriesBucketID,
+	UPDATE %[11]s SET last_used = NEW.%[9]s WHERE id = (
+ SELECT %[4]s FROM %[2]s WHERE %[9]s = NEW.%[9]s
+ );
+ END`, journalIdentifier(trigger), tableID, timeSeriesBucketStart, timeSeriesBucketID,
 		seriesConditions("candidate"), schemaConflict, timeSeriesBucketLimit, rounded, RecordIDColumn, sizeLimit,
 		catalog, timeSeriesClosedByCount, timeSeriesClosedBySchema, timeSeriesClosedBySize,
 		timeSeriesClosedByTimeForward, inWindow("candidate"), seriesConditions("peer")+" AND "+inWindow("peer"),

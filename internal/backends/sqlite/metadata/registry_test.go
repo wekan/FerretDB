@@ -2038,7 +2038,8 @@ func TestLegacySecondaryUniqueUpgrade(t *testing.T) {
 	}
 }
 
-func TestTimeSeriesBucketCachePressure(t *testing.T) {
+func bucketPressureFixture(t *testing.T, cacheKiB *int) (func(string, int, bool) error, func() *backends.TimeSeriesBucketStats, func()) {
+	t.Helper()
 	ctx := testutil.Ctx(t)
 	sp, err := state.NewProvider("")
 	require.NoError(t, err)
@@ -2054,16 +2055,24 @@ func TestTimeSeriesBucketCachePressure(t *testing.T) {
 	db := r.DatabaseGetExisting(ctx, dbName)
 	insert := func(sensor string, n int, rollback bool) error {
 		return db.InTransaction(ctx, func(tx *fsql.Tx) error {
-			if _, err := tx.ExecContext(ctx, "PRAGMA cache_size=-32"); err != nil {
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA cache_size=-%d", *cacheKiB)); err != nil {
 				return err
 			}
 			mark, err := TimeSeriesInsertWatermark(ctx, tx, table)
 			if err != nil {
 				return err
 			}
-			q := fmt.Sprintf("INSERT INTO %s (%s) VALUES (jsonb_object('t',1000,'sensor',?,'payload',?))", journalIdentifier(table), DefaultColumn)
+			q := fmt.Sprintf("INSERT INTO %s (%s) VALUES (jsonb(?))", journalIdentifier(table), DefaultColumn)
 			for range n {
-				if _, err := tx.ExecContext(ctx, q, sensor, strings.Repeat("x", 1000)); err != nil {
+				doc, err := types.NewDocument("_id", types.NewObjectID(), "t", time.UnixMilli(1000).UTC(), "sensor", sensor, "payload", strings.Repeat("x", 1000))
+				if err != nil {
+					return err
+				}
+				raw, err := sjson.Marshal(doc)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, q, string(raw)); err != nil {
 					return err
 				}
 			}
@@ -2076,9 +2085,55 @@ func TestTimeSeriesBucketCachePressure(t *testing.T) {
 			return nil
 		})
 	}
-	check := func(count, pressure int64) {
-		stats, err := r.TimeSeriesStats(ctx, dbName, name)
+
+	stats := func() *backends.TimeSeriesBucketStats {
+		t.Helper()
+		result, err := r.TimeSeriesStats(ctx, dbName, name)
 		require.NoError(t, err)
+		return result
+	}
+	createIndex := func() {
+		require.NoError(t, r.IndexesCreate(ctx, dbName, name, []IndexInfo{{Name: "sensor_time", Key: []IndexKeyPair{{Field: "sensor"}, {Field: "t"}}}}))
+	}
+	return insert, stats, createIndex
+}
+
+func TestTimeSeriesBucketMemoryThreshold(t *testing.T) {
+	cache := 1
+	insert, stats, createIndex := bucketPressureFixture(t, &cache)
+	// A 128-byte budget holds four archived identities and no open schemas.
+	for _, sensor := range []string{"a", "b", "c", "d"} {
+		require.NoError(t, insert(sensor, 1, false))
+	}
+	require.ErrorContains(t, insert("e", 1, true), "rollback batch")
+	before := stats()
+	require.EqualValues(t, 4, before.ArchivedDueToMemoryThreshold)
+	require.Zero(t, before.ClosedDueToMemoryThreshold)
+	require.NoError(t, insert("e", 1, false))
+	after := stats()
+	require.EqualValues(t, 5, after.ArchivedDueToMemoryThreshold)
+	require.EqualValues(t, 1, after.ClosedDueToMemoryThreshold)
+	require.EqualValues(t, 4, after.Active)
+	require.EqualValues(t, 5, after.Count)
+	require.Zero(t, after.ClosedDueToTimeForward)
+	require.Zero(t, after.ArchivedDueToTimeBackward)
+	cache = 32
+	require.NoError(t, insert("b", 1, false))
+	require.EqualValues(t, 1, stats().Fetched)
+	createIndex()
+	require.NoError(t, insert("a", 1, false))
+	reopened := stats()
+	require.EqualValues(t, 5, reopened.Count)
+	require.EqualValues(t, 5, reopened.Active)
+	require.EqualValues(t, 2, reopened.Reopened)
+	require.EqualValues(t, 1, reopened.Queried)
+}
+
+func TestTimeSeriesBucketCachePressure(t *testing.T) {
+	cache := 32
+	insert, readStats, _ := bucketPressureFixture(t, &cache)
+	check := func(count, pressure int64) {
+		stats := readStats()
 		require.Equal(t, count, stats.Count)
 		require.Equal(t, pressure, stats.ClosedDueToCachePressure)
 		require.Zero(t, stats.ClosedDueToSize)

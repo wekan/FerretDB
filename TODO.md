@@ -345,8 +345,8 @@ newest push, and the platforms each test image publishes from its registry.
   buckets opened for new metadata series.
   SQLite also counts buckets kept open below the minimum measurement count
   after exceeding the target size and buckets made unsorted by a later
-  insert batch. Add bucket catalog memory-threshold archival and closure
-  counters and verify cache-based sizing against MongoDB.
+  insert batch. Verify cache-based sizing and catalog memory thresholds
+  against MongoDB.
   Verify remaining index and query behavior against MongoDB, and extend support
   beyond SQLite.
 - **Multi-document transaction parity:** add cross-database transactions on SQLite.
