@@ -44,6 +44,11 @@ func hashedWhere(p *metadata.Placeholder, schema string, indexes metadata.Indexe
 		for _, idx := range indexes {
 			field, terms := backends.OrdinaryUnionValues(idx.BackendInfo(), branch)
 			if field == "" {
+				field, bounds := backends.OrdinaryUnionRange(idx.BackendInfo(), branch)
+				if field != "" {
+					sql, args := unionRangeCondition(&next, field, bounds)
+					return sql, args, []string{field}
+				}
 				continue
 			}
 			if strings.ContainsRune(field, '.') || backends.NumericUnion(terms) {
@@ -254,4 +259,23 @@ func (c *collection) prepareIndexedRead(p *metadata.Placeholder, meta *metadata.
 	seek, seekArgs := indexRangePredicate(p, bounds, c.r.BytewiseJSONB())
 	where = appendIndexPredicate(where, seek)
 	return where, append(args, seekArgs...), filter, bounds, nil
+}
+
+// Keep arrays even when no individual element satisfies both bounds.
+// Quoted payloads can represent Decimal128 or nonfinite doubles.
+func unionRangeCondition(p *metadata.Placeholder, field string, bounds []backends.UnionRangeBound) (string, []any) {
+	expr := metadata.IndexFieldExpr(field)
+	var checks []string
+	var args []any
+	var numeric bool
+	for _, bound := range bounds {
+		numeric = numeric || !bound.Date
+		checks = append(checks, expr+" "+bound.SQL+" "+p.Next()+"::jsonb")
+		args = append(args, string(must.NotFail(sjson.MarshalSingleValue(bound.Endpoint))))
+	}
+	arms := []string{"(" + strings.Join(checks, " AND ") + ")", "(" + expr + " >= '[null]'::jsonb AND " + expr + " < '{}'::jsonb)"}
+	if numeric {
+		arms = append(arms, "("+expr+" >= '\"\"'::jsonb AND "+expr+" < '0'::jsonb)")
+	}
+	return backends.UnionPathCondition(field, expr, "("+strings.Join(arms, " OR ")+")"), args
 }

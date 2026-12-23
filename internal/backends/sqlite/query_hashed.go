@@ -45,6 +45,11 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document, require
 			}
 			field, terms := backends.OrdinaryUnionValues(info, branch)
 			if field == "" {
+				field, bounds := backends.OrdinaryUnionRange(info, branch)
+				if field != "" {
+					sql, args := unionRangeCondition(field, bounds)
+					return sql, args, []string{field}
+				}
 				continue
 			}
 			if backends.NumericUnion(terms) {
@@ -208,4 +213,23 @@ func hashEqualityCondition(field string, values []any, ordinary bool) (string, [
 		return "", nil
 	}
 	return "(" + strings.Join(clauses, " OR ") + ")", args
+}
+
+// Keep arrays even when no individual element satisfies both bounds.
+// Quoted payloads can represent Decimal128 or nonfinite doubles.
+func unionRangeCondition(field string, bounds []backends.UnionRangeBound) (string, []any) {
+	expr := jsonPathExpr(field)
+	var checks []string
+	var args []any
+	var numeric bool
+	for _, bound := range bounds {
+		numeric = numeric || !bound.Date
+		checks = append(checks, "CAST("+expr+" AS REAL) "+bound.SQL+" ?")
+		args = append(args, bound.Endpoint)
+	}
+	arms := []string{"(" + expr + " >= '-' AND " + expr + " < ':' AND " + strings.Join(checks, " AND ") + ")", "(" + expr + " >= '[' AND " + expr + " < '\\')"}
+	if numeric {
+		arms = append(arms, "("+expr+" >= '\"' AND "+expr+" < '#')")
+	}
+	return backends.UnionPathCondition(field, expr, "("+strings.Join(arms, " OR ")+")"), args
 }

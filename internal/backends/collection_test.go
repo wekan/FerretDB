@@ -905,6 +905,16 @@ func TestHashUnion(t *testing.T) {
 		require.Empty(t, field)
 		require.Nil(t, values)
 	}
+	idx = backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "score"}}}
+	for _, predicate := range []any{doc("$not", doc("$gt", int32(7))), doc("$gt", math.NaN()), doc("$elemMatch", doc("$gt", int32(7))), must.NotFail(types.NewDocument("literal", true, "$gt", int32(7)))} {
+		_, bounds := backends.OrdinaryUnionRange(idx, doc("score", predicate))
+		require.Empty(t, bounds)
+	}
+	arms := must.NotFail(types.NewArray(doc("score", doc("$gte", int32(4))), doc("score", doc("$lt", int32(5)))))
+	_, bounds := backends.OrdinaryUnionRange(idx, doc("$and", arms))
+	require.Len(t, bounds, 2)
+	require.Less(t, bounds[0].Endpoint, 4.0)
+	require.Greater(t, bounds[1].Endpoint, 5.0)
 	a, b := doc("x", int32(1)), doc("y", int32(2))
 	filter := doc("$or", must.NotFail(types.NewArray(a, b)))
 	for _, size := range []int{256, 257} {

@@ -1162,3 +1162,63 @@ func TestDottedHashUnion(t *testing.T) {
 		}
 	}
 }
+
+func TestRangeHashUnion(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires hashed indexes")
+	}
+	ctx, c := setup.Setup(t)
+	decimal, err := primitive.ParseDecimal128("4.25")
+	require.NoError(t, err)
+	date := time.UnixMilli(4000).UTC()
+	for i, score := range []any{1, 4, 4.5, 5, decimal, bson.A{1, 8}, date, date.Add(time.Millisecond), nil, "4", int64(9007199254740993), int64(9007199254740992)} {
+		v := 7.9
+		if i == 0 || i == 2 {
+			v = 7.1
+		}
+		_, err = c.InsertOne(ctx, bson.M{"_id": i + 1, "v": v, "score": score, "tenant": "a"})
+		require.NoError(t, err)
+	}
+	_, err = c.InsertOne(ctx, bson.M{"_id": 13, "v": 7.1, "score": 4.5, "tenant": "b"})
+	require.NoError(t, err)
+	for _, idx := range []mongo.IndexModel{
+		{Keys: bson.D{{"v", "hashed"}}, Options: options.Index().SetName("v_hash")},
+		{Keys: bson.D{{"score", 1}}, Options: options.Index().SetName("score_lookup")},
+	} {
+		_, err := c.Indexes().CreateOne(ctx, idx)
+		require.NoError(t, err)
+	}
+	for _, tc := range []struct {
+		operand bson.M
+		want    []int32
+	}{
+		{bson.M{"$gt": 4, "$lt": 5}, []int32{1, 3, 5, 6}},
+		{bson.M{"$gte": decimal, "$lte": 5}, []int32{1, 3, 4, 5, 6}},
+		{bson.M{"$gte": date, "$lt": date.Add(time.Millisecond)}, []int32{1, 3, 7}},
+		{bson.M{"$gt": int64(9007199254740992)}, []int32{1, 3, 11}},
+	} {
+		filter := bson.M{"tenant": "a", "$or": bson.A{bson.M{"score": tc.operand}, bson.M{"v": 7.1}}}
+		cur, err := c.Find(ctx, filter, options.Find().SetSort(bson.D{{"_id", 1}}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		var ids []int32
+		for _, row := range rows {
+			ids = append(ids, row["_id"].(int32))
+		}
+		require.Equal(t, tc.want, ids, "%v", filter)
+		if setup.IsSQLite(t) || setup.IsSQLStore(t) || setup.IsPostgreSQL(t) {
+			var explain bson.Raw
+			require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", bson.D{{"find", c.Name()}, {"filter", filter}}}}).Decode(&explain))
+			plan := explain.Lookup("queryPlanner").Document().String()
+			if setup.IsPostgreSQL(t) {
+				require.Contains(t, plan, "_ferretdb_hashed_key")
+				require.Contains(t, plan, "score")
+			} else {
+				require.Contains(t, plan, "v_hash")
+				require.Contains(t, plan, "score_lookup")
+			}
+		}
+	}
+}

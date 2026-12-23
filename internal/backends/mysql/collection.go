@@ -219,6 +219,12 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 				for _, idx := range meta.Indexes {
 					field, terms := backends.OrdinaryUnionValues(idx.BackendInfo(), branch)
 					if field == "" {
+						field, bounds := backends.OrdinaryUnionRange(idx.BackendInfo(), branch)
+						if field != "" {
+							union = append(union, idx)
+							sql, args := unionRangeCondition(field, bounds)
+							return sql, args, []string{field}
+						}
 						continue
 					}
 					if strings.ContainsRune(field, '.') || backends.NumericUnion(terms) {

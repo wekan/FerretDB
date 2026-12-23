@@ -575,9 +575,10 @@ func (c *collection) backfillHashIndex(ctx context.Context, tx *sql.Tx, id int64
 }
 
 type hashBranch struct {
-	ordinary []any
-	index    backends.IndexInfo
-	filter   *types.Document
+	rangeFilter *types.Document
+	ordinary    []any
+	index       backends.IndexInfo
+	filter      *types.Document
 }
 
 // Keep branch expansion bounded independently of the SQL binding budget.
@@ -615,6 +616,25 @@ func planHashUnion(indexes []backends.IndexInfo, filter *types.Document) []hashB
 			}
 		}
 		if best.Name == "" {
+			var projected *types.Document
+			for _, idx := range indexes {
+				field, bounds := backends.OrdinaryUnionRange(idx, branch)
+				if field == "" || (best.Name != "" && idx.Name >= best.Name) {
+					continue
+				}
+				ops := types.MakeDocument(len(bounds))
+				for _, bound := range bounds {
+					ops.Set(bound.Operator, bound.Value)
+				}
+				best = idx
+				projected = must.NotFail(types.NewDocument(field, ops))
+			}
+			if projected != nil {
+				result = append(result, hashBranch{index: best, rangeFilter: projected})
+				continue
+			}
+		}
+		if best.Name == "" {
 			return nil
 		}
 		result = append(result, hashBranch{index: best, ordinary: values})
@@ -631,6 +651,15 @@ func (c *collection) hashUnionSQL(query string, args []any, union []hashBranch) 
 	var predicates []string
 	bindings := args
 	for _, branch := range union {
+		if branch.rangeFilter != nil {
+			cond, next := c.rangeCandidates("", bindings, branch.rangeFilter)
+			if cond == "" {
+				return query, args
+			}
+			predicates = append(predicates, "("+strings.TrimPrefix(cond, " AND ")+")")
+			bindings = next
+			continue
+		}
 		if len(branch.ordinary) > 0 {
 			keys := make([][]byte, len(branch.ordinary))
 			for i, value := range branch.ordinary {

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Combine hashed equality with numeric and date ranges on ordinary
+  secondary indexes in bounded `$or` queries. Preserve matches where
+  separate array elements satisfy the lower and upper bounds.
+
 - Combine hashed lookups with ordinary indexes on dotted paths in
   `$or` queries. Preserve equality and `$in` matches through arrays of
   embedded documents and arrays at the end of the indexed path.

@@ -611,27 +611,35 @@ func HashUnion(filter *types.Document, plan func(*types.Document) (string, []any
 	return "(" + strings.Join(predicates, " OR ") + ")", args, fields
 }
 
-// OrdinaryUnionValues selects equality operands with stable
-// representations on ordinary indexes. Non-ID fields can also be arrays.
-func OrdinaryUnionValues(index IndexInfo, branch *types.Document) (string, []any) {
+func ordinaryUnionField(index IndexInfo) string {
 	if len(index.Key) == 0 || index.Hidden || index.Sparse || index.Collation != nil || index.PartialFilterExpression != nil || index.TextOptions != nil {
-		return "", nil
+		return ""
 	}
 	for _, key := range index.Key {
 		if key.Hashed || key.Plane2D || key.Sphere2D || key.Text {
-			return "", nil
+			return ""
 		}
 	}
 	field := index.Key[0].Field
 	for i, part := range strings.Split(field, ".") {
 		if part == "" || strings.HasPrefix(part, "$") || strings.ContainsRune(part, 0) {
-			return "", nil
+			return ""
 		}
 		// Array offsets may resolve to a different element from the one
 		// matched by BSON traversal, even when SQL returns a non-null value.
 		if _, err := strconv.Atoi(part); i > 0 && err == nil {
-			return "", nil
+			return ""
 		}
+	}
+	return field
+}
+
+// OrdinaryUnionValues selects equality operands with stable
+// representations on ordinary indexes. Non-ID fields can also be arrays.
+func OrdinaryUnionValues(index IndexInfo, branch *types.Document) (string, []any) {
+	field := ordinaryUnionField(index)
+	if field == "" {
+		return "", nil
 	}
 	values := HashedEqualityValues(branch, field)
 	if len(values) == 0 {
@@ -674,4 +682,86 @@ func UnionPathCondition(field, expr, condition string) string {
 		return "(" + condition + " OR " + expr + " IS NULL)"
 	}
 	return condition
+}
+
+// UnionRangeBound describes one necessary comparison. Keep the original
+// value for ordered BSON keys and a wider endpoint for native SQL numbers.
+type UnionRangeBound struct {
+	Operator string
+	Value    any
+	SQL      string
+	Endpoint float64
+	Date     bool
+}
+
+// OrdinaryUnionRange extracts positive comparisons from an expanded arm.
+// Comparisons under negation and element matches stay in the BSON filter.
+func OrdinaryUnionRange(index IndexInfo, branch *types.Document) (string, []UnionRangeBound) {
+	field := ordinaryUnionField(index)
+	if field == "" || field == "_id" {
+		return "", nil
+	}
+	var bounds []UnionRangeBound
+	var visit func(*types.Document)
+	visit = func(doc *types.Document) {
+		raw, _ := doc.Get(field)
+		if ops, ok := raw.(*types.Document); ok && strings.HasPrefix(ops.Command(), "$") {
+			for _, op := range ops.Keys() {
+				var sql string
+				switch op {
+				case "$gt", "$gte":
+					sql = ">="
+				case "$lt", "$lte":
+					sql = "<="
+				default:
+					continue
+				}
+				value := must.NotFail(ops.Get(op))
+				var n float64
+				var date bool
+				switch v := value.(type) {
+				case int32:
+					n = float64(v)
+				case int64:
+					n = float64(v)
+				case float64:
+					n = v
+				case types.Decimal128:
+					n, _ = strconv.ParseFloat(v.String(), 64)
+				case time.Time:
+					n = float64(v.UnixMilli())
+					date = true
+				default:
+					continue
+				}
+				if math.IsNaN(n) || math.IsInf(n, 0) {
+					continue
+				}
+				// JSON renderers and SQL casts can round differently. Widen
+				// the candidate interval and leave strict comparisons to BSON.
+				direction := math.Inf(1)
+				if sql == ">=" {
+					direction = math.Inf(-1)
+				}
+				n = math.Nextafter(n, direction)
+				if math.IsInf(n, 0) {
+					continue
+				}
+				bounds = append(bounds, UnionRangeBound{Operator: op, Value: value, SQL: sql, Endpoint: n, Date: date})
+			}
+		}
+		children, _ := doc.Get("$and")
+		if arr, ok := children.(*types.Array); ok {
+			for i := range arr.Len() {
+				if child, ok := must.NotFail(arr.Get(i)).(*types.Document); ok {
+					visit(child)
+				}
+			}
+		}
+	}
+	visit(branch)
+	if len(bounds) == 0 {
+		return "", nil
+	}
+	return field, bounds
 }

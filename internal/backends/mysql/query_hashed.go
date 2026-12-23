@@ -167,3 +167,23 @@ func hashedColumnCondition(column string, count int, marker string) string {
 	}
 	return column + " IN (" + strings.Repeat(marker+", ", count-1) + marker + ")"
 }
+
+// Keep arrays even when no individual element satisfies both bounds.
+// Quoted payloads can represent Decimal128 or nonfinite doubles.
+func unionRangeCondition(field string, bounds []backends.UnionRangeBound) (string, []any) {
+	expr := metadata.QuoteIdent(metadata.SafeColumnName(field))
+	var checks []string
+	var args []any
+	var numeric bool
+	for _, bound := range bounds {
+		numeric = numeric || !bound.Date
+		checks = append(checks, "("+expr+" + 0e0) "+bound.SQL+" ?")
+		args = append(args, bound.Endpoint)
+	}
+	arms := []string{"(" + expr + " >= '-' AND " + expr + " < ':' AND " + strings.Join(checks, " AND ") + ")", "(" + expr + " LIKE '[%')"}
+	if numeric {
+		arms = append(arms, "("+expr+" LIKE '\"%')")
+	}
+
+	return backends.UnionPathCondition(field, expr, "("+strings.Join(arms, " OR ")+")"), args
+}
