@@ -26,7 +26,7 @@ newest push, and the platforms each test image publishes from its registry.
   before characters. Hashed index key and vector similarity expressions defer
   operand evaluation until a document reaches the expression. Verify
   folding and error timing for remaining operators beyond the covered
-  field-dependent `$group` keys and missing values in group keys and
+  constant and dynamic regex operands, field-dependent `$group` keys and missing values in group keys and
   replacement documents, multi-input `$ifNull`, both forms of `$cond`,
   `$switch` branch validation and
   no-match errors, `$let` initializer and declaration validation,

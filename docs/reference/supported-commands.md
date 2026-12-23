@@ -3722,6 +3722,22 @@ an object. They check syntax in BSON field order, then optimize `input`,
 omitted options compiles before any document matches. Dynamic options
 defer compilation until execution.
 
+At execution, all three operators evaluate dynamic expressions in
+`input`, `regex`, `options` order, even when the fields appear in another
+order. They then check types in the same order before compiling the
+pattern. For example, with `{ x: 0 }`, this projection reports division
+by zero (code 2). The options expression fails before the operator
+checks the numeric input and pattern. With no matching documents,
+the dynamic expression never runs.
+
+```javascript
+{ $project: {
+  result: { $regexFind: {
+    options: { $divide: [1, "$x"] }, regex: "$x", input: "$x"
+  } }
+} }
+```
+
 After checking required options, `$let` parses all initializer expressions
 before validating variable names and then parsing the body. This order
 also applies when `in` appears before `vars` and no documents match.

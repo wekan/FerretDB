@@ -483,3 +483,42 @@ func TestAggregateRegexValidationOrder(t *testing.T) {
 		}
 	}
 }
+
+// TestAggregateRegexRuntimeOrder compares dynamic operand failures with
+// MongoDB 8.0.40. Field references keep the operands out of constant folding.
+func TestAggregateRegexRuntimeOrder(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"x", 0}, {"bad", "["}})
+	require.NoError(t, err)
+	divide := bson.D{{"$divide", bson.A{1, "$x"}}}
+	size := bson.D{{"$size", "$x"}}
+	for _, op := range []string{"$regexMatch", "$regexFind", "$regexFindAll"} {
+		for _, tc := range []struct {
+			name                    string
+			input, pattern, options any
+			code                    int32
+		}{
+			{"InputBeforePattern", size, divide, "", 17124},
+			{"PatternBeforeOptions", "$x", divide, size, 2},
+			{"OptionsBeforeTypes", "$x", "$x", size, 17124},
+			{"OptionsBeforePatternType", "text", "$x", divide, 2},
+			{"InputTypeBeforeCompilation", "$x", "$bad", "", 51104},
+			{"InputTypeBeforePatternType", "$x", "$x", "$x", 51104},
+			{"PatternTypeBeforeOptionsType", "text", "$x", "$x", 51105},
+			{"NullInputStillCompiles", nil, "$bad", "", 51111},
+		} {
+			t.Run(op+"/"+tc.name, func(t *testing.T) {
+				spec := bson.D{{"options", tc.options}, {"regex", tc.pattern}, {"input", tc.input}}
+				cursor, err := c.Aggregate(ctx, bson.A{bson.D{{"$project", bson.D{{"v", bson.D{{op, spec}}}}}}})
+				if err == nil {
+					var rows []bson.D
+					err = cursor.All(ctx, &rows)
+				}
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+			})
+		}
+	}
+}

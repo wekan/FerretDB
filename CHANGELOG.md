@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.0.40 error ordering for dynamic `$regexMatch`,
+  `$regexFind` and `$regexFindAll` operands. Evaluate input, pattern
+  and options before checking their types. Preserve early compilation
+  of constant patterns with constant options.
+
 - Handle dotted ranges inside an outer `$elemMatch` when different
   inner array elements satisfy each endpoint. Keep both bounds on
   scalar paths. Use the same key selection for ordinary index ordering,

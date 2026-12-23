@@ -98,7 +98,11 @@ func prepareConstantRegex(ctx context.Context, expr, spec *types.Document) error
 			return err
 		}
 	}
-	pattern, options, isNull, err := re.resolveRegex(ctx, types.MakeDocument(0))
+	regexVal, optionsVal, err := re.evaluatePattern(ctx, types.MakeDocument(0))
+	if err != nil {
+		return err
+	}
+	pattern, options, isNull, err := re.resolveRegex(regexVal, optionsVal)
 	if err != nil || isNull {
 		return err
 	}
@@ -127,6 +131,15 @@ func (o *regexExpression) processWithContext(ctx context.Context, doc *types.Doc
 		return nil, err
 	}
 
+	// Dynamic operands run in semantic order before type validation.
+	// Constant patterns and options have already been evaluated together.
+	var regexVal, optionsVal any
+	if o.compiled == nil {
+		regexVal, optionsVal, err = o.evaluatePattern(ctx, doc)
+		if err != nil {
+			return nil, err
+		}
+	}
 	input, inputNull, inputString := stringValue(inputVal)
 	if !inputNull && !inputString {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -138,7 +151,7 @@ func (o *regexExpression) processWithContext(ctx context.Context, doc *types.Doc
 
 	compiled := o.compiled
 	if compiled == nil {
-		compiled, err = o.compileRegex(ctx, doc)
+		compiled, err = o.compileRegex(regexVal, optionsVal)
 		if err != nil {
 			return nil, err
 		}
@@ -179,9 +192,9 @@ func (o *regexExpression) processWithContext(ctx context.Context, doc *types.Doc
 	}
 }
 
-// compileRegex resolves and compiles a pattern against the input document.
-func (o *regexExpression) compileRegex(ctx context.Context, doc *types.Document) (*types.CompiledRegex, error) {
-	pattern, options, isNull, err := o.resolveRegex(ctx, doc)
+// compileRegex validates and compiles an evaluated pattern.
+func (o *regexExpression) compileRegex(regexVal, optionsVal any) (*types.CompiledRegex, error) {
+	pattern, options, isNull, err := o.resolveRegex(regexVal, optionsVal)
 	if err != nil {
 		return nil, err
 	}
@@ -252,14 +265,20 @@ func regexMatchDocument(input string, indexes []int, index int) *types.Document 
 	return must.NotFail(types.NewDocument("match", input[indexes[0]:indexes[1]], "idx", int32(index), "captures", captures))
 }
 
-// resolveRegex evaluates the regex and options operands and returns the pattern
-// and combined option letters. isNull is true when the regex resolves to null.
-func (o *regexExpression) resolveRegex(ctx context.Context, doc *types.Document) (pattern, options string, isNull bool, err error) {
+func (o *regexExpression) evaluatePattern(ctx context.Context, doc *types.Document) (any, any, error) {
 	regexVal, err := EvaluateExpressionContext(ctx, o.regex, doc)
 	if err != nil {
-		return "", "", false, err
+		return nil, nil, err
 	}
+	if o.options == nil {
+		return regexVal, types.Null, nil
+	}
+	optionsVal, err := EvaluateExpressionContext(ctx, o.options, doc)
+	return regexVal, optionsVal, err
+}
 
+// resolveRegex checks the pattern type before checking the options.
+func (o *regexExpression) resolveRegex(regexVal, optionsVal any) (pattern, options string, isNull bool, err error) {
 	switch r := regexVal.(type) {
 	case types.Regex:
 		pattern = r.Pattern
@@ -274,14 +293,6 @@ func (o *regexExpression) resolveRegex(ctx context.Context, doc *types.Document)
 			o.name+" needs 'regex' to be of type string or regex",
 			o.name,
 		)
-	}
-
-	var optionsVal any = types.Null
-	if o.options != nil {
-		optionsVal, err = EvaluateExpressionContext(ctx, o.options, doc)
-		if err != nil {
-			return "", "", false, err
-		}
 	}
 
 	switch opt := optionsVal.(type) {
