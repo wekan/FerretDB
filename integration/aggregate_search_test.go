@@ -730,6 +730,12 @@ func TestAggregateLocalTextSearchSynonyms(t *testing.T) {
 	check("New York", 4)
 	check("red motor car", 1, 2)
 	check("vehicle red")
+	delete(query, "text")
+	query["phrase"] = text
+	check("red motor car", 1, 2)
+	check("New York", 4)
+	delete(query, "phrase")
+	query["text"] = text
 	text["matchCriteria"] = "any"
 	check("blue vehicle", 1, 2, 3)
 	text["matchCriteria"] = "all"
@@ -839,4 +845,73 @@ func TestSearchLocaleCollation(t *testing.T) {
 	var found []bson.M
 	require.NoError(t, cur.All(ctx, &found))
 	require.Equal(t, rows, found)
+}
+
+func TestAggregateSearchPhrase(t *testing.T) {
+	t.Parallel()
+	if setup.IsMongoDB(t) {
+		t.Skip("requires a search index")
+	}
+	ctx, c := setup.Setup(t)
+	for i, title := range []any{"Red apple", "red fresh apple", "apple red", bson.A{"red", "apple"}, "red red apple", "green pear", "red and apple", "книги Києва", "книги та Києва"} {
+		_, err := c.InsertOne(ctx, bson.M{"_id": i + 1, "title": title, "uk": title, "en": title})
+		require.NoError(t, err)
+	}
+	fields := bson.M{"title": bson.M{"type": "string", "indexOptions": "positions"}, "uk": bson.M{"type": "string", "analyzer": "lucene.ukrainian"}, "en": bson.M{"type": "string", "analyzer": "lucene.english"}}
+	def := bson.M{"mappings": bson.M{"fields": fields}}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"createSearchIndexes", c.Name()}, {"indexes", bson.A{bson.M{"name": "words", "definition": def}}}}).Err())
+	run := func(stage string, spec bson.M) []bson.M {
+		t.Helper()
+		spec["index"] = "words"
+		cur, err := c.Aggregate(ctx, bson.A{bson.M{stage: spec}}, options.Aggregate().SetBatchSize(1))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		return rows
+	}
+	for _, tc := range []struct {
+		path  string
+		query any
+		slop  int
+		ids   []int32
+	}{
+		{"title", "red apple", 0, []int32{1, 5}},
+		{"title", "red apple", 1, []int32{1, 2, 5, 7}},
+		{"title", "red apple", 2, []int32{1, 2, 3, 5, 7}},
+		{"title", "red red", 10, []int32{5}},
+		{"title", "red apple red", 2, []int32{5}},
+		{"title", bson.A{"green pear", "apple red"}, 0, []int32{3, 6}},
+		{"uk", "книга Київ", 0, []int32{8}},
+		{"uk", "книга та Київ", 0, []int32{9}},
+		{"en", "red apple", 0, []int32{1, 5}},
+		{"en", "red and apple", 0, []int32{2, 5, 7}},
+	} {
+		spec := bson.M{"phrase": bson.M{"path": tc.path, "query": tc.query, "slop": tc.slop}}
+		rows := run("$search", spec)
+		var ids []int32
+		for _, row := range rows {
+			ids = append(ids, row["_id"].(int32))
+		}
+		require.ElementsMatch(t, tc.ids, ids, tc)
+		spec["count"] = bson.M{"type": "total"}
+		meta := run("$searchMeta", spec)
+		require.Len(t, meta, 1)
+		require.EqualValues(t, len(tc.ids), meta[0]["count"].(bson.M)["total"])
+	}
+	phrase := bson.M{"phrase": bson.M{"path": "title", "query": "red apple", "slop": 2}}
+	rows := run("$search", bson.M{"compound": bson.M{"must": bson.A{phrase}}})
+	require.Len(t, rows, 5)
+	rank := map[int32]int{}
+	for i, row := range rows {
+		rank[row["_id"].(int32)] = i
+	}
+	require.Less(t, rank[1], rank[2])
+	require.Less(t, rank[1], rank[3])
+	require.Len(t, run("$search", bson.M{"text": bson.M{"path": "uk", "query": "книга Київ", "matchCriteria": "all"}}), 2)
+	for _, option := range []bson.M{{"slop": -1}, {"slop": 1.5}, {"slop": "1"}, {"matchCriteria": "all"}, {"fuzzy": bson.M{}}} {
+		option["path"] = "title"
+		option["query"] = "red apple"
+		_, err := c.Aggregate(ctx, bson.A{bson.M{"$search": bson.M{"index": "words", "phrase": option}}})
+		require.Error(t, err)
+	}
 }

@@ -388,8 +388,10 @@ newest push, and the platforms each test image publishes from its registry.
   indexes against concurrent writers in other server processes. Verify remaining dotted and compound key cases,
   collation, pipeline bindings, index write validation, and backend failure
   behavior. Check individual destination actions for custom roles and collection grants.
-- **Search:** implement physical inverted indexes. Verify Ukrainian
-  token positions for ambiguous dictionary entries against Atlas.
+- **Search:** implement physical inverted indexes. Extend `phrase` to
+  wildcard paths and nonzero slop with synonyms. Verify stopword gaps,
+  ambiguous Ukrainian dictionary entries and BM25 scoring against Atlas.
+  Extend position-aware alternatives to fuzzy and synonym expansion.
   Verify overlapping
   synonym rules and position gaps against Atlas.
 - **Indexed vector search:** PostgreSQL supports filtered and unfiltered HNSW queries

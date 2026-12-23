@@ -323,11 +323,19 @@ func compileTokenFilter(spec *types.Document) (tokenFilter, error) {
 }
 
 func (a *textAnalyzer) analyze(value string, visit func(string)) int {
+	return a.positions(value, func(term string, _ int) { visit(term) })
+}
+
+// positions preserves gaps left by stopwords and assigns alternatives
+// from one input word the same position.
+func (a *textAnalyzer) positions(value string, visit func(string, int)) int {
+	pos := 0
+	sequential := func(term string) { pos++; visit(term, pos) }
 	if a == nil {
-		return analyzeText("lucene.standard", value, visit)
+		return analyzeText("lucene.standard", value, sequential)
 	}
 	if a.builtin != "" {
-		return analyzeText(a.builtin, value, visit)
+		return analyzeText(a.builtin, value, sequential)
 	}
 	for _, transform := range a.characters {
 		value = transform(value)
@@ -336,7 +344,7 @@ func (a *textAnalyzer) analyze(value string, visit func(string)) int {
 	emit := func(token string) {
 		if token != "" {
 			count++
-			visit(token)
+			visit(token, pos)
 		}
 	}
 	for i := len(a.filters) - 1; i >= 0; i-- {
@@ -347,9 +355,11 @@ func (a *textAnalyzer) analyze(value string, visit func(string)) int {
 			}
 		}
 	}
+	filtered := emit
+	emit = func(token string) { pos++; filtered(token) }
 	switch a.tokenizer {
 	case "ukrainian":
-		common.SearchUkrainian(value, emit)
+		common.SearchUkrainian(value, func(term string, index int) { pos = index; filtered(term) })
 	case "thai":
 		common.SearchThai(value, emit)
 	case "cjk":

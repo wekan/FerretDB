@@ -6,6 +6,41 @@ Omitting `index` selects `"default"`. If no default definition exists,
 FerretDB uses its built-in standard analyzer. Proxy connections
 depend on the upstream server's own search capabilities.
 
+## Phrase search
+
+Use `phrase` in `$search`, `$searchMeta` or a `compound` clause. Each phrase
+must match inside one string. Words in separate fields or separate elements
+of an array cannot form a phrase. An array of query strings supplies
+alternatives. A string mapping accepts `indexOptions: "positions"` or
+`"offsets"`. Omitting the option also enables phrase matching.
+
+```javascript
+const phrase = {
+  path: ["title", "body"],
+  query: ["red apple", "green pear"],
+  slop: 1
+};
+db.articles.aggregate([
+  { $search: { phrase } },
+  { $project: { title: 1, score: { $meta: "searchScore" } } }
+]);
+db.articles.aggregate([{ $searchMeta: { phrase, count: { type: "total" } } }]);
+```
+
+With the standard analyzer, `red apple` matches exactly at the default
+`slop: 0`. A slop of 1 also permits `red fresh apple`. Swapping the two
+words to `apple red` requires 2. A repeated word needs a distinct occurrence.
+The matcher compares the spread of the differences between document and
+query positions. For each matching first word it weights the closest
+match by 1 divided by one plus that spread before BM25 scoring.
+
+The English analyzer preserves a gap for removed stopwords. The Ukrainian
+analyzer treats alternative dictionary forms as one position. Ordinary
+Ukrainian `text` queries with `matchCriteria: "all"` also accept any lemma
+of each word. Local synonym phrases require zero slop and use the synonym
+matcher described below. Wildcard paths, `fuzzy` and `matchCriteria` are
+unavailable on local `phrase` queries.
+
 ## Collation and search scores
 
 A local `$search` or `$searchMeta` stage uses the search analyzer for
@@ -506,7 +541,7 @@ function searchArticles(tenantId, query) {
 ```
 
 Use the same compound query in `$searchMeta` for counts alone.
-Each clause accepts a nonempty array of `text`, `equals` or nested `compound`
+Each clause accepts a nonempty array of `text`, `phrase`, `equals` or nested `compound`
 queries. All `filter` and `must` conditions must match. Any `mustNot` match
 excludes a document. Set `minimumShouldMatch` to require a number of `should`
 matches. With only `should`, at least one match is required. With a `must`
@@ -521,7 +556,7 @@ ownership. Missing fields never match.
 ## Adjust relevance
 
 Use one [score modifier](https://www.mongodb.com/docs/search/query/score/modify-score/)
-inside a `text`, `equals` or `compound` operator. For example, give each title
+inside a `text`, `phrase`, `equals` or `compound` operator. For example, give each title
 match two points, add one point for a featured article, then multiply the
 sum by the article's editorial weight.
 

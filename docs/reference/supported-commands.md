@@ -2627,8 +2627,8 @@ starts a new batch, processing stops with the missing match error
 | `$replaceRoot`       | ✅     | Supported |
 | `$replaceWith`       | ✅     | Supported |
 | `$sample`            | ✅     | Samples without replacement using a reservoir. Size follows MongoDB 8.0 numeric conversion rules. |
-| `$search`            | ⚠️     | [Local text with synonyms or fuzzy matching, equals and compound queries with boost, constant and function scores](../text-search.md) |
-| `$searchMeta`        | ⚠️     | [Local text, equals and compound match counts](../text-search.md) |
+| `$search`            | ⚠️     | [Local text with synonyms or fuzzy matching, phrase, equals and compound queries with boost, constant and function scores](../text-search.md) |
+| `$searchMeta`        | ⚠️     | [Local text, phrase, equals and compound match counts](../text-search.md) |
 | `$score`              | ✅     | Sets score metadata from a numeric expression, with optional sigmoid or min-max normalization, weighting, and score details. |
 | `$scoreFusion`        | ✅     | Combines named scored pipelines from one collection with normalization, weights or a custom expression, and optional score details. |
 | `$set`               | ✅     | Alias of `$addFields` with the same output path validation. |

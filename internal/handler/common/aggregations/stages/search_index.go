@@ -72,6 +72,10 @@ func (registry analyzerRegistry) parseMapping(spec *types.Document, defaults ana
 		switch {
 		case !root && key == "type":
 		case m.kind == "string" && (key == "analyzer" || key == "searchAnalyzer"):
+		case m.kind == "string" && key == "indexOptions":
+			if raw != "positions" && raw != "offsets" {
+				return nil, searchError("Local string indexes require positions or offsets")
+			}
 		case m.kind == "string" && key == "multi":
 			variants, ok := raw.(*types.Document)
 			if !ok || variants.Len() == 0 {
@@ -244,7 +248,7 @@ func (stage *textSearch) compileText(spec *textClause, paths []searchPath) (sear
 		}
 		clause := groups[pair]
 		if clause == nil {
-			clause = &textClause{phrase: spec.phrase, synonym: spec.synonym, terms: map[string]int64{}, queries: spec.queries, analyzer: pair.field, all: spec.all, fuzzy: spec.fuzzy}
+			clause = &textClause{phrase: spec.phrase, slop: spec.slop, synonym: spec.synonym, terms: map[string]int64{}, queries: spec.queries, analyzer: pair.field, all: spec.all, fuzzy: spec.fuzzy}
 			clause.analyzeQuery(pair.query)
 			groups[pair] = clause
 			clauses = append(clauses, clause)
@@ -273,9 +277,14 @@ func (stage *textSearch) compileText(spec *textClause, paths []searchPath) (sear
 
 func (s *textClause) analyzeQuery(analyzer *textAnalyzer) {
 	clear(s.terms)
+	if s.synonym == "" && (s.phrase || analyzer != nil && analyzer.tokenizer == "ukrainian" && s.fuzzy == nil) {
+		s.compilePositions(analyzer)
+		return
+	}
 	for _, q := range s.queries {
 		analyzer.analyze(q, func(term string) { s.terms[term] = 0 })
 	}
+	s.groups = len(s.terms)
 	for i, term := range slices.Sorted(maps.Keys(s.terms)) {
 		s.terms[term] = int64(i)
 	}

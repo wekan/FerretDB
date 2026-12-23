@@ -145,14 +145,19 @@ func (f ukFSA) lemmas(token string, emit func(string)) {
 
 // SearchUkrainian normalizes Ukrainian spelling and emits dictionary
 // lemmas for both indexed text and search expressions.
-func SearchUkrainian(value string, emit func(string)) {
+func SearchUkrainian(value string, emit func(string, int)) {
+	pos := 0
 	value = strings.ToLower(ukrainianNormalize.Replace(value))
 	for word := range strings.FieldsFuncSeq(value, func(r rune) bool {
 		return r != '\'' && !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
 	}) {
 		word = strings.Trim(word, "'")
-		if word != "" && !ukrainianStops[word] {
-			ukrainianFSA.lemmas(word, emit)
+		if word == "" {
+			continue
+		}
+		pos++
+		if !ukrainianStops[word] {
+			ukrainianFSA.lemmas(word, func(lemma string) { emit(lemma, pos) })
 		}
 	}
 }

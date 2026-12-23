@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support `phrase` in local `$search`, `$searchMeta` and compound clauses.
+  Match exact phrases, alternative queries, repeated words, slop and
+  zero-slop synonyms. Keep Ukrainian lemmas at the same position in
+  ordinary phrase and text queries.
+
 - Add the `lucene.ukrainian` search analyzer with an embedded Morfologik
   dictionary, Ukrainian stopwords and spelling normalization. Index and
   query text use the same dictionary without an external service.

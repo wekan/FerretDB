@@ -111,7 +111,7 @@ func newSearch(stage *types.Document) (aggregations.Stage, error) {
 	for _, k := range spec.Keys() {
 		v, _ := spec.Get(k)
 		switch k {
-		case "text", "compound", "equals":
+		case "text", "phrase", "compound", "equals":
 		case "index":
 			index, ok := v.(string)
 			if !ok || index == "" {
@@ -169,14 +169,18 @@ func newSearch(stage *types.Document) (aggregations.Stage, error) {
 }
 
 type textClause struct {
-	phrase   bool
-	synonym  string
-	queries  []string
-	analyzer *textAnalyzer
-	paths    [][]string
-	terms    map[string]int64
-	fuzzy    *fuzzyOptions
-	all      bool
+	phrase       bool
+	slop         int
+	sequences    [][]phrasePosition
+	alternatives map[string][]int64
+	groups       int
+	synonym      string
+	queries      []string
+	analyzer     *textAnalyzer
+	paths        [][]string
+	terms        map[string]int64
+	fuzzy        *fuzzyOptions
+	all          bool
 }
 
 type searchState struct {
@@ -230,11 +234,11 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 		return stage.parseCompound(raw)
 	case "equals":
 		return stage.parseSearchEquals(raw)
-	case "text":
+	case "text", "phrase":
 	default:
 		return nil, searchError("Unsupported search operator: " + name)
 	}
-	s := &textClause{}
+	s := &textClause{phrase: name == "phrase"}
 	text, ok := raw.(*types.Document)
 	if !ok {
 		return nil, searchError("Local search requires a text operator")
@@ -242,6 +246,13 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 	for _, key := range text.Keys() {
 		switch key {
 		case "query", "path":
+		case "slop":
+			v, _ := text.Get(key)
+			n, err := handlerparams.GetWholeNumberParam(v)
+			if name != "phrase" || err != nil || n < 0 || n > math.MaxInt32 {
+				return nil, searchError("phrase slop must be a nonnegative integer")
+			}
+			s.slop = int(n)
 		case "synonyms":
 			raw, _ := text.Get(key)
 			s.synonym, _ = raw.(string)
@@ -253,6 +264,9 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 				return nil, searchError("Unknown synonym mapping")
 			}
 		case "fuzzy":
+			if name == "phrase" {
+				return nil, searchError("phrase does not accept fuzzy")
+			}
 			v, _ := text.Get(key)
 			opts, err := parseFuzzy(v)
 			if err != nil {
@@ -261,6 +275,9 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 			s.fuzzy = opts
 
 		case "matchCriteria":
+			if name == "phrase" {
+				return nil, searchError("phrase does not accept matchCriteria")
+			}
 			v, _ := text.Get(key)
 			if v != "any" && v != "all" {
 				return nil, searchError("matchCriteria must be any or all")
@@ -269,6 +286,9 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 		default:
 			return nil, searchError("Unsupported text option: " + key)
 		}
+	}
+	if s.slop > 0 && s.synonym != "" {
+		return nil, searchError("Local synonym phrases require zero slop")
 	}
 	rawPaths, _ := text.Get("path")
 	paths, err := parseTextPaths(rawPaths)
@@ -333,6 +353,9 @@ func (s *textClause) frequencies(doc *types.Document, path []string, state *sear
 		}
 		return length
 	}
+	if s.sequences != nil || s.alternatives != nil {
+		return scanSearchValues(doc, path, func(value string) int { return s.countPositions(value, freq) })
+	}
 	if s.fuzzy != nil {
 		if terms := state.cutoffs[s]; terms != nil {
 			return s.scan(doc, path, func(token string) {
@@ -367,7 +390,7 @@ func (s *textSearch) collectBM25(ctx context.Context, input types.DocumentsItera
 	var base int64
 	for _, clause := range s.clauses {
 		fields := make([]bm25Field, len(clause.paths))
-		width := len(clause.terms)
+		width := clause.groups
 		if q := state.synonyms[clause]; q != nil {
 			width = max(q.groups, len(q.sequences))
 		}
@@ -445,7 +468,7 @@ func (s *textClause) matchText(doc *types.Document, state *searchState) (float64
 			return 0, false
 		}
 	}
-	required := len(s.terms)
+	required := s.groups
 	if query := state.synonyms[s]; query != nil {
 		required = query.groups
 	}
