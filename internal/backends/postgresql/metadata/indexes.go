@@ -148,6 +148,9 @@ func (indexes Indexes) marshal() *types.Array {
 		if !index.StatsSince.IsZero() {
 			entry.Set("statsOffset", index.StatsOffset)
 			entry.Set("statsSince", index.StatsSince)
+			// BSON dates lose sub-millisecond precision. Preserve PostgreSQL's
+			// timestamp for resets and edits in the same millisecond.
+			entry.Set("statsSinceMicros", index.StatsSince.UnixMicro())
 		}
 		if geo.Len() != 0 {
 			entry.Set("geo", geo)
@@ -301,6 +304,11 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 		}
 		if value, _ := index.Get("statsSince"); value != nil {
 			res[i].StatsSince, _ = value.(time.Time)
+		}
+		if value, _ := index.Get("statsSinceMicros"); value != nil {
+			if micros, ok := value.(int64); ok {
+				res[i].StatsSince = time.UnixMicro(micros).UTC()
+			}
 		}
 		if value, _ := index.Get("statsOffset"); value != nil {
 			res[i].StatsOffset, _ = value.(int64)

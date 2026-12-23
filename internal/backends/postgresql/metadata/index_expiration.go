@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -168,11 +167,11 @@ func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expirat
 		if index.Len() > 1 {
 			change.PreviousIndex = old
 			change.ModifiedIndex = index
-			const stats = "SELECT idx_scan FROM pg_catalog.pg_stat_all_indexes WHERE schemaname = $1 AND relname = $2 AND indexrelname = $3"
-			if err := tx.QueryRow(ctx, stats, dbName, c.TableName, target.PgIndex).Scan(&target.StatsOffset); err != nil {
+			const stats = "SELECT idx_scan, pg_catalog.clock_timestamp() FROM pg_catalog.pg_stat_all_indexes WHERE schemaname = $1 AND relname = $2 AND indexrelname = $3"
+			if err := tx.QueryRow(ctx, stats, dbName, c.TableName, target.PgIndex).Scan(&target.StatsOffset, &target.StatsSince); err != nil {
 				return err
 			}
-			target.StatsSince = time.Now().UTC()
+			target.StatsSince = target.StatsSince.UTC()
 		} else if expiration.Images == nil && expiration.Validation == (backends.ValidationOptions{}) {
 			// A successful no-op emits an empty modify description without resetting usage.
 			return recordWatchedCollectionChanges(ctx, tx, dbName, c.changeJournalID(), change)

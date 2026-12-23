@@ -16,6 +16,7 @@ package postgresql
 
 import (
 	"context"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 )
@@ -41,7 +42,8 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 	}
 
 	rows, err := pool.Query(ctx, `
-  SELECT indexrelname, idx_scan
+  SELECT indexrelname, idx_scan,
+         (SELECT stats_reset FROM pg_catalog.pg_stat_database WHERE datname = current_database())
   FROM pg_catalog.pg_stat_all_indexes
   WHERE schemaname = $1 AND relname = $2
     AND pg_catalog.has_table_privilege(relid, 'SELECT')
@@ -51,11 +53,12 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 	}
 	defer rows.Close()
 
+	var reset *time.Time
 	scansByName := make(map[string]int64, len(collection.Indexes))
 	for rows.Next() {
 		var name string
 		var scans int64
-		if err := rows.Scan(&name, &scans); err != nil {
+		if err := rows.Scan(&name, &scans, &reset); err != nil {
 			return nil, err
 		}
 		scansByName[name] = scans
@@ -67,6 +70,12 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 	result := make([]backends.IndexAccessStats, 0, len(collection.Indexes))
 	for _, index := range collection.Indexes {
 		if scans, ok := scansByName[index.PgIndex]; ok {
+			// An offset sampled before a database counter reset is stale
+			// even once the new scan count exceeds the original offset.
+			if reset != nil && reset.After(index.StatsSince) {
+				index.StatsOffset = 0
+				index.StatsSince = reset.UTC()
+			}
 			result = append(result, backends.IndexAccessStats{
 				Index: index.BackendInfo(), Ops: max(0, scans-index.StatsOffset), Since: index.StatsSince,
 			})

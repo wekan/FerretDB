@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- PostgreSQL `$indexStats` now counts scans after a database-wide
+  `pg_stat_reset()` without subtracting an obsolete `collMod` baseline.
+  Use the server clock for TTL and visibility edits and preserve
+  microsecond precision across catalog reads. Selective resets can also
+  advance the database timestamp and affect unrelated indexes.
+
 - Return error 31393 for non-document `$bsonSize` operands. Match MongoDB
   diagnostics for `$binarySize`, `$subtype` and malformed `$arrayToObject`
   pairs, including the exception inside document validation error 121.
