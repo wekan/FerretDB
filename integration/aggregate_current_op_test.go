@@ -813,6 +813,81 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{privilege}}}).Err())
 	}
 	const grantCatalog, revokeCatalog = "grantPrivilegesToRole", "revokePrivilegesFromRole"
+	t.Run("OperationalRoles", func(t *testing.T) {
+		local := client.Database(db.Name())
+		const coll = "snapshot"
+		defer db.Collection(coll).Drop(ctx)
+		change := func(cmd, role string) {
+			require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"roles", bson.A{role}}}).Err())
+		}
+		const grant, revoke = "grantRolesToRole", "revokeRolesFromRole"
+		for _, role := range []string{"backup", "restore", "root"} {
+			require.Error(t, db.RunCommand(ctx, bson.D{{"grantRolesToUser", user}, {"roles", bson.A{role}}}).Err())
+		}
+		run := func(cmd bson.D) error { return local.RunCommand(ctx, cmd).Err() }
+		find := bson.D{{"find", coll}}
+		insert := bson.D{{"insert", coll}, {"documents", bson.A{bson.M{"v": 1}}}, {"bypassDocumentValidation", true}}
+		update := bson.D{{"update", coll}, {"updates", bson.A{bson.M{"q": bson.M{}, "u": bson.M{"$set": bson.M{"v": 2}}}}}}
+		remove := bson.D{{"delete", coll}, {"deletes", bson.A{bson.M{"q": bson.M{}, "limit": 1}}}}
+		indexes := bson.D{{"listIndexes", coll}}
+		users := bson.D{{"usersInfo", 1}}
+		stats := bson.D{{"dbStats", 1}}
+		server := func() error { return observer.RunCommand(ctx, bson.D{{"serverStatus", 1}}).Err() }
+		checkPrivileges := func(role string, allowed, forbidden string) {
+			t.Helper()
+			var info struct {
+				Roles []struct {
+					Privileges []struct {
+						Resource bson.M
+						Actions  []string
+					}
+				}
+			}
+			require.NoError(t, observer.RunCommand(ctx, bson.D{{"rolesInfo", role}, {"showPrivileges", true}}).Decode(&info))
+			require.Len(t, info.Roles, 1)
+			var actions []string
+			for _, p := range info.Roles[0].Privileges {
+				if p.Resource["db"] == "" && p.Resource["collection"] == "" {
+					actions = append(actions, p.Actions...)
+				}
+			}
+			require.Contains(t, actions, allowed)
+			require.NotContains(t, actions, forbidden)
+		}
+		change(grant, "restore")
+		checkPrivileges("restore", "insert", "find")
+		require.NoError(t, run(insert))
+		require.NoError(t, run(bson.D{{"createIndexes", coll}, {"indexes", bson.A{bson.M{"key": bson.M{"v": 1}, "name": "v_1"}}}}))
+		require.NoError(t, run(users))
+		for _, cmd := range []bson.D{find, update, remove, indexes, stats} {
+			denied(run(cmd))
+		}
+		denied(server())
+		change(revoke, "restore")
+		denied(run(insert))
+		change(grant, "backup")
+		checkPrivileges("backup", "find", "insert")
+		for _, cmd := range []bson.D{find, indexes, {{"collStats", coll}}, {{"listCollections", 1}}} {
+			require.NoError(t, run(cmd))
+		}
+		require.NoError(t, server())
+		for _, cmd := range []bson.D{update, remove, users, stats, {{"insert", coll}, {"documents", bson.A{bson.M{"v": 3}}}}} {
+			denied(run(cmd))
+		}
+		change(revoke, "backup")
+		denied(run(find))
+		change(grant, "root")
+		checkPrivileges("root", "grantRole", "unknown")
+		for _, cmd := range []bson.D{find, stats, users, update, remove} {
+			require.NoError(t, run(cmd))
+		}
+		require.NoError(t, server())
+		denied(observer.RunCommand(ctx, bson.D{{"find", "system.users"}}).Err())
+		change(revoke, "root")
+		denied(server())
+		denied(run(find))
+		denied(run(users))
+	})
 	t.Run("BuiltinAccountRoles", func(t *testing.T) {
 		local := client.Database(db.Name())
 		change := func(cmd string, role any) error {

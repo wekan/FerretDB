@@ -30,6 +30,7 @@ type roleKey struct{}
 // only on admin, even when assigned to a user from another database.
 type DatabaseRole struct {
 	Global, Write, Admin, UserAdmin bool
+	NamespaceActions                []string
 	ClusterActions                  []string
 }
 
@@ -46,8 +47,19 @@ var clusterActions = map[string][]string{
 	"clusterAdmin":   slices.Concat(monitorActions, []string{"killAnyCursor", "killAnySession", "killop"}),
 }
 
+// These roles combine cluster actions and ordinary namespace grants.
+// Keep restore's insert privilege separate from unrestricted writes.
+var operationalRoles = map[string]DatabaseRole{
+	"backup":  {ClusterActions: []string{"getParameter", "listDatabases", "serverStatus"}, NamespaceActions: []string{"find", "collStats", "listCollections", "listIndexes", "listSearchIndexes"}},
+	"restore": {ClusterActions: []string{"getParameter"}, NamespaceActions: slices.Concat(UserAdminActions(), []string{"bypassDocumentValidation", "collMod", "createCollection", "createIndex", "createSearchIndexes", "dropCollection", "insert", "listCollections", "updateSearchIndex"})},
+	"root":    {Global: true, Write: true, Admin: true, UserAdmin: true, ClusterActions: slices.Concat(clusterActions["clusterAdmin"], []string{"viewUser"}), NamespaceActions: []string{"indexStats"}},
+}
+
 // LookupDatabaseRole validates the role's defining database.
 func LookupDatabaseRole(db, name string) (DatabaseRole, bool) {
+	if grant, ok := operationalRoles[name]; ok {
+		return grant, db == "admin"
+	}
 	if actions, ok := clusterActions[name]; ok {
 		return DatabaseRole{ClusterActions: actions}, db == "admin"
 	}
@@ -136,7 +148,7 @@ func HasDatabaseRole(ctx context.Context, db string, write bool) bool {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
 		scope := must.NotFail(role.Get("db")).(string)
 		grant, ok := LookupDatabaseRole(scope, must.NotFail(role.Get("role")).(string))
-		if !ok || len(grant.ClusterActions) > 0 || !grant.Write && (write || grant.Admin || grant.UserAdmin) {
+		if !ok || !grant.Write && (write || grant.Admin || grant.UserAdmin || len(grant.ClusterActions) > 0) {
 			continue
 		}
 		if grant.Global {
@@ -321,7 +333,13 @@ func hasNamespaceGrant(ctx context.Context, db, collection, action string) bool 
 	for i := range roles.Len() {
 		ref := must.NotFail(roles.Get(i)).(*types.Document)
 		key := RoleReference{DB: must.NotFail(ref.Get("db")).(string), Name: must.NotFail(ref.Get("role")).(string)}
-		if grant, ok := LookupDatabaseRole(key.DB, key.Name); ok && grant.UserAdmin && (grant.Global || key.DB == db) {
+		grant, builtin := LookupDatabaseRole(key.DB, key.Name)
+		if builtin && len(grant.NamespaceActions) > 0 && db != "local" && db != "config" &&
+			(collection == "" || (CollectionResource{}).matches(db, collection)) &&
+			(action == "" || slices.Contains(grant.NamespaceActions, action)) {
+			return true
+		}
+		if builtin && grant.UserAdmin && (grant.Global || key.DB == db) {
 			if action == "" && !strings.HasPrefix(collection, "system.") && !strings.HasPrefix(collection, "$") {
 				return true
 			}

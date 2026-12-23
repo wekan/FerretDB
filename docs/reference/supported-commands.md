@@ -2043,6 +2043,37 @@ FerretDB reports the supported account administration actions. Direct
 access to internal user and role collections, authentication schema
 upgrades and user cache invalidation remain unavailable to these roles.
 
+#### Backup, restore and root roles
+
+Assign these built-in roles with `db: "admin"`, including for accounts
+that authenticate on an application database. For example, the setup
+account can grant temporary export access to an existing account.
+
+```javascript
+const staff = db.getSiblingDB("staff")
+const exportRole = { role: "backup", db: "admin" }
+staff.runCommand({ grantRolesToUser: "exporter", roles: [exportRole] })
+// Revoke the grant after the export.
+staff.runCommand({ revokeRolesFromUser: "exporter", roles: [exportRole] })
+```
+
+| Role | Supported local SCRAM permissions |
+| --- | --- |
+| `backup` | Read ordinary application collections, list databases, collections and indexes, inspect collection statistics and search indexes, run `getParameter` and `serverStatus`. |
+| `restore` | List collections, insert documents, bypass validation, create, modify and drop collections, create indexes, create and update search indexes, administer accounts and roles, and run `getParameter`. |
+| `root` | Combine global data, database administration, user administration and supported cluster administration permissions. |
+
+**Treat restore access as administrative.** The role can drop collections
+and grant additional roles. It does not directly allow ordinary document
+reads, updates or deletes. The backup role does not grant writes or
+database statistics.
+
+These grants cover FerretDB's supported commands. Internal database and
+system collection restrictions and setup identity protections still apply
+to `root`. The roles do not enable physical backup file access, UUID
+restoration or oplog replay through `applyOps`. Inspect the current
+permissions with `connectionStatus` and `showPrivileges: true`.
+
 #### Delegate account changes
 
 Use a database resource with an empty collection name. For example, the

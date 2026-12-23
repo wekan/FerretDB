@@ -443,7 +443,7 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			refs.Append("read")
 			refs.Append("readWrite", "dbAdmin", "userAdmin", "dbOwner")
 			if db == "admin" {
-				refs.Append("userAdminAnyDatabase", "dbAdminAnyDatabase", "readAnyDatabase", "readWriteAnyDatabase", "clusterMonitor", "hostManager", "clusterManager", "clusterAdmin")
+				refs.Append("backup", "restore", "root", "userAdminAnyDatabase", "dbAdminAnyDatabase", "readAnyDatabase", "readWriteAnyDatabase", "clusterMonitor", "hostManager", "clusterManager", "clusterAdmin")
 			}
 		}
 	}
@@ -473,14 +473,14 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			role.Set("roles", direct)
 			role.Set("inheritedRoles", common.ExpandCustomRoles(ctx, direct))
 		}
-		if grant.Global && grant.Write {
+		if builtin && name == "readWriteAnyDatabase" {
 			parent := must.NotFail(types.NewArray(must.NotFail(types.NewDocument("role", "readAnyDatabase", "db", "admin"))))
 			role.Set("roles", parent)
 			role.Set("inheritedRoles", parent.DeepCopy())
 		}
 		if privileges {
 			actions := types.MakeArray(2)
-			if grant.UserAdmin {
+			if grant.UserAdmin || len(grant.NamespaceActions) > 0 {
 				actions = databasePrivileges(ctx, common.RoleReferences([]common.RoleReference{key}))
 			} else {
 				if grant.Global {
@@ -507,7 +507,7 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 				refs := common.ExpandCustomRoles(ctx, common.RoleReferences([]common.RoleReference{key}))
 				inherited = databasePrivileges(ctx, refs)
 			}
-			if grant.Global && grant.Write {
+			if builtin && name == "readWriteAnyDatabase" {
 				appendListDatabases(inherited)
 			}
 			role.Set("inheritedPrivileges", inherited)
@@ -561,6 +561,11 @@ func databasePrivileges(ctx context.Context, roles *types.Array) *types.Array {
 		if !ok {
 			continue
 		}
+		cluster = append(cluster, grant.ClusterActions...)
+		if len(grant.NamespaceActions) > 0 {
+			resource := common.CollectionResource{}
+			scoped[resource] = append(scoped[resource], grant.NamespaceActions...)
+		}
 		if grant.UserAdmin {
 			scopes := []string{db}
 			if grant.Global {
@@ -571,15 +576,13 @@ func databasePrivileges(ctx context.Context, roles *types.Array) *types.Array {
 				scoped[resource] = append(scoped[resource], common.UserAdminActions()...)
 			}
 			if !grant.Write {
-				cluster = append(cluster, grant.ClusterActions...)
 				continue
 			}
 		}
-		if _, builtin := common.LookupDatabaseRole(db, name); !builtin || len(grant.ClusterActions) > 0 {
+		if _, builtin := common.LookupDatabaseRole(db, name); !builtin || len(grant.ClusterActions) > 0 && !grant.Write {
 			for resource, actions := range common.CustomRoles(ctx)[common.RoleReference{DB: db, Name: name}].Collections {
 				scoped[resource] = append(scoped[resource], actions...)
 			}
-			cluster = append(cluster, grant.ClusterActions...)
 			continue
 		}
 		if grant.Global {

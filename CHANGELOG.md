@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support local SCRAM `backup`, `restore` and `root` roles on `admin`
+  for application databases. Report their supported privileges, including
+  inherited grants, and keep setup identity protections in place.
+
 - Support local SCRAM `userAdmin`, `userAdminAnyDatabase` and `dbOwner`
   grants and report their account privileges. Allow all-database
   `usersInfo` listings with the cluster-level `viewUser` action.

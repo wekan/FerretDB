@@ -215,7 +215,7 @@ func (h *Handler) MsgRole(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, er
 		return nil, err
 	}
 	switch name {
-	case "root", "backup", "restore", "enableSharding", "directShardOperations":
+	case "enableSharding", "directShardOperations":
 		if scope == "admin" {
 			return nil, roleError("Reserved role name")
 		}
