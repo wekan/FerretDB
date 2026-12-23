@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Require two digits for minutes and seconds in explicit `$dateFromString`
+  formats. Match numeric field diagnostics, handle ISO week field prefixes
+  and require a year before the ordinal day. Preserve conversion failures
+  in validators and route them through `onError` when supplied.
+
 - Reject second 60 in formatted `$dateFromString` input and honor
   `onError`. Report invalid ISO clock fields, mismatched format literals
   and truncated input. Preserve the order of combined time and date

@@ -1181,3 +1181,39 @@ func TestExpressionClockFailures(t *testing.T) {
 	_, err = c.InsertOne(ctx, bson.M{"s": "2024-02-29T23:59:60Z"})
 	require.NoError(t, err)
 }
+
+func TestExpressionDateDigits(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	check := calendarValidator(t, ctx, c)
+	const clock = "%Y-%m-%dT%H:%M:%S"
+	for _, tc := range []struct{ format, input, message string }{
+		{"%Y-%m-%d", "xx", "0: Unexpected data found. 'x'; 0: A four digit year could not be found 'x'; 2: Not enough data available to satisfy format '\x00'"},
+		{"%Y-%m-%d", "2024-xx-02", "5: Unexpected data found. 'x'; 10: Not enough data available to satisfy format '\x00'"},
+		{"%Y-%m-%d", "2024-01-xx", "8: Unexpected data found. 'x'; 8: A two digit day could not be found 'x'"},
+		{"%Y-%m-%d", "2024-01-x02", "8: Unexpected data found. 'x'"},
+		{"%j-%Y", "001-2024", "0: A 'day of year' can only come after a year has been found '0'"},
+		{"%Y-%j", "2024-xx", "5: Unexpected data found. 'x'; 5: A three digit day-of-year could not be found 'x'"},
+		{"%G-%V-%u", "2024-01-x", "8: A single digit day of week could not be found 'x'"},
+		{clock, "2024-01-02T1:2:3", "13: A two digit minute could not be found '2'; 15: A two digit second could not be found '3'"},
+		{clock, "2024-01-02T12:xx:59", "14: Unexpected data found. 'x'; 19: Not enough data available to satisfy format '\x00'"},
+		{clock, "2024-01-02T12:00:x9", "17: Unexpected data found. 'x'; 17: A two digit second could not be found 'x'"},
+		{clock + ".%L", "2024-01-02T12:00:00.xxx", "20: Unexpected data found. 'x'; 20: A three digit millisecond could not be found 'x'"},
+	} {
+		check(bson.M{"$dateFromString": bson.M{"dateString": "$s", "format": tc.format}}, tc.input, tc.message)
+	}
+	for _, tc := range []struct {
+		format, input string
+		want          any
+	}{
+		{clock + ".%L", "2024-01-02T1:02:03.4", primitive.DateTime(1704157323400)},
+		{"%G-%V-%u", "x2024-x01-x2", primitive.DateTime(1704153600000)},
+		{clock, "2024-01-02T12:30:1", "fallback"},
+	} {
+		expr := bson.M{"$dateFromString": bson.M{"dateString": "$s", "format": tc.format, "onError": "fallback"}}
+		filter := bson.M{"$expr": bson.M{"$eq": bson.A{expr, tc.want}}}
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", filter}}).Err())
+		_, err := c.InsertOne(ctx, bson.M{"s": tc.input})
+		require.NoError(t, err, tc.input)
+	}
+}

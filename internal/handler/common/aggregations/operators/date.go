@@ -923,6 +923,26 @@ func validateDateFormat(format, allowed string) error {
 	return nil
 }
 
+// The width is the maximum digit count. Only minutes and seconds
+// require the full width even when the next character is a separator.
+var formattedDateNumbers = map[byte]struct {
+	width   int
+	iso     bool
+	missing string
+}{
+	'Y': {4, false, "A four digit year could not be found"},
+	'm': {2, false, "A two digit month could not be found"},
+	'd': {2, false, "A two digit day could not be found"},
+	'H': {2, false, "A two digit hour could not be found"},
+	'M': {2, false, "A two digit minute could not be found"},
+	'S': {2, false, "A two digit second could not be found"},
+	'L': {3, false, "A three digit millisecond could not be found"},
+	'j': {3, false, "A three digit day-of-year could not be found"},
+	'G': {4, true, "A four digit ISO year could not be found"},
+	'V': {2, true, "A two digit ISO week could not be found"},
+	'u': {1, true, "A single digit day of week could not be found"},
+}
+
 // parseFormattedDate reads a validated format directly so literal digits,
 // zero-based day numbers and ISO week dates retain their MongoDB meanings.
 func parseFormattedDate(s, format string, loc *time.Location) (time.Time, error) {
@@ -1019,22 +1039,30 @@ func parseFormattedDate(s, format string, loc *time.Location) (time.Time, error)
 			}
 			s = s[n:]
 		default:
-			width := 2
-			switch code {
-			case 'G', 'Y':
-				width = 4
-			case 'L', 'j':
-				width = 3
-			case 'u':
-				width = 1
+			field := formattedDateNumbers[code]
+			pos, first := len(original)-len(s), s[0]
+			// The scanner resumes at the next digit. ISO week fields
+			// allow this prefix without an unexpected-data diagnostic.
+			for len(s) > 0 && (s[0] < '0' || s[0] > '9') {
+				s = s[1:]
 			}
-			n := 0
-			for n < len(s) && n < width && s[n] >= '0' && s[n] <= '9' {
+			if len(original)-len(s) != pos && !field.iso {
+				issues.add(pos, "Unexpected data found.", first)
+			}
+			if code == 'j' {
+				if _, ok := parts['Y']; !ok {
+					issues.add(pos, "A 'day of year' can only come after a year has been found", first)
+				}
+			}
+			n, v := 0, 0
+			for n < len(s) && n < field.width && s[n] >= '0' && s[n] <= '9' {
+				v = v*10 + int(s[n]-'0')
 				n++
 			}
-			v, err := strconv.Atoi(s[:n])
-			if err != nil {
-				return time.Time{}, invalid
+			if n == 0 || n < 2 && (code == 'M' || code == 'S') {
+				issues.add(pos, field.missing, first)
+				s = s[n:]
+				continue
 			}
 			if code == 'L' {
 				for k := n; k < 3; k++ {

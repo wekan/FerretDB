@@ -2752,6 +2752,17 @@ January 5, 2021 at 09:34:05.321 UTC. Offsets such as `+05`, `+530` and
 weeks and offset minutes cause conversion error 241 unless handled by
 `onError` in `$dateFromString` or `$convert`.
 
+In an explicit `$dateFromString` format, `%H` accepts one or two digits.
+Both `%M` and `%S` require exactly two. With `%Y-%m-%dT%H:%M:%S.%L`,
+`2024-01-02T1:02:03.4` represents 01:02:03.400 UTC by default. A one-digit
+minute or second triggers `onError` if supplied.
+
+A nondigit prefix on a numeric calendar or clock field causes a conversion
+error. The parser scans ahead for digits to report subsequent errors in
+order. ISO week fields (`%G`, `%V`, `%u`) skip such prefixes, so
+`x2024-x01-x2` with `%G-%V-%u` resolves to January 2, 2024. The ordinal
+day `%j` must follow a parsed year `%Y`.
+
 For a clock in `%H:%M:%S` format, the hour must be 00 through 23 and
 minutes and seconds must be 00 through 59. For example, the following
 expression returns `"invalid timestamp"` because the seconds field is 60.
