@@ -132,6 +132,10 @@ type NewOpts struct {
 	// Without it they are removed and filtered in Go only.
 	NestedPushdownSuperset bool
 
+	// NestedLookupPushdown supports dotted foreign equality and membership
+	// reads without enabling arbitrary dotted query predicates.
+	NestedLookupPushdown bool
+
 	// VectorPrefilterPushdown enables ordinary indexed predicates for vector candidates.
 	VectorPrefilterPushdown bool
 

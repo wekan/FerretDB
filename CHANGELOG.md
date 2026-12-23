@@ -2,7 +2,7 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Upcoming FerretDB release
+## [v1.140.0](https://github.com/wekan/FerretDB/releases/tag/v1.140.0) (2026-12-23)
 
 - Filter Decimal128 candidates for correlated `$lookup` ranges on SQLite,
   PostgreSQL, MySQL and MariaDB without converting decimals to doubles.

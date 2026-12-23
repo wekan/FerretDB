@@ -358,6 +358,10 @@ func prepareWhereClauseWith(sqlFilters *types.Document, opts whereOptions) (stri
 		case err == nil:
 			// Handle dot notation
 			if path.Len() > 1 {
+				if clause, bindings, ok := dottedMembership(path.Slice(), rootVal); ok {
+					filters = append(filters, clause)
+					args = append(args, bindings...)
+				}
 				continue
 			}
 		case errors.As(err, &pe):
@@ -532,12 +536,52 @@ func prepareWhereClauseWith(sqlFilters *types.Document, opts whereOptions) (stri
 // maxJSONInValues is the longest $in list compared with JSON functions.
 const maxJSONInValues = 32
 
+// dottedMembership narrows simple equalities and $in. A JSON path
+// cannot traverse every array element, so retain every prefix array.
+func dottedMembership(parts []string, value any) (string, []any, bool) {
+	var terms *types.Array
+	switch v := value.(type) {
+	case *types.Document:
+		if v.Len() != 1 {
+			return "", nil, false
+		}
+		raw, _ := v.Get("$in")
+		terms, _ = raw.(*types.Array)
+		if terms == nil {
+			return "", nil, false
+		}
+	case string, types.ObjectID, bool:
+		terms = must.NotFail(types.NewArray(v))
+	default:
+		return "", nil, false
+	}
+	path := jsonPath(parts[0])
+	var prefixes []any
+	for _, part := range parts[1:] {
+		if strings.Trim(part, "0123456789") == "" {
+			return "", nil, false
+		}
+		prefixes = append(prefixes, path)
+		path += jsonPath(part)[1:]
+	}
+	clause, args, ok := filterInPath(path, false, terms)
+	if !ok {
+		return "", nil, false
+	}
+	guard := " OR JSON_TYPE(JSON_EXTRACT(" + metadata.DefaultColumn + ", ?)) = 'ARRAY'"
+	return "(" + clause + strings.Repeat(guard, len(prefixes)) + ")", append(args, prefixes...), true
+}
+
 // filterIn pushes down {field: {$in: [...]}} as JSON_CONTAINS for one value, one
 // JSON_OVERLAPS for a few, or a plain IN of the unquoted value for many strings,
 // plus, for a `null` element, a null-or-missing arm. A SUPERSET; the Go filter
 // re-applies the exact $in. Returns ok=false when any element has no safe arm
 // (nested doc/array/binary/regex/Timestamp), or for a long list of non-strings.
 func filterIn(k string, arr *types.Array) (string, []any, bool) {
+	return filterInPath(jsonPath(k), k == "_id", arr)
+}
+
+func filterInPath(path string, id bool, arr *types.Array) (string, []any, bool) {
 	var arms []string
 	var args []any
 	var values []string
@@ -581,9 +625,9 @@ func filterIn(k string, arr *types.Array) (string, []any, bool) {
 		arms = append(arms, fmt.Sprintf(
 			`(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) IN (%[2]s) OR JSON_TYPE(JSON_EXTRACT(%[1]s, ?)) = 'ARRAY')`,
 			metadata.DefaultColumn, placeholders))
-		args = append(args, jsonPath(k))
+		args = append(args, path)
 		args = append(args, plain...)
-		args = append(args, jsonPath(k))
+		args = append(args, path)
 		values = nil
 	} else if len(values) > maxJSONInValues {
 		// A long list of anything else is left to the Go filter: one JSON
@@ -600,26 +644,26 @@ func filterIn(k string, arr *types.Array) (string, []any, bool) {
 	case 0:
 	case 1:
 		arms = append(arms, fmt.Sprintf(`JSON_CONTAINS(JSON_EXTRACT(%s, ?), JSON_EXTRACT(?, '$'), '$')`, metadata.DefaultColumn))
-		args = append(args, jsonPath(k), values[0])
+		args = append(args, path, values[0])
 	default:
 		arms = append(arms, fmt.Sprintf(`JSON_OVERLAPS(JSON_EXTRACT(%s, ?), JSON_EXTRACT(?, '$'))`, metadata.DefaultColumn))
-		args = append(args, jsonPath(k), "["+strings.Join(values, ",")+"]")
+		args = append(args, path, "["+strings.Join(values, ",")+"]")
 	}
 
 	if hasNumber {
-		if k != "_id" {
+		if !id {
 			arms = append(arms, fmt.Sprintf(`JSON_TYPE(JSON_EXTRACT(%s, ?)) = 'ARRAY'`, metadata.DefaultColumn))
-			args = append(args, jsonPath(k))
+			args = append(args, path)
 		}
 		// JSON membership does not equate Decimal128's hexadecimal storage with numbers.
 		arms = append(arms, fmt.Sprintf(`(JSON_TYPE(JSON_EXTRACT(%[1]s, ?)) = 'STRING' AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?))) = 32)`, metadata.DefaultColumn))
-		args = append(args, jsonPath(k), jsonPath(k))
+		args = append(args, path, path)
 	}
 	if hasNull {
 		arms = append(arms, fmt.Sprintf(
 			`(JSON_EXTRACT(%[1]s, ?) IS NULL OR JSON_CONTAINS(JSON_EXTRACT(%[1]s, ?), 'null', '$'))`,
 			metadata.DefaultColumn))
-		args = append(args, jsonPath(k), jsonPath(k))
+		args = append(args, path, path)
 	}
 
 	if len(arms) == 0 {

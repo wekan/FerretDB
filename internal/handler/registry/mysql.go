@@ -50,6 +50,7 @@ func init() {
 			StateProvider: opts.StateProvider,
 
 			DisablePushdown:         opts.DisablePushdown,
+			NestedLookupPushdown:    true,
 			EnableNestedPushdown:    opts.EnableNestedPushdown,
 			VectorPrefilterPushdown: true,
 			CappedCleanupPercentage: opts.CappedCleanupPercentage,

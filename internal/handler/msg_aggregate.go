@@ -642,7 +642,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		bindingStats = stageStats[len(stageStats)-len(collStatsDocuments):]
 	}
 	lookupPushdown := func(field string) bool {
-		return !h.DisablePushdown && !common.HasReadCollation(ctx) && (h.NestedPushdownSuperset || !strings.ContainsRune(field, '.'))
+		return !h.DisablePushdown && !common.HasReadCollation(ctx) && (h.NestedPushdownSuperset || h.NestedLookupPushdown || !strings.ContainsRune(field, '.'))
 	}
 	if err = stages.BindForeignDocuments(ctx, collStatsDocuments, bindingStats, lookupPushdown, func(ctx context.Context, name string, search *stages.VectorSearch, params *backends.QueryParams) (*backends.QueryResult, error) {
 		if search.HasNativeCandidates() {

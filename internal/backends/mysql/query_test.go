@@ -127,11 +127,15 @@ func TestPrepareWhereClause(t *testing.T) {
 			expected: whereContain,
 		},
 		"IDDotNotation": {
-			filter: must.NotFail(types.NewDocument("_id.doc", "foo")),
+			filter:   must.NotFail(types.NewDocument("_id.doc", "foo")),
+			expected: ` WHERE ((JSON_CONTAINS(JSON_EXTRACT(_ferretdb_sjson, ?), JSON_EXTRACT(?, '$'), '$')) OR JSON_TYPE(JSON_EXTRACT(_ferretdb_sjson, ?)) = 'ARRAY')`,
+			args:     []any{`$."_id"."doc"`, `"foo"`, `$."_id"`},
 		},
 
 		"DotNotation": {
-			filter: must.NotFail(types.NewDocument("v.doc", "foo")),
+			filter:   must.NotFail(types.NewDocument("v.doc", "foo")),
+			expected: ` WHERE ((JSON_CONTAINS(JSON_EXTRACT(_ferretdb_sjson, ?), JSON_EXTRACT(?, '$'), '$')) OR JSON_TYPE(JSON_EXTRACT(_ferretdb_sjson, ?)) = 'ARRAY')`,
+			args:     []any{`$."v"."doc"`, `"foo"`, `$."v"`},
 		},
 		"DotNotationArrayIndex": {
 			filter: must.NotFail(types.NewDocument("v.arr.0", "foo")),

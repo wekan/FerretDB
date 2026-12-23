@@ -614,6 +614,11 @@ func containsNUL(value any) bool {
 func filterInIndexed(p *metadata.Placeholder, field string, arr *types.Array) (string, []any, bool) {
 	expr := metadata.DefaultColumn + `->` + quoteLiteral(field)
 
+	return filterInExpression(p, expr, field == "_id", arr)
+}
+
+// filterInExpression preserves array and numeric alternatives at the leaf.
+func filterInExpression(p *metadata.Placeholder, expr string, id bool, arr *types.Array) (string, []any, bool) {
 	var placeholders []string
 	var args []any
 	hasNumber := false
@@ -645,7 +650,7 @@ func filterInIndexed(p *metadata.Placeholder, field string, arr *types.Array) (s
 	if len(placeholders) > 0 {
 		arms = append(arms, fmt.Sprintf(`%s IN (%s)`, expr, strings.Join(placeholders, ", ")))
 
-		if field != "_id" {
+		if !id {
 			contains := make([]string, len(placeholders))
 			for i, ph := range placeholders {
 				contains[i] = fmt.Sprintf(`%s @> %s`, expr, arrayOperand(args[i], ph))
@@ -658,7 +663,7 @@ func filterInIndexed(p *metadata.Placeholder, field string, arr *types.Array) (s
 
 	if hasNumber {
 		// An array may contain an encoded decimal at any position.
-		if field != "_id" {
+		if !id {
 			arms = append(arms, fmt.Sprintf(`jsonb_typeof(%s) = 'array'`, expr))
 		}
 		// Decimal128 is encoded as a JSON string containing 32 hex digits.
@@ -680,54 +685,16 @@ func filterIn(p *metadata.Placeholder, key any, keyOperator string, arr *types.A
 		return filterInIndexed(p, field, arr)
 	}
 
-	// Leave dotted membership on encoded strings to the BSON matcher.
-	for i := range arr.Len() {
-		if containsNUL(must.NotFail(arr.Get(i))) {
-			return "", nil, false
-		}
-	}
-
-	var arms []string
-	var args []any
-	hasNull := false
-
-	for i := 0; i < arr.Len(); i++ {
-		e := must.NotFail(arr.Get(i))
-
-		switch ev := e.(type) {
-		case types.NullType:
-			hasNull = true
-
-		case string, types.ObjectID, float64, bool, int32, int64, time.Time:
-			// One containment arm, exactly like filterEqual's default (the @> form).
-			arms = append(arms, fmt.Sprintf(
-				`%[1]s%[2]s%[3]s @> %[4]s`, metadata.DefaultColumn, keyOperator, p.Next(), p.Next()))
-
-			switch ev.(type) {
-			case string, types.ObjectID, time.Time:
-				args = append(args, key, string(must.NotFail(sjson.MarshalJSONBValue(e))))
-			default:
-				args = append(args, key, e)
-			}
-
-		default:
-			// nested doc/array/binary/regex/Timestamp: no safe arm -> leave to Go.
-			return "", nil, false
-		}
-	}
-
-	if hasNull {
-		arms = append(arms, fmt.Sprintf(
-			`(%[1]s%[2]s%[3]s IS NULL OR %[1]s%[2]s%[4]s = 'null'::jsonb OR %[1]s%[2]s%[4]s @> '[null]'::jsonb)`,
-			metadata.DefaultColumn, keyOperator, p.Next(), p.Next()))
-		args = append(args, key, key)
-	}
-
-	if len(arms) == 0 {
+	// Keep the path bound as text[] and use the same BSON alternatives
+	// as a top-level field. prepareWhereClause also retains prefix arrays.
+	next := *p
+	expr := "(" + metadata.DefaultColumn + "#>" + next.Next() + "::text[])"
+	where, args, ok := filterInExpression(&next, expr, false, arr)
+	if !ok {
 		return "", nil, false
 	}
-
-	return "(" + strings.Join(arms, " OR ") + ")", args, true
+	*p = next
+	return where, append([]any{key}, args...), true
 }
 
 // numericBoundPG returns the numeric argument for a range bound that sjson stores as

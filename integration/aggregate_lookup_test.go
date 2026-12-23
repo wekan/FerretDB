@@ -1448,3 +1448,68 @@ func TestAggregateLookupExprRangeTypes(t *testing.T) {
 		require.ElementsMatch(t, tc.want, got, tc.op)
 	}
 }
+
+// TestAggregateLookupDottedCandidates keeps arrays at every path prefix
+// and checks numeric alternatives at the leaf.
+func TestAggregateLookupDottedCandidates(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection(local.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	decimal, err := primitive.ParseDecimal128("2.50")
+	require.NoError(t, err)
+	code := func(v any) bson.D { return bson.D{{"code", v}} }
+	parts := func(v any) bson.D { return bson.D{{"parts", v}} }
+	var docs []any
+	for i, v := range []any{
+		parts(code("x")), parts(code(bson.A{"x"})), bson.A{parts(code("x"))}, parts(bson.A{code("x")}),
+		parts(code("other")), parts(code(decimal)), parts(code(2.5)), parts(code(3)), parts(code(false)),
+	} {
+		docs = append(docs, bson.D{{"_id", i}, {"meta", v}})
+	}
+	_, err = foreign.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	const field = "meta.parts.code"
+	_, err = foreign.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{field, 1}}})
+	require.NoError(t, err)
+	_, err = local.InsertOne(ctx, bson.D{{"key", "x"}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		key  any
+		ids  []int32
+	}{
+		{"String", "x", []int32{0, 1, 2, 3}},
+		{"Mixed", bson.A{"x", decimal, false}, []int32{0, 1, 2, 3, 5, 6, 8}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := local.UpdateOne(ctx, bson.D{}, bson.D{{"$set", bson.D{{"key", tc.key}}}})
+			require.NoError(t, err)
+			for _, sub := range []bool{false, true} {
+				join := bson.D{{"from", foreign.Name()}, {"localField", "key"}, {"foreignField", field}, {"as", "joined"}}
+				if sub {
+					join = append(join, bson.E{Key: "pipeline", Value: bson.A{bson.D{{"$match", bson.D{}}}}})
+				}
+				pipeline := bson.A{bson.D{{"$lookup", join}}}
+				cursor, err := local.Aggregate(ctx, pipeline)
+				require.NoError(t, err)
+				var rows []struct{ Joined []bson.M }
+				require.NoError(t, cursor.All(ctx, &rows))
+				require.Len(t, rows, 1)
+				var got []int32
+				for _, doc := range rows[0].Joined {
+					got = append(got, doc["_id"].(int32))
+				}
+				require.ElementsMatch(t, tc.ids, got)
+				if setup.PushdownDisabled() || !(setup.IsPostgreSQL(t) || setup.IsMySQL(t) || setup.IsSQLStore(t)) {
+					continue
+				}
+				cmd := bson.D{{"aggregate", local.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+				var plan struct{ Stages []bson.M }
+				require.NoError(t, local.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&plan))
+				require.Len(t, plan.Stages, 1)
+				require.EqualValues(t, len(tc.ids), plan.Stages[0]["nCandidatesRead"], "pipeline=%v", sub)
+			}
+		})
+	}
+}
