@@ -140,6 +140,8 @@ type QueryPlanStats struct {
 	DecodedFields []string
 	// SingleIndex retains the key pattern only for a single reported access path.
 	SingleIndex *IndexInfo
+	// UnionIndexes retains distinct access paths only for a confirmed index union.
+	UnionIndexes []IndexInfo
 	// LookupFilter excludes conditions proven to run after the index read.
 	LookupFilter *types.Document
 	// KeyPerCandidate marks a confirmed lookup where every logical key hit

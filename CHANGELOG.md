@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Count logical keys across confirmed ordinary index unions for reads,
+  aggregation sources and writes on SQLite, PostgreSQL, MySQL and MariaDB.
+  MySQL and MariaDB can use indexed scalar `$or` branches even when the
+  collection has no multikey side tables.
+
 - Report per-batch `keysExamined` for `returnKey` and `$meta: "indexKey"`
   queries that scan multiple ordinary indexes for `$or`. Count distinct
   matching keys within each scan before removing duplicate documents.

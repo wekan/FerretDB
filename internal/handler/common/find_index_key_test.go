@@ -400,3 +400,29 @@ func TestProfileFindKeysHashBounds(t *testing.T) {
 		require.Equal(t, 1, hits)
 	}
 }
+
+func TestProfileFindKeysUnion(t *testing.T) {
+	doc := func(k string, v any) *types.Document { return must.NotFail(types.NewDocument(k, v)) }
+	arr := func(v ...any) *types.Array { return must.NotFail(types.NewArray(v...)) }
+	indexes := []backends.IndexInfo{
+		{Name: "tags", Key: []backends.IndexKeyPair{{Field: "tags"}}},
+		{Name: "state", Key: []backends.IndexKeyPair{{Field: "state"}}},
+	}
+	filter := doc("$or", arr(doc("tags", "a"), doc("state", "open"), doc("tags", doc("$in", arr("a", "b")))))
+	filters := ProfileUnionFilters(filter, indexes)
+	require.Len(t, filters, 2)
+	row := must.NotFail(types.NewDocument("tags", arr("a", "a", "b", "c"), "state", "open"))
+	for i, want := range []int{2, 1} {
+		count := FindKeyCounter(&FindParams{Filter: filters[i]}, &indexes[i], nil)
+		require.NotNil(t, count)
+		got, err := count(t.Context(), row)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	// Uncovered predicates, unused indexes and ambiguous prefixes must
+	// leave the counter unknown.
+	require.Nil(t, ProfileUnionFilters(doc("$or", arr(doc("tags", "a"), doc("other", int32(1)))), indexes))
+	require.Nil(t, ProfileUnionFilters(doc("$or", arr(doc("tags", "a"), doc("tags", "b"))), indexes))
+	extra := backends.IndexInfo{Name: "tags_rank", Key: []backends.IndexKeyPair{{Field: "tags"}, {Field: "rank"}}}
+	require.Nil(t, ProfileUnionFilters(filter, append(indexes, extra)))
+}

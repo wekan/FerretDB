@@ -71,13 +71,15 @@ func queryPlanIndexes(data []byte, indexes []metadata.IndexInfo, table string, p
 	// keys before the document iterator sees them.
 	var residual bool
 	var scans int
-	var bitmapOr bool
+	var bitmapOr, bitmapAnd bool
+	var paths []backends.IndexInfo
 	var bitmapIndex string
 	sameBitmap := true
 	var visit func(queryPlanNode)
 	visit = func(node queryPlanNode) {
 		bitmapOr = bitmapOr || node.Kind == "BitmapOr"
 		if node.Kind == "BitmapAnd" {
+			bitmapAnd = true
 			sameBitmap = false
 		}
 		residual = residual || node.Filter != ""
@@ -94,6 +96,9 @@ func queryPlanIndexes(data []byte, indexes []metadata.IndexInfo, table string, p
 		if index, ok := names[node.Index]; ok {
 			info := index.BackendInfo()
 			stats.AddIndex(info)
+			if node.Kind == "Bitmap Index Scan" && node.Condition != "" {
+				paths = append(paths, info)
+			}
 			lookup := params.ProfileLookup(info, func(extra *types.Document) bool {
 				var placeholder metadata.Placeholder
 				where, _, err := prepareWhereClause(&placeholder, extra)
@@ -116,6 +121,11 @@ func queryPlanIndexes(data []byte, indexes []metadata.IndexInfo, table string, p
 		}
 	}
 	visit(*statements[0].Plan)
+	// Heap filters can recheck scalar and array arms of the same predicate.
+	// The profiler requires every branch to map to a complete index prefix.
+	if bitmapOr && !bitmapAnd && len(paths) > 1 && len(paths) == len(used) {
+		stats.UnionIndexes = paths
+	}
 	// A compound hash prefix may be a separate SQL filter (for example
 	// numeric equality with a decimal fallback). The caller verifies the
 	// whole filter was consumed and rechecks the prefix before counting.

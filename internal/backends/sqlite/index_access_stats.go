@@ -48,6 +48,11 @@ func planDecodeFields(params *backends.QueryParams) []string {
 	if stats == nil {
 		return fields
 	}
+	if len(stats.UnionIndexes) > 1 && params.DistinctField == "" && !params.OnlyRecordIDs {
+		// A branch may need trailing keys or partial membership fields
+		// that the result projection omits.
+		fields = nil
+	}
 	if idx := stats.SingleIndex; idx != nil && len(fields) > 0 && params.DistinctField == "" && !params.OnlyRecordIDs {
 		if idx.PartialFilterExpression != nil {
 			// Membership can depend on arbitrary non-key paths.
@@ -76,7 +81,8 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 	defer rows.Close()
 	seen := make(map[string]bool)
 	searches := 0
-	var hashScan bool
+	var hashScan, union bool
+	var paths []backends.IndexInfo
 	indexes := make([]string, 0)
 	for rows.Next() {
 		var id, parent, unused int
@@ -84,6 +90,7 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
 			return nil
 		}
+		union = union || detail == "MULTI-INDEX OR"
 		target, usage, found := strings.Cut(detail, " USING ")
 		if !found {
 			if stats != nil && detail == "SCAN "+meta.TableName && stats.Summary == "" {
@@ -112,6 +119,9 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 				if stats != nil {
 					if info, err := index.BackendInfo(); err == nil {
 						stats.AddIndex(info)
+						if union {
+							paths = append(paths, info)
+						}
 						// SQLite can scan the hinted index for a numeric prefix
 						// because the SQL predicate includes all decimal spellings.
 						// The BSON prefix check yields exact logical hits in either case.
@@ -157,6 +167,9 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 			stats.Summary = ""
 		}
 		return nil
+	}
+	if len(paths) > 1 && len(paths) == len(indexes) {
+		stats.UnionIndexes = paths
 	}
 	if stats != nil && searches != 1 && stats.HashPrefix == nil && !hashScan {
 		stats.KeyPerCandidate = false

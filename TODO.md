@@ -96,9 +96,8 @@ newest push, and the platforms each test image publishes from its registry.
   remaining command authorization including cross-database renames, and concurrent
   role changes across server processes.
 
-- Extend `profile` key counts for ordinary secondary indexes to
-  unions spanning multiple indexes outside the explicit branch scans
-  used by `returnKey` and `$meta: "indexKey"`.
+- Extend `profile` key counts to unions with ambiguous index prefixes,
+  mixed hashed and ordinary branches, and backend index intersections.
   Resolve multikey bounds for union groups that share array paths.
   Verify automatic hash plans on remote shared SQL services.
   Measure keys discarded by SQL filters when storage statistics permit.

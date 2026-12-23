@@ -71,6 +71,16 @@ func TestMultikeyWhere(t *testing.T) {
 	perm := metadata.QuoteIdent(metadata.SafeColumnName("permission"))
 	assert.Equal(t, "("+side+" OR ("+perm+" = ? OR "+perm+" LIKE '[%'))", cond)
 	assert.Equal(t, []any{`"u1"`, `"public"`}, args)
+	// A standalone union can use ordinary generated columns without
+	// a ready side table. An uncovered arm must disable the whole narrowing.
+	unavailable := func(string) bool { return false }
+	cond, args = multikeyWhere("db", meta, unavailable, doc("$or", arr(doc("permission", "public"), doc("type", "board"))))
+	assert.Contains(t, cond, perm+" = ?")
+	assert.Contains(t, cond, metadata.QuoteIdent(metadata.SafeColumnName("type"))+" = ?")
+	assert.Equal(t, []any{`"public"`, `"board"`}, args)
+	cond, args = multikeyWhere("db", meta, unavailable, doc("$or", arr(doc("permission", "public"), doc("other", "board"))))
+	assert.Empty(t, cond)
+	assert.Empty(t, args)
 	meta.Indexes = meta.Indexes[:len(meta.Indexes)-1]
 
 	// Inside an $and, the same.

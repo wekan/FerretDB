@@ -141,6 +141,7 @@ func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...
 			continue
 		}
 		keys := []string{physical}
+		var paths []backends.IndexInfo
 		if access, _ := row.Get("type"); access == "index_merge" {
 			keys = strings.Split(physical, ",")
 		}
@@ -148,6 +149,9 @@ func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...
 			if index, ok := names[physical]; ok {
 				info := index.BackendInfo()
 				stats.AddIndex(info)
+				if len(keys) > 1 {
+					paths = append(paths, info)
+				}
 				access, _ := row.Get("type")
 				equality := access == "const" || access == "ref" || access == "eq_ref" || query.hashEquality && (access == "range" || access == "ref_or_null" || access == "index")
 				matchingIndex := info.Name == backends.DefaultIndexName || query.hashEquality && query.hashedIndex.Index == physical
@@ -185,6 +189,12 @@ func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...
 				used = append(used, index.Name)
 				delete(names, physical)
 			}
+		}
+		extra, _ := row.Get("Extra")
+		description, _ := extra.(string)
+		union := strings.Contains(description, "Using union(") || strings.Contains(description, "Using sort_union(")
+		if rows.Len() == 1 && len(paths) > 1 && len(paths) == len(keys) && union && !strings.Contains(description, "intersect(") {
+			stats.UnionIndexes = paths
 		}
 	}
 	return used

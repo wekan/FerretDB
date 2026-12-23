@@ -3124,3 +3124,46 @@ func TestCatalogRolePrivileges(t *testing.T) {
 		require.NotContains(t, result.Cursor.NextBatch[0], "private")
 	}
 }
+
+// TestProfilerUnionKeys counts logical entries before SQL merges matching rows.
+func TestProfilerUnionKeys(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) {
+		t.Skip("requires ordinary index union plans")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	docs := []any{bson.M{"a": "blue", "b": "red"}, bson.M{"a": "blue"}, bson.M{"b": "red"}}
+	for i := 0; i < 512; i++ {
+		docs = append(docs, bson.M{"a": fmt.Sprint(i), "b": fmt.Sprint(i)})
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	for _, field := range []string{"a", "b"} {
+		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{field, 1}}})
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	filter := bson.M{"$or": bson.A{bson.M{"a": "blue"}, bson.M{"b": "red"}}}
+	cur, err := c.Find(ctx, filter)
+	require.NoError(t, err)
+	var got []bson.M
+	require.NoError(t, cur.All(ctx, &got))
+	require.Len(t, got, 3)
+	cur, err = c.Aggregate(ctx, mongo.Pipeline{{{"$match", filter}}})
+	require.NoError(t, err)
+	got = nil
+	require.NoError(t, cur.All(ctx, &got))
+	require.Len(t, got, 3)
+	result, err := c.UpdateMany(ctx, filter, bson.M{"$set": bson.M{"seen": true}})
+	require.NoError(t, err)
+	require.EqualValues(t, 3, result.MatchedCount)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	cur, err = db.Collection("system.profile").Find(ctx, bson.M{})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 3)
+	for _, row := range rows {
+		require.EqualValues(t, 4, row["keysExamined"], "%v", row)
+	}
+}

@@ -51,7 +51,8 @@ func multikeyWhere(dbName string, meta *metadata.Collection, ready func(string) 
 		}
 	}
 
-	if len(arrays) == 0 {
+	// A standalone union of indexed scalar predicates needs no side table.
+	if len(arrays) == 0 && (filter.Len() != 1 || !filter.Has("$or")) {
 		return "", nil
 	}
 
@@ -170,6 +171,10 @@ func (m *multikey) or(v any) (string, []any, bool) {
 
 	var args []any
 
+	if allIDs && len(m.arrays) == 0 {
+		// Leave pure ID lookups to the existing primary key planner.
+		return "", nil, false
+	}
 	if allIDs {
 		selects := make([]string, len(arms))
 		for i, a := range arms {

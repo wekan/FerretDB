@@ -452,6 +452,21 @@ These logical counts describe the candidates consumed before projection,
 skip and limit. A blocking sort can consume all candidates in the first
 batch even if it returns just one document.
 
+SQLite, PostgreSQL, MySQL and MariaDB can merge results from multiple
+ordinary indexes for a single `$or` query. When the storage plan confirms
+a union and each branch maps to exactly one index prefix, the profiler
+counts distinct matching keys separately for each index. For example,
+if two documents match `{ a: "blue" }`, two match `{ b: "red" }` and one
+matches both, the union examines four keys and returns three documents.
+Overlapping alternatives on the same index count a matching entry once.
+SQLite can decode entire documents for this accounting even when the
+projection needs fewer fields.
+
+This also applies to indexed aggregation and write inputs. If multiple
+indexes could serve the same branch or a branch lacks usable bounds,
+the profiler omits the union count. The optimizer can choose a collection
+scan instead, which reports zero keys.
+
 Supported scans include an unfiltered index traversal, explicit `min`
 and `max` bounds with or without a filter, and scalar equalities,
 `$in` lists or ranges on distinct top-level paths of a confirmed index. A range

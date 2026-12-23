@@ -1326,6 +1326,59 @@ func CollatedKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []stri
 	}
 }
 
+// ProfileUnionFilters assigns each alternative to a unique index prefix.
+// Group overlapping intervals before counting so an index entry contributes
+// once even if multiple alternatives match it.
+func ProfileUnionFilters(filter *types.Document, indexes []backends.IndexInfo) []*types.Document {
+	budget := profileExpansionLimit
+	alternatives := profileAlternatives(filter, &budget)
+	if len(indexes) < 2 || len(alternatives) < len(indexes) || budget < 0 || len(alternatives) > profileExpansionLimit {
+		return nil
+	}
+	groups := make([]*types.Array, len(indexes))
+	for _, branch := range alternatives {
+		normalized := types.MakeDocument(branch.Len())
+		if !collectProfileBounds(branch, normalized) || normalized.Len() == 0 {
+			return nil
+		}
+		selected := -1
+		for i, index := range indexes {
+			if normalized.Len() > len(index.Key) {
+				continue
+			}
+			matches := true
+			for _, k := range index.Key[:normalized.Len()] {
+				if !normalized.Has(k.Field) {
+					matches = false
+					break
+				}
+			}
+			if !matches {
+				continue
+			}
+			if selected != -1 {
+				return nil
+			}
+			selected = i
+		}
+		if selected < 0 {
+			return nil
+		}
+		if groups[selected] == nil {
+			groups[selected] = types.MakeArray(1)
+		}
+		groups[selected].Append(normalized)
+	}
+	filters := make([]*types.Document, len(groups))
+	for i, group := range groups {
+		if group == nil {
+			return nil
+		}
+		filters[i] = must.NotFail(types.NewDocument("$or", group))
+	}
+	return filters
+}
+
 // FindKeyCounter measures ordinary index entries before the result filter,
 // projection and skip. Reject plans with predicates that could discard keys
 // inside storage before they reach the profiler.

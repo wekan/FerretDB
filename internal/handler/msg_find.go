@@ -226,7 +226,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		} else if reads.plan.LookupFilter != nil {
 			measured.Filter = reads.plan.LookupFilter
 		}
-		if count := profileKeyCounter(&measured, reads.plan.SingleIndex, reads.plan.DecodedFields); count != nil {
+		if count := profilePlanCounter(&measured, &reads.plan); count != nil {
 			findKeys = &cursor.KeyCount{Known: true}
 			measuredKeys = &connCtx.Value(profileReadKey{}).(*profileRead).batchKeys
 			source := queryRes.Iter

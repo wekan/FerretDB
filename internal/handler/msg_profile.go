@@ -205,6 +205,44 @@ type profiledSource struct {
 	count           func(context.Context, *types.Document) (int, error)
 }
 
+// profilePlanCounter counts a row once per matching index, even when storage
+// merges the row IDs before returning candidates.
+func profilePlanCounter(p *common.FindParams, plan *backends.QueryPlanStats) func(context.Context, *types.Document) (int, error) {
+	if len(plan.UnionIndexes) == 0 {
+		return profileKeyCounter(p, plan.SingleIndex, plan.DecodedFields)
+	}
+	filters := common.ProfileUnionFilters(p.Filter, plan.UnionIndexes)
+	if filters == nil {
+		return nil
+	}
+	var counts []func(context.Context, *types.Document) (int, error)
+	for i, filter := range filters {
+		scan := *p
+		scan.Filter = filter
+		index := &plan.UnionIndexes[i]
+		spec, _ := scan.Collation.(*types.Document)
+		if !indexCollationsEqual(index.Collation, spec) && common.FilterUsesStringComparison(filter) {
+			return nil
+		}
+		count := profileKeyCounter(&scan, index, plan.DecodedFields)
+		if count == nil {
+			return nil
+		}
+		counts = append(counts, count)
+	}
+	return func(ctx context.Context, doc *types.Document) (int, error) {
+		total := 0
+		for _, count := range counts {
+			n, err := count(ctx, doc)
+			if err != nil {
+				return 0, err
+			}
+			total += n
+		}
+		return total, nil
+	}
+}
+
 // profileKeyCounter compares private key values in index order. Keep the
 // source BSON intact for later filtering, projection and cursor batches.
 func profileKeyCounter(p *common.FindParams, index *backends.IndexInfo, decoded []string) func(context.Context, *types.Document) (int, error) {
@@ -232,12 +270,12 @@ func (s *profiledSource) Next() (struct{}, *types.Document, error) {
 	key, doc, err := s.DocumentsIterator.Next()
 	if p := s.plan; p != nil {
 		s.plan = nil
-		if p.SingleIndex != nil && p.Summary != "" && !s.qp.OnlyRecordIDs && s.qp.DistinctField == "" {
+		if (p.SingleIndex != nil || len(p.UnionIndexes) > 1) && p.Summary != "" && !s.qp.OnlyRecordIDs && s.qp.DistinctField == "" {
 			params := &common.FindParams{Filter: s.qp.Filter, Min: s.qp.Min, Max: s.qp.Max}
 			if p.LookupFilter != nil {
 				params.Filter = p.LookupFilter
 			}
-			s.count = profileKeyCounter(params, p.SingleIndex, p.DecodedFields)
+			s.count = profilePlanCounter(params, p)
 		}
 		s.qp = nil
 		switch {
