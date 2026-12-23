@@ -2,7 +2,7 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Upcoming FerretDB release
+## [v1.141.0](https://github.com/wekan/FerretDB/releases/tag/v1.141.0) (2026-12-23)
 
 - Reuse sorted constant keys for `$setUnion` and `$setIntersection`.
   Preserve the original spelling and BSON type when merging values
