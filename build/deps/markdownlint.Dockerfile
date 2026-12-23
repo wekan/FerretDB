@@ -1,1 +1,1 @@
-FROM davidanson/markdownlint-cli2:v0.24.2
+FROM davidanson/markdownlint-cli2:v0.25.0
