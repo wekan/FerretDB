@@ -434,7 +434,7 @@ func requiresProjectionInput(value any) bool {
 			return true
 		case "$size", "$in", "$allElementsTrue", "$anyElementTrue", "$convert", "$toBool", "$toDate", "$toDecimal", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString", "$toUUID",
 			"$hash", "$hexHash", "$serializeEJSON", "$deserializeEJSON", "$createObjectId", "$subtype", "$mergeObjects", "$first", "$last", "$firstN", "$lastN", "$minN", "$maxN", "$top", "$topN", "$bottom", "$bottomN",
-			"$concat", "$binarySize", "$strLenBytes", "$strLenCP", "$replaceOne", "$replaceAll", "$indexOfArray", "$indexOfBytes", "$indexOfCP", "$tsIncrement", "$tsSecond",
+			"$concat", "$concatArrays", "$binarySize", "$strLenBytes", "$strLenCP", "$replaceOne", "$replaceAll", "$indexOfArray", "$indexOfBytes", "$indexOfCP", "$tsIncrement", "$tsSecond",
 			"$substr", "$substrBytes", "$substrCP", "$strcasecmp", "$toLower", "$toUpper", "$regexMatch", "$regexFind", "$regexFindAll",
 			"$trim", "$ltrim", "$rtrim", "$abs", "$ceil", "$floor", "$exp", "$sqrt", "$ln", "$log10",
 			"$round", "$trunc", "$log", "$pow", "$add", "$subtract", "$multiply", "$mod",

@@ -37,6 +37,19 @@ position and take the last value. Keys must be strings without embedded
 null bytes. Dots and leading dollar signs are literal parts of the key.
 An empty array produces `{}`. A null or missing input returns null.
 
+## String and array concatenation
+
+The `$concat` and `$concatArrays` expressions combine adjacent constants
+before reading documents. Nested calls to the same operator can expose
+more adjacent constants. Field references keep their original positions.
+
+For example, `{ $concat: [1, "x", "$name"] }` fails with error 16702 even
+when a preceding `$match` returns no rows. In `{ $concat: [1, "$name", "x"] }`,
+the field separates the constants, so the error occurs only if a row reaches
+the expression. The corresponding array expressions use error 28664 for a
+non-array operand. Within a constant group or at runtime, evaluation stops
+at the first null or missing value and returns null.
+
 ## Set union and intersection
 
 In a projection, FerretDB flattens nested calls to the same set operator

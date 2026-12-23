@@ -2014,3 +2014,73 @@ func TestAggregateSetOperandFolding(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateConcatFolding(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"a": bson.A{1}, "s": "x", "n": nil})
+	require.NoError(t, err)
+	for _, op := range []string{"$concat", "$concatArrays"} {
+		field := "$s"
+		var part, emptyValue, ordered any = "A", "", "xAAx"
+		invalid := 16702
+		if op == "$concatArrays" {
+			field = "$a"
+			part, emptyValue, ordered = bson.A{2}, bson.A{}, bson.A{int32(1), int32(2), int32(2), int32(1)}
+			invalid = 28664
+		}
+		nested := func(args ...any) bson.M { return bson.M{op: append(bson.A{}, args...)} }
+		for _, tc := range []struct {
+			name  string
+			args  bson.A
+			want  any
+			code  int
+			early bool
+		}{
+			{"Empty", bson.A{}, emptyValue, 0, false},
+			{"Ordered", bson.A{field, part, part, field}, ordered, 0, false},
+			{"Nested", bson.A{nested(field, part), nested(part, field)}, ordered, 0, false},
+			{"Separated", bson.A{1, field, part}, nil, invalid, false},
+			{"SingleInvalid", bson.A{field, 1}, nil, invalid, false},
+			{"Prefix", bson.A{1, part, field}, nil, invalid, true},
+			{"Suffix", bson.A{field, 1, part}, nil, invalid, true},
+			{"Middle", bson.A{field, part, 1, field}, nil, invalid, true},
+			{"AdjacentNull", bson.A{field, nil, 1}, nil, 0, false},
+			{"InvalidBeforeNull", bson.A{1, nil, field}, nil, invalid, true},
+			{"DynamicNull", bson.A{"$n", 1, part}, nil, invalid, true},
+			{"NestedPrefix", bson.A{1, nested(part, field)}, nil, invalid, true},
+			{"NestedSuffix", bson.A{nested(field, 1), part}, nil, invalid, true},
+			{"NestedEmpty", bson.A{field, nested(), 1}, nil, invalid, true},
+			{"NestedValidation", bson.A{nil, nested(1, part, field)}, nil, invalid, true},
+			{"NestedShortCircuit", bson.A{nil, nested(1, field)}, nil, 0, false},
+			{"ChildErrorFirst", bson.A{1, part, field, bson.M{"$divide": bson.A{1, 0}}}, nil, 2, true},
+		} {
+			t.Run(op+"/"+tc.name, func(t *testing.T) {
+				for _, empty := range []bool{true, false} {
+					pipeline := bson.A{}
+					if empty {
+						pipeline = append(pipeline, bson.M{"$match": bson.M{"s": "absent"}})
+					}
+					pipeline = append(pipeline, bson.M{"$project": bson.M{"_id": 0, "v": bson.M{op: tc.args}}})
+					cur, err := c.Aggregate(ctx, pipeline)
+					var rows []bson.M
+					if err == nil {
+						err = cur.All(ctx, &rows)
+					}
+					if tc.code != 0 && (!empty || tc.early) {
+						var ce mongo.ServerError
+						require.ErrorAs(t, err, &ce, "empty=%v", empty)
+						require.True(t, ce.HasErrorCode(tc.code), "%v", err)
+						continue
+					}
+					require.NoError(t, err, "empty=%v", empty)
+					if empty {
+						require.Empty(t, rows)
+					} else {
+						require.Equal(t, []bson.M{{"v": tc.want}}, rows)
+					}
+				}
+			})
+		}
+	}
+}

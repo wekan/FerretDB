@@ -322,6 +322,8 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 			return foldLogicalOperands(ctx, name, conjunction.args)
 		}
 		return foldLogicalOperands(ctx, name, op.(*or).args)
+	case "$concat", "$concatArrays":
+		return foldConcat(ctx, name, value)
 	case "$setUnion", "$setIntersection":
 		return foldAssociativeSet(ctx, name, value)
 	case "$setEquals":
@@ -446,11 +448,11 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 		"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$not",
 		"$binarySize", "$bsonSize", "$subtype", "$isArray", "$isNumber", "$size", "$type",
 		"$bitNot",
-		"$allElementsTrue", "$anyElementTrue", "$arrayElemAt", "$concatArrays", "$first", "$last", "$in", "$indexOfArray",
+		"$allElementsTrue", "$anyElementTrue", "$arrayElemAt", "$first", "$last", "$in", "$indexOfArray",
 		"$range", "$reverseArray", "$setDifference", "$setIsSubset", "$slice",
 		"$arrayToObject", "$mergeObjects", "$objectToArray", "$min", "$max",
 		"$convert", "$toBool", "$toDate", "$toDecimal", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString", "$toUUID",
-		"$concat", "$indexOfBytes", "$indexOfCP", "$ltrim", "$rtrim", "$split", "$strcasecmp",
+		"$indexOfBytes", "$indexOfCP", "$ltrim", "$rtrim", "$split", "$strcasecmp",
 		"$strLenBytes", "$strLenCP", "$substr", "$substrBytes", "$substrCP", "$toLower", "$toUpper", "$trim",
 		"$dateAdd", "$dateDiff", "$dateSubtract", "$dateTrunc",
 		"$dateFromParts", "$dateFromString", "$dateToParts", "$dateToString",
@@ -466,6 +468,87 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 		}
 	}
 	return folded, false, nil
+}
+
+// foldConcat combines adjacent constants without reordering field reads.
+// Optimize children first so their errors precede errors in the parent.
+func foldConcat(ctx context.Context, name string, expr *types.Document) (any, bool, error) {
+	type part struct {
+		value    any
+		constant bool
+	}
+	expression := func(parts []part) *types.Document {
+		args := types.MakeArray(len(parts))
+		for _, p := range parts {
+			args.Append(p.value)
+		}
+		return must.NotFail(types.NewDocument(name, args))
+	}
+	var collect func(*types.Document) ([]part, error)
+	collect = func(node *types.Document) ([]part, error) {
+		op, err := newOperatorContext(ctx, node)
+		if err != nil {
+			return nil, err
+		}
+		var args []any
+		switch op := op.(type) {
+		case *concat:
+			args = op.args
+		case *concatArrays:
+			args = op.args
+		}
+		parts := make([]part, 0, len(args))
+		for _, arg := range args {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if child, ok := arg.(*types.Document); ok && child.Len() == 1 && child.Command() == name {
+				nested, err := collect(child)
+				if err != nil {
+					return nil, err
+				}
+				parts = append(parts, nested...)
+				continue
+			}
+			value, constant, err := foldConstantValue(ctx, arg)
+			if err != nil {
+				return nil, err
+			}
+			parts = append(parts, part{value, constant})
+		}
+
+		// Evaluate even an empty call, but leave isolated constants in a
+		// mixed expression for runtime null short-circuiting.
+		out := parts[:0]
+		for start := 0; ; {
+			end := start
+			for end < len(parts) && parts[end].constant {
+				end++
+			}
+			if end-start >= 2 || end-start == len(parts) {
+				result, err := EvaluateExpressionPreservingMissingContext(ctx, expression(parts[start:end]), types.MakeDocument(0))
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, part{constantReference(result), true})
+			} else {
+				out = append(out, parts[start:end]...)
+			}
+			if end == len(parts) {
+				return out, nil
+			}
+			out = append(out, parts[end])
+			start = end + 1
+		}
+	}
+	parts, err := collect(expr)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(parts) == 1 && parts[0].constant {
+		return parts[0].value, true, nil
+	}
+	return expression(parts), false, nil
 }
 
 // foldAssociativeSet flattens nested calls to the same set operator.

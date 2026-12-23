@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Fold adjacent constants in `$concat` and `$concatArrays`, including nested
+  calls, while preserving operand order and null handling. Defer isolated
+  invalid operands in mixed expressions until a document reaches them.
+
 - Fold constant operands together in `$setUnion` and `$setIntersection`,
   including nested calls to the same operator. Evaluate field-dependent
   operands in their original order before the combined constant. This
