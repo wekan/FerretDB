@@ -63,10 +63,12 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 				return nil, err
 			}
 		}
-		if err := checkValidationBypass(connCtx, inner, destination); err != nil {
+		target, _ := inner.Get(inner.Command())
+		collection, _ := target.(string)
+		if err := checkValidationBypass(connCtx, inner, destination, collection); err != nil {
 			return nil, err
 		}
-		if write && !common.HasDatabaseRole(connCtx, destination, true) {
+		if write && !common.HasDatabaseRole(connCtx, destination, true) && !hasScopedWrite(connCtx, destination, inner) {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to explain a write")
 		}
 	}

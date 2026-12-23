@@ -1580,15 +1580,16 @@ A role string uses the account database. Use an object for another database.
 revocation is safe. Inspect `connectionStatus.authInfo.authenticatedUserRoles`
 on the user's connection or project `$$USER_ROLES.role` in a pipeline.
 
-Local accounts need a read grant or readWrite grant for ordinary queries,
-and readWrite for CRUD writes and the target
-of `$out` or `$merge`, including when explaining those stages. Changes apply
+Local accounts can use `read` for queries and `readWrite` for queries and
+writes, or use custom roles with [scoped writes](#scoped-writes) and
+[scoped reads](#scoped-reads). Changes apply
 to subsequent commands on existing connections. An empty list denies ordinary
 data access. Review existing users before upgrading.
 
-Local accounts with read access can inspect search indexes through
-`$listSearchIndexes`. Creating, updating or dropping text and vector search
-indexes requires write or database administration access. FerretDB checks
+Local accounts with read access or `listSearchIndexes` can inspect search
+indexes through `$listSearchIndexes`. Creating, updating or dropping text
+and vector search indexes requires the corresponding scoped action,
+write access or database administration access. FerretDB checks
 these grants before looking up the collection or search index.
 
 For `dataSize`, the read grant must cover the database in the supplied
@@ -1702,8 +1703,7 @@ The setup account's implicit access is outside the grant list.
 Built-in roles have no inherited authentication restrictions.
 
 Coverage is partial. Administrative operations and system namespaces have
-additional restrictions. Direct document write privileges
-and complete command and cursor authorization remain unsupported.
+additional restrictions. Command and cursor authorization remains incomplete.
 Do not use these checks as a tenant security boundary.
 
 #### Session listing privileges
@@ -1783,21 +1783,53 @@ On an application database these roles can configure the profiler, read
 [read-only aggregation](../configuration/observability.md#summarizing-profiler-records), inspect its
 statistics and indexes, and drop it after disabling profiling. Plan cache
 management and `applyOps` are outside the supported subset. The `$listSearchIndexes`
-aggregation stage still requires read access.
+aggregation stage requires read access or the `listSearchIndexes` action.
+
+#### Scoped writes
+
+A local SCRAM role can grant document writes on a single collection.
+For example, the setup account can create a role for an import job
+that inserts or updates reports without reading or deleting them.
+
+```javascript
+db.getSiblingDB("reports").runCommand({
+  createRole: "dailyImporter",
+  roles: [],
+  privileges: [{
+    resource: { db: "reports", collection: "daily" },
+    actions: ["insert", "update"]
+  }]
+})
+```
+
+| Operation | Required actions on the collection |
+| --- | --- |
+| Insert | `insert` |
+| Update | `update`, plus `insert` for an upsert |
+| Delete | `remove` |
+| `findAndModify` | `find` plus the actions for the requested update or deletion |
+| `$out` | `insert` and `remove` on the destination |
+| `$merge` | `update` unless `whenMatched` is `"fail"`, plus `insert` when `whenNotMatched` is `"insert"` (the default) |
+
+FerretDB checks the entire update command before executing its first
+statement. Even if every filter matches, one upsert requires `insert`.
+Aggregation writes also require read access to every source collection.
+Supported write explains require the same privileges as execution.
+Revocations take effect on the next command on an open connection.
 
 #### Validation bypass on writes
 
 Local `readWrite` and `readWriteAnyDatabase` grants do not include `bypassDocumentValidation`.
 Omit the option or set it to `false` on inserts, updates, deletes,
 `findAndModify` and pipelines writing through `$out` or `$merge`.
-Without a separate administration grant, requesting bypass returns Unauthorized
+Without a separate bypass or administration grant, requesting bypass returns Unauthorized
 (code 13), including when wrapped in `explain`. Explaining a CRUD write
 requires write access even when bypass is disabled.
 
 Read-only pipelines may set the flag without a separate privilege.
 The trusted setup account can request bypass for [collection validation](#collection-validation).
-A local account needs both write and administration access on the
-destination. For example, `dbAdmin` on the source and `readWrite` on
+A local account needs write permission plus either `bypassDocumentValidation`
+on the destination collection or administration access on its database. For example, `dbAdmin` on the source and `readWrite` on
 the target cannot bypass validation on a cross-database `$merge`.
 Granting `dbAdmin` on the target enables bypass for that write.
 
@@ -2245,7 +2277,7 @@ cleanup and definition deletion are separate writes.
 | Command                    | Argument                     | Status | Comments                                                  |
 | -------------------------- | ---------------------------- | ------ | --------------------------------------------------------- |
 | `createRole`               |                              | ⚠️     | Create a local SCRAM role |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog inspection and management, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog inspection and management, cursor cancellation |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
@@ -2257,7 +2289,7 @@ cleanup and definition deletion are separate writes.
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantPrivilegesToRole`    |                              | ⚠️     | Local custom roles |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog inspection and management, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog inspection and management, cursor cancellation |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantRolesToRole`         |                              | ⚠️     | Local SCRAM roles |
@@ -2266,7 +2298,7 @@ cleanup and definition deletion are separate writes.
 |                            | `comment`                    | ⚠️     |                                                           |
 | `invalidateUserCache`      |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1533) |
 | `revokePrivilegesFromRole` |                              | ⚠️     | Local custom roles |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog inspection and management, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog inspection and management, cursor cancellation |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `revokeRolesFromRole`      |                              | ⚠️     | Local SCRAM roles |
@@ -2279,7 +2311,7 @@ cleanup and definition deletion are separate writes.
 |                            | `showBuiltinRoles`           | ✅     | Lists supported built-ins for rolesInfo: 1                |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `updateRole`               |                              | ⚠️     | Replace parents, privileges or address rules |
-|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads, catalog inspection and management, cursor cancellation |
+|                            | `privileges`                 | ⚠️     | Cluster actions, scoped reads and writes, catalog inspection and management, cursor cancellation |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |

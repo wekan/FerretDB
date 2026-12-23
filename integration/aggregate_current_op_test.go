@@ -813,6 +813,103 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{privilege}}}).Err())
 	}
 	const grantCatalog, revokeCatalog = "grantPrivilegesToRole", "revokePrivilegesFromRole"
+	t.Run("ScopedAggregationWrites", func(t *testing.T) {
+		const src, dst = "role_input", "role_output"
+		_, err := db.Collection(src).InsertOne(ctx, bson.M{"_id": 1})
+		require.NoError(t, err)
+		defer db.Collection(src).Drop(ctx)
+		defer db.Collection(dst).Drop(ctx)
+		reader := client.Database(db.Name())
+		check := func(stage bson.M, allowed bool) {
+			t.Helper()
+			cmd := bson.D{{"aggregate", src}, {"pipeline", bson.A{stage}}, {"cursor", bson.M{}}}
+			for _, c := range []bson.D{{{"explain", cmd}}, cmd} {
+				err := reader.RunCommand(ctx, c).Err()
+				if allowed {
+					require.NoError(t, err)
+				} else {
+					denied(err)
+				}
+			}
+		}
+		out := bson.M{"$out": dst}
+		merge := bson.M{"$merge": dst}
+		editCatalog(grantCatalog, dst, "insert", "remove")
+		check(out, false)
+		editCatalog(grantCatalog, src, "find")
+		check(out, true)
+		check(bson.M{"$out": "other"}, false)
+		check(merge, false)
+		editCatalog(revokeCatalog, dst, "remove")
+		check(out, false)
+		editCatalog(grantCatalog, dst, "update")
+		check(merge, true)
+		editCatalog(revokeCatalog, dst, "insert")
+		check(merge, false)
+		check(bson.M{"$merge": bson.M{"into": dst, "whenNotMatched": "discard"}}, true)
+		editCatalog(revokeCatalog, dst, "update")
+		editCatalog(revokeCatalog, src, "find")
+	})
+	t.Run("ScopedWrites", func(t *testing.T) {
+		const coll = "scoped_writes"
+		reader := client.Database(db.Name())
+		target := reader.Collection(coll)
+		owner := db.Collection(coll)
+		defer owner.Drop(ctx)
+		run := func(cmd bson.D) error { return reader.RunCommand(ctx, cmd).Err() }
+		grant := func(actions ...any) { editCatalog(grantCatalog, coll, actions...) }
+		revoke := func(actions ...any) { editCatalog(revokeCatalog, coll, actions...) }
+		grant("insert")
+		_, err := target.InsertOne(ctx, bson.M{"_id": 1, "v": 0})
+		require.NoError(t, err)
+		denied(target.FindOne(ctx, bson.M{}).Err())
+		denied(run(bson.D{{"insert", "other"}, {"documents", bson.A{bson.M{"v": 1}}}}))
+		bypass := bson.D{{"insert", coll}, {"documents", bson.A{bson.M{"_id": 2}}}, {"bypassDocumentValidation", true}}
+		denied(run(bypass))
+		grant("bypassDocumentValidation")
+		require.NoError(t, run(bypass))
+		revoke("insert", "bypassDocumentValidation")
+		grant("update")
+		query := bson.M{"_id": 1}
+		change := bson.M{"$set": bson.M{"v": 1}}
+		upsert := bson.D{{"update", coll}, {"updates", bson.A{bson.M{"q": query, "u": change, "upsert": 1}}}}
+		explain := func(cmd bson.D) error { return run(bson.D{{"explain", cmd}}) }
+		denied(run(upsert))
+		denied(explain(upsert))
+		_, err = target.BulkWrite(ctx, []mongo.WriteModel{
+			mongo.NewUpdateOneModel().SetFilter(query).SetUpdate(change),
+			mongo.NewUpdateOneModel().SetFilter(bson.M{"_id": 3}).SetUpdate(change).SetUpsert(true),
+		})
+		denied(err)
+		require.NoError(t, owner.FindOne(ctx, bson.M{"_id": 1, "v": 0}).Err())
+		_, err = target.UpdateOne(ctx, query, change)
+		require.NoError(t, err)
+		fam := bson.D{{"findAndModify", coll}, {"query", query}, {"update", change}}
+		denied(run(fam))
+		denied(explain(fam))
+		grant("find")
+		require.NoError(t, run(fam))
+		require.NoError(t, explain(fam))
+		fam = append(fam, bson.E{Key: "upsert", Value: true})
+		denied(run(fam))
+		grant("insert")
+		require.NoError(t, run(fam))
+		require.NoError(t, run(upsert))
+		require.NoError(t, explain(upsert))
+		remove := bson.D{{"findandmodify", coll}, {"query", query}, {"remove", true}}
+		denied(run(remove))
+		revoke("insert", "update", "find")
+		grant("remove")
+		denied(run(remove))
+		_, err = target.DeleteOne(ctx, bson.M{"_id": 2})
+		require.NoError(t, err)
+		grant("find")
+		require.NoError(t, run(remove))
+		revoke("find", "remove")
+		count, err := owner.CountDocuments(ctx, bson.M{})
+		require.NoError(t, err)
+		require.Zero(t, count)
+	})
 	t.Run("ScopedIndexManagement", func(t *testing.T) {
 		const coll = "scoped_indexes"
 		reader := client.Database(db.Name())

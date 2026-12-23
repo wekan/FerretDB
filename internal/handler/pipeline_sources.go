@@ -102,7 +102,8 @@ func authorizeReadSources(ctx context.Context, command *types.Document) error {
 	return walkPipelineSources(ctx, pipeline, check)
 }
 
-// scopedPipelineSources returns nil for pipelines requiring more than find.
+// scopedPipelineSources checks source reads. Terminal write stages check
+// destination actions separately before opening the target.
 // Preserve a non-nil empty slice for ordinary single-collection pipelines.
 func scopedPipelineSources(ctx context.Context, pipeline *types.Array) []string {
 	sources := []string{}
@@ -111,7 +112,7 @@ func scopedPipelineSources(ctx context.Context, pipeline *types.Array) []string 
 		switch stage {
 		case "$lookup", "$graphLookup", "$unionWith":
 			sources = append(sources, collection)
-		case "$facet", "$rankFusion", "$scoreFusion", "$match", "$bucket", "$bucketAuto", "$geoNear", "$vectorSearch",
+		case "$out", "$merge", "$facet", "$rankFusion", "$scoreFusion", "$match", "$bucket", "$bucketAuto", "$geoNear", "$vectorSearch",
 			"$search", "$searchMeta", "$sort", "$skip", "$limit", "$count", "$densify", "$unset", "$unwind", "$sample",
 			"$project", "$set", "$addFields", "$sortByCount", "$fill", "$replaceRoot", "$replaceWith", "$score", "$redact",
 			"$documents", "$setWindowFields", "$group":
@@ -165,6 +166,8 @@ func (h *Handler) hasScopedRead(ctx context.Context, db string, doc *types.Docum
 	coll, _ := raw.(string)
 	var sources []string
 	switch name {
+	case "update", "delete", "findAndModify", "findandmodify":
+		return explain && hasScopedWrite(ctx, db, doc)
 	case "find", "count", "distinct":
 		return canRead(coll)
 	case "aggregate":

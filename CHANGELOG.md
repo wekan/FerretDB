@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support scoped `insert`, `update`, `remove` and `bypassDocumentValidation`
+  privileges for local SCRAM roles. Check upserts across the whole update
+  batch, require read access for `findAndModify`, and check destination
+  actions for `$out` and `$merge` during execution and explain.
+
 - Support collection-scoped creation and removal of collections and
   indexes, plus search index creation, updates and removal on custom
   SCRAM roles. Check `indexStats`, `collStats` and `listSearchIndexes`

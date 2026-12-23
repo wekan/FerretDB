@@ -49,7 +49,9 @@ func writeCommandDocument(ctx context.Context, msg *wire.OpMsg) (*types.Document
 		if err != nil {
 			return nil, err
 		}
-		if err := checkValidationBypass(ctx, doc, db); err != nil {
+		target, _ := doc.Get(doc.Command())
+		collection, _ := target.(string)
+		if err := checkValidationBypass(ctx, doc, db, collection); err != nil {
 			return nil, err
 		}
 	}

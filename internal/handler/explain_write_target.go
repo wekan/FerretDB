@@ -74,8 +74,12 @@ func (h *Handler) validateAggregationWriteTarget(ctx context.Context, stage stri
 	if err != nil {
 		return err
 	}
-	db, _ := aggregateWriteNamespace(must.NotFail(command.Get("$db")).(string), target)
-	return authorizeAggregationTarget(ctx, stage, db, command)
+	db, collection := aggregateWriteNamespace(must.NotFail(command.Get("$db")).(string), target)
+	action := "update"
+	if stage == "$out" {
+		action = "remove"
+	}
+	return authorizeAggregationTarget(ctx, stage, db, collection, command, "insert", action)
 }
 
 // aggregateWriteNamespace resolves a validated string or document target.
@@ -255,7 +259,14 @@ func (h *Handler) validateExplainMerge(ctx context.Context, spec, command, colla
 	}
 	target := must.NotFail(spec.Get("into"))
 	database, collection := aggregateWriteNamespace(must.NotFail(command.Get("$db")).(string), target)
-	if err := authorizeAggregationTarget(ctx, "$merge", database, command); err != nil {
+	var actions []string
+	if matched != "fail" {
+		actions = append(actions, "update")
+	}
+	if notMatched == "insert" {
+		actions = append(actions, "insert")
+	}
+	if err := authorizeAggregationTarget(ctx, "$merge", database, collection, command, actions...); err != nil {
 		return err
 	}
 	if len(keys) != 0 {
@@ -709,22 +720,27 @@ func invalidExplainMergeMode(field, value string) error {
 }
 
 // authorizeAggregationTarget runs before any destination metadata lookup.
-func authorizeAggregationTarget(ctx context.Context, stage, db string, command *types.Document) error {
-	if err := checkValidationBypass(ctx, command, db); err != nil {
+func authorizeAggregationTarget(ctx context.Context, stage, db, collection string, command *types.Document, actions ...string) error {
+	if err := checkValidationBypass(ctx, command, db, collection); err != nil {
 		return err
 	}
 	if err := validateAggregationWriteDatabase(stage, db); err != nil {
 		return err
 	}
-	if !common.HasDatabaseRole(ctx, db, true) {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to write "+stage+" destination in "+db)
+	if common.HasDatabaseRole(ctx, db, true) {
+		return nil
+	}
+	for _, action := range actions {
+		if !common.HasCollectionAction(ctx, db, collection, action) {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to write "+stage+" destination in "+db)
+		}
 	}
 	return nil
 }
 
 // checkValidationBypass checks the flag even for read-only pipelines. Only
 // writing commands require the privilege, including when explained.
-func checkValidationBypass(ctx context.Context, command *types.Document, destination string) error {
+func checkValidationBypass(ctx context.Context, command *types.Document, destination, collection string) error {
 	const key = "bypassDocumentValidation"
 	value, _ := command.Get(key)
 	if value == nil {
@@ -740,7 +756,8 @@ func checkValidationBypass(ctx context.Context, command *types.Document, destina
 			return err
 		}
 	}
-	if destination != "" && bypass && common.HasLocalRoleRestrictions(ctx) && !common.HasDatabaseAdmin(ctx, destination) {
+	if destination != "" && bypass && common.HasLocalRoleRestrictions(ctx) && !common.HasDatabaseAdmin(ctx, destination) &&
+		!common.HasCollectionAction(ctx, destination, collection, key) {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to bypass document validation")
 	}
 	return nil
