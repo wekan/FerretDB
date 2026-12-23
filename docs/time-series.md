@@ -188,6 +188,18 @@ db.temperature.createIndex(
 );
 ```
 
+To expire measurements only when the sensor metadata contains a
+`retire` field, use `partialFilterExpression: { "sensor.retire": { $exists: true } }`.
+A present field with value `null` or `false` qualifies. A missing field
+does not qualify. On a path through an array, one element containing the
+field is enough. Use an equality filter if only `retire: true` should expire.
+
+SQLite also accepts truthy operands such as `$exists: 1` or
+`$exists: "yes"` and preserves them in `listIndexes`. A partial index
+cannot select missing fields using `$exists: false`, `0` or `null`
+(error 67). Invalid `$in` and `$all` operand shapes fail at creation
+with error 2. An empty `$type` list returns error 9.
+
 SQLite supports metadata equality, range, type, membership, existence, and
 `$geoWithin` predicates, including `$and` and `$or` combinations. Use `$all`
 with a nonempty list of equality values to require every value along a

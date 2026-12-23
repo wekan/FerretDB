@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Support truthy `$exists` operands in SQLite time-series partial TTL
+  indexes. The physical index and cleanup monitor check field presence
+  on dotted metadata paths while `listIndexes` retains the supplied value.
+  Reject malformed `$type`, `$in` and `$all` operands at index creation
+  with MongoDB-compatible error codes.
+
 - Report compact clock and ordinal date errors together in MongoDB
   order for both `YYYYDDD` and `YYYY-DDD`. Distinguish five-digit clocks
   following compact calendar dates from those following week, ordinal

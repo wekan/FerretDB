@@ -304,6 +304,8 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 
 	filter := bson.D{{"$or", bson.A{
 		bson.D{{"sensor.policy", "short"}},
+		bson.D{{"sensor.retire", bson.D{{"$exists", 1}}}},
+		bson.D{{"sensor.flags.retire", bson.D{{"$exists", "yes"}}}},
 		bson.D{{"sensor.tags.name", bson.D{{"$all", bson.A{"local", "temporary"}}}}},
 		bson.D{{"sensor.policy", bson.D{{"$in", bson.A{"temporary", "ephemeral"}}}}},
 		bson.D{{"sensor.location", box}},
@@ -346,6 +348,18 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 		require.EqualValues(t, 2, cmdErr.Code)
 	}
 
+	for _, tc := range []struct {
+		op   string
+		arg  any
+		code int
+	}{
+		{"$exists", 0, 67}, {"$exists", false, 67}, {"$exists", nil, 67},
+		{"$type", bson.A{}, 9}, {"$type", "unknown", 2},
+		{"$in", 3, 2}, {"$in", bson.A{bson.D{{"$gt", 1}}}, 2}, {"$all", 3, 2},
+	} {
+		require.ErrorAs(t, createIndex("t", bson.D{{"sensor.policy", bson.D{{tc.op, tc.arg}}}}), &cmdErr)
+		require.EqualValues(t, tc.code, cmdErr.Code, "%s %v: %v", tc.op, tc.arg, cmdErr)
+	}
 	require.NoError(t, createIndex("t", filter))
 
 	cursor, err := coll.Indexes().List(ctx)
@@ -357,7 +371,9 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 		if index.Lookup("name").StringValue() == "partial_ttl" {
 			found = true
 			require.EqualValues(t, 0, index.Lookup("expireAfterSeconds").AsInt64())
-			require.NotZero(t, index.Lookup("partialFilterExpression").Type)
+			stored := index.Lookup("partialFilterExpression", "$or").Array()
+			require.EqualValues(t, 1, stored.Index(1).Value().Document().Lookup("sensor.retire", "$exists").AsInt64())
+			require.Equal(t, "yes", stored.Index(2).Value().Document().Lookup("sensor.flags.retire", "$exists").StringValue())
 		}
 	}
 	require.True(t, found)
@@ -370,6 +386,10 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	old := now.Add(-2 * time.Hour)
 	future := now.Add(time.Hour)
 	_, err = coll.InsertMany(ctx, []any{
+		bson.M{"t": old, "sensor": bson.M{"retire": nil}, "label": "expired"},
+		bson.M{"t": old, "sensor": bson.M{"flags": bson.A{bson.M{}, bson.M{"retire": false}}}, "label": "expired"},
+		bson.M{"t": old, "sensor": bson.M{"flags": bson.A{bson.M{}}}, "label": "keep"},
+		bson.M{"t": old, "label": "keep"},
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"policy", "short"}}}, {"label", "expired"}},
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"policy", "ephemeral"}}}, {"label", "expired"}},
 		bson.D{{"t", old}, {"sensor", bson.D{{"tags", bson.A{bson.D{{"name", "local"}}, bson.D{{"name", "temporary"}}}}}}, {"label", "expired"}},
@@ -428,7 +448,7 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	require.NoError(t, err)
 	var docs []bson.D
 	require.NoError(t, remaining.All(ctx, &docs))
-	require.Len(t, docs, 10)
+	require.Len(t, docs, 12)
 }
 
 func TestGeoIntersectsSpherical(t *testing.T) {

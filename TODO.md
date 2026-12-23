@@ -317,7 +317,8 @@ newest push, and the platforms each test image publishes from its registry.
   Sessionless cursors use a ten-minute idle timeout and honor `noCursorTimeout`.
 - **Time-series collections:** add physical bucket storage,
   MongoDB-compatible columnar size accounting, and
-  remaining partial TTL filter operators and geospatial edge cases beyond
+  remaining partial TTL filter operators beyond positive existence tests
+  and geospatial edge cases beyond
   GeometryCollection coordinate system handling. SQLite
   supports equality-only `$all`, spherical `$geoIntersects`, and the legacy
   `$within` alias on metadata.

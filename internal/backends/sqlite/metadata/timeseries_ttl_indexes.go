@@ -94,19 +94,19 @@ func validatePartialBTree(index IndexInfo) error {
 }
 
 func timeSeriesTTLPredicate(filter []byte) string {
-	// Keep the stored filter for listIndexes. Only the SQL predicate needs
-	// the equality form, which lets dotted paths match different array elements.
+	// Keep the stored filter for listIndexes. Use the same normalized
+	// predicate for the physical index and the retention monitor.
 	if doc, err := sjson.Unmarshal(filter); err == nil {
-		if normalized, changed := normalizeTimeSeriesTTLAll(doc); changed {
+		if normalized, changed := normalizeTimeSeriesTTLFilter(doc); changed {
 			filter = must.NotFail(sjson.Marshal(normalized))
 		}
 	}
 	return fmt.Sprintf("%s(json(%s), %s) = 1", pool.PartialIndexFilter, DefaultColumn, LabelLiteral(string(filter)))
 }
 
-// normalizeTimeSeriesTTLAll expands each validated $all into independent
-// equality predicates while preserving the original logical grouping.
-func normalizeTimeSeriesTTLAll(filter *types.Document) (*types.Document, bool) {
+// normalizeTimeSeriesTTLFilter expands $all and converts validated truthy
+// $exists arguments to the Boolean required for dotted traversal.
+func normalizeTimeSeriesTTLFilter(filter *types.Document) (*types.Document, bool) {
 	rest := types.MakeDocument(filter.Len())
 	equalities := types.MakeArray(0)
 	changed := false
@@ -116,14 +116,23 @@ func normalizeTimeSeriesTTLAll(filter *types.Document) (*types.Document, bool) {
 			clauses := value.(*types.Array)
 			normalized := types.MakeArray(clauses.Len())
 			for i := range clauses.Len() {
-				child, expanded := normalizeTimeSeriesTTLAll(must.NotFail(clauses.Get(i)).(*types.Document))
+				child, expanded := normalizeTimeSeriesTTLFilter(must.NotFail(clauses.Get(i)).(*types.Document))
 				normalized.Append(child)
 				changed = changed || expanded
 			}
 			rest.Set(key, normalized)
 			continue
 		}
-		if predicate, ok := value.(*types.Document); ok && predicate.Has("$all") {
+		predicate, ok := value.(*types.Document)
+		if ok && predicate.Has("$exists") {
+			if arg, _ := predicate.Get("$exists"); arg != true {
+				predicate = predicate.DeepCopy()
+				predicate.Set("$exists", true)
+				value = predicate
+				changed = true
+			}
+		}
+		if ok && predicate.Has("$all") {
 			changed = true
 			predicate = predicate.DeepCopy()
 			values := predicate.Remove("$all").(*types.Array)
