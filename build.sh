@@ -563,7 +563,7 @@ act_test() {
   go test -count=1 -run '^Test(NumericEqualityAlternatives|PreparedAggregationLookup|Regex)' ./internal/types || return 1
   (cd "$ROOT/integration" && go test -count=1 -timeout=90s -target-tls -target-backend=ferretdb-sqlite \
     -sqlite-url="file:../tmp/?mode=memory" -run '^TestAggregateDeploymentChangeStream$' .) || return 1
-  go test -count=1 -run '^Test(PrepareWhereClause|MySQLVectorPrefilter|MariaDBVectorEncoding|HANADottedLookup|HANAVectorPrefilter|BatchRollback|SQLiteProfileAppendOrder|SQLiteProfileDecodeFields|CanceledInsertEncoding|UniqueConversionRestart|HANAHashVisibility|HANAHashVisibilityCatalog|HANATextIndexDefinition|HANATextIndexVisibility)$' ./internal/backends/sqlite ./internal/backends/postgresql ./internal/backends/mysql ./internal/backends/hana || return 1
+  go test -count=1 -run '^Test(PrepareWhereClause|MySQLVectorPrefilter|MariaDBVectorEncoding|HANADottedLookup|HANAVectorPrefilter|BatchRollback|SQLiteSearchIndexPublication|SQLiteProfileAppendOrder|SQLiteProfileDecodeFields|CanceledInsertEncoding|UniqueConversionRestart|HANAHashVisibility|HANAHashVisibilityCatalog|HANATextIndexDefinition|HANATextIndexVisibility)$' ./internal/backends/sqlite ./internal/backends/postgresql ./internal/backends/mysql ./internal/backends/hana || return 1
   go test -count=1 -run '^TestCollectionValidationMetadata$' ./internal/backends/mysql/metadata || return 1
   go test -count=1 -run '^TestDelegatedLog$' ./internal/util/logging || return 1
   go test -count=1 -run '^Test(DecimalExclusions|IntegerExpressionRange|SparseElementMembership|SharedValidationCatalog|ProfileRecordOrder|SingleIDEquality|HashedDocumentCandidates|HashUnion|HashedKeyAccounting|ProfileLookupConjunction)$' ./internal/backends || return 1

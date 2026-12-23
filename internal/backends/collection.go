@@ -683,8 +683,11 @@ func (cc *collectionContract) InsertAll(ctx context.Context, params *InsertAllPa
 
 // UpdateAllParams represents the parameters of Collection.Update method.
 type UpdateAllParams struct {
-	Recheck ValidationRecheck
-	Docs    []*types.Document
+	// SearchIndexRevision guards catalog changes against concurrent publication
+	// using the public ID until the first revision. Empty for ordinary writes.
+	SearchIndexRevision string
+	Recheck             ValidationRecheck
+	Docs                []*types.Document
 	// OriginalIDs optionally supplies the stored identifiers in Docs order.
 	// Use it when the resulting BSON encoding of an identifier changes.
 	OriginalIDs []any
@@ -735,6 +738,9 @@ func (cc *collectionContract) UpdateAll(ctx context.Context, params *UpdateAllPa
 
 // DeleteAllParams represents the parameters of Collection.Delete method.
 type DeleteAllParams struct {
+	// SearchIndexRevision guards catalog changes against concurrent publication
+	// using the public ID until the first revision. Empty for ordinary writes.
+	SearchIndexRevision string
 	// ProfileUUID identifies the capped collection selected by the profiler.
 	ProfileUUID string
 	// TTLIndex is the index whose expiration settings selected these documents.

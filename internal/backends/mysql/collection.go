@@ -568,6 +568,10 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	return new(backends.InsertAllResult), nil
 }
 
+// Compare the revision in the mutation itself so concurrent servers
+// cannot both publish a replacement for the same catalog generation.
+const searchRevisionPredicate = " AND CAST(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(" + metadata.DefaultColumn + ", '$.revision')), JSON_UNQUOTE(JSON_EXTRACT(" + metadata.DefaultColumn + ", '$.id'))) AS BINARY) = CAST(? AS BINARY)"
+
 // UpdateAll implements backend.Collection interface.
 func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllParams) (*backends.UpdateAllResult, error) {
 	p, err := c.r.DatabaseGetExisting(ctx, c.dbName)
@@ -645,10 +649,22 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 			if param := idParameter(string(arg)); param != "?" {
 				statement = base + strings.ReplaceAll(idEquals(), "?", param)
 			}
-			stats, err = tx.ExecContext(ctx, statement, append(args, string(arg), string(arg))...)
+			bindings := append(args, string(arg), string(arg))
+			guard := c.name == backends.SearchIndexCatalogName && params.SearchIndexRevision != ""
+			if guard {
+				statement += searchRevisionPredicate
+				bindings = append(bindings, params.SearchIndexRevision)
+			}
+			stats, err = tx.ExecContext(ctx, statement, bindings...)
 			if unknownColumn(err) {
 				// A table made before the generated column had its current name.
-				stats, err = tx.ExecContext(ctx, base+metadata.IDColumn+" = JSON_EXTRACT(?, '$')", append(args, string(arg))...)
+				statement = base + metadata.IDColumn + " = JSON_EXTRACT(?, '$')"
+				bindings = append(args, string(arg))
+				if guard {
+					statement += searchRevisionPredicate
+					bindings = append(bindings, params.SearchIndexRevision)
+				}
+				stats, err = tx.ExecContext(ctx, statement, bindings...)
 			}
 
 			if err != nil {
@@ -775,6 +791,14 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 		q, args = deleteByIDs(c.dbName, meta.TableName, args)
 	}
 
+	if c.name == backends.SearchIndexCatalogName && params.SearchIndexRevision != "" {
+		q += searchRevisionPredicate
+		args = append(args, params.SearchIndexRevision)
+		if legacy != "" {
+			legacy += searchRevisionPredicate
+			legacyArgs = append(legacyArgs, params.SearchIndexRevision)
+		}
+	}
 	if params.ProfileUUID != "" {
 		result := new(backends.DeleteAllResult)
 		err := p.InTransaction(ctx, func(tx *fsql.Tx) error {

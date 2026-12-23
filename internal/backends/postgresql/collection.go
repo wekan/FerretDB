@@ -407,6 +407,8 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	return new(backends.InsertAllResult), nil
 }
 
+const searchRevisionPredicate = " AND COALESCE(" + metadata.DefaultColumn + "->>'revision', " + metadata.DefaultColumn + "->>'id') = "
+
 // UpdateAll implements backends.Collection interface.
 func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllParams) (*backends.UpdateAllResult, error) {
 	p, err := c.r.DatabaseGetExisting(ctx, c.dbName)
@@ -435,6 +437,10 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		metadata.IDColumn,
 	)
 
+	guard := c.name == backends.SearchIndexCatalogName && params.SearchIndexRevision != ""
+	if guard {
+		q += searchRevisionPredicate + "$3"
+	}
 	yugabyte := c.r.YugabyteDB()
 	validateIndexes := c.r.NativePostgreSQL()
 	txOptions := pgx.TxOptions{}
@@ -479,7 +485,11 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 				return err
 			}
 			var tag pgconn.CommandTag
-			if tag, err = tx.Exec(ctx, q, b, arg); err != nil {
+			args := []any{b, arg}
+			if guard {
+				args = append(args, params.SearchIndexRevision)
+			}
+			if tag, err = tx.Exec(ctx, q, args...); err != nil {
 				var pgErr *pgconn.PgError
 				if errors.As(err, &pgErr) && (pgErr.Code == pgerrcode.UniqueViolation || pgErr.Code == pgerrcode.ExclusionViolation) {
 					return backends.NewError(backends.ErrorCodeInsertDuplicateID, err)
@@ -574,6 +584,10 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 
 	table := pgx.Identifier{c.dbName, meta.TableName}.Sanitize()
 	where := fmt.Sprintf("%s IN (%s)", column, strings.Join(placeholders, ", "))
+	if c.name == backends.SearchIndexCatalogName && params.SearchIndexRevision != "" {
+		where += searchRevisionPredicate + placeholder.Next()
+		args = append(args, params.SearchIndexRevision)
+	}
 	if params.ProfileUUID != "" {
 		where += " AND " + metadata.MatchCollectionUUIDPredicate(c.dbName, &placeholder)
 		args = append(args, c.name, meta.TableName, params.ProfileUUID)

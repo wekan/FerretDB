@@ -27,6 +27,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/mysql/metadata"
+	"github.com/FerretDB/FerretDB/internal/backends/testbackend"
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -288,6 +289,13 @@ func TestMySQLSearchIndexCatalogDrop(t *testing.T) {
 	first, retained := create("first"), create("retained")
 	_, err := catalog.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{record(first), record(retained)}})
 	require.NoError(t, err)
+	peer := must.NotFail(NewBackend(&NewBackendParams{
+		URI: uri, L: testutil.Logger(t), P: must.NotFail(state.NewProvider("")),
+	}))
+	t.Cleanup(peer.Close)
+	peerDB := must.NotFail(peer.Database("vector_catalog"))
+	peerCatalog := must.NotFail(backends.SearchIndexCatalog(peerDB))
+	testbackend.SearchIndexPublication(t, ctx, retained, catalog, peerCatalog)
 	require.NoError(t, db.DropCollection(ctx, &backends.DropCollectionParams{Name: "first"}))
 	require.NotEqual(t, first, create("first"))
 

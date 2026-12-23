@@ -4,6 +4,13 @@
 
 ## Upcoming FerretDB release
 
+- Protect named text and vector indexes against stale updates and drops
+  across FerretDB processes on SQLite, PostgreSQL, MySQL, MariaDB and
+  shared SQL storage. Concurrent changes to the same revision return
+  `WriteConflict` (112). Tested with two servers sharing MariaDB and
+  separate backend instances on SQLite, PostgreSQL, MySQL, MariaDB,
+  Turso and DuckDB.
+
 - Report missing physical vector indexes in `$listSearchIndexes` on
   PostgreSQL and MariaDB. Reject approximate MariaDB reads when change
   capture is incomplete. Rebuild native storage with `updateSearchIndex`

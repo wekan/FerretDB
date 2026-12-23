@@ -352,18 +352,29 @@ func (h *Handler) modifySearchIndex(ctx context.Context, msg *wire.OpMsg, drop b
 		return nil, missing
 	}
 	record := records[0]
+	// Older catalog rows have no revision. The public ID is unique to an
+	// incarnation, even if a dropped index is recreated with the same name.
+	publicID, err := common.GetRequiredParam[string](record, "id")
+	if err != nil {
+		return nil, err
+	}
+	revision, err := common.GetOptionalParam(record, "revision", publicID)
+	if err != nil {
+		return nil, err
+	}
+	conflict := handlererrors.NewCommandErrorMsg(handlererrors.ErrWriteConflict, "Search index changed concurrently, retry the operation")
 	oldSpec, oldNative, err := catalog.nativeSpec(record)
 	if err != nil {
 		return nil, err
 	}
 	if drop {
 		id := must.NotFail(record.Get("_id"))
-		result, err := catalog.collection.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{id}})
+		result, err := catalog.collection.DeleteAll(ctx, &backends.DeleteAllParams{SearchIndexRevision: revision, IDs: []any{id}})
 		if err != nil {
 			return nil, err
 		}
 		if result.Deleted == 0 {
-			return nil, missing
+			return nil, conflict
 		}
 		if oldNative {
 			h.cleanupVectorIndex(ctx, catalog, oldSpec)
@@ -382,6 +393,7 @@ func (h *Handler) modifySearchIndex(ctx context.Context, msg *wire.OpMsg, drop b
 		}
 		record = record.DeepCopy()
 		record.Set("definition", definition)
+		record.Set("revision", uuid.NewString())
 		newSpec, newNative, err := catalog.nativeSpec(record)
 		if err != nil {
 			return nil, err
@@ -400,7 +412,7 @@ func (h *Handler) modifySearchIndex(ctx context.Context, msg *wire.OpMsg, drop b
 		if !newNative {
 			record.Remove("nativeId")
 		}
-		result, err := catalog.collection.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{record}})
+		result, err := catalog.collection.UpdateAll(ctx, &backends.UpdateAllParams{SearchIndexRevision: revision, Docs: []*types.Document{record}})
 		if newNative && (err != nil || result.Updated == 0) {
 			h.cleanupVectorIndex(ctx, catalog, newSpec)
 		}
@@ -408,7 +420,7 @@ func (h *Handler) modifySearchIndex(ctx context.Context, msg *wire.OpMsg, drop b
 			return nil, err
 		}
 		if result.Updated == 0 {
-			return nil, missing
+			return nil, conflict
 		}
 		if oldNative {
 			h.cleanupVectorIndex(ctx, catalog, oldSpec)

@@ -1330,6 +1330,7 @@ func testSearchIndexCatalogDrop(t *testing.T, ctx context.Context, b *backend, d
 	unrelated := create("unrelated_vector")
 	_, err := catalog.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{record(first), record(retained), record(unrelated)}})
 	require.NoError(t, err)
+	testbackend.SearchIndexPublication(t, ctx, retained, catalog, must.NotFail(backends.SearchIndexCatalog(db)))
 	replace := &backends.RenameCollectionParams{OldName: "absent_vector", NewName: "first_vector", DropTarget: true}
 	require.ErrorContains(t, db.RenameCollection(ctx, replace), backends.ErrorCodeCollectionDoesNotExist.String())
 	unchanged := must.NotFail(db.ListCollections(ctx, &backends.ListCollectionsParams{Name: "first_vector"}))

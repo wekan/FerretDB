@@ -436,6 +436,8 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	return new(backends.InsertAllResult), nil
 }
 
+const searchRevisionPredicate = " AND COALESCE(json_extract(" + metadata.DefaultColumn + ", '$.revision'), json_extract(" + metadata.DefaultColumn + ", '$.id')) = ?"
+
 // UpdateAll implements backends.Collection interface.
 func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllParams) (result *backends.UpdateAllResult, writeErr error) {
 	defer classifyWriteError(ctx, &writeErr)
@@ -463,6 +465,11 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		idColumn = metadata.RecordIDColumn
 	}
 	q := fmt.Sprintf(`UPDATE %q SET %s = %s WHERE %s = ?`, meta.TableName, metadata.DefaultColumn, value, idColumn)
+
+	guard := c.name == backends.SearchIndexCatalogName && params.SearchIndexRevision != ""
+	if guard {
+		q += searchRevisionPredicate
+	}
 
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
 		if err := meta.RecheckValidation(ctx, tx, params.Recheck, params.Docs); err != nil {
@@ -515,7 +522,11 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 				arg = string(must.NotFail(sjson.MarshalSingleValue(id)))
 			}
 
-			r, err := tx.ExecContext(ctx, q, string(b), arg)
+			args := []any{string(b), arg}
+			if guard {
+				args = append(args, params.SearchIndexRevision)
+			}
+			r, err := tx.ExecContext(ctx, q, args...)
 			if err != nil {
 				if pool.IsUniqueConstraint(err) {
 					return backends.NewError(backends.ErrorCodeInsertDuplicateID, err)
@@ -606,6 +617,10 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 	}
 
 	where := fmt.Sprintf("%s IN (%s)", column, strings.Join(placeholders, ", "))
+	if c.name == backends.SearchIndexCatalogName && params.SearchIndexRevision != "" {
+		where += searchRevisionPredicate
+		args = append(args, params.SearchIndexRevision)
+	}
 	if params.ProfileUUID != "" {
 		where += " AND " + metadata.MatchCollectionUUIDPredicate
 		args = append(args, c.name, meta.TableName, params.ProfileUUID)

@@ -397,8 +397,9 @@ newest push, and the platforms each test image publishes from its registry.
   cover bounded string and ObjectID membership on `_id`.
   Extend native ANN to other backends. Recover unreferenced MariaDB
   generations after a crash between physical DDL and catalog publication.
-  Verify high write loads and concurrent index rebuilds across server
-  processes. Evaluate MySQL HeatWave
+  Verify high write loads on MariaDB and concurrent catalog updates on
+  remote shared SQL engines. Add revision checks to legacy HANA DocStore.
+  Evaluate MySQL HeatWave
   separately because its native index interface differs. Verify vector
   prefilter candidate counts on live legacy HANA DocStore and indexed
   prefilters on remote shared SQL engines. Verify the legacy

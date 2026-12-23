@@ -203,6 +203,20 @@ counts can exceed the number of matching documents. Live DocStore verification
 is pending. Set `FERRETDB_HANA_URL` when running `./build.sh unit` to check
 candidate counts and compare named searches with unindexed searches.
 
+### Concurrent updates and drops
+
+On SQLite, PostgreSQL, MySQL, MariaDB and shared SQL storage, each
+`updateSearchIndex` or `dropSearchIndex` checks the catalog revision it
+read. If two servers rebuild the same revision, only one can publish it.
+A delayed drop cannot remove a replacement created under the same name.
+Updates preserve the public index ID. Dropping and recreating an index
+assigns a new ID.
+
+On `WriteConflict` (112), read `$listSearchIndexes` again. Check the ID
+and current definition before deciding whether to retry. Upgrade every
+server writing to the catalog before relying on this protection. Existing
+indexes need no migration. Legacy HANA DocStore lacks this check.
+
 ### Checking and repairing a native vector index
 
 For a named HNSW index, `$listSearchIndexes` checks the physical index

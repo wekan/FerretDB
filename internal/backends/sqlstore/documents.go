@@ -417,6 +417,41 @@ func (c *collection) insert(ctx context.Context, params *backends.InsertAllParam
 	})
 }
 
+// matchesSearchRevision runs under the collection write lock, before
+// removing secondary keys or replacing a search catalog document.
+func (c *collection) matchesSearchRevision(ctx context.Context, tx *sql.Tx, id int64, key []byte, expected string) (bool, error) {
+	if expected == "" || c.name != backends.SearchIndexCatalogName {
+		return true, nil
+	}
+	p := c.dialect.bind
+	var data []byte
+	err := tx.QueryRowContext(ctx, "SELECT document FROM ferret_documents WHERE collection_id="+p(1)+" AND document_key="+p(2), id, key).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	doc, err := sjson.Unmarshal(data)
+	if err != nil {
+		return false, err
+	}
+	revision, err := doc.Get("revision")
+	if err != nil {
+		revision, err = doc.Get("id")
+	}
+	return revision == expected, err
+}
+
+// DuckDB can reject the competing lock update before we read the revision.
+func (c *collection) catalogWriteError(expected string, err error) error {
+	if expected != "" && c.name == backends.SearchIndexCatalogName && c.dialect == DuckDB &&
+		strings.Contains(err.Error(), "TransactionContext Error: Conflict on update!") {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrWriteConflict, "Search index changed concurrently, retry the operation")
+	}
+	return err
+}
+
 func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllParams) (*backends.UpdateAllResult, error) {
 	result := new(backends.UpdateAllResult)
 	err := c.writeDocuments(ctx, false, func(tx *sql.Tx, id int64) error {
@@ -445,6 +480,13 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 				if err != nil {
 					return err
 				}
+			}
+			matches, err := c.matchesSearchRevision(ctx, tx, id, oldKey, params.SearchIndexRevision)
+			if err != nil {
+				return err
+			}
+			if !matches {
+				continue
 			}
 			var previous *types.Document
 			for j, index := range indexes.sparse {
@@ -494,7 +536,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, c.catalogWriteError(params.SearchIndexRevision, err)
 	}
 	return result, nil
 }
@@ -548,6 +590,13 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 			if err != nil {
 				return err
 			}
+			matches, err := c.matchesSearchRevision(ctx, tx, id, key, params.SearchIndexRevision)
+			if err != nil {
+				return err
+			}
+			if !matches {
+				continue
+			}
 			if recheck {
 				expires, err := c.documentStillExpires(ctx, tx, id, key, params.TTLMatch)
 				if err != nil {
@@ -572,7 +621,7 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, c.catalogWriteError(params.SearchIndexRevision, err)
 	}
 	return result, nil
 }
