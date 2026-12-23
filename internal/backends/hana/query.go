@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -273,4 +274,77 @@ func prepareOrderByClause(sort *types.Document) (string, error) {
 	orderByClause := fmt.Sprintf(" ORDER BY \"_id\" %s", order)
 
 	return orderByClause, nil
+}
+
+func (c *collection) readQuery(p *backends.QueryParams) (string, []any, error) {
+	if p.Lookup && p.Filter.Len() == 1 && p.Sort.Len() == 0 && strings.Contains(p.Filter.Command(), ".") {
+		field := p.Filter.Command()
+		where, args := dottedLookupWhere(c.name, field, must.NotFail(p.Filter.Get(field)))
+		return prepareSelectClause(c.database, c.name) + where, args, nil
+	}
+	q, err := c.generateQuery(p.Filter, p.Sort)
+	return q, nil, err
+}
+
+// An intermediate array has item schemas instead of an object schema, so
+// the leaf tag is unset. Keep these rows and leaf arrays for Go traversal.
+// Unsupported predicates must read everything, never a literal dotted key.
+func dottedLookupWhere(table, field string, value any) (string, []any) {
+	parts := strings.Split(field, ".")
+	if parts[0] == table || table == "_$s" {
+		return "", nil
+	}
+	for i, s := range parts {
+		if strings.Trim(s, "0123456789") == "" || strings.ContainsAny(s, "$\x00\"") {
+			return "", nil
+		}
+		parts[i] = `"` + s + `"`
+	}
+	path := strings.Join(parts, ".")
+	tag := `"_$s"."p".` + strings.Join(parts, `."_$s"."p".`) + `."t"`
+	arms := []string{tag + " IS UNSET", tag + " = 'array'"}
+	var args []any
+	var numeric, boolean bool
+	values := []any{value}
+	if op, ok := value.(*types.Document); ok {
+		v, _ := op.Get("$in")
+		arr, ok := v.(*types.Array)
+		if !ok || op.Len() != 1 || arr.Len() == 0 || arr.Len() > 256 {
+			return "", nil
+		}
+		values = make([]any, arr.Len())
+		for i := range values {
+			values[i] = must.NotFail(arr.Get(i))
+		}
+	}
+	for _, v := range values {
+		switch x := v.(type) {
+		case string:
+			if strings.ContainsRune(x, 0) {
+				return "", nil
+			}
+			args = append(args, string(strToHanaJSON([]byte(x))))
+		case types.ObjectID:
+			args = append(args, fmt.Sprintf("%x", x[:]))
+		case int32, int64, float64, types.Decimal128:
+			numeric = true
+			continue
+		case bool:
+			boolean = true
+			continue
+		default:
+			return "", nil
+		}
+		arms = append(arms, path+" = ?")
+	}
+	// Avoid coercing the BSON numeric representations to one SQL type.
+	if numeric {
+		for _, kind := range []string{"double", "int", "long", "decimal"} {
+			arms = append(arms, tag+" = '"+kind+"'")
+		}
+	}
+	if boolean {
+		arms = append(arms, tag+" = 'bool'")
+	}
+	return " WHERE (" + strings.Join(arms, " OR ") + ")", args
 }

@@ -94,12 +94,12 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}, nil
 	}
 
-	sql, err := c.generateQuery(params.Filter, params.Sort)
+	sql, args, err := c.readQuery(params)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
 
-	rows, err := c.hdb.QueryContext(ctx, sql)
+	rows, err := c.hdb.QueryContext(ctx, sql, args...)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}

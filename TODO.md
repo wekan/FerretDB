@@ -154,7 +154,7 @@ newest push, and the platforms each test image publishes from its registry.
   index names for executed SQLite, PostgreSQL, and MySQL document reads.
   Extend index usage reporting to the remaining backends and MySQL-compatible
   plan formats. Verify physical index seeks for correlated `$expr` ranges.
-  Add safe dotted foreign reads to the legacy HANA DocStore backend.
+  Verify dotted foreign reads against a live legacy HANA DocStore server.
   Unfiltered prefetches report foreign document and collection scan counts
   once per lookup. Verify expanded inline source plans against later MongoDB
   versions and additional aggregation optimizations beyond constant folding.

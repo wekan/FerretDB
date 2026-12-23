@@ -82,6 +82,8 @@ func CollectionContract(c Collection) Collection {
 
 // QueryParams represents the parameters of Collection.Query method.
 type QueryParams struct {
+	// Lookup marks a foreign candidate read with an exact join recheck.
+	Lookup bool
 	// SparseFilter retains dotted predicates for membership proofs only.
 	SparseFilter *types.Document
 	// IndexHint is an optional index name or key pattern for capable backends.

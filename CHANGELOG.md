@@ -2,6 +2,12 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+- Narrow dotted `$lookup` equality and `$in` reads on legacy HANA DocStore.
+  Keep arrays and compatible numeric types for the final BSON comparison.
+  Run the live regression with `FERRETDB_HANA_URL` set.
+
 ## [v1.140.0](https://github.com/wekan/FerretDB/releases/tag/v1.140.0) (2026-12-23)
 
 - Narrow dotted `$lookup` equality and membership reads on PostgreSQL,

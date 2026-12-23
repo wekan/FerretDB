@@ -932,7 +932,7 @@ func (l *Lookup) bindLookupDocuments(ctx context.Context, open foreignCollection
 }
 
 func readLookupDocuments(ctx context.Context, open foreignCollectionReader, name string, filter *types.Document, stats *aggregations.LookupSourceStats) ([]*types.Document, error) {
-	params := &backends.QueryParams{Filter: filter}
+	params := &backends.QueryParams{Filter: filter, Lookup: true}
 	if stats != nil {
 		params.MeasureCollectionScan = filter == nil
 		if filter != nil {
