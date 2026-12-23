@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Improve Decimal128 rounding for `$sinh`, `$cosh`, `$tanh` and `$atanh`.
+  Preserve precision for tiny arguments and scale large exponentials
+  before converting the result to Decimal128. Check 77 reference values
+  and require exact last digits in the aggregation tests.
+
 - Round tiny Decimal128 `$asinh` inputs through binary128, including
   subnormal values and signed underflow to zero. Test the transition
   between zero and the least positive binary128 value.

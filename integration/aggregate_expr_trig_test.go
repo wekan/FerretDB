@@ -299,8 +299,8 @@ func TestAggregateDecimalHyperbolicTangent(t *testing.T) {
 	for _, tc := range []struct {
 		operator, input, want string
 	}{
-		{"$tanh", "0.5", "0.4621171572600097585023184836436725"},
-		{"$atanh", "-0.5", "-0.5493061443340548456976226184612629"},
+		{"$tanh", "0.5", "0.4621171572600097585023184836436726"},
+		{"$atanh", "-0.5", "-0.5493061443340548456976226184612628"},
 		{"$atanh", "0.9999999999999999999999999999999999", "39.49052017117874928301447079036328"},
 		{"$atanh", "1.000000000000000000000000000000001", ""},
 		{"$atanh", "-1", "-Infinity"},
@@ -330,16 +330,7 @@ func TestAggregateDecimalHyperbolicTangent(t *testing.T) {
 			require.Len(t, rows, 1)
 			got, ok := rows[0]["result"].(primitive.Decimal128)
 			require.True(t, ok)
-			// MongoDB's transcendental implementation differs by one
-			// last-place digit on these two inputs.
-			switch tc.input {
-			case "0.5":
-				require.Contains(t, []string{tc.want, "0.4621171572600097585023184836436726"}, got.String())
-			case "-0.5":
-				require.Contains(t, []string{tc.want, "-0.5493061443340548456976226184612628"}, got.String())
-			default:
-				require.Equal(t, tc.want, got.String())
-			}
+			require.Equal(t, tc.want, got.String())
 		})
 	}
 }
@@ -352,6 +343,9 @@ func TestAggregateDecimalHyperbolicSineCosine(t *testing.T) {
 	for _, tc := range []struct {
 		operator, input, want string
 	}{
+		{"$sinh", "-14150", "-9.244617257381687763023063770892395E+6144"},
+		{"$sinh", "-10", "-11013.23287470339337723652455484637"},
+		{"$cosh", "-1E-20", "1"},
 		{"$sinh", "-1", "-1.175201193643801456882381850595601"},
 		{"$cosh", "1", "1.543080634815243778477905620757062"},
 		{"$sinh", "-1E-6176", "-1E-6176"},
@@ -360,7 +354,7 @@ func TestAggregateDecimalHyperbolicSineCosine(t *testing.T) {
 		{"$sinh", "-Infinity", "-Infinity"},
 		{"$cosh", "-Infinity", "Infinity"},
 		{"$sinh", "NaN", "NaN"},
-		{"$cosh", "14150", "9.244617257381687763023063770892394E+6144"},
+		{"$cosh", "14150", "9.244617257381687763023063770892395E+6144"},
 		{"$sinh", "-14151", "-Infinity"},
 		{"$cosh", "1E+400", "Infinity"},
 	} {
@@ -377,11 +371,6 @@ func TestAggregateDecimalHyperbolicSineCosine(t *testing.T) {
 			require.Len(t, rows, 1)
 			got, ok := rows[0]["result"].(primitive.Decimal128)
 			require.True(t, ok)
-			if tc.input == "14150" {
-				// The MongoDB result differs by one last-place digit.
-				require.Contains(t, []string{tc.want, "9.244617257381687763023063770892395E+6144"}, got.String())
-				return
-			}
 			require.Equal(t, tc.want, got.String())
 		})
 	}

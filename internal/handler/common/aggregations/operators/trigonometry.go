@@ -96,6 +96,29 @@ func newAtanh(args ...any) (Operator, error) {
 	return newMathOp("$atanh", false, math.Atanh)(args...)
 }
 
+// roundHyperbolicBinary rounds a finite intermediate to the binary128
+// significand. Callers handle exponents outside the normal range.
+func roundHyperbolicBinary(x *apd.Decimal) error {
+	q, _, err := big.ParseFloat(x.String(), 10, 113, big.ToNearestEven)
+	if err != nil {
+		return err
+	}
+	if q.Cmp(big.NewFloat(1)) == 0 {
+		x.SetInt64(1)
+		return nil
+	}
+	_, _, err = x.SetString(q.Text('e', 100))
+	return err
+}
+
+// fullDecimalMagnitude fills the available digits without going below
+// the minimum Decimal128 exponent.
+func fullDecimalMagnitude(x *apd.Decimal) error {
+	exponent := max(int32(primitive.MinDecimal128Exp), x.Exponent+int32(x.NumDigits())-34)
+	_, err := decimalContext.Quantize(x, x, exponent)
+	return err
+}
+
 // decimalHyperbolicSineCosine keeps the exponential's intermediate range
 // wider than Decimal128 so that division by two can bring it back into range.
 func decimalHyperbolicSineCosine(name string, value types.Decimal128) (types.Decimal128, error) {
@@ -114,33 +137,88 @@ func decimalHyperbolicSineCosine(name string, value types.Decimal128) (types.Dec
 	case x.Cmp(apd.New(15000, 0)) > 0:
 		// Even half of exp(15000) exceeds the Decimal128 range.
 		x.Form = apd.Infinite
-	case x.Cmp(apd.New(1, -18)) <= 0:
-		// The first correction rounds away at Decimal128 precision.
-		if sine {
-			if !x.IsZero() {
-				return value, nil
-			}
+	case x.Cmp(apd.New(1, -40)) <= 0:
+		if !sine {
+			x.Set(one)
+		}
+		if x.IsZero() {
 			x.Exponent = -40
-		} else {
-			// A rounded nonzero cosine uses all 34 significant digits.
-			if _, err := decimalContext.Quantize(x, one, -33); err != nil {
-				return types.Decimal128{}, err
-			}
+		} else if err := fullDecimalMagnitude(x); err != nil {
+			return types.Decimal128{}, err
 		}
 	default:
-		ctx := decimalContext.WithPrecision(64)
-		ctx.MaxExponent = 6600
-		ctx.MinExponent = -6600
+		ctx := decimalContext.WithPrecision(100)
+		ctx.MaxExponent, ctx.MinExponent = 6600, -6600
 		ops := apd.MakeErrDecimal(ctx)
 		var reciprocal apd.Decimal
-		ops.Exp(x, x)
-		ops.Quo(&reciprocal, one, x)
-		if sine {
-			ops.Sub(x, x, &reciprocal)
-		} else {
-			ops.Add(x, x, &reciprocal)
+		half := apd.New(5, -1)
+		switch {
+		case x.Cmp(one) <= 0:
+			if err := roundHyperbolicBinary(x); err != nil {
+				return types.Decimal128{}, err
+			}
+			ops.Exp(x, x)
+			ops.Quo(&reciprocal, one, x)
+			if sine {
+				ops.Sub(x, x, &reciprocal)
+			} else {
+				ops.Add(x, x, &reciprocal)
+			}
+			ops.Mul(x, x, half)
+			if err := roundHyperbolicBinary(x); err != nil {
+				return types.Decimal128{}, err
+			}
+		case x.Cmp(apd.New(64, 0)) <= 0:
+			if err := powerExponential(ctx, x, x); err != nil {
+				return types.Decimal128{}, err
+			}
+			narrow := apd.MakeErrDecimal(&decimalContext)
+			narrow.Quo(&reciprocal, one, x)
+			narrow.Mul(&reciprocal, &reciprocal, half)
+			if err := narrow.Err(); err != nil {
+				return types.Decimal128{}, err
+			}
+			ops.Mul(x, x, half)
+			if sine {
+				ops.Sub(x, x, &reciprocal)
+			} else {
+				ops.Add(x, x, &reciprocal)
+			}
+		default:
+			// Beyond 64 the reciprocal contribution rounds away. Split the
+			// exponent to retain fractional digits and avoid binary128 overflow.
+			var whole, frac apd.Decimal
+			ops.Quantize(&whole, x, 0)
+			ops.Sub(&frac, x, &whole)
+			scale := whole.Cmp(apd.New(11000, 0)) > 0
+			if scale {
+				ops.Sub(&whole, &whole, apd.New(11000, 0))
+			}
+			if err := roundHyperbolicBinary(&frac); err != nil {
+				return types.Decimal128{}, err
+			}
+			for _, part := range []*apd.Decimal{&whole, &frac} {
+				ops.Exp(part, part)
+				if err := roundHyperbolicBinary(part); err != nil {
+					return types.Decimal128{}, err
+				}
+			}
+			ops.Mul(x, &whole, &frac)
+			ops.Mul(x, x, half)
+			if err := roundHyperbolicBinary(x); err != nil {
+				return types.Decimal128{}, err
+			}
+			if scale {
+				if _, err := decimalContext.Round(x, x); err != nil {
+					return types.Decimal128{}, err
+				}
+				factor, _, err := apd.NewFromString(decimalExp11000)
+				if err != nil {
+					return types.Decimal128{}, err
+				}
+				ops.Mul(x, x, factor)
+			}
 		}
-		ops.Quo(x, x, apd.New(2, 0))
 		if err := ops.Err(); err != nil {
 			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(2, err.Error())
 		}
@@ -289,22 +367,35 @@ func decimalHyperbolicTangent(name string, value types.Decimal128) (types.Decima
 		// At this magnitude the distance from 1 rounds away in Decimal128.
 		x.Set(one)
 	}
-	if x.IsZero() || x.Cmp(apd.New(1, -18)) < 0 {
-		// The first correction is proportional to x³ and rounds away.
+	if x.IsZero() || inverse && x.Exponent <= -51 {
 		return value, nil
 	}
-
-	if x.Form == apd.Finite && !saturated {
-		ctx := decimalContext.WithPrecision(64)
+	if !inverse && x.Cmp(apd.New(1, -40)) < 0 {
+		if err := fullDecimalMagnitude(x); err != nil {
+			return types.Decimal128{}, err
+		}
+	} else if x.Form == apd.Finite && !saturated {
+		ctx := decimalContext.WithPrecision(110)
 		ops := apd.MakeErrDecimal(ctx)
 		var numerator, denominator apd.Decimal
 		if inverse {
-			ops.Add(&numerator, one, x)
-			ops.Sub(&denominator, one, x)
-			ops.Quo(x, &numerator, &denominator)
+			narrow := apd.MakeErrDecimal(&decimalContext)
+			narrow.Sub(&denominator, one, x)
+			narrow.Quo(x, x, &denominator)
+			narrow.Add(x, x, x)
+			if err := narrow.Err(); err != nil {
+				return types.Decimal128{}, err
+			}
+			if err := roundHyperbolicBinary(x); err != nil {
+				return types.Decimal128{}, err
+			}
+			ops.Add(x, x, one)
 			ops.Ln(x, x)
 			ops.Quo(x, x, two)
 		} else {
+			if err := roundHyperbolicBinary(x); err != nil {
+				return types.Decimal128{}, err
+			}
 			ops.Mul(x, x, two)
 			ops.Exp(x, x)
 			ops.Sub(&numerator, x, one)
@@ -313,6 +404,9 @@ func decimalHyperbolicTangent(name string, value types.Decimal128) (types.Decima
 		}
 		if err := ops.Err(); err != nil {
 			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(2, err.Error())
+		}
+		if err := roundHyperbolicBinary(x); err != nil {
+			return types.Decimal128{}, err
 		}
 	}
 	x.Negative = negative

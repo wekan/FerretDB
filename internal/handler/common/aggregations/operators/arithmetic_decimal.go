@@ -27,6 +27,9 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
+// decimalExp11000 rescales binary128 exponentials into Decimal128 range.
+const decimalExp11000 = "1.735005819277738509638425077349642E+4777"
+
 var decimalContext = aggregations.DecimalContext()
 
 type decimalOperation func(*apd.Context, *apd.Decimal, *apd.Decimal, *apd.Decimal) (apd.Condition, error)
@@ -491,7 +494,7 @@ func powerExponential(ctx *apd.Context, result, x *apd.Decimal) error {
 	}
 	// The BID scale factors are truncated to 34 significant digits.
 	if shift != 0 {
-		factor := "1.735005819277738509638425077349642E+4777"
+		factor := decimalExp11000
 		if shift < 0 {
 			factor = "5.763669429168183696272822960961269E-4778"
 		}

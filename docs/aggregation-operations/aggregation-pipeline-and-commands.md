@@ -441,6 +441,33 @@ db.collection.aggregate([
 ])
 ```
 
+### Decimal128 hyperbolic rounding
+
+Use Decimal128 inputs to keep the result in Decimal128. For example,
+this projection computes the hyperbolic tangent of one half and the
+inverse hyperbolic tangent of negative one half.
+
+```javascript
+db.readings.aggregate([
+  { $project: {
+    tangent: { $tanh: Decimal128("0.5") },
+    inverse: { $atanh: Decimal128("-0.5") }
+  } }
+])
+```
+
+| Expression | Decimal128 result |
+| --- | --- |
+| `$tanh(0.5)` | `0.4621171572600097585023184836436726` |
+| `$atanh(-0.5)` | `-0.5493061443340548456976226184612628` |
+| `$sinh(-10)` | `-11013.23287470339337723652455484637` |
+| `$cosh(14150)` | `9.244617257381687763023063770892395E+6144` |
+
+For large inputs, FerretDB scales the exponential so the intermediate
+calculation can exceed the Decimal128 range while the final result
+remains finite. The regression suite checks 77 reference values against
+MongoDB 8.0.40 and 9.0.9. Other inputs may still differ in the last digit.
+
 ### Tiny Decimal128 inputs to asinh
 
 For very small Decimal128 inputs, `$asinh` rounds through binary128
