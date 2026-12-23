@@ -20,7 +20,6 @@ import (
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
-	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -64,17 +63,9 @@ func ValidatePartialFilter(opts *backends.TimeSeriesOptions, filter *types.Docum
 					continue
 				}
 				arg, _ := predicate.Get(op)
-				if opts != nil {
-					switch op {
-					case "$exists":
-						// Time-series predicates are normalized before SQL evaluation.
-						if operators.IsTruthy(arg) {
-							continue
-						}
-					case "$type", "$all", "$in":
-						if err := validateMatchPredicate(op, arg); err != nil {
-							return err
-						}
+				if op == "$type" || op == "$all" || op == "$in" {
+					if err := validateMatchPredicate(op, arg); err != nil {
+						return err
 					}
 				}
 				switch op {
@@ -108,7 +99,7 @@ func validPartialFilterOperator(op string, arg any) bool {
 	case "$eq", "$gt", "$gte", "$lt", "$lte":
 		return true
 	case "$exists":
-		return arg == true
+		return types.IsTruthy(arg)
 	case "$in", "$all":
 		array, ok := arg.(*types.Array)
 		if !ok {

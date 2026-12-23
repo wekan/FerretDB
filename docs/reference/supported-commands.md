@@ -4383,6 +4383,26 @@ rules out automatic selection of this index.
 db.accounts.find({ tenant: 7, active: true }).explain("queryPlanner")
 ```
 
+A partial filter can require a field to exist. Use `$exists: true` for
+clarity. Truthy operands such as `1` work too. A filter that selects
+missing fields with `$exists: false` or `$exists: 0` is rejected.
+
+```javascript
+db.accounts.createIndex({ tenant: 1 }, {
+  name: "with_tags",
+  partialFilterExpression: { tags: { $exists: true } }
+});
+db.accounts.find({ tenant: 7, tags: { $size: 2 } }).explain("queryPlanner")
+```
+
+The example qualifies because only an array can satisfy `$size`.
+An `$in` list without null, `$elemMatch` and `$mod` also require a present
+field. A direct `{ tags: { $ne: null } }` qualifies, while `{ tags: null }`
+also matches missing fields. For a dotted path such as `items.tag`, a
+document with `items: []` can satisfy `$ne: null` without containing
+`items.tag`. FerretDB keeps that document eligible by skipping the
+partial index unless another condition proves the path exists.
+
 On shared SQL, upgrade all writers before creating partial indexes.
 New indexes store matching keys and maintain membership on updates,
 including during unique conversion. Older indexes without stored keys

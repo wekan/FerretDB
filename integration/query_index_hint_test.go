@@ -330,3 +330,87 @@ func TestFindPartialIndexPlanning(t *testing.T) {
 		check(eligible, !hidden, 2)
 	}
 }
+
+func TestFindPartialIndexExists(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires partial index reads")
+	}
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "rank": 1},
+		bson.M{"_id": 2, "rank": 2, "v": nil},
+		bson.M{"_id": 3, "rank": 3, "v": 6},
+		bson.M{"_id": 4, "rank": 4, "v": bson.A{7}},
+		bson.M{"_id": 5, "rank": 5, "v": "abc"},
+	})
+	require.NoError(t, err)
+	create := func(pred any) error {
+		_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"rank", 1}}, Options: options.Index().SetName("present").SetPartialFilterExpression(bson.M{"v": pred})})
+		return err
+	}
+	for _, tc := range []struct {
+		pred any
+		code int
+	}{
+		{bson.M{"$exists": 0}, 67}, {bson.M{"$exists": nil}, 67}, {bson.M{"$in": 1}, 2}, {bson.M{"$type": bson.A{}}, 9},
+	} {
+		var ce mongo.CommandError
+		require.ErrorAs(t, create(tc.pred), &ce)
+		require.EqualValues(t, tc.code, ce.Code)
+	}
+	require.NoError(t, create(bson.M{"$exists": 1}))
+	check := func(pred any, use bool, want ...int32) {
+		t.Helper()
+		filter := bson.M{"rank": bson.M{"$gt": 0}, "v": pred}
+		cur, err := c.Find(ctx, filter, options.Find().SetSort(bson.M{"_id": 1}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		var ids []int32
+		for _, row := range rows {
+			ids = append(ids, row["_id"].(int32))
+		}
+		require.Equal(t, want, ids, "%v", pred)
+		if setup.IsMongoDB(t) {
+			return
+		}
+		var plan bson.Raw
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", bson.D{{"find", c.Name()}, {"filter", filter}}}}).Decode(&plan))
+		planner := plan.Lookup("queryPlanner").String()
+		if use {
+			require.Contains(t, planner, "present", "%v", pred)
+		} else {
+			require.NotContains(t, planner, "present", "%v", pred)
+		}
+	}
+	check(bson.M{"$exists": true}, true, 2, 3, 4, 5)
+	check(bson.M{"$exists": "false"}, true, 2, 3, 4, 5)
+	check(bson.M{"$exists": 0}, false, 1)
+	check(bson.M{"$ne": nil}, true, 3, 4, 5)
+	check(bson.M{"$ne": 6}, false, 1, 2, 4, 5)
+	check(bson.M{"$nin": bson.A{nil, 6}}, true, 4, 5)
+	check(bson.M{"$not": bson.M{"$eq": nil}}, true, 3, 4, 5)
+	check(bson.M{"$in": bson.A{nil, 6}}, false, 1, 2, 3)
+	check(bson.M{"$in": bson.A{6, 7}}, true, 3, 4)
+	check(bson.M{"$size": 1}, true, 4)
+	check(bson.M{"$elemMatch": bson.M{"$eq": 7}}, true, 4)
+	check(bson.M{"$mod": bson.A{2, 0}}, true, 3)
+	check(nil, false, 1, 2)
+	_, err = c.InsertMany(ctx, []any{
+		bson.M{"_id": 6, "seq": 1, "a": bson.A{}},
+		bson.M{"_id": 7, "seq": 2, "a": bson.A{bson.M{"b": 1}}},
+		bson.M{"_id": 8, "seq": 3, "a": bson.A{bson.M{"b": nil}}},
+	})
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"seq", 1}}, Options: options.Index().SetName("nested_present").SetPartialFilterExpression(bson.M{"a.b": bson.M{"$exists": true}})})
+	require.NoError(t, err)
+	cur, err := c.Find(ctx, bson.M{"seq": bson.M{"$gt": 0}, "a.b": bson.M{"$ne": nil}}, options.Find().SetSort(bson.M{"seq": 1}))
+	require.NoError(t, err)
+	var docs []bson.M
+	require.NoError(t, cur.All(ctx, &docs))
+	require.Len(t, docs, 2)
+	require.EqualValues(t, 6, docs[0]["_id"])
+	require.EqualValues(t, 7, docs[1]["_id"])
+
+}

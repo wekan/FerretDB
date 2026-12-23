@@ -91,7 +91,7 @@ func (check *filterImplication) queryImpliesClause(query *types.Document, key st
 		return false
 	}
 
-	if predicate, err := query.Get(key); err == nil && check.fieldFilterImplies(predicate, constraint) {
+	if predicate, err := query.Get(key); err == nil && check.fieldFilterImplies(key, predicate, constraint) {
 		return true
 	}
 	if raw, err := query.Get("$and"); err == nil {
@@ -361,11 +361,14 @@ func containsFilterString(value any) bool {
 
 // fieldFilterImplies requires one query term to prove each index term.
 // Independently satisfied array predicates cannot be combined into an interval.
-func (check *filterImplication) fieldFilterImplies(query, partial any) bool {
+func (check *filterImplication) fieldFilterImplies(key string, query, partial any) bool {
 	return eachFieldTerm(partial, func(op string, value any) bool {
 		return !eachFieldTerm(query, func(queryOp string, queryValue any) bool {
 			if check.err != nil {
 				return false
+			}
+			if op == "$exists" && types.IsTruthy(value) {
+				return !requiresPresentField(key, queryOp, queryValue)
 			}
 			if queryOp == "$geoWithin" && op == "$geoWithin" && !sameFilterValue(queryValue, value) {
 				var implies bool
@@ -419,6 +422,46 @@ func geoWithinFilterImplies(query, partial any) (bool, error) {
 	return true, nil
 }
 
+// requiresPresentField proves membership in a positive $exists index.
+// Negating null is only sufficient on a direct path. An empty intermediate
+// array can match a dotted $ne without providing an index member.
+func requiresPresentField(key, op string, value any) bool {
+	_, null := value.(types.NullType)
+	switch op {
+	case "$exists":
+		return types.IsTruthy(value)
+	case "$eq", "$gt", "$gte", "$lt", "$lte":
+		return !null
+	case "$type", "$regex", "$size", "$mod", "$elemMatch", "$geoWithin", "$within", "$geoIntersects":
+		return true
+	case "$ne":
+		return null && !strings.Contains(key, ".")
+	case "$in", "$nin":
+		items, ok := value.(*types.Array)
+		if !ok {
+			return false
+		}
+		for i := range items.Len() {
+			if _, isNull := must.NotFail(items.Get(i)).(types.NullType); isNull {
+				return op == "$nin" && !strings.Contains(key, ".")
+			}
+		}
+		return op == "$in"
+	case "$not":
+		inner, ok := value.(*types.Document)
+		if !ok || inner.Len() != 1 {
+			return false
+		}
+		switch inner.Command() {
+		case "$eq":
+			return requiresPresentField(key, "$ne", must.NotFail(inner.Get("$eq")))
+		case "$in":
+			return requiresPresentField(key, "$nin", must.NotFail(inner.Get("$in")))
+		}
+	}
+	return false
+}
+
 func (check *filterImplication) fieldTermImplies(queryOp string, query any, op string, value any) bool {
 	if queryOp == op && op != "$regex" && sameFilterValue(query, value) {
 		return true
@@ -453,16 +496,6 @@ func (check *filterImplication) fieldTermImplies(queryOp string, query any, op s
 		}
 		return false
 	}
-	if op == "$exists" && value == true {
-		if _, null := query.(types.NullType); null {
-			return false
-		}
-		switch queryOp {
-		case "$eq", "$gt", "$gte", "$lt", "$lte", "$type", "$regex":
-			return true
-		}
-	}
-
 	if isFilterNaN(query) && isFilterNaN(value) {
 		// Inclusive comparisons to NaN match the same values as equality.
 		return isInclusiveNaNComparison(queryOp) && isInclusiveNaNComparison(op)

@@ -166,7 +166,7 @@ newest push, and the platforms each test image publishes from its registry.
   remaining coordinate and geometry edge cases,
   and additional
   index-selection cases involving non-simple query collation and remaining
-  partial filter implications, including mixed collations and additional BSON
+  partial filter implications beyond positive existence tests, including mixed collations and additional BSON
   types beyond verified numeric, Boolean, and binary bounds.
   Verify planner output and add storage-level scan counters for dry-run
   writes across backends. Verify collation defaults against later MongoDB

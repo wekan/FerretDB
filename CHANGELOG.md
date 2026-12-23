@@ -4,6 +4,13 @@
 
 ## Upcoming FerretDB release
 
+- Accept truthy `$exists` operands in ordinary partial index filters and
+  validate `$type`, `$in` and `$all` arguments at creation. SQLite and
+  shared SQL can select these indexes for queries that require a present
+  field, including `$size`, `$elemMatch`, `$mod` and direct `$ne: null`.
+  Preserve matches through empty arrays by avoiding that inference for
+  negated null comparisons on dotted paths.
+
 - Fix non-Boolean `$exists` queries that could match every document.
   Apply BSON truth values to simple fields, dotted paths, array positions,
   negation and sparse index selection. Review update and delete filters
