@@ -86,7 +86,7 @@ func (c Collection) Capped() bool {
 
 // Value implements driver.Valuer interface.
 func (c Collection) Value() (driver.Value, error) {
-	b, err := sjson.Marshal(c.marshal())
+	b, err := sjson.MarshalJSONB(c.marshal())
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}

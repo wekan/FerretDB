@@ -251,7 +251,7 @@ func yugabyteIDFilter(p *metadata.Placeholder, filter *types.Document, where str
 	if !ok {
 		return where, args, nil
 	}
-	encoded, err := sjson.MarshalSingleValue(value)
+	encoded, err := sjson.MarshalJSONBValue(value)
 	if err != nil {
 		return "", nil, err
 	}
@@ -466,14 +466,14 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 				return err
 			}
 			var b []byte
-			if b, err = sjson.Marshal(doc); err != nil {
+			if b, err = sjson.MarshalJSONB(doc); err != nil {
 				return lazyerrors.Error(err)
 			}
 
 			id := params.LookupID(i)
 			must.NotBeZero(id)
 
-			arg := must.NotFail(sjson.MarshalSingleValue(id))
+			arg := must.NotFail(sjson.MarshalJSONBValue(id))
 
 			if err := work.BeforeUpdate(ctx, tx, c.dbName, arg); err != nil {
 				return err
@@ -553,7 +553,7 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 				return nil, err
 			}
 			placeholders[i] = placeholder.Next()
-			args[i] = string(must.NotFail(sjson.MarshalSingleValue(id)))
+			args[i] = string(must.NotFail(sjson.MarshalJSONBValue(id)))
 		}
 
 		column = metadata.IDColumn

@@ -166,7 +166,7 @@ func appendLifecycleEvent(ctx context.Context, tx pgx.Tx, id, dbName string, cha
 	if err != nil {
 		return err
 	}
-	payload, err := sjson.Marshal(event)
+	payload, err := sjson.MarshalJSONB(event)
 	if err != nil {
 		return err
 	}

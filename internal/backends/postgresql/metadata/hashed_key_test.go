@@ -77,6 +77,11 @@ func TestPostgreSQLHashedKey(t *testing.T) {
 		{"EmptyDoc", types.MakeDocument(0)},
 		{"Nested", nested},
 		{"String", "é"},
+		{"EmbeddedNUL", "a\x00b"},
+		{"SymbolNUL", types.Symbol("a\x00b")},
+		{"CodeNUL", types.JavaScript("a\x00b")},
+		{"ScopeNUL", types.CodeWithScope{Code: "a\x00b", Scope: must.NotFail(types.NewDocument("v", "a\x00b"))}},
+		{"NamespaceNUL", types.DBPointer{Namespace: "a\x00b"}},
 		{"Symbol", types.Symbol("é")},
 		{"MinKey", types.MinKeyType{}},
 		{"MaxKey", types.MaxKeyType{}},
@@ -96,7 +101,7 @@ func TestPostgreSQLHashedKey(t *testing.T) {
 			if tc.value != nil {
 				doc.Set("value", tc.value)
 			}
-			raw := must.NotFail(sjson.Marshal(doc))
+			raw := must.NotFail(sjson.MarshalJSONB(doc))
 			var got int64
 			err := conn.QueryRow(ctx, "SELECT public._ferretdb_hashed_key($1::jsonb, ARRAY[ARRAY['value']])", raw).Scan(&got)
 			require.NoError(t, err)

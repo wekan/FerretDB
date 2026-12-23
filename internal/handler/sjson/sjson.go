@@ -547,35 +547,30 @@ func unmarshalSingleValue(data json.RawMessage, sch *elem) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return types.CodeWithScope{Code: encoded.Code, Scope: scope}, nil
+		return types.CodeWithScope{Code: types.JavaScript(encoded.Code), Scope: scope}, nil
 	case elemTypeDBPointer:
 		var encoded dbPointerValue
 		if err := json.Unmarshal(data, &encoded); err != nil {
 			return nil, err
 		}
-		return types.DBPointer{Namespace: encoded.Namespace, ID: types.ObjectID(encoded.ID)}, nil
-	case elemTypeJavaScript:
-		var code string
-		if err := json.Unmarshal(data, &code); err != nil {
-			return nil, lazyerrors.Error(err)
+		return types.DBPointer{Namespace: string(encoded.Namespace), ID: types.ObjectID(encoded.ID)}, nil
+	case elemTypeJavaScript, elemTypeSymbol, elemTypeString:
+		text, ok := fastString(data)
+		if !ok {
+			var stored storedText
+			if err := stored.UnmarshalJSON(data); err != nil {
+				return nil, lazyerrors.Error(err)
+			}
+			text = string(stored)
 		}
-		return types.JavaScript(code), nil
-	case elemTypeSymbol:
-		var symbol string
-		if err := json.Unmarshal(data, &symbol); err != nil {
-			return nil, lazyerrors.Error(err)
+		switch sch.Type {
+		case elemTypeJavaScript:
+			return types.JavaScript(text), nil
+		case elemTypeSymbol:
+			return types.Symbol(text), nil
+		default:
+			return text, nil
 		}
-		return types.Symbol(symbol), nil
-	case elemTypeString:
-		if v, ok := fastString(data); ok {
-			return v, nil
-		}
-
-		var v string
-		if err := json.Unmarshal(data, &v); err != nil {
-			return nil, lazyerrors.Error(err)
-		}
-		return v, nil
 	case elemTypeBool:
 		switch string(data) {
 		case "true":
@@ -759,13 +754,13 @@ func Marshal(d *types.Document) ([]byte, error) {
 }
 
 type dbPointerValue struct {
-	Namespace string             `json:"namespace"`
+	Namespace storedText         `json:"namespace"`
 	ID        primitive.ObjectID `json:"id"`
 }
 
 type codeWithScopeValue struct {
-	Code  types.JavaScript `json:"code"`
-	Scope json.RawMessage  `json:"scope"`
+	Code  storedText      `json:"code"`
+	Scope json.RawMessage `json:"scope"`
 }
 
 // MarshalSingleValue encodes given built-in or types' package value into sjson.
@@ -794,7 +789,7 @@ func MarshalSingleValue(v any) ([]byte, error) {
 	}
 
 	if dbPointer, ok := v.(types.DBPointer); ok {
-		return json.Marshal(dbPointerValue{Namespace: dbPointer.Namespace, ID: primitive.ObjectID(dbPointer.ID)})
+		return json.Marshal(dbPointerValue{Namespace: storedText(dbPointer.Namespace), ID: primitive.ObjectID(dbPointer.ID)})
 	}
 
 	if scoped, ok := v.(types.CodeWithScope); ok {
@@ -802,7 +797,7 @@ func MarshalSingleValue(v any) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(codeWithScopeValue{Code: scoped.Code, Scope: scope})
+		return json.Marshal(codeWithScopeValue{Code: storedText(scoped.Code), Scope: scope})
 	}
 
 	b, err := toSJSON(v).MarshalJSON()

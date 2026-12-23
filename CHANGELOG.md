@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve embedded NUL bytes in PostgreSQL BSON strings, IDs, arrays,
+  nested documents and legacy text types. Handle equality, membership,
+  bounded scans and hashed keys. Upgrade all PostgreSQL readers before
+  writing these values. See [storage details](docs/reference/supported-commands.md#embedded-nul-in-postgresql).
 - Match MongoDB 9.0 display limits for strings, Symbols, JavaScript and
   binary values inside Code with Scope. Format extreme and nonfinite
   doubles, Decimal128, UUIDs, DBPointers and nested scopes in composite

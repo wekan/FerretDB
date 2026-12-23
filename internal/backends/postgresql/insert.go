@@ -39,7 +39,7 @@ func prepareInsertStatement(ctx context.Context, schema, tableName string, cappe
 		if err := ctx.Err(); err != nil {
 			return "", nil, err
 		}
-		b, err := sjson.Marshal(doc)
+		b, err := sjson.MarshalJSONB(doc)
 		if err != nil {
 			return "", nil, lazyerrors.Error(err)
 		}

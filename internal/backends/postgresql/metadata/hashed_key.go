@@ -204,7 +204,7 @@ BEGIN
 		payload := %[2]s(integer_value, 8);
 	WHEN 'string', 'symbol', 'javascript' THEN
 		tag := CASE WHEN kind = 'javascript' THEN 60 ELSE 15 END;
-		payload := convert_to(value #>> '{}', 'UTF8') || zero;
+		payload := CASE WHEN jsonb_typeof(value) = 'object' THEN decode(value ->> '$nul', 'hex') ELSE convert_to(value #>> '{}', 'UTF8') END || zero;
 		payload := %[2]s(octet_length(payload), 4) || payload;
 	WHEN 'object' THEN
 		tag := 20;
@@ -243,11 +243,11 @@ BEGIN
 		payload := convert_to(value #>> '{}', 'UTF8') || zero || convert_to(spec ->> 'o', 'UTF8') || zero;
 	WHEN 'dbPointer' THEN
 		tag := 55;
-		payload := convert_to(value ->> 'namespace', 'UTF8') || zero;
+		payload := CASE WHEN jsonb_typeof(value -> 'namespace') = 'object' THEN decode(value -> 'namespace' ->> '$nul', 'hex') ELSE convert_to(value ->> 'namespace', 'UTF8') END || zero;
 		payload := %[2]s(octet_length(payload), 4) || payload || decode(value ->> 'id', 'hex');
 	WHEN 'javascriptWithScope' THEN
 		tag := 65;
-		payload := convert_to(value ->> 'code', 'UTF8') || zero ||
+		payload := CASE WHEN jsonb_typeof(value -> 'code') = 'object' THEN decode(value -> 'code' ->> '$nul', 'hex') ELSE convert_to(value ->> 'code', 'UTF8') END || zero ||
 			substring(%[1]s(value -> 'scope', jsonb_build_object('t', 'object', '$s', value -> 'scope' -> '$s'), NULL) FROM 5);
 	ELSE
 		RAISE EXCEPTION 'Unsupported BSON index key type: %%', kind;

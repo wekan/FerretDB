@@ -41,7 +41,7 @@ func checkLargeIDs(ctx context.Context, tx pgx.Tx, schema string, c *Collection,
 				continue
 			}
 		default:
-			raw, err := sjson.MarshalSingleValue(id)
+			raw, err := sjson.MarshalJSONBValue(id)
 			if err != nil {
 				return err
 			}

@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
@@ -818,7 +819,7 @@ func TestQueryTextBasicPhraseCase(t *testing.T) {
 
 func TestQueryTextEmbeddedNUL(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires text index metadata and storage of embedded NULs")
 	}
 	for _, test := range []struct {
@@ -1629,4 +1630,46 @@ func TestQueryTextPartialIndexEligibility(t *testing.T) {
 			require.EqualValues(t, 291, commandErr.Code, "%v", err)
 		}
 	}
+}
+
+func TestBSONEmbeddedNUL(t *testing.T) {
+	t.Parallel()
+	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires embedded NUL support")
+	}
+	ctx, c := setup.Setup(t)
+	const value = "a\x00é\x00z"
+	const literal = `a\u0000é\u0000z`
+	doc := bson.D{{"_id", value}, {"s", value}, {"escaped", literal}, {"array", bson.A{value, bson.D{{"inner", value}}}}, {"nested", bson.D{{"items", bson.A{value}}}}, {"symbol", primitive.Symbol(value)}, {"code", primitive.JavaScript(value)}, {"scoped", primitive.CodeWithScope{Code: primitive.JavaScript(value), Scope: bson.D{{"v", value}}}}, {"pointer", primitive.DBPointer{DB: value}}, {"ordinary", bson.D{{"nul", "610062"}}}}
+	_, err := c.InsertOne(ctx, doc)
+	require.NoError(t, err)
+	_, err = c.InsertOne(ctx, bson.D{{"_id", literal}, {"s", literal}})
+	require.NoError(t, err)
+	for _, filter := range []bson.D{
+		{{"_id", value}}, {{"s", value}}, {{"array", value}}, {{"array", bson.M{"$in": bson.A{"x", value}}}},
+		{{"nested.items", value}}, {{"nested.items", bson.M{"$in": bson.A{value}}}},
+		{{"array", bson.M{"$elemMatch": bson.M{"inner": value}}}}, {{"symbol", value}},
+	} {
+		var got bson.D
+		require.NoError(t, c.FindOne(ctx, filter).Decode(&got), filter)
+		require.Equal(t, doc, got, filter)
+	}
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"s", 1}}})
+	require.NoError(t, err)
+	cursor, err := c.Find(ctx, bson.D{}, options.Find().SetHint(bson.D{{"s", 1}}).SetMin(bson.D{{"s", "a"}}).SetMax(bson.D{{"s", "a!"}}))
+	require.NoError(t, err)
+	var rows []bson.D
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Equal(t, []bson.D{doc}, rows)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"s", "hashed"}}})
+	require.NoError(t, err)
+	require.NoError(t, c.FindOne(ctx, bson.M{"s": value}, options.FindOne().SetHint(bson.D{{"s", "hashed"}})).Err())
+	result, err := c.UpdateOne(ctx, bson.M{"_id": value}, bson.M{"$set": bson.M{"s": "\x00new"}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.ModifiedCount)
+	require.NoError(t, c.FindOne(ctx, bson.M{"s": "\x00new"}).Err())
+	deleted, err := c.DeleteOne(ctx, bson.M{"_id": value})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted.DeletedCount)
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": literal}).Err())
 }

@@ -35,7 +35,7 @@ func deleteExpiredDocuments(
 	table := pgx.Identifier{dbName, coll.TableName}.Sanitize()
 	candidates := make([]string, len(params.IDs))
 	for i, id := range params.IDs {
-		candidates[i] = string(must.NotFail(sjson.MarshalSingleValue(id)))
+		candidates[i] = string(must.NotFail(sjson.MarshalJSONBValue(id)))
 	}
 	result := &backends.DeleteAllResult{DeletedIDs: make([]any, 0)}
 	err := pgx.BeginTxFunc(ctx, p, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
@@ -63,7 +63,7 @@ func deleteExpiredDocuments(
 				return err
 			}
 			id := must.NotFail(doc.Get("_id"))
-			keys = append(keys, string(must.NotFail(sjson.MarshalSingleValue(id))))
+			keys = append(keys, string(must.NotFail(sjson.MarshalJSONBValue(id))))
 			result.DeletedIDs = append(result.DeletedIDs, id)
 			return nil
 		})

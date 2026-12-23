@@ -166,7 +166,7 @@ func hashedPrefixWhere(p *metadata.Placeholder, field string, values []any) (str
 		default:
 			return "", nil
 		}
-		encoded, err := sjson.MarshalSingleValue(value)
+		encoded, err := sjson.MarshalJSONBValue(value)
 		if err != nil {
 			return "", nil
 		}
@@ -269,7 +269,7 @@ func unionRangeCondition(p *metadata.Placeholder, field string, bounds []backend
 	if checks, args := backends.UnionTextRange(bounds, decoded, p.Next); checks != "" {
 		text := "(" + expr + " >= '\"\"'::jsonb AND " + expr + " < '0'::jsonb AND " + checks + ")"
 		array := "(" + expr + " >= '[null]'::jsonb AND " + expr + " < '{}'::jsonb)"
-		return backends.UnionPathCondition(field, expr, "("+text+" OR "+array+")"), args
+		return backends.UnionPathCondition(field, expr, "("+text+" OR "+array+" OR ("+expr+") ? '$nul')"), args
 	}
 	var checks []string
 	var args []any
@@ -279,7 +279,7 @@ func unionRangeCondition(p *metadata.Placeholder, field string, bounds []backend
 			continue
 		}
 		checks = append(checks, expr+" "+bound.SQL+" "+p.Next()+"::jsonb")
-		args = append(args, string(must.NotFail(sjson.MarshalSingleValue(bound.Endpoint))))
+		args = append(args, string(must.NotFail(sjson.MarshalJSONBValue(bound.Endpoint))))
 	}
 	arms := []string{"(" + expr + " >= '[null]'::jsonb AND " + expr + " < '{}'::jsonb)"}
 	if finite {

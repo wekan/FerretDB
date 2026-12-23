@@ -45,13 +45,17 @@ func indexRangePredicate(p *metadata.Placeholder, bounds *indexbounds.Bounds, by
 	if start != nil {
 		conditions = append(conditions, fmt.Sprintf("%s BETWEEN %s::jsonb AND %s::jsonb", expr, p.Next(), p.Next()))
 		args = append(args,
-			string(must.NotFail(sjson.MarshalSingleValue(start))),
-			string(must.NotFail(sjson.MarshalSingleValue(end))),
+			string(must.NotFail(sjson.MarshalJSONBValue(start))),
+			string(must.NotFail(sjson.MarshalJSONBValue(end))),
 		)
 	}
 	// JSONB orders nonempty arrays between true and the empty object.
 	// Keep them because a multikey document can contain an in-range value.
 	conditions = append(conditions, fmt.Sprintf("(%[1]s > 'true'::jsonb AND %[1]s < '{}'::jsonb)", expr))
+	if _, text := lower.(string); text {
+		// Wrapped NUL strings sort outside the ordinary JSONB string band.
+		conditions = append(conditions, expr+" ? '$nul'")
+	}
 	if keepStrings {
 		// Preserve the full string band for locale-sensitive collations,
 		// non-finite doubles and Decimal128.

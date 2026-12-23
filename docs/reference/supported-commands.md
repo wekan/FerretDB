@@ -105,6 +105,35 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `arrayFilters`             | ⚠️     | Unimplemented                                             |
 |                 | `hint`                     | 🟡     | Supports [index names and key patterns](#index-hints-with-collation). |
 
+### Embedded NUL in PostgreSQL
+
+The PostgreSQL backend preserves U+0000 in BSON string values, including
+string IDs, array elements, nested documents, Symbols, JavaScript,
+Code with Scope and DBPointer namespaces. For example, these two IDs
+identify different documents.
+
+```js
+db.samples.insertMany([
+  { _id: "a\u0000b", labels: ["left\u0000right"] },
+  { _id: "a\\u0000b", labels: ["literal escape"] }
+])
+db.samples.find({ labels: { $in: ["left\u0000right"] } })
+```
+
+The first ID contains a NUL byte. The second contains a literal backslash
+followed by `u0000`. BSON field names still cannot contain NUL.
+
+PostgreSQL JSONB cannot store a NUL in a string. FerretDB stores affected
+values as a `$nul` object containing hexadecimal UTF-8 bytes and uses the
+BSON schema to restore their type. Ordinary strings retain their existing
+representation. No rewrite of existing rows is required. Upgrade all
+readers before writing these values because older versions cannot decode
+the new representation.
+
+Hashed indexes use the original bytes. String range scans include encoded
+values as candidates and check the bounds in BSON order. Dotted equality
+and membership filters with NUL may require additional reads.
+
 ### MinKey and MaxKey range predicates
 
 The query operators `$gt`, `$gte`, `$lt` and `$lte` compare across BSON

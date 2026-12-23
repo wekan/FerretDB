@@ -1057,7 +1057,7 @@ func (r *Registry) collectionDrop(ctx context.Context, p *pgxpool.Pool, dbName, 
 }
 
 func (r *Registry) dropCollectionInTransaction(ctx context.Context, tx pgx.Tx, dbName string, c *Collection, replacement *lifecycleEvent) error {
-	arg, err := sjson.MarshalSingleValue(c.Name)
+	arg, err := sjson.MarshalJSONBValue(c.Name)
 	if err != nil {
 		return err
 	}
@@ -1139,7 +1139,7 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *
 		return false, backends.NewError(backends.ErrorCodeCollectionAlreadyExists, nil)
 	}
 
-	arg, err := sjson.MarshalSingleValue(oldCollectionName)
+	arg, err := sjson.MarshalJSONBValue(oldCollectionName)
 	if err != nil {
 		return false, lazyerrors.Error(err)
 	}
@@ -1153,7 +1153,7 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *
 
 	update := func(exec indexExecutor) error {
 		c.Name = newCollectionName
-		b, err := sjson.Marshal(c.marshal())
+		b, err := sjson.MarshalJSONB(c.marshal())
 		if err != nil {
 			return err
 		}
@@ -1589,7 +1589,7 @@ func readCollectionMetadata(ctx context.Context, source collectionMetadataReader
 }
 
 func readCatalogRow(ctx context.Context, source collectionMetadataReader, dbName string, c *Collection, lockForWrite bool) error {
-	arg, err := sjson.MarshalSingleValue(c.Name)
+	arg, err := sjson.MarshalJSONBValue(c.Name)
 	if err != nil {
 		return err
 	}
@@ -1624,11 +1624,11 @@ func finishIndexChange(ctx context.Context, exec indexExecutor, dbName string, c
 }
 
 func writeCollectionIndexMetadata(ctx context.Context, exec indexExecutor, dbName string, c *Collection) error {
-	b, err := sjson.Marshal(c.marshal())
+	b, err := sjson.MarshalJSONB(c.marshal())
 	if err != nil {
 		return err
 	}
-	arg, err := sjson.MarshalSingleValue(c.Name)
+	arg, err := sjson.MarshalJSONBValue(c.Name)
 	if err != nil {
 		return err
 	}

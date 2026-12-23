@@ -15,6 +15,7 @@
 package postgresql
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -40,7 +41,7 @@ func TestDatabaseStats(t *testing.T) {
 	require.NoError(t, err)
 
 	params := NewBackendParams{
-		URI:       testutil.TestPostgreSQLURI(t, ctx, ""),
+		URI:       testutil.TestPostgreSQLURI(t, ctx, os.Getenv("TEST_POSTGRESQL_URL")),
 		L:         testutil.Logger(t),
 		P:         sp,
 		BatchSize: 1000,

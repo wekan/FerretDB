@@ -324,7 +324,7 @@ func prepareWhereClause(p *metadata.Placeholder, sqlFilters *types.Document) (st
 
 						// merge with the case above?
 						// TODO https://github.com/FerretDB/FerretDB/issues/3626
-						args = append(args, rootKey, string(must.NotFail(sjson.MarshalSingleValue(v))))
+						args = append(args, rootKey, string(must.NotFail(sjson.MarshalJSONBValue(v))))
 
 					default:
 						// Leave values without a safe SQL predicate to the BSON matcher.
@@ -455,8 +455,8 @@ func elemMatchFields(v any) ([][2]string, bool) {
 		}
 
 		res = append(res, [2]string{
-			string(must.NotFail(sjson.MarshalSingleValue(field))),
-			string(must.NotFail(sjson.MarshalSingleValue(must.NotFail(doc.Get(field))))),
+			string(must.NotFail(sjson.MarshalJSONBValue(field))),
+			string(must.NotFail(sjson.MarshalJSONBValue(must.NotFail(doc.Get(field))))),
 		})
 	}
 
@@ -572,6 +572,25 @@ func prepareOrderByClause(sort *types.Document, capped bool) (string, []any) {
 	return fmt.Sprintf(" ORDER BY %s%s", column, order), nil
 }
 
+// Encoded strings containing NUL are JSONB objects. PostgreSQL array
+// containment needs an explicit array around such an operand.
+func arrayOperand(encoded any, ph string) string {
+	if text, ok := encoded.(string); ok && strings.HasPrefix(text, "{") {
+		return "jsonb_build_array(" + ph + "::jsonb)"
+	}
+	return ph
+}
+
+func containsNUL(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.ContainsRune(v, 0)
+	case types.Symbol:
+		return strings.ContainsRune(string(v), 0)
+	}
+	return false
+}
+
 // filterIn pushes down {field: {$in: [...]}} as an OR-union of JSONB containment arms
 // (index-friendly, same shape as equality) — one per pushable element — plus, for a
 // `null` element, a `(x IS NULL OR x = 'null'::jsonb)` arm that matches a missing OR
@@ -597,7 +616,7 @@ func filterInIndexed(p *metadata.Placeholder, field string, arr *types.Array) (s
 			hasNull = true
 		case string, types.ObjectID, time.Time:
 			placeholders = append(placeholders, p.Next())
-			args = append(args, string(must.NotFail(sjson.MarshalSingleValue(e))))
+			args = append(args, string(must.NotFail(sjson.MarshalJSONBValue(e))))
 		case bool, int32:
 			placeholders = append(placeholders, p.Next())
 			args = append(args, e)
@@ -628,7 +647,7 @@ func filterInIndexed(p *metadata.Placeholder, field string, arr *types.Array) (s
 		if field != "_id" {
 			contains := make([]string, len(placeholders))
 			for i, ph := range placeholders {
-				contains[i] = fmt.Sprintf(`%s @> %s`, expr, ph)
+				contains[i] = fmt.Sprintf(`%s @> %s`, expr, arrayOperand(args[i], ph))
 			}
 
 			arms = append(arms, fmt.Sprintf(`(%[1]s >= '[null]'::jsonb AND %[1]s < '{}'::jsonb AND (%[2]s))`,
@@ -652,6 +671,13 @@ func filterIn(p *metadata.Placeholder, key any, keyOperator string, arr *types.A
 		return filterInIndexed(p, field, arr)
 	}
 
+	// Leave dotted membership on encoded strings to the BSON matcher.
+	for i := range arr.Len() {
+		if containsNUL(must.NotFail(arr.Get(i))) {
+			return "", nil, false
+		}
+	}
+
 	var arms []string
 	var args []any
 	hasNull := false
@@ -670,7 +696,7 @@ func filterIn(p *metadata.Placeholder, key any, keyOperator string, arr *types.A
 
 			switch ev.(type) {
 			case string, types.ObjectID, time.Time:
-				args = append(args, key, string(must.NotFail(sjson.MarshalSingleValue(e))))
+				args = append(args, key, string(must.NotFail(sjson.MarshalJSONBValue(e))))
 			default:
 				args = append(args, key, e)
 			}
@@ -744,7 +770,7 @@ func filterEqualIndexed(p *metadata.Placeholder, field string, v any) (string, [
 
 	switch v := v.(type) {
 	case string, types.Symbol, types.ObjectID, time.Time:
-		arg = string(must.NotFail(sjson.MarshalSingleValue(v)))
+		arg = string(must.NotFail(sjson.MarshalJSONBValue(v)))
 	case bool, int32:
 		arg = v
 	case float64:
@@ -770,7 +796,7 @@ func filterEqualIndexed(p *metadata.Placeholder, field string, v any) (string, [
 		return fmt.Sprintf(`%s = %s`, expr, ph), []any{arg}, true
 	}
 
-	return fmt.Sprintf(`(%[1]s = %[2]s OR (%[1]s >= '[null]'::jsonb AND %[1]s < '{}'::jsonb AND %[1]s @> %[2]s))`, expr, ph),
+	return fmt.Sprintf(`(%[1]s = %[2]s OR (%[1]s >= '[null]'::jsonb AND %[1]s < '{}'::jsonb AND %[1]s @> %[3]s))`, expr, ph, arrayOperand(arg, ph)),
 		[]any{arg}, true
 }
 
@@ -785,6 +811,10 @@ func filterEqual(p *metadata.Placeholder, k any, v any, operator string) (filter
 		if f, a, ok := filterEqualIndexed(p, field, v); ok {
 			return f, a
 		}
+	}
+
+	if containsNUL(v) {
+		return "", nil
 	}
 
 	// Select if value under the key is equal to provided value.
@@ -819,7 +849,7 @@ func filterEqual(p *metadata.Placeholder, k any, v any, operator string) (filter
 
 		// don't change the default eq query
 		filter = fmt.Sprintf(sql, metadata.DefaultColumn, operator, p.Next(), p.Next())
-		args = append(args, k, string(must.NotFail(sjson.MarshalSingleValue(v))))
+		args = append(args, k, string(must.NotFail(sjson.MarshalJSONBValue(v))))
 
 	case bool, int32:
 		// merge with the case above?

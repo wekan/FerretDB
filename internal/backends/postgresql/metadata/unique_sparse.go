@@ -166,7 +166,7 @@ func writeUniqueKeys(ctx context.Context, tx pgx.Tx, schema string, indexes Inde
 	if err != nil {
 		return err
 	}
-	owner, err := sjson.MarshalSingleValue(id)
+	owner, err := sjson.MarshalJSONBValue(id)
 	if err != nil {
 		return err
 	}

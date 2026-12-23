@@ -236,8 +236,8 @@ func elemMatchCandidates(p *metadata.Placeholder, arrays map[string][]string, ar
 				break
 			}
 
-			text := string(must.NotFail(sjson.MarshalSingleValue(value)))
-			label := string(must.NotFail(sjson.MarshalSingleValue(field)))
+			text := string(must.NotFail(sjson.MarshalJSONBValue(value)))
+			label := string(must.NotFail(sjson.MarshalJSONBValue(field)))
 
 			// The element's FIELD is the value, or an array that contains it.
 			arms = append(arms, expr+` @> `+p.Next(), expr+` @> `+p.Next())

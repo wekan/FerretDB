@@ -62,7 +62,7 @@ func (r *Registry) OpenChangeJournal(ctx context.Context, dbName, name string) (
 		if err := ensureRetiredJournals(ctx, tx, dbName); err != nil {
 			return err
 		}
-		key, err := sjson.MarshalSingleValue(name)
+		key, err := sjson.MarshalJSONBValue(name)
 		if err != nil {
 			return err
 		}
@@ -97,7 +97,7 @@ func (r *Registry) OpenChangeJournal(ctx context.Context, dbName, name string) (
 			}
 		}
 		if legacy {
-			doc, err := sjson.Marshal(c.marshal())
+			doc, err := sjson.MarshalJSONB(c.marshal())
 			if err != nil {
 				return err
 			}
@@ -446,7 +446,7 @@ func (j *changeJournal) collectionJournalScope(sequence int64, limit int) (strin
 		valid := "EXISTS(SELECT 1 FROM " + state + " WHERE slot = 1 AND id = $3) OR " + closed
 		return valid, closed, append(args, j.id, backends.DatabaseChangeJournalNamespace), nil
 	}
-	key, err := sjson.MarshalSingleValue(j.name)
+	key, err := sjson.MarshalJSONBValue(j.name)
 	if err != nil {
 		return "", "", nil, err
 	}
