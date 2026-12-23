@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -26,7 +27,7 @@ import (
 
 // DocumentSort generates correlated BSON sort keys and compares them.
 type DocumentSort struct {
-	transform func(any) any
+	transform aggregations.Collation
 	fields    []sortField
 	textScore func(*types.Document) (float64, error)
 }
@@ -43,13 +44,15 @@ type sortBranch struct {
 	done  bool
 }
 
+// WithCollation binds a comparison transform to a private copy of a compiled sort.
+func (s DocumentSort) WithCollation(locale aggregations.Collation) *DocumentSort {
+	s.transform = locale
+	return &s
+}
+
 // Key chooses the first compound key in the requested ordering. Fields that
 // encounter the same array expand together, with one candidate per element.
 func (s *DocumentSort) Key(doc *types.Document) ([]any, error) {
-	// Apply collation before choosing the first multikey candidate.
-	if s.transform != nil {
-		doc = s.transform(doc.DeepCopy()).(*types.Document)
-	}
 	branches := make([]sortBranch, len(s.fields))
 	for i, field := range s.fields {
 		if field.metadata != "" {
@@ -112,6 +115,11 @@ func (s *DocumentSort) expand(branches []sortBranch, best []any, found bool) (bo
 		if err != nil {
 			return false, err
 		}
+		// Collate each leaf once before comparing candidates. Completed branches
+		// are reused when another path expands a nested array.
+		if resolved.done && !branch.done && s.transform != nil {
+			resolved.value = s.transform.Key(resolved.value)
+		}
 		branches[i] = resolved
 		if resolved.done {
 			continue
@@ -167,7 +175,7 @@ func (s *DocumentSort) expand(branches []sortBranch, best []any, found bool) (bo
 			case len(branch.path) == 0:
 				// A terminal array contributes its elements verbatim. An
 				// empty one uses the special nil key (before BSON null).
-				children[j] = sortBranch{value: element, done: true}
+				children[j] = sortBranch{value: s.transform.Key(element), done: true}
 			default:
 				if doc, ok := element.(*types.Document); ok {
 					children[j].value = doc

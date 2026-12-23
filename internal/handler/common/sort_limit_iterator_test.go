@@ -85,3 +85,27 @@ func TestSortIteratorStopsOnCanceledInput(t *testing.T) {
 	require.Nil(t, result)
 	require.Equal(t, 1, pulls)
 }
+
+func TestSortCollatedLeaves(t *testing.T) {
+	t.Parallel()
+	base := must.NotFail(NewDocumentSort(must.NotFail(types.NewDocument("a.x", int32(1), "a.y", int32(1)))))
+	doc := must.NotFail(types.NewDocument("other", "unused", "a", must.NotFail(types.NewArray(
+		must.NotFail(types.NewDocument("x", "b", "y", "0", "payload", "unused")),
+		must.NotFail(types.NewDocument("x", "A", "y", "2")),
+	))))
+	var seen []any
+	spec := base.WithCollation(func(v any) any {
+		seen = append(seen, v)
+		if v == "A" {
+			return "z"
+		}
+		return v
+	})
+	key, err := spec.Key(doc)
+	require.NoError(t, err)
+	require.Equal(t, []any{"b", "0"}, key)
+	require.Equal(t, []any{"b", "0", "A", "2"}, seen)
+	key, err = base.Key(doc)
+	require.NoError(t, err)
+	require.Equal(t, []any{"A", "2"}, key)
+}

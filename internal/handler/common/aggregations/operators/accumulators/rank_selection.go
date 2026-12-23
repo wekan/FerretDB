@@ -128,8 +128,8 @@ func (r *rankSelection) accumulateContext(ctx context.Context, iter types.Docume
 		}
 	}
 
-	collation := aggregations.ReadCollation(ctx)
-	h := ranksHeap{sort: r.sort, bottom: r.bottom}
+	sort := r.sort.WithCollation(aggregations.ReadCollation(ctx))
+	h := ranksHeap{sort: sort, bottom: r.bottom}
 	for order := int64(0); ; order++ {
 		_, doc, err := iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
@@ -146,7 +146,7 @@ func (r *rankSelection) accumulateContext(ctx context.Context, iter types.Docume
 		if value == nil {
 			value = types.Null
 		}
-		key, err := r.sort.Key(collation.Key(doc).(*types.Document))
+		key, err := sort.Key(doc)
 		if err != nil {
 			return nil, err
 		}

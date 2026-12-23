@@ -573,6 +573,15 @@ MongoDB 8.0 accepts them. Missing output values become null. The `N` forms take 
 positive `n` and return an array in ranking order. A group can derive `n` from its
 object-valued group key, while a window requires a constant count.
 
+When two sort paths traverse the same array of objects, FerretDB compares
+pairs from each element. For example, with `a: [{x: "z", y: "1"},
+{x: "á", y: "10"}]`, sorting by `{"a.x": 1, "a.y": 1}` under English
+collation at strength 1 selects the pair `("á", "10")`. The value
+`"1"` belongs to a different element. With `numericOrdering: true`, a
+document containing `{x: "a", y: "2"}` in that array sorts first.
+This applies to `find`, `$sort` and ranked accumulators. The returned
+documents retain their original strings.
+
 For `$topN` and `$bottomN`, groups optimize `n` before `output` and
 windows optimize `output` before `n`. The `sortBy` document stays a
 sort specification. An invalid constant group count returns error

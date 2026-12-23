@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Apply collation only to sort key values in document sorts and ranked
+  accumulators. Keep fields from the same array element together across
+  mixed sort directions, numeric ordering, limited reads and index hints.
+
 - Validate Decimal128 group counts exactly for `$firstN`, `$lastN`,
   `$minN`, `$maxN`, `$topN` and `$bottomN`. Accept the full positive
   int64 range and reject fractions lost in double conversion.

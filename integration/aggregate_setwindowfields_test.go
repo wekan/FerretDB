@@ -2350,3 +2350,61 @@ func TestAggregateMergeObjectsConstantTiming(t *testing.T) {
 		})
 	}
 }
+
+func TestCompoundLocaleCollation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	locale := &options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "a": bson.A{bson.M{"x": "z", "y": "1"}, bson.M{"x": "á", "y": "10"}}},
+		bson.M{"_id": 2, "a": bson.A{bson.M{"x": "a", "y": "2"}}},
+		bson.M{"_id": 3, "a": bson.A{bson.M{"x": "a", "y": "7"}, bson.M{"x": "A", "y": "3"}}},
+	})
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"a.x", 1}, {"a.y", 1}}, Options: options.Index().SetName("pairs").SetCollation(locale)})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		sort bson.D
+		want []int32
+	}{
+		{"Ascending", bson.D{{"a.x", 1}, {"a.y", 1}}, []int32{2, 3, 1}},
+		{"Mixed", bson.D{{"a.x", 1}, {"a.y", -1}}, []int32{1, 3, 2}},
+		{"FixedElement", bson.D{{"a.x", 1}, {"a.0.y", 1}}, []int32{1, 2, 3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := func(want []int32, cur *mongo.Cursor, err error) {
+				t.Helper()
+				require.NoError(t, err)
+				var rows []bson.M
+				require.NoError(t, cur.All(ctx, &rows))
+				require.Len(t, rows, len(want))
+				for i, id := range want {
+					require.Equal(t, id, rows[i]["_id"])
+					if id == 1 {
+						require.Equal(t, "á", rows[i]["a"].(bson.A)[1].(bson.M)["x"])
+					}
+				}
+			}
+			for _, hint := range []any{bson.D{{"$natural", 1}}, "pairs"} {
+				o := options.Find().SetSort(tc.sort).SetCollation(locale).SetBatchSize(1).SetHint(hint)
+				cur, err := c.Find(ctx, bson.D{}, o)
+				check(tc.want, cur, err)
+				cur, err = c.Find(ctx, bson.D{}, o.SetLimit(2))
+				check(tc.want[:2], cur, err)
+			}
+			o := options.Aggregate().SetCollation(locale)
+			cur, err := c.Aggregate(ctx, mongo.Pipeline{bson.D{{"$sort", tc.sort}}}, o)
+			check(tc.want, cur, err)
+			rank := bson.D{{"$topN", bson.D{{"n", 3}, {"sortBy", tc.sort}, {"output", "$_id"}}}}
+			cur, err = c.Aggregate(ctx, mongo.Pipeline{bson.D{{"$group", bson.D{{"_id", nil}, {"ids", rank}}}}}, o)
+			require.NoError(t, err)
+			var groups []struct {
+				IDs []int32 `bson:"ids"`
+			}
+			require.NoError(t, cur.All(ctx, &groups))
+			require.Len(t, groups, 1)
+			require.Equal(t, tc.want, groups[0].IDs)
+		})
+	}
+}

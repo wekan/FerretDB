@@ -42,8 +42,8 @@ newest push, and the platforms each test image publishes from its registry.
   MongoDB 8.0 string conversions to double, and
   `$convert` fallback results and operand ordering.
   Verify additional accumulator merge and window edge cases beyond
-  ranked selection operand ordering. Verify compound multikey sort
-  behavior with collations and backend ordering.
+  ranked selection operand ordering. Verify collated compound multikey
+  sorts on remote SQL services beyond the six local backends.
   Extend Decimal128 fractional power rounding coverage around the near-one
   algorithm boundary and across the subnormal range. Verify Decimal128 behavior
   in remaining accumulators,
