@@ -335,11 +335,11 @@ func toDateValueConv(v any) (any, error) {
 		secs := int64(uint32(v[0])<<24 | uint32(v[1])<<16 | uint32(v[2])<<8 | uint32(v[3]))
 		return time.Unix(secs, 0).UTC(), nil
 	case string:
-		if t, err := parseDateString(v, time.UTC); err == nil {
-			return t.UTC(), nil
+		t, err := parseDateString(v, time.UTC)
+		if err != nil {
+			return nil, convertError(err.Error())
 		}
-
-		return nil, convertError(fmt.Sprintf("Error parsing date string %s; unsupported format", quoteDiagnostic(v)))
+		return t.UTC(), nil
 	default:
 		return nil, convertError(fmt.Sprintf("Unsupported conversion from %s to date", handlerparams.AliasFromType(v)))
 	}

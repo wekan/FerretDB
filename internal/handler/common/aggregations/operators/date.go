@@ -754,7 +754,8 @@ func parseDateString(s string, loc *time.Location) (time.Time, error) {
 	if s == "" {
 		return time.Time{}, fmt.Errorf("Error parsing date string ''; 0: Empty string '\x00'")
 	}
-	s, loc, err := splitDateZone(strings.TrimSpace(s), loc)
+	original := strings.TrimSpace(s)
+	s, loc, err := splitDateZone(original, loc)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -795,7 +796,28 @@ func parseDateString(s string, loc *time.Location) (time.Time, error) {
 			return parsedWallTime(wall, loc), nil
 		}
 	}
-	return time.Time{}, fmt.Errorf("error parsing date string '%s'; unsupported format", s)
+	if m := automaticISO.FindStringSubmatch(original); m != nil && m[2] == "" {
+		year, _ := strconv.Atoi(m[1])
+		month, _ := strconv.Atoi(m[4] + m[6])
+		day, _ := strconv.Atoi(m[5] + m[7])
+		// The automatic parser consumes the longest valid month and day
+		// tokens. A second digit outside either range is left over.
+		if m[4] != "" && month > 12 {
+			return time.Time{}, fmt.Errorf("Error parsing date string '%s'; 6: Unexpected character '%c'", original, m[4][1])
+		}
+		if m[5] != "" && day > 31 {
+			pos := 7 + len(m[4])
+			return time.Time{}, fmt.Errorf("Error parsing date string '%s'; %d: Unexpected character '%c'", original, pos, m[5][1])
+		}
+		if !validCalendarDay(year, time.Month(month), day) {
+			return time.Time{}, fmt.Errorf("Error parsing date string '%s'; %d: The parsed date was invalid '\x00'", original, len(original)+1)
+		}
+	}
+	return time.Time{}, fmt.Errorf("Error parsing date string %s; unsupported format", quoteDiagnostic(original))
+}
+
+func validCalendarDay(year int, month time.Month, day int) bool {
+	return month >= 1 && month <= 12 && day >= 1 && day <= time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
 }
 
 // MongoDB picks the later instant in a repeated hour. Seed calendar
@@ -833,6 +855,7 @@ func validateDateFormat(format, allowed string) error {
 // parseFormattedDate reads a validated format directly so literal digits,
 // zero-based day numbers and ISO week dates retain their MongoDB meanings.
 func parseFormattedDate(s, format string, loc *time.Location) (time.Time, error) {
+	original := s
 	invalid := fmt.Errorf("Error parsing date string %q with format %q", s, format)
 	parts := make(map[byte]int)
 	zoneSeen := false
@@ -947,7 +970,7 @@ func parseFormattedDate(s, format string, loc *time.Location) (time.Time, error)
 		}
 	}
 	h, m, sec, ms := parts['H'], parts['M'], parts['S'], parts['L']
-	if s != "" || h > 23 || m > 59 || sec > 60 {
+	if h > 23 || m > 59 || sec > 60 {
 		return time.Time{}, invalid
 	}
 	year, calendar := parts['Y']
@@ -955,6 +978,9 @@ func parseFormattedDate(s, format string, loc *time.Location) (time.Time, error)
 	ordinal, hasOrdinal := parts['j']
 	week, hasWeek := parts['V']
 	day, hasDay := parts['u']
+	if s != "" && (iso || hasOrdinal) {
+		return time.Time{}, invalid
+	}
 	if iso {
 		if !hasWeek {
 			week = 1
@@ -977,8 +1003,24 @@ func parseFormattedDate(s, format string, loc *time.Location) (time.Time, error)
 		return parsedWallTime(time.Date(year, 1, 1+ordinal, h, m, sec, ms*1e6, time.UTC), loc), nil
 	}
 	month, d := time.Month(parts['m']), parts['d']
-	if month < 1 || month > 12 || d < 1 || d > time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day() {
-		return time.Time{}, invalid
+	if s != "" || !validCalendarDay(year, month, d) {
+		if _, ok := parts['m']; !ok {
+			return time.Time{}, invalid
+		}
+		if _, ok := parts['d']; !ok {
+			return time.Time{}, invalid
+		}
+		pos := len(original) - len(s)
+		message := fmt.Sprintf("Error parsing date string '%s'", original)
+		var ch byte
+		if s != "" {
+			ch = s[0]
+			message += fmt.Sprintf("; %d: Trailing data '%c'", pos, ch)
+		}
+		if !validCalendarDay(year, month, d) {
+			message += fmt.Sprintf("; %d: The parsed date was invalid '%c'", pos, ch)
+		}
+		return time.Time{}, fmt.Errorf("%s", message)
 	}
 	return parsedWallTime(time.Date(year, month, d, h, m, sec, ms*1e6, time.UTC), loc), nil
 }

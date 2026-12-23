@@ -1097,3 +1097,49 @@ func TestSchemaLocaleCollation(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 2, res.ModifiedCount)
 }
+
+func TestExpressionCalendarFailures(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 0})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		expr           bson.M
+		input, message string
+	}{
+		{bson.M{"$toDate": "$s"}, "2023-02-29", "11: The parsed date was invalid '\x00'"},
+		{bson.M{"$toDate": "$s"}, "20240230", "9: The parsed date was invalid '\x00'"},
+		{bson.M{"$toDate": "$s"}, "", "0: Empty string '\x00'"},
+		{bson.M{"$convert": bson.M{"to": "date", "input": "$s"}}, "2024-02-30T12:34:56.123+02:00", "30: The parsed date was invalid '\x00'"},
+		{bson.M{"$year": bson.M{"$toDate": "$s"}}, "2024-04-31", "11: The parsed date was invalid '\x00'"},
+		{bson.M{"$dateFromString": bson.M{"dateString": "$s"}}, "2024-13-01", "6: Unexpected character '3'"},
+		{bson.M{"$dateFromString": bson.M{"dateString": "$s"}}, "2024-01-32", "9: Unexpected character '2'"},
+		{bson.M{"$dateFromString": bson.M{"dateString": "$s", "format": "%Y-%m-%d"}}, "2024-02-30", "10: The parsed date was invalid '\x00'"},
+		{bson.M{"$dateFromString": bson.M{"dateString": "$s", "format": "%Y-%m-%d"}}, "2024-02-29X", "10: Trailing data 'X'"},
+		{bson.M{"$dateFromString": bson.M{"dateString": "$s", "format": "%Y-%m-%d"}}, "2024-02-30T12:34:56Z", "10: Trailing data 'T'; 10: The parsed date was invalid 'T'"},
+	} {
+		filter := bson.M{"$expr": tc.expr}
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", filter}}).Err())
+		_, err := c.InsertOne(ctx, bson.M{"s": tc.input})
+		var write mongo.WriteException
+		require.ErrorAs(t, err, &write)
+		require.Len(t, write.WriteErrors, 1)
+		failure := write.WriteErrors[0]
+		require.Equal(t, 121, failure.Code)
+		d := failure.Details.Lookup("details", "details")
+		require.Equal(t, bson.TypeEmbeddedDocument, d.Type, failure.Details.String())
+		require.EqualValues(t, 241, d.Document().Lookup("code").Int32())
+		require.Equal(t, "ConversionFailure", d.Document().Lookup("codeName").StringValue())
+		require.Equal(t, "Error parsing date string '"+tc.input+"'; "+tc.message, d.Document().Lookup("errmsg").StringValue())
+		_, err = c.InsertOne(ctx, bson.M{"s": "2024-02-29"})
+		require.NoError(t, err)
+	}
+	for _, expr := range []bson.M{
+		{"$convert": bson.M{"input": "$s", "to": "date", "onError": true}},
+		{"$dateFromString": bson.M{"dateString": "$s", "format": "%Y-%m-%d", "onError": true}},
+	} {
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", bson.M{"$expr": expr}}}).Err())
+		_, err = c.InsertOne(ctx, bson.M{"s": "1900-02-29"})
+		require.NoError(t, err)
+	}
+}

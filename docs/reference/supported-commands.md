@@ -2752,6 +2752,15 @@ January 5, 2021 at 09:34:05.321 UTC. Offsets such as `+05`, `+530` and
 weeks and offset minutes cause conversion error 241 unless handled by
 `onError` in `$dateFromString` or `$convert`.
 
+For an impossible calendar day such as `2023-02-29`, automatic parsing
+reports position 11 and explicit `format: "%Y-%m-%d"` reports position 10.
+With an explicit calendar format, any trailing data is reported at the
+first unconsumed character. For example, `2024-02-30T12:00:00Z` with that
+format reports both the trailing `T` and the invalid day. In a collection
+validator, an unhandled conversion failure inside `$expr` rejects the write
+with code 121. The nested `details.details` document contains code 241,
+the name `ConversionFailure` and the parser message.
+
 Automatic parsing recognizes 144 case-insensitive time zone abbreviations
 at the end of a date or time, including parenthesized forms such as
 `(PST)`. These abbreviations have fixed offsets. For example,

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Preserve calendar parsing diagnostics through `$toDate`, `$convert` and
+  nested expressions. Report invalid ISO calendar days, out-of-range
+  month and day digits, and trailing data in formatted calendar dates
+  in `$dateFromString` and document validation errors.
+
 - Support booleans, Decimal128 components and more than 4,096 dimensions
   in `$similarityCosine`, `$similarityDotProduct` and `$similarityEuclidean`.
   Match MongoDB 9 argument validation and defer operand evaluation until
