@@ -115,4 +115,36 @@ func TestPostgreSQLIndexStatsReset(t *testing.T) {
 	edit(7200)
 	scan()
 	require.EqualValues(t, 1, stats().Ops)
+
+	var selective bool
+	require.NoError(t, conn.QueryRow(ctx, `SELECT current_setting('server_version_num')::int >= 160000
+ AND has_function_privilege('pg_catalog.pg_stat_reset_single_table_counters(oid)', 'EXECUTE')`).Scan(&selective))
+	if !selective {
+		return
+	}
+	resetOne := func(name string) {
+		t.Helper()
+		_, err := conn.Exec(ctx, "SELECT pg_stat_reset_single_table_counters($1::regclass)", pgx.Identifier{dbName, name}.Sanitize())
+		require.NoError(t, err)
+	}
+	// Resetting the table advances stats_reset but leaves the index intact.
+	original := stats()
+	resetOne(meta.TableName)
+	require.Equal(t, original, stats())
+	scan()
+	require.EqualValues(t, 2, stats().Ops)
+	require.Equal(t, original.Since, stats().Since)
+	resetOne(meta.Indexes[1].PgIndex)
+	cleared := stats()
+	require.Zero(t, cleared.Ops)
+	require.True(t, cleared.Since.After(original.Since))
+	scan()
+	resetOne(meta.TableName)
+	require.EqualValues(t, 1, stats().Ops)
+	require.Equal(t, cleared.Since, stats().Since)
+	scan()
+	require.EqualValues(t, 2, stats().Ops)
+	exec("SELECT pg_stat_reset()")
+	require.Zero(t, stats().Ops)
+	require.True(t, stats().Since.After(cleared.Since))
 }

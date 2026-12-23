@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
 )
 
 // IndexAccessStats reports PostgreSQL's native scan count for each physical
@@ -33,16 +34,24 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 		return nil, err
 	}
 
-	var enabled bool
-	if err := pool.QueryRow(ctx, "SELECT current_setting('track_counts')::boolean").Scan(&enabled); err != nil {
+	var enabled, hasLastScan bool
+	const capabilities = `SELECT current_setting('track_counts')::boolean,
+  EXISTS (SELECT 1 FROM pg_catalog.pg_attribute
+          WHERE attrelid = 'pg_catalog.pg_stat_all_indexes'::regclass
+            AND attname = 'last_idx_scan' AND NOT attisdropped)`
+	if err := pool.QueryRow(ctx, capabilities).Scan(&enabled, &hasLastScan); err != nil {
 		return nil, err
 	}
 	if !enabled {
 		return nil, backends.ErrIndexAccessStatsUnavailable
 	}
 
+	lastScan := "NULL::timestamptz"
+	if hasLastScan {
+		lastScan = "last_idx_scan"
+	}
 	rows, err := pool.Query(ctx, `
-  SELECT indexrelname, idx_scan,
+  SELECT indexrelname, indexrelid, idx_scan, `+lastScan+`,
          (SELECT stats_reset FROM pg_catalog.pg_stat_database WHERE datname = current_database())
   FROM pg_catalog.pg_stat_all_indexes
   WHERE schemaname = $1 AND relname = $2
@@ -54,11 +63,11 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 	defer rows.Close()
 
 	var reset *time.Time
-	scansByName := make(map[string]int64, len(collection.Indexes))
+	scansByName := make(map[string]metadata.IndexScans, len(collection.Indexes))
 	for rows.Next() {
 		var name string
-		var scans int64
-		if err := rows.Scan(&name, &scans, &reset); err != nil {
+		var scans metadata.IndexScans
+		if err := rows.Scan(&name, &scans.OID, &scans.Count, &scans.Last, &reset); err != nil {
 			return nil, err
 		}
 		scansByName[name] = scans
@@ -67,17 +76,14 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 		return nil, err
 	}
 
+	if reset != nil {
+		c.r.ApplyIndexReset(c.dbName, collection, *reset, scansByName)
+	}
 	result := make([]backends.IndexAccessStats, 0, len(collection.Indexes))
 	for _, index := range collection.Indexes {
 		if scans, ok := scansByName[index.PgIndex]; ok {
-			// An offset sampled before a database counter reset is stale
-			// even once the new scan count exceeds the original offset.
-			if reset != nil && reset.After(index.StatsSince) {
-				index.StatsOffset = 0
-				index.StatsSince = reset.UTC()
-			}
 			result = append(result, backends.IndexAccessStats{
-				Index: index.BackendInfo(), Ops: max(0, scans-index.StatsOffset), Since: index.StatsSince,
+				Index: index.BackendInfo(), Ops: max(0, scans.Count-index.StatsOffset), Since: index.StatsSince,
 			})
 		}
 	}

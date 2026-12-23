@@ -7,8 +7,10 @@
 - PostgreSQL `$indexStats` now counts scans after a database-wide
   `pg_stat_reset()` without subtracting an obsolete `collMod` baseline.
   Use the server clock for TTL and visibility edits and preserve
-  microsecond precision across catalog reads. Selective resets can also
-  advance the database timestamp and affect unrelated indexes.
+  microsecond precision across catalog reads.
+- Preserve PostgreSQL `$indexStats` counts and start times across selective
+  resets when `last_idx_scan` still shows an earlier scan. Remember that
+  observation for subsequent scans in the same registry.
 
 - Return error 31393 for non-document `$bsonSize` operands. Match MongoDB
   diagnostics for `$binarySize`, `$subtype` and malformed `$arrayToObject`

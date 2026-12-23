@@ -305,9 +305,10 @@ newest push, and the platforms each test image publishes from its registry.
   numeric document equality on hosted SQL engines.
 - **Index statistics parity:** track index use on remaining backends and
   align native SQL counter lifetimes and operation counts with MongoDB, including
-  selective PostgreSQL resets. A single-relation reset advances the database
-  reset timestamp even for indexes whose scan counts were retained.
-  Distinguish those indexes from counters cleared by a database-wide reset.
+  selective PostgreSQL resets when the index has already been scanned
+  again before the first observation, when multiple resets occur between
+  observations, or when last_idx_scan is unavailable. Preserve observations
+  across registry restarts.
   SQLite excludes explain and TTL cleanup reads from its counters.
   Unhinted whole-collection fast counts leave counters unchanged, and hinted
   document counts increment them.
