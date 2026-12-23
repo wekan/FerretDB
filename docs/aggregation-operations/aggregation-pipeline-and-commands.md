@@ -441,6 +441,26 @@ db.collection.aggregate([
 ])
 ```
 
+### Tiny Decimal128 inputs to asinh
+
+For very small Decimal128 inputs, `$asinh` rounds through binary128
+before returning a Decimal128 result. Binary128 has a narrower exponent
+range. Near zero, its representable values are spaced by 2⁻¹⁶⁴⁹⁴.
+The sign survives rounding to zero.
+
+```javascript
+db.readings.aggregate([
+  { $project: { result: { $asinh: Decimal128("1E-4965") } } }
+])
+```
+
+| Decimal128 input | Decimal128 result |
+| --- | --- |
+| `1E-4965` | `1.295035023887605022184887791645529E-4965` |
+| `4E-4966` | `6.475175119438025110924438958227647E-4966` |
+| `-1E-4966` | `-0` |
+| `-0` | `-0E-6176` |
+
 ### Decimal128 power rounding
 
 Use Decimal128 strings for both operands to preserve the input digits.

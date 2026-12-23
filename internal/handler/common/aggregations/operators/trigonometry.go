@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/big"
 
 	"github.com/cockroachdb/apd/v3"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -151,11 +152,39 @@ func decimalHyperbolicSineCosine(name string, value types.Decimal128) (types.Dec
 	return primitive.ParseDecimal128(x.String())
 }
 
-// The exact half of the least binary128 subnormal, rounded up to the
-// next representable Decimal128 input.
-var asinhUnderflowThreshold = must.NotFail(DecimalOperand(
-	must.NotFail(primitive.ParseDecimal128("3.237587559719012555462219479113824E-4966")),
-))
+// tinyDecimalAsinh converts a positive magnitude through binary128.
+// The cubic correction to asinh is negligible here. Subnormals are
+// integer multiples of 2^-16494, with ties rounded to the even integer.
+func tinyDecimalAsinh(x *apd.Decimal, negative bool) (types.Decimal128, error) {
+	const precision = 113
+	const scale = 16382 + precision - 1
+	q := new(big.Float).SetPrec(precision)
+	if _, ok := q.SetString(x.String()); !ok {
+		return types.Decimal128{}, fmt.Errorf("invalid decimal magnitude %s", x)
+	}
+	if q.MantExp(nil) <= -16382 {
+		// Start from the exact decimal coefficient to avoid double rounding
+		// near the midpoint between adjacent subnormal values.
+		numerator := x.Coeff.MathBigInt()
+		numerator.Lsh(numerator, scale)
+		denominator := new(big.Int).Exp(big.NewInt(10), big.NewInt(-int64(x.Exponent)), nil)
+		var units, rem big.Int
+		units.QuoRem(numerator, denominator, &rem)
+		cmp := rem.Lsh(&rem, 1).Cmp(denominator)
+		if cmp > 0 || cmp == 0 && units.Bit(0) == 1 {
+			units.Add(&units, big.NewInt(1))
+		}
+		q.SetInt(&units)
+		q.SetMantExp(q, -scale)
+	}
+	if negative {
+		q.Neg(q)
+	}
+	if q.Sign() == 0 {
+		return primitive.ParseDecimal128(q.Text('g', -1))
+	}
+	return primitive.ParseDecimal128(q.Text('e', 33))
+}
 
 // decimalInverseHyperbolic uses extra precision around 0 and 1, and
 // avoids squaring large arguments whose logarithms are representable.
@@ -177,25 +206,11 @@ func decimalInverseHyperbolic(name string, value types.Decimal128) (types.Decima
 			x.Negative = negative
 			return primitive.ParseDecimal128(x.String())
 		}
-		// MongoDB's asinh uses a binary128 intermediate. Values below
-		// half its smallest subnormal round to zero before evaluation.
-		if x.Cmp(asinhUnderflowThreshold) < 0 {
-			x.SetInt64(0)
-			x.Negative = negative
-			return primitive.ParseDecimal128(x.String())
-		}
 		if x.Form == apd.Infinite {
 			return value, nil
 		}
 		if x.Cmp(apd.New(1, -18)) <= 0 {
-			// The correction to x rounds away. Encode the result at
-			// full precision, as for the other finite results.
-			exponent := x.Exponent + int32(x.NumDigits()) - int32(decimalContext.Precision)
-			x.Negative = negative
-			if _, err := decimalContext.Quantize(x, x, exponent); err != nil {
-				return types.Decimal128{}, err
-			}
-			return primitive.ParseDecimal128(x.String())
+			return tinyDecimalAsinh(x, negative)
 		}
 	} else {
 		switch x.Cmp(one) {

@@ -3595,7 +3595,7 @@ numeric readings.
 | `$arrayElemAt`            | ✅     | Supported |
 | `$arrayToObject`          | ✅     | Supported |
 | `$asin`                   | ✅     | Computes arcsine for inputs from -1 through 1. Decimal128 inputs return Decimal128. |
-| `$asinh`                  | ✅     | Decimal128 inputs return Decimal128. Rounding near the binary128 underflow boundary can differ from MongoDB. |
+| `$asinh`                  | ✅     | Decimal128 inputs return Decimal128. See [tiny Decimal128 inputs](../aggregation-operations/aggregation-pipeline-and-commands.md#tiny-decimal128-inputs-to-asinh) for subnormal rounding and signed zero. |
 | `$atan`                   | ✅     | Decimal128 inputs return Decimal128. |
 | `$atan2`                  | ✅     | Computes the quadrant-aware arctangent of two numeric operands, supplied as y then x. Returns Decimal128 when either operand is Decimal128. |
 | `$atanh`                  | ✅     | Computes the inverse hyperbolic tangent for inputs from -1 through 1. The endpoints return signed infinities. Decimal128 inputs return Decimal128. The last digit can differ from MongoDB. |
