@@ -582,11 +582,19 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 		if common.HasCatalogAccess(ctx, target, "") {
 			return ctx, nil
 		}
-	case "dbStats", "dbstats":
-		if common.HasCollectionAction(ctx, target, "", "dbStats") {
+	case "dbStats", "dbstats", "profile", "dropDatabase":
+		action := name
+		switch name {
+		case "dbstats":
+			action = "dbStats"
+		case "profile":
+			action = "enableProfiler"
+		}
+		if common.HasCollectionAction(ctx, target, "", action) {
 			return ctx, nil
 		}
-	case "listIndexes", "collStats", "createIndexes", "dropIndexes", "create", "drop", "createSearchIndexes", "updateSearchIndex", "dropSearchIndex":
+	case "collMod", "compact", "validate",
+		"listIndexes", "collStats", "createIndexes", "dropIndexes", "create", "drop", "createSearchIndexes", "updateSearchIndex", "dropSearchIndex":
 		action := name
 		switch name {
 		case "createIndexes":

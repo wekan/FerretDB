@@ -68,7 +68,7 @@ func (h *Handler) MsgDataSize(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 
 	// dataSize names its target explicitly, independently of the command database.
 	if common.HasLocalRoleRestrictions(connCtx) && (dbName == "config" || dbName == "local" ||
-		strings.HasPrefix(cName, "system.") || !common.HasDatabaseRole(connCtx, dbName, false)) {
+		strings.HasPrefix(cName, "system.") || (!common.HasDatabaseRole(connCtx, dbName, false) && !common.HasCollectionAction(connCtx, dbName, cName, "find"))) {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to execute dataSize")
 	}
 

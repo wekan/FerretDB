@@ -9,6 +9,9 @@ description: Observability
 
 With local SCRAM, use the setup account or an account with `dbAdmin`
 on the application database or `dbAdminAnyDatabase` on `admin`.
+A custom role with `enableProfiler` on `{ db: "reports", collection: "" }`
+can run the `profile` commands below. Reading samples from `system.profile`
+still requires the setup account or a database administration role.
 Review those grants before upgrading. Profiling can reveal collection
 names and activity patterns and adds a storage write for each sample.
 

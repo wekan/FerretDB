@@ -813,6 +813,84 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{privilege}}}).Err())
 	}
 	const grantCatalog, revokeCatalog = "grantPrivilegesToRole", "revokePrivilegesFromRole"
+	t.Run("ScopedMaintenance", func(t *testing.T) {
+		const coll = "maintenance"
+		reader := client.Database(db.Name())
+		_, err := db.Collection(coll).InsertOne(ctx, bson.M{"v": 1})
+		require.NoError(t, err)
+		defer db.Collection(coll).Drop(ctx)
+		for _, cmd := range []bson.D{
+			{{"collMod", coll}, {"validator", bson.M{"v": bson.M{"$gt": 0}}}},
+			{{"validate", coll}}, {{"compact", coll}},
+		} {
+			action := cmd[0].Key
+			denied(reader.RunCommand(ctx, cmd).Err())
+			editCatalog(grantCatalog, coll, action)
+			require.NoError(t, reader.RunCommand(ctx, cmd).Err(), action)
+			cmd[0].Value = "other"
+			denied(reader.RunCommand(ctx, cmd).Err())
+			editCatalog(revokeCatalog, coll, action)
+		}
+		profile := bson.D{{"profile", -1}}
+		editCatalog(grantCatalog, coll, "enableProfiler")
+		denied(reader.RunCommand(ctx, profile).Err())
+		editCatalog(revokeCatalog, coll, "enableProfiler")
+		editCatalog(grantCatalog, "", "enableProfiler")
+		require.NoError(t, reader.RunCommand(ctx, profile).Err())
+		denied(reader.RunCommand(ctx, bson.D{{"find", "system.profile"}}).Err())
+		editCatalog(revokeCatalog, "", "enableProfiler")
+		size := bson.D{{"dataSize", db.Name() + "." + coll}}
+		denied(observer.RunCommand(ctx, size).Err())
+		editCatalog(grantCatalog, coll, "find")
+		require.NoError(t, observer.RunCommand(ctx, size).Err())
+		denied(observer.RunCommand(ctx, bson.D{{"dataSize", "other." + coll}}).Err())
+		editCatalog(revokeCatalog, coll, "find")
+	})
+	t.Run("ScopedRename", func(t *testing.T) {
+		const from, to = "draft", "published"
+		for _, coll := range []string{from, to} {
+			_, err := db.Collection(coll).InsertOne(ctx, bson.M{"name": coll})
+			require.NoError(t, err)
+			defer db.Collection(coll).Drop(ctx)
+		}
+		rename := func(src, dst string, drop bool) error {
+			return observer.RunCommand(ctx, bson.D{{"renameCollection", db.Name() + "." + src}, {"to", db.Name() + "." + dst}, {"dropTarget", drop}}).Err()
+		}
+		editCatalog(grantCatalog, from, "renameCollectionSameDB")
+		denied(rename(from, "unused", false))
+		editCatalog(revokeCatalog, from, "renameCollectionSameDB")
+		editCatalog(grantCatalog, "", "renameCollectionSameDB")
+		denied(rename(from, to, true))
+		editCatalog(grantCatalog, to, "dropCollection", "find")
+		denied(rename(from, to, true))
+		editCatalog(grantCatalog, from, "find")
+		require.NoError(t, rename(from, to, true))
+		require.NoError(t, db.Collection(to).FindOne(ctx, bson.M{"name": from}).Err())
+		editCatalog(revokeCatalog, "", "renameCollectionSameDB")
+		editCatalog(grantCatalog, from, "insert")
+		denied(rename(to, from, false))
+		editCatalog(grantCatalog, from, "createIndex")
+		require.NoError(t, rename(to, from, false))
+		editCatalog(revokeCatalog, from, "find", "insert", "createIndex")
+		editCatalog(revokeCatalog, to, "dropCollection", "find")
+	})
+	t.Run("ScopedDropDatabase", func(t *testing.T) {
+		target := "drop_scope_" + primitive.NewObjectID().Hex()
+		owner := db.Client().Database(target)
+		defer owner.Drop(ctx)
+		require.NoError(t, owner.CreateCollection(ctx, "sample"))
+		change := func(cmd, coll string) {
+			priv := bson.M{"resource": bson.M{"db": target, "collection": coll}, "actions": bson.A{"dropDatabase"}}
+			require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{priv}}}).Err())
+		}
+		change(grantCatalog, "sample")
+		denied(client.Database(target).Drop(ctx))
+		change(revokeCatalog, "sample")
+		change(grantCatalog, "")
+		denied(client.Database("ungranted").Drop(ctx))
+		require.NoError(t, client.Database(target).Drop(ctx))
+		change(revokeCatalog, "")
+	})
 	t.Run("ScopedAggregationWrites", func(t *testing.T) {
 		const src, dst = "role_input", "role_output"
 		_, err := db.Collection(src).InsertOne(ctx, bson.M{"_id": 1})

@@ -280,7 +280,8 @@ func (r CollectionResource) matches(db, collection string) bool {
 // SupportedCollectionAction lists actions enforced on namespace resources.
 func SupportedCollectionAction(action string) bool {
 	switch action {
-	case "insert", "remove", "update", "bypassDocumentValidation",
+	case "collMod", "compact", "validate", "enableProfiler", "dropDatabase", "renameCollectionSameDB",
+		"insert", "remove", "update", "bypassDocumentValidation",
 		"find", "killAnyCursor", "listCollections", "listIndexes", "dbStats", "collStats",
 		"createIndex", "dropIndex", "createCollection", "dropCollection", "indexStats",
 		"createSearchIndexes", "updateSearchIndex", "dropSearchIndex", "listSearchIndexes":

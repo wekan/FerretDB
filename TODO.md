@@ -94,7 +94,7 @@ newest push, and the platforms each test image publishes from its registry.
   Extend local database grants to remaining built-ins,
   remaining `dbAdmin` privileges such as plan cache management, `dbAdminAnyDatabase` support for `applyOps`,
   remaining `clusterAdmin` actions,
-  remaining command authorization, and concurrent
+  remaining command authorization including cross-database renames, and concurrent
   role changes across server processes.
 
 - Extend `profile` key counts for ordinary secondary indexes to
@@ -392,7 +392,7 @@ newest push, and the platforms each test image publishes from its registry.
   Revalidate destination placement and
   indexes against concurrent writers in other server processes. Verify remaining dotted and compound key cases,
   collation, pipeline bindings, index write validation, and backend failure
-  behavior. Check individual destination actions for custom roles and collection grants.
+  behavior.
 - **Search:** implement physical inverted indexes. Verify synonym phrase distances
   and scores against Atlas. Verify wildcard path scores and mixed
   analyzer groups against Atlas. Verify stopword gaps,

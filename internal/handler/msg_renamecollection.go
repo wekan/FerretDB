@@ -113,7 +113,7 @@ func (h *Handler) MsgRenameCollection(connCtx context.Context, msg *wire.OpMsg) 
 		if commandDB != "admin" || oldDBName != newDBName ||
 			oldDBName == "admin" || oldDBName == "local" || oldDBName == "config" ||
 			strings.HasPrefix(oldCName, "system.") || strings.HasPrefix(newCName, "system.") ||
-			(!common.HasDatabaseRole(connCtx, oldDBName, true) && !common.HasDatabaseAdmin(connCtx, oldDBName)) {
+			!canRenameCollection(connCtx, oldDBName, oldCName, newCName, dropTarget) {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to execute renameCollection")
 		}
 	}
@@ -184,4 +184,23 @@ func (h *Handler) MsgRenameCollection(connCtx context.Context, msg *wire.OpMsg) 
 			"ok", float64(1),
 		)),
 	)
+}
+
+// canRenameCollection checks same-database privileges before either
+// namespace is opened. A rename must not make unreadable data readable.
+func canRenameCollection(ctx context.Context, db, from, to string, dropTarget bool) bool {
+	if common.HasDatabaseRole(ctx, db, true) {
+		return true
+	}
+	admin := common.HasDatabaseAdmin(ctx, db)
+	has := func(coll, action string) bool { return common.HasCollectionAction(ctx, db, coll, action) }
+	if dropTarget && !admin && !has(to, "dropCollection") {
+		return false
+	}
+	readAll := common.HasDatabaseRole(ctx, db, false)
+	readSource := readAll || has(from, "find")
+	if admin || has("", "renameCollectionSameDB") {
+		return readSource || !has(to, "find")
+	}
+	return readSource && has(from, "dropCollection") && has(to, "insert") && has(to, "createIndex")
 }

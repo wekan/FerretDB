@@ -1592,11 +1592,12 @@ and vector search indexes requires the corresponding scoped action,
 write access or database administration access. FerretDB checks
 these grants before looking up the collection or search index.
 
-For `dataSize`, the read grant must cover the database in the supplied
-namespace. For example, `db.runCommand({ dataSize: "reports.daily" })`
-requires read access to `reports` even if issued from another database.
-The local data roles do not grant `compact` or `validate`. Use a database
-administration grant or the setup account.
+For `dataSize`, FerretDB checks the supplied namespace. For example,
+`db.runCommand({ dataSize: "reports.daily" })` requires `find` on
+`reports.daily` or read access to `reports`, even when issued from
+another database. The local data roles do not grant `compact` or
+`validate`. Use a scoped maintenance grant, a database administration
+role or the setup account.
 
 With local SCRAM, even `readWriteAnyDatabase` grants no server administration
 rights. Free monitoring (`getFreeMonitoringStatus` and `setFreeMonitoring`)
@@ -1637,9 +1638,15 @@ an empty `parsed` document.
 Run `renameCollection` on `admin` with both collection names qualified.
 For example, a user with `readWrite` or `dbAdmin` on `reports` can run
 `db.getSiblingDB("admin").runCommand({ renameCollection: "reports.draft", to: "reports.final" })`.
-FerretDB checks the grant on `reports`. The same rule applies to
-`readWriteAnyDatabase`, `dbAdminAnyDatabase` and to `dropTarget: true` where the backend supports
-replacement. Restricted accounts cannot rename across databases, rename
+FerretDB checks the grant on `reports`. A custom role can grant
+`renameCollectionSameDB` on the database. If the caller can read the
+destination, they must also be able to read the source. This prevents
+a rename from exposing documents under a readable name.
+
+Without a database rename grant, the caller needs `find` and
+`dropCollection` on the source plus `insert` and `createIndex` on
+the destination. On backends supporting replacement, `dropTarget: true`
+also requires `dropCollection` on the destination. Restricted accounts cannot rename across databases, rename
 collections in `admin`, `config` or `local`, or use a `system.*` name at either end.
 
 For restricted local accounts, FerretDB rejects reads from `system.*`
@@ -1784,6 +1791,29 @@ On an application database these roles can configure the profiler, read
 statistics and indexes, and drop it after disabling profiling. Plan cache
 management and `applyOps` are outside the supported subset. The `$listSearchIndexes`
 aggregation stage requires read access or the `listSearchIndexes` action.
+
+#### Scoped maintenance
+
+The setup account can create a custom role to validate and compact one
+collection without granting permission to drop it or read documents.
+
+```javascript
+db.getSiblingDB("reports").runCommand({
+  createRole: "dailyMaintenance",
+  roles: [],
+  privileges: [{
+    resource: { db: "reports", collection: "daily" },
+    actions: ["validate", "compact"]
+  }]
+})
+```
+
+Grant `collMod` separately to change collection options. Backend support
+for these commands varies. Use a database resource such as
+`{ db: "reports", collection: "" }` for `enableProfiler`,
+`renameCollectionSameDB` or `dropDatabase`. A named collection grant
+cannot authorize those database operations. **The `dropDatabase`
+action permits deletion of the entire database.**
 
 #### Scoped writes
 

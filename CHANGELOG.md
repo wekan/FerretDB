@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support scoped `compact`, `validate` and `collMod` grants and database
+  grants for `enableProfiler`, `dropDatabase` and `renameCollectionSameDB`.
+  Check both namespaces on rename, including replacement permissions,
+  and honor collection `find` grants for `dataSize`.
+
 - Support scoped `insert`, `update`, `remove` and `bypassDocumentValidation`
   privileges for local SCRAM roles. Check upserts across the whole update
   batch, require read access for `findAndModify`, and check destination
