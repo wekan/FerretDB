@@ -94,7 +94,7 @@ func (o *subtype) processWithContext(ctx context.Context, doc *types.Document) (
 	switch value := value.(type) {
 	case types.Binary:
 		return int32(value.Subtype), nil
-	case types.NullType:
+	case types.NullType, types.UndefinedType:
 		return types.Null, nil
 	default:
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(10389300),

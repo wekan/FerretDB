@@ -1398,8 +1398,10 @@ new BSON ObjectId each time the expression runs. To convert an existing
 value, use `$toObjectId`.
 
 Use `$subtype` to inspect a BSON binary field such as a UUID or a vector.
-It returns a BSON int32 from 0 to 255. Null or missing input returns
-null. Other BSON types raise an error.
+It returns a BSON int32 from 0 to 255. Null, missing and legacy BSON
+undefined inputs return null. Other BSON types raise error 10389300.
+A constant invalid operand can fail during optimization even if no
+documents match. A field reference is evaluated only for matching rows.
 
 ```javascript
 db.items.aggregate([

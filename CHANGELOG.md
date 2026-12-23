@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Return null for legacy BSON undefined in `$subtype` expressions,
+  including constant operands, stored fields and pipeline updates.
+
 - Compare missing aggregation operands as BSON undefined, distinct from
   null, in equality, ordering, `$cmp`, `$in` and `$indexOfArray`. This
   also applies to `$expr` filters. Ordinary query predicates retain

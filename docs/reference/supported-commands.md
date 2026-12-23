@@ -4115,7 +4115,7 @@ numeric readings.
 | `$substr`                 | ✅     | Alias for `$substrBytes`. |
 | `$substrBytes`            | ✅     | Coerces supported inputs to strings. Numeric bounds truncate toward zero. A negative length takes the rest of the string. The start and end offsets cannot point to UTF-8 continuation bytes. |
 | `$substrCP`               | ✅     | Coerces supported inputs to strings. Start and length must be nonnegative integral 32-bit values. Preserves input bytes and checks the code-point boundaries it traverses. |
-| `$subtype`                | ✅     | Returns a BSON binary subtype as an int32. Null or missing input returns null. |
+| `$subtype`                | ✅     | Returns a BSON binary subtype as an int32. Null, missing and legacy BSON undefined inputs return null. |
 | `$subtract` (arithmetic)  | ✅     | Subtracts the second number from the first, returning Decimal128 if either operand is Decimal128. Integer overflow promotes the result to double. |
 | `$subtract` (date)        | ✅     | Subtracts two dates to return an int64 millisecond difference, which wraps if out of range. Subtracting a rounded millisecond offset returns a date or raises an overflow error. Decimal128 offsets round ties to even. |
 | `$sum` (accumulator)      | ✅     | Sums numeric operands with compensation for double inputs. Nonnumeric operands, including arrays, are ignored. Returns Decimal128 when any numeric operand is Decimal128. |

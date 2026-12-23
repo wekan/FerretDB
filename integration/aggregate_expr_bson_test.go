@@ -35,6 +35,7 @@ func TestAggregateExprBSON(t *testing.T) {
 		bson.D{{"_id", int32(1)}, {"payload", primitive.Binary{Subtype: 0xff, Data: []byte{1, 2}}}},
 		bson.D{{"_id", int32(2)}, {"payload", nil}},
 		bson.D{{"_id", int32(3)}},
+		bson.D{{"_id", int32(4)}, {"payload", primitive.Undefined{}}},
 	})
 	require.NoError(t, err)
 
@@ -44,6 +45,7 @@ func TestAggregateExprBSON(t *testing.T) {
 		{"generated", createID},
 		{"second", createID},
 		{"subtype", bson.D{{"$subtype", "$payload"}}},
+		{"undefined", bson.D{{"$subtype", primitive.Undefined{}}}},
 		{"wrapped", bson.D{{"$subtype", bson.A{"$payload"}}}},
 		{"digestSubtype", bson.D{{"$subtype", bson.D{{"$hash", bson.D{{"input", "test"}, {"algorithm", "sha256"}}}}}}},
 	}
@@ -54,7 +56,7 @@ func TestAggregateExprBSON(t *testing.T) {
 	require.NoError(t, err)
 	var results []bson.M
 	require.NoError(t, cursor.All(ctx, &results))
-	require.Len(t, results, 3)
+	require.Len(t, results, 4)
 
 	generated := make(map[primitive.ObjectID]bool)
 	rememberID := func(value any) {
@@ -65,11 +67,14 @@ func TestAggregateExprBSON(t *testing.T) {
 		require.False(t, generated[id], "duplicate generated ObjectId")
 		generated[id] = true
 	}
-	var expectedSubtypes = []any{int32(255), nil, nil}
+	var expectedSubtypes = []any{int32(255), nil, nil, nil}
 	for i, doc := range results {
 		rememberID(doc["generated"])
 		rememberID(doc["second"])
 		require.Equal(t, expectedSubtypes[i], doc["subtype"])
+		require.Contains(t, doc, "undefined")
+		require.Nil(t, doc["undefined"])
+		require.Contains(t, doc, "wrapped")
 		require.Equal(t, expectedSubtypes[i], doc["wrapped"])
 		require.Equal(t, int32(0), doc["digestSubtype"])
 		require.Contains(t, doc, "subtype")
@@ -82,7 +87,7 @@ func TestAggregateExprBSON(t *testing.T) {
 	cursor, err = collection.Find(ctx, bson.D{})
 	require.NoError(t, err)
 	require.NoError(t, cursor.All(ctx, &results))
-	require.Len(t, results, 3)
+	require.Len(t, results, 4)
 	for _, doc := range results {
 		rememberID(doc["generated"])
 		require.Equal(t, expectedSubtypes[doc["_id"].(int32)-1], doc["subtype"])
@@ -107,6 +112,40 @@ func TestAggregateExprBSON(t *testing.T) {
 			var commandError mongo.CommandError
 			require.ErrorAs(t, err, &commandError)
 			require.Equal(t, tc.code, commandError.Code)
+		})
+	}
+}
+
+// TestAggregateExprBSONSubtypeFolding checks constant validation without input rows.
+func TestAggregateExprBSONSubtypeFolding(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, c, 8, 3) {
+		t.Skip("$subtype requires MongoDB 8.3")
+	}
+	for _, tc := range []struct {
+		name  string
+		input any
+		code  int
+	}{
+		{"Undefined", primitive.Undefined{}, 0},
+		{"Invalid", "wrong", 10389300},
+		{"LiteralNumber", bson.M{"$literal": 12}, 10389300},
+		{"ConstantDivision", bson.M{"$divide": bson.A{1, 0}}, 2},
+		{"DynamicDivision", bson.M{"$divide": bson.A{1, "$z"}}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cur, err := c.Aggregate(ctx, bson.A{bson.M{"$project": bson.M{"v": bson.M{"$subtype": tc.input}}}})
+			if tc.code == 0 {
+				require.NoError(t, err)
+				var rows []bson.M
+				require.NoError(t, cur.All(ctx, &rows))
+				require.Empty(t, rows)
+				return
+			}
+			var ce mongo.ServerError
+			require.ErrorAs(t, err, &ce)
+			require.True(t, ce.HasErrorCode(tc.code), "%v", err)
 		})
 	}
 }
