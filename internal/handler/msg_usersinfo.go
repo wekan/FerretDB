@@ -247,11 +247,11 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 			if err != nil {
 				return nil, err
 			}
-			roles, err := common.ParseUserRoles(scope, raw)
+			roles, err := common.ParseUserRoles(connCtx, scope, raw)
 			if err != nil {
 				return nil, err
 			}
-			addInheritedDetails(v, roles, true)
+			addInheritedDetails(connCtx, v, roles, true)
 			if restrictions && !v.Has("authenticationRestrictions") {
 				v.Set("authenticationRestrictions", types.MakeArray(0))
 			}
@@ -361,7 +361,7 @@ func usersInfoFilter(allDBs, singleDB bool, dbName string, pairs []usersInfoPair
 	return filter, nil
 }
 
-// MsgRolesInfo reports the local built-in roles visible to this connection.
+// MsgRolesInfo reports the local roles visible to this connection.
 func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
 	doc, err := opMsgDocument(msg)
 	if err != nil {
@@ -417,6 +417,16 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrIllegalOperation, "Cannot get user fragment for all roles in a database")
 		}
 		refs = types.MakeArray(2)
+		if db == "admin" {
+			var names []string
+			for name := range common.DiagnosticRoles(ctx) {
+				names = append(names, name)
+			}
+			slices.Sort(names)
+			for _, name := range names {
+				refs.Append(name)
+			}
+		}
 		if show {
 			refs.Append("read")
 			refs.Append("readWrite", "dbAdmin")
@@ -438,11 +448,12 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			result.Append(must.NotFail(types.NewDocument("role", name, "db", scope)))
 			continue
 		}
-		grant, ok := common.LookupDatabaseRole(scope, name)
+		_, builtin := common.LookupDatabaseRole(scope, name)
+		grant, ok := common.ResolveRole(ctx, scope, name)
 		if !ok {
 			continue
 		}
-		role := must.NotFail(types.NewDocument("db", scope, "role", name, "roles", types.MakeArray(0), "inheritedRoles", types.MakeArray(0), "isBuiltin", true))
+		role := must.NotFail(types.NewDocument("db", scope, "role", name, "roles", types.MakeArray(0), "inheritedRoles", types.MakeArray(0), "isBuiltin", builtin))
 		if grant.Global && grant.Write {
 			parent := must.NotFail(types.NewArray(must.NotFail(types.NewDocument("role", "readAnyDatabase", "db", "admin"))))
 			role.Set("roles", parent)
@@ -453,8 +464,10 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			if grant.Global {
 				scope = ""
 			}
-			if len(grant.ClusterActions) > 0 {
-				appendDiagnosticPrivileges(actions, grant.ClusterActions)
+			if !builtin || len(grant.ClusterActions) > 0 {
+				if len(grant.ClusterActions) > 0 {
+					appendDiagnosticPrivileges(actions, grant.ClusterActions)
+				}
 			} else {
 				appendDatabasePrivileges(actions, scope, !grant.Admin, grant.Write, grant.Admin)
 			}
@@ -476,14 +489,14 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 	}
 	if fragment {
 		user := must.NotFail(types.NewDocument("roles", result))
-		addInheritedDetails(user, result, restrictions)
+		addInheritedDetails(ctx, user, result, restrictions)
 		return documentOpMsg(must.NotFail(types.NewDocument("userFragment", user, "ok", float64(1))))
 	}
 	return documentOpMsg(must.NotFail(types.NewDocument("roles", result, "ok", float64(1))))
 }
 
 // addInheritedDetails preserves requested roles but combines overlapping resources.
-func addInheritedDetails(user *types.Document, roles *types.Array, restrictions bool) {
+func addInheritedDetails(ctx context.Context, user *types.Document, roles *types.Array, restrictions bool) {
 	parents := types.MakeArray(1)
 	for i := range roles.Len() {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
@@ -494,13 +507,13 @@ func addInheritedDetails(user *types.Document, roles *types.Array, restrictions 
 	}
 	inherited := common.ChangeUserRoles(parents, roles, true)
 	user.Set("inheritedRoles", inherited)
-	user.Set("inheritedPrivileges", databasePrivileges(inherited))
+	user.Set("inheritedPrivileges", databasePrivileges(ctx, inherited))
 	if restrictions {
 		user.Set("inheritedAuthenticationRestrictions", types.MakeArray(0))
 	}
 }
 
-func databasePrivileges(roles *types.Array) *types.Array {
+func databasePrivileges(ctx context.Context, roles *types.Array) *types.Array {
 	var databases []string
 	var cluster []string
 	grants := map[string]struct{ read, write, admin bool }{}
@@ -508,11 +521,11 @@ func databasePrivileges(roles *types.Array) *types.Array {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
 		db := must.NotFail(role.Get("db")).(string)
 		name := must.NotFail(role.Get("role")).(string)
-		grant, ok := common.LookupDatabaseRole(db, name)
+		grant, ok := common.ResolveRole(ctx, db, name)
 		if !ok {
 			continue
 		}
-		if len(grant.ClusterActions) > 0 {
+		if _, builtin := common.LookupDatabaseRole(db, name); !builtin || len(grant.ClusterActions) > 0 {
 			cluster = append(cluster, grant.ClusterActions...)
 			continue
 		}

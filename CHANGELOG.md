@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Add local SCRAM `createRole`, `updateRole` and `dropRole` for direct
+  cluster privileges on `admin`. Grant `inprog` and `listSessions`
+  independently, inspect custom roles and effective privileges, and
+  apply updates to existing connections on their next command.
+
 - Select later tied rows for `$bottom` and `$bottomN` in sliding document
   and range windows. When a better candidate displaces a tied row in a
   group or growing window, `$bottomN` now drops the earliest tied row.

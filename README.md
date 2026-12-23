@@ -118,6 +118,9 @@ For cross-user session listings,
 see [the supported clusterMonitor privileges](docs/reference/supported-commands.md#session-listing-privileges).
 See [operation monitoring and cancellation](docs/reference/supported-commands.md#operation-cancellation) for separate monitoring and interruption grants.
 Authorization coverage is partial.
+The setup account can create [custom diagnostic roles](docs/reference/supported-commands.md#custom-diagnostic-roles)
+to grant operation or session visibility separately.
+
 You can also [restrict new SCRAM logins by IP address](docs/reference/supported-commands.md#local-scram-address-restrictions).
 Do not rely on this experimental mode for tenant isolation.
 

@@ -63,7 +63,7 @@ func LookupDatabaseRole(db, name string) (DatabaseRole, bool) {
 }
 
 // ParseUserRoles normalizes local role names and explicit database grants.
-func ParseUserRoles(db string, raw any) (*types.Array, error) {
+func ParseUserRoles(ctx context.Context, db string, raw any) (*types.Array, error) {
 	input, ok := raw.(*types.Array)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "roles must be an array")
@@ -76,7 +76,7 @@ func ParseUserRoles(db string, raw any) (*types.Array, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, ok := LookupDatabaseRole(scope, name); !ok {
+		if _, ok := ResolveRole(ctx, scope, name); !ok {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrRoleNotFound, "Could not find role: "+name+"@"+scope)
 		}
 		key := [2]string{scope, name}
@@ -218,7 +218,7 @@ func CanListAllDatabases(ctx context.Context) bool {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
 		scope := must.NotFail(role.Get("db")).(string)
 		name := must.NotFail(role.Get("role")).(string)
-		if grant, ok := LookupDatabaseRole(scope, name); ok && (grant.Global || slices.Contains(grant.ClusterActions, "listDatabases")) {
+		if grant, ok := ResolveRole(ctx, scope, name); ok && (grant.Global || slices.Contains(grant.ClusterActions, "listDatabases")) {
 			return true
 		}
 	}
@@ -247,10 +247,37 @@ func HasClusterAction(ctx context.Context, action string) bool {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
 		scope := must.NotFail(role.Get("db")).(string)
 		name := must.NotFail(role.Get("role")).(string)
-		grant, ok := LookupDatabaseRole(scope, name)
+		grant, ok := ResolveRole(ctx, scope, name)
 		if ok && slices.Contains(grant.ClusterActions, action) {
 			return true
 		}
 	}
 	return false
+}
+
+type diagnosticRoleKey struct{}
+
+// SupportedClusterAction limits local grants to actions enforced by built-in roles.
+func SupportedClusterAction(action string) bool {
+	return slices.Contains(clusterActions["clusterAdmin"], action)
+}
+
+// WithDiagnosticRoles attaches the current admin catalog to a command.
+func WithDiagnosticRoles(ctx context.Context, roles map[string][]string) context.Context {
+	return context.WithValue(ctx, diagnosticRoleKey{}, roles)
+}
+
+// DiagnosticRoles returns the read-only custom role catalog.
+func DiagnosticRoles(ctx context.Context) map[string][]string {
+	roles, _ := ctx.Value(diagnosticRoleKey{}).(map[string][]string)
+	return roles
+}
+
+// ResolveRole looks up a built-in or custom diagnostic role.
+func ResolveRole(ctx context.Context, db, name string) (DatabaseRole, bool) {
+	if grant, ok := LookupDatabaseRole(db, name); ok || db != "admin" {
+		return grant, ok
+	}
+	actions, ok := DiagnosticRoles(ctx)[name]
+	return DatabaseRole{ClusterActions: actions}, ok
 }

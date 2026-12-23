@@ -48,6 +48,10 @@ func (h *Handler) MsgCreateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 		return nil, err
 	}
 
+	connCtx, err = h.roleCatalog(connCtx)
+	if err != nil {
+		return nil, err
+	}
 	dbName, err := common.GetRequiredParam[string](document, "$db")
 	if err != nil {
 		return nil, err
@@ -92,7 +96,7 @@ func (h *Handler) MsgCreateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 	var roles *types.Array
 	if document.Has("roles") {
 		raw, _ := document.Get("roles")
-		roles, err = common.ParseUserRoles(dbName, raw)
+		roles, err = common.ParseUserRoles(connCtx, dbName, raw)
 		if err != nil {
 			return nil, err
 		}

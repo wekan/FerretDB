@@ -56,7 +56,7 @@ func (h *Handler) MsgConnectionStatus(connCtx context.Context, msg *wire.OpMsg) 
 	roles := common.AuthenticatedUserRoles(connCtx)
 	info := must.NotFail(types.NewDocument("authenticatedUsers", users, "authenticatedUserRoles", roles))
 	if show {
-		info.Set("authenticatedUserPrivileges", databasePrivileges(roles))
+		info.Set("authenticatedUserPrivileges", databasePrivileges(connCtx, roles))
 	}
 	return documentOpMsg(must.NotFail(types.NewDocument("authInfo", info, "ok", float64(1))))
 }

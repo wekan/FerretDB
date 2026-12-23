@@ -655,3 +655,87 @@ func TestCursorKillPrivileges(t *testing.T) {
 		sess.EndSession(ctx)
 	}
 }
+
+func TestCustomDiagnosticRoles(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local SCRAM")
+	}
+	s := setup.SetupWithOpts(t, nil)
+	ctx, db := s.Ctx, s.Collection.Database()
+	admin := db.Client().Database("admin")
+	name, user := "diagnosticReader", "diagnosticUser"
+	ref := bson.M{"role": name, "db": "admin"}
+	define := func(cmd string, actions ...any) bson.D {
+		privileges := bson.A{}
+		if len(actions) > 0 {
+			privileges = append(privileges, bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A(actions)})
+		}
+		return bson.D{{cmd, name}, {"privileges", privileges}, {"roles", bson.A{}}}
+	}
+	create := define("createRole", "inprog")
+	drop := bson.D{{"dropRole", name}}
+	require.Error(t, db.RunCommand(ctx, create).Err())
+	require.Error(t, admin.RunCommand(ctx, define("createRole", "unknown")).Err())
+	require.Error(t, admin.RunCommand(ctx, bson.D{{"createRole", name}, {"roles", bson.A{"read"}}, {"privileges", bson.A{}}}).Err())
+	require.Error(t, admin.RunCommand(ctx, bson.D{{"createRole", name}, {"roles", bson.A{}}, {"privileges", bson.A{bson.M{"resource": bson.M{"db": "admin", "collection": ""}, "actions": bson.A{"inprog"}}}}}).Err())
+	require.NoError(t, admin.RunCommand(ctx, create).Err())
+	defer func() { require.NoError(t, admin.RunCommand(ctx, drop).Err()) }()
+	require.Error(t, admin.RunCommand(ctx, create).Err())
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"createUser", user}, {"pwd", "test-pass"}, {"roles", bson.A{ref}}}).Err())
+	defer func() { require.NoError(t, db.RunCommand(ctx, bson.D{{"dropUser", user}}).Err()) }()
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(s.MongoDBURI).SetAuth(options.Credential{AuthSource: db.Name(), Username: user, Password: "test-pass", AuthMechanism: "SCRAM-SHA-256"}))
+	require.NoError(t, err)
+	defer client.Disconnect(ctx)
+	observer := client.Database("admin")
+	denied := func(err error) {
+		t.Helper()
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.EqualValues(t, 13, ce.Code, err)
+	}
+	current := func() error { return observer.RunCommand(ctx, bson.D{{"currentOp", 1}}).Err() }
+	sessions := func() error {
+		cur, err := observer.Aggregate(ctx, bson.A{bson.M{"$listLocalSessions": bson.M{"allUsers": true}}})
+		if err == nil {
+			err = cur.Close(ctx)
+		}
+		return err
+	}
+	require.NoError(t, current())
+	denied(sessions())
+	denied(observer.RunCommand(ctx, define("updateRole", "listSessions")).Err())
+	denied(observer.RunCommand(ctx, drop).Err())
+	denied(observer.RunCommand(ctx, create).Err())
+	denied(observer.RunCommand(ctx, bson.D{{"serverStatus", 1}}).Err())
+	var info struct{ Roles []bson.M }
+	require.NoError(t, observer.RunCommand(ctx, bson.D{{"rolesInfo", name}, {"showPrivileges", true}}).Decode(&info))
+	require.Len(t, info.Roles, 1)
+	require.Equal(t, false, info.Roles[0]["isBuiltin"])
+	require.Equal(t, create[1].Value, info.Roles[0]["privileges"])
+	var status struct{ AuthInfo bson.M }
+	require.NoError(t, observer.RunCommand(ctx, bson.D{{"connectionStatus", 1}, {"showPrivileges", true}}).Decode(&status))
+	require.Equal(t, create[1].Value, status.AuthInfo["authenticatedUserPrivileges"])
+	var users struct{ Users []bson.M }
+	require.NoError(t, client.Database(db.Name()).RunCommand(ctx, bson.D{{"usersInfo", user}, {"showPrivileges", true}}).Decode(&users))
+	require.Len(t, users.Users, 1)
+	require.Equal(t, create[1].Value, users.Users[0]["inheritedPrivileges"])
+	var listing struct{ Roles []bson.M }
+	require.NoError(t, admin.RunCommand(ctx, bson.D{{"rolesInfo", 1}}).Decode(&listing))
+	require.Len(t, listing.Roles, 1)
+	require.Equal(t, name, listing.Roles[0]["role"])
+	denied(observer.RunCommand(ctx, bson.D{{"rolesInfo", 1}}).Err())
+	require.NoError(t, admin.RunCommand(ctx, define("updateRole", "listSessions")).Err())
+	denied(current())
+	require.NoError(t, sessions())
+	require.NoError(t, admin.RunCommand(ctx, define("updateRole")).Err())
+	denied(sessions())
+	denied(observer.Collection("other").FindOne(ctx, bson.M{}).Err())
+	require.NoError(t, admin.RunCommand(ctx, drop).Err())
+	require.NoError(t, admin.RunCommand(ctx, create).Err())
+	denied(current())
+	change := func(cmd string) error { return db.RunCommand(ctx, bson.D{{cmd, user}, {"roles", bson.A{ref}}}).Err() }
+	require.NoError(t, change("grantRolesToUser"))
+	require.NoError(t, current())
+	require.NoError(t, change("revokeRolesFromUser"))
+	denied(current())
+}

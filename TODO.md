@@ -91,9 +91,10 @@ newest push, and the platforms each test image publishes from its registry.
   Check remaining query predicates.
   Verify validator races at remote SQL isolation levels and on
   backend-specific write paths outside local insert/update transactions.
-  Extend local database grants to remaining built-ins, custom roles,
+  Extend local database grants to remaining built-ins, custom database and collection roles,
   remaining `dbAdmin` privileges such as plan cache management, `dbAdminAnyDatabase` support for `applyOps`,
   general role inheritance, role-based authentication restrictions,
+  incremental privilege grants and revocations on custom roles,
   collection privileges, remaining `clusterAdmin` actions,
   collection-scoped `killAnyCursor` grants,
   remaining command authorization, and concurrent
@@ -321,11 +322,10 @@ newest push, and the platforms each test image publishes from its registry.
   the deletion transaction. The shared SQL path is verified on Turso and DuckDB.
   SQLite matches MongoDB's rejection of index-level TTL changes on time-series
   collections, which use collection-level retention for `collMod`.
-- **Operation listing parity:** extend diagnostic grants to custom roles.
-  Investigate interrupting PCRE2 matches when automatic callouts cannot
+- **Operation listing parity:** investigate interrupting PCRE2 matches when automatic callouts cannot
   be compiled or an engine optimization runs between callouts.
 - **Session listing parity:** verify HANA DocStore and hosted shared SQL
-  dialects. Extend cluster privileges to custom roles.
+  dialects.
   Sessionless cursors use a ten-minute idle timeout and honor `noCursorTimeout`.
 - **Time-series collections:** add physical bucket storage,
   MongoDB-compatible columnar size accounting, and

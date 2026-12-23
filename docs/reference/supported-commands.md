@@ -1674,7 +1674,7 @@ forms. If any requested grant is missing from an ordinary account, the
 whole request fails with Unauthorized. The setup user can inspect any
 supported role and list the local built-ins for the current database with
 `reports.runCommand({ rolesInfo: 1, showBuiltinRoles: true })`. Without
-`showBuiltinRoles`, the listing is empty because custom roles are unavailable.
+`showBuiltinRoles`, the listing includes only custom roles defined on that database.
 
 To compare role definitions with the privileges of an account, run these
 commands as the setup user.
@@ -1701,7 +1701,7 @@ The setup account's implicit access is outside the grant list.
 Built-in roles have no inherited authentication restrictions.
 
 Coverage is partial. Administrative operations and system namespaces have
-additional restrictions. Custom roles, general role inheritance, complete command and
+additional restrictions. Custom database and collection roles, general role inheritance, complete command and
 cursor authorization, and collection-specific privileges remain unsupported.
 Do not use these checks as a tenant security boundary.
 
@@ -1906,17 +1906,62 @@ restrictions remain unsupported.
 | `logout`       |          | ✅     |                                                           |
 | `saslStart`    |          | ✅     |                                                           |
 
+### Custom diagnostic roles
+
+With local SCRAM enabled, the configured setup account can define a
+role on `admin` using any subset of the cluster actions in the
+[diagnostic role table](#diagnostic-role-actions). For example, grant an
+existing user access to other users' operations without granting session
+listing, application data access or permission to interrupt operations.
+
+```javascript
+const admin = db.getSiblingDB("admin")
+admin.runCommand({
+  createRole: "operationObserver",
+  roles: [],
+  privileges: [{ resource: { cluster: true }, actions: ["inprog"] }]
+})
+db.getSiblingDB("reports").runCommand({
+  grantRolesToUser: "analyst",
+  roles: [{ role: "operationObserver", db: "admin" }]
+})
+admin.runCommand({ rolesInfo: "operationObserver", showPrivileges: true })
+```
+
+Use `updateRole` to replace the entire privilege list. This example
+keeps operation visibility and adds cross-user session listing.
+
+```javascript
+admin.runCommand({
+  updateRole: "operationObserver",
+  privileges: [{ resource: { cluster: true }, actions: ["inprog", "listSessions"] }]
+})
+```
+
+Existing connections use the new privileges on their next command.
+An empty privilege list grants no actions. Use
+`admin.runCommand({ dropRole: "operationObserver" })` to remove assignments
+and the role definition. Recreating the name does not restore assignments.
+FerretDB stores these definitions in `admin.system.roles`. Role changes and
+user updates are serialized within one server process. Removing assignments
+and deleting a role are separate writes. If a drop fails, inspect the
+remaining assignments before retrying.
+
+Only direct cluster actions are supported. Supply `roles: []` on creation.
+Role inheritance, authentication restrictions on roles and database or
+collection resources are unsupported.
+
 ### Role Management Commands
 
 | Command                    | Argument                     | Status | Comments                                                  |
 | -------------------------- | ---------------------------- | ------ | --------------------------------------------------------- |
-| `createRole`               |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1528) |
-|                            | `privileges`                 | ⚠️     |                                                           |
-|                            | `roles`                      | ⚠️     |                                                           |
-|                            | `authenticationRestrictions` | ⚠️     |                                                           |
+| `createRole`               |                              | ⚠️     | Create a custom diagnostic role on admin |
+|                            | `privileges`                 | ⚠️     | Direct cluster actions only |
+|                            | `roles`                      | ⚠️     | Empty array only |
+|                            | `authenticationRestrictions` | ❌     | Unsupported |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `dropRole`                 |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1529) |
+| `dropRole`                 |                              | ⚠️     | Remove a diagnostic role and its assignments |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `dropAllRolesFromDatabase` |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1530) |
@@ -1939,15 +1984,15 @@ restrictions remain unsupported.
 |                            | `roles`                      | ⚠️     |                                                           |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `rolesInfo`                |                              | ⚠️     | Local and cross-database data roles                       |
+| `rolesInfo`                |                              | ⚠️     | Data roles and custom diagnostic roles                       |
 |                            | `showPrivileges`             | ⚠️     | Boolean or asUserFragment for local roles                 |
 |                            | `showAuthenticationRestrictions` | ⚠️  | Empty lists for local roles                               |
 |                            | `showBuiltinRoles`           | ✅     | Lists supported built-ins for rolesInfo: 1                |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `updateRole`               |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1537) |
-|                            | `privileges`                 | ⚠️     |                                                           |
-|                            | `roles`                      | ⚠️     |                                                           |
-|                            | `authenticationRestrictions` | ⚠️     |                                                           |
+| `updateRole`               |                              | ⚠️     | Replace a diagnostic role's privileges |
+|                            | `privileges`                 | ⚠️     | Direct cluster actions only |
+|                            | `roles`                      | ⚠️     | Empty array only |
+|                            | `authenticationRestrictions` | ❌     | Unsupported |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 
@@ -4188,6 +4233,8 @@ table of BSON keys for the lifetime of the constraint.
 Local SCRAM accounts can inspect their own operations with `$currentOp`
 and interrupt them with `killOp`. For the legacy command, use
 `db.adminCommand({ currentOp: 1, $ownOps: true })`.
+
+<a id="diagnostic-role-actions"></a>
 
 FerretDB supports these parts of MongoDB's built-in roles on `admin`.
 

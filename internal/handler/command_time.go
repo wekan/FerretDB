@@ -197,7 +197,7 @@ func (c *localOperationClock) wait(ctx context.Context, target types.Timestamp) 
 func publishesWriteTime(name string) bool {
 	switch name {
 	case "insert", "delete", "update", "findAndModify", "findandmodify",
-		"createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase", "grantRolesToUser", "revokeRolesFromUser",
+		"createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase", "createRole", "updateRole", "dropRole", "grantRolesToUser", "revokeRolesFromUser",
 		"create", "drop", "dropDatabase", "renameCollection", "collMod", "createIndexes", "dropIndexes":
 		return true
 	default:

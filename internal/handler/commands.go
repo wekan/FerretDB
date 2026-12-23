@@ -324,6 +324,9 @@ func (h *Handler) initCommands() {
 
 	if h.EnableNewAuth {
 		// sorted alphabetically
+		for _, cmd := range []string{"createRole", "updateRole", "dropRole"} {
+			h.commands[cmd] = &command{Handler: h.MsgRole, Help: "Manage local diagnostic roles."}
+		}
 		h.commands["createUser"] = &command{
 			Handler: h.MsgCreateUser,
 			Help:    "Creates a new user.",
@@ -455,14 +458,22 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	info := conninfo.Get(ctx)
 	username, _, _, db := info.Auth()
 	setup := username != "" && username == h.SetupUsername && db == h.SetupDatabase
-	if setup && !strings.HasSuffix(name, "User") && name != "dropAllUsersFromDatabase" && name != "usersInfo" {
+	switch name {
+	case "rolesInfo", "usersInfo":
+		var err error
+		ctx, err = h.roleCatalog(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if setup && !strings.HasSuffix(name, "User") && name != "dropAllUsersFromDatabase" && name != "usersInfo" && !strings.HasSuffix(name, "Role") {
 		return ctx, nil
 	}
 	deny := func() (context.Context, error) {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to execute "+name)
 	}
 	switch name {
-	case "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase",
+	case "createRole", "updateRole", "dropRole", "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase",
 		"replSetInitiate",
 		"getFreeMonitoringStatus", "setFreeMonitoring":
 		if !setup {
@@ -481,7 +492,14 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 		return context.WithValue(ctx, selfUserInfoKey{}, user), nil
 	}
 	raw, _ := user.Get("roles")
-	roles, err := common.ParseUserRoles(db, raw)
+	roles, err := common.ParseUserRoles(ctx, db, raw)
+	if err != nil && common.DiagnosticRoles(ctx) == nil {
+		ctx, err = h.roleCatalog(ctx)
+		if err != nil {
+			return deny()
+		}
+		roles, err = common.ParseUserRoles(ctx, db, raw)
+	}
 	if err != nil {
 		return deny()
 	}
