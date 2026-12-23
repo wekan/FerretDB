@@ -19,6 +19,7 @@ type accessCounter struct {
 	since    time.Time
 }
 type collectionUsage struct {
+	uuid       string
 	generation uint64
 	counts     map[string]accessCounter
 }
@@ -51,11 +52,33 @@ func (p *readPlan) identify(name, id string) {
 	p.identities[name] = id
 }
 
-// Direct document-key lookups bypass the secondary index catalog.
-// An unavailable identity should never prevent an otherwise valid read.
-func (c *collection) identifyDocumentIndex(ctx context.Context, plan *readPlan) {
-	if c.usage == nil || !plan.used[backends.DefaultIndexName] || plan.identities[backends.DefaultIndexName] != "" {
-		return
+// A known secondary index identity also identifies its collection. Avoid
+// another catalog query on repeated probes of that index.
+func (c *collection) knownCollection(plan *readPlan) bool {
+	c.usage.Lock()
+	defer c.usage.Unlock()
+	current := c.usage.counters[namespace{c.database, c.name}]
+	if current == nil || current.uuid == "" {
+		return false
+	}
+	for name := range plan.used {
+		id := plan.identities[name]
+		if id == "" || id == "legacy" || current.counts[name].identity != id {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *collection) prepareUsage(ctx context.Context, plan *readPlan, generation uint64) uint64 {
+	if c.usage == nil || len(plan.used) == 0 {
+		return generation
+	}
+	if id := plan.identities[backends.DefaultIndexName]; id != "" {
+		return c.followRename(ctx, id, generation)
+	}
+	if !plan.used[backends.DefaultIndexName] && c.knownCollection(plan) {
+		return generation
 	}
 	p := c.dialect.bind
 	var raw []byte
@@ -63,10 +86,82 @@ func (c *collection) identifyDocumentIndex(ctx context.Context, plan *readPlan) 
 	query := "SELECT options FROM ferret_collections WHERE database_name = " + p(1) + " AND collection_name = " + p(2)
 	err := c.db.QueryRowContext(ctx, query, []byte(c.database), []byte(c.name)).Scan(&raw)
 	if err != nil || json.Unmarshal(raw, &opts) != nil {
-		delete(plan.used, backends.DefaultIndexName)
-		return
+		plan.used = nil
+		return generation
 	}
 	plan.identify(backends.DefaultIndexName, opts.UUID)
+	return c.followRename(ctx, opts.UUID, generation)
+}
+
+// followRename runs before opening query rows. When a peer reused a name,
+// resolve the displaced collection too, even if its new name has never
+// been queried. Rebuild in two passes so swaps cannot overwrite counters.
+func (c *collection) followRename(ctx context.Context, id string, generation uint64) uint64 {
+	if id == "" || id == "legacy" {
+		return generation
+	}
+	u := c.usage
+	key := namespace{c.database, c.name}
+	u.Lock()
+	defer u.Unlock()
+	current := c.usageLocked()
+	if current.generation != generation || current.uuid == id {
+		return generation
+	}
+	if current.uuid == "" {
+		for old, other := range u.counters {
+			if old.database == c.database && other.uuid == id {
+				delete(u.counters, old)
+				u.sequence++
+				other.generation = u.sequence
+				u.counters[key] = other
+				return other.generation
+			}
+		}
+		current.uuid = id
+		return generation
+	}
+
+	sequence := u.sequence
+	u.Unlock()
+	list, err := (catalog{db: c.db, dialect: c.dialect}).collections(ctx, c.database, "")
+	u.Lock()
+	if err != nil || sequence != u.sequence {
+		return generation
+	}
+	names := make(map[string]string, len(list))
+	for _, info := range list {
+		names[info.UUID] = info.Name
+	}
+	if names[id] != c.name {
+		return generation
+	}
+	moved := make(map[namespace]*collectionUsage)
+	for old, other := range u.counters {
+		if old.database != c.database || other.uuid == "" {
+			continue
+		}
+		name := names[other.uuid]
+		if name == old.name {
+			continue
+		}
+		delete(u.counters, old)
+		u.sequence++
+		if name != "" {
+			other.generation = u.sequence
+			moved[namespace{c.database, name}] = other
+		}
+	}
+	for next, other := range moved {
+		u.counters[next] = other
+	}
+	current = c.usageLocked()
+	if current.uuid == "" {
+		current.uuid = id
+		u.sequence++
+		current.generation = u.sequence
+	}
+	return current.generation
 }
 
 // Reconcile each counter before both increments and snapshots. A peer can
@@ -160,6 +255,9 @@ func (c *collection) recordUsage(generation uint64, plan readPlan) {
 	c.usage.Lock()
 	defer c.usage.Unlock()
 	current := c.usageLocked()
+	if id := plan.identities[backends.DefaultIndexName]; id != "" && current.uuid != "" && current.uuid != id {
+		return
+	}
 	if generation != current.generation {
 		return
 	}
@@ -174,6 +272,7 @@ func (c *collection) recordUsage(generation uint64, plan readPlan) {
 // IndexAccessStats reports process-local logical probes, including those
 // made before the first request for statistics.
 func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAccessStats, error) {
+	generation := c.usageGeneration()
 	var plan readPlan
 	list, err := c.listIndexesForPlan(ctx, nil, &plan)
 	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
@@ -185,9 +284,15 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 	if c.usage == nil {
 		return nil, backends.ErrIndexAccessStatsUnavailable
 	}
+	id := plan.identities[backends.DefaultIndexName]
+	generation = c.followRename(ctx, id, generation)
 	c.usage.Lock()
 	defer c.usage.Unlock()
-	counts := c.usageLocked().counts
+	current := c.usageLocked()
+	if generation != current.generation || (current.uuid != "" && current.uuid != id) {
+		return nil, backends.ErrIndexAccessStatsUnavailable
+	}
+	counts := current.counts
 	for name := range counts {
 		if _, ok := plan.identities[name]; !ok {
 			delete(counts, name)

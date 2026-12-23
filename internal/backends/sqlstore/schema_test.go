@@ -1670,4 +1670,26 @@ func testPeerIndexUsage(t *testing.T, ctx context.Context, db *sql.DB, dialect D
 	create("b")
 	query("_id", nil)
 	check(1, 0, 0)
+	query("a", nil)
+	rename := func(old, next string, drop bool) {
+		t.Helper()
+		require.NoError(t, updateCatalog(ctx, db, dialect, func(cat catalog) error {
+			return cat.renameCollection(ctx, database, &backends.RenameCollectionParams{OldName: old, NewName: next, DropTarget: drop})
+		}))
+	}
+	rename(writer.name, "peer_moved", false)
+	create("a")
+	create("b")
+	query("b", nil)
+	check(0, 0, 1)
+	reader.name = "peer_moved"
+	query("a", nil)
+	check(1, 2, 0)
+	rename(reader.name, writer.name, true)
+	reader.name = writer.name
+	check(1, 2, 0)
+	rename(writer.name, "peer_again", false)
+	reader.name = "peer_again"
+	query("b", nil)
+	check(1, 2, 1)
 }

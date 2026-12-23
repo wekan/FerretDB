@@ -177,7 +177,7 @@ the shortest eligible visible index, breaking ties by name. Explicit hints,
 sparse and partial membership scans, and hash lookups use the selected index.
 
 `accesses.since` starts at backend startup for existing indexes or local
-creation for new ones. Local renames preserve counts. Recreating an index,
+creation for new ones. Renames preserve counts. Recreating an index,
 setting its TTL or changing its visibility resets its counter. A visibility
 no-op preserves it. Restarting the instance resets all counts.
 
@@ -186,13 +186,18 @@ An instance detects another instance’s TTL and visibility edits or
 same-name index replacements when it next reads the index definition.
 A new collection UUID also separates the old and new `_id_` counters.
 For these changes, `accesses.since` can reflect the time this instance
-observed the change. Direct document-key probes may read the collection
-UUID separately. This adds a catalog lookup when the plan lacks that UUID.
+observed the change. Direct document-key probes and the first probe
+of an unfamiliar secondary index may need a separate UUID lookup.
+
+When another instance renames a collection within the database, counters
+follow its UUID on the next indexed read or statistics request. If the old
+name already points to a different UUID, FerretDB reads the database’s
+collection list to locate the original collection. The replacement starts
+with independent counts. Renaming over a target discards the target’s counts.
 
 Existing definitions remain readable. To detect replacements reliably,
-upgrade all writers so they store the internal index identity. A rename
-by another instance may lose the earlier count. Queries overlapping a
-catalog change may be counted against an earlier definition.
+upgrade all writers so they store the internal index identity. Queries overlapping a
+catalog change may go uncounted or count against an earlier definition.
 
 ### Expression validation in read filters
 

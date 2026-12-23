@@ -304,9 +304,8 @@ newest push, and the platforms each test image publishes from its registry.
   supplies the required keys. Verify hashed and mixed index unions and nested
   numeric document equality on hosted SQL engines.
 - **Index statistics parity:** track index use on HANA DocStore. Verify
-  shared SQL counters on hosted dialects. Preserve counters across renames
-  issued by another process, handle concurrent catalog changes during a
-  query and extend tracking beyond logical query paths.
+  shared SQL counters on hosted dialects. Handle concurrent catalog changes
+  during a query and extend tracking beyond logical query paths.
   Align native SQL counter lifetimes and operation counts with MongoDB, including
   selective PostgreSQL resets when the index has already been scanned
   again before the first observation, when multiple resets occur between

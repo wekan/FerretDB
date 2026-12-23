@@ -138,7 +138,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		case params.IndexHint != nil || storedMembership(index) || ordinaryRange || hashLookup || hashRange:
 			planInfo.add(index.Name)
 		}
-		c.identifyDocumentIndex(ctx, &planInfo)
+		generation = c.prepareUsage(ctx, &planInfo, generation)
 	}
 	rows, err := c.db.QueryContext(ctx, query, args...)
 	if err != nil {

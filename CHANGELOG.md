@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Preserve shared SQL `$indexStats` counts across collection renames by
+  another instance, including reuse of the old name and replacement of a
+  target collection. Thanks to xet7.
 - Add a Setup menu and `git-pull` and `git-push` commands to `build.sh` and
   `build.bat` by @xet7. Thanks to xet7.
 - Reset shared SQL `$indexStats` counters when another instance changes TTL
