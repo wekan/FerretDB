@@ -139,3 +139,20 @@ For example: `file:./?mode=memory`.
 <!-- Do not document `--test-XXX` flags here -->
 
 <!-- markdownlint-restore -->
+
+## PostgreSQL index statistics after a restart
+
+To retain observed `$indexStats` baselines, keep the same writable
+`--state-dir` across restarts. In Docker, mount a persistent volume at
+`/state`. Each instance should have its own state directory.
+
+FerretDB stores a file per observed collection in `state.json.pg-scans/`.
+The filename is the collection UUID. The file records PostgreSQL index
+IDs, timestamps and scan offsets. A collection rename keeps the file.
+Dropping the collection through that instance removes it.
+
+With `--state-dir=-` observations stay in memory. An unreadable or damaged
+file is ignored. A failed save leaves the current observations available
+in memory. This feature requires no PostgreSQL write privileges for
+`$indexStats`. A reset that occurred without a usable observation may
+still affect the reported scan count.

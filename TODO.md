@@ -307,8 +307,7 @@ newest push, and the platforms each test image publishes from its registry.
   align native SQL counter lifetimes and operation counts with MongoDB, including
   selective PostgreSQL resets when the index has already been scanned
   again before the first observation, when multiple resets occur between
-  observations, or when last_idx_scan is unavailable. Preserve observations
-  across registry restarts.
+  observations, or when `last_idx_scan` is unavailable.
   SQLite excludes explain and TTL cleanup reads from its counters.
   Unhinted whole-collection fast counts leave counters unchanged, and hinted
   document counts increment them.

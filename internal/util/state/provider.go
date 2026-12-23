@@ -62,6 +62,14 @@ func NewProvider(filename string) (*Provider, error) {
 	return p, nil
 }
 
+// Filename returns the configured state path or an empty string for in-memory state.
+func (p *Provider) Filename() string {
+	if p == nil {
+		return ""
+	}
+	return p.filename
+}
+
 // MetricsCollector returns Prometheus metrics collector for that provider.
 //
 // If addUUIDToMetric is true, then the UUID is added to the Prometheus metric.

@@ -11,6 +11,9 @@
 - Preserve PostgreSQL `$indexStats` counts and start times across selective
   resets when `last_idx_scan` still shows an earlier scan. Remember that
   observation for subsequent scans in the same registry.
+- Restore observed PostgreSQL index scan baselines after a restart from
+  the local state directory. Keep observations in memory when persistence
+  is disabled or the history file cannot be written.
 
 - Return error 31393 for non-document `$bsonSize` operands. Match MongoDB
   diagnostics for `$binarySize`, `$subtype` and malformed `$arrayToObject`

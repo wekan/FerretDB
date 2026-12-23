@@ -16,6 +16,7 @@ package postgresql
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -36,11 +37,12 @@ func TestPostgreSQLIndexStatsReset(t *testing.T) {
 	}
 	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
 	uri := testutil.TestPostgreSQLURI(t, ctx, base)
-	sp, err := state.NewProvider("")
+	file := filepath.Join(t.TempDir(), "state.json")
+	sp, err := state.NewProvider(file)
 	require.NoError(t, err)
 	r, err := metadata.NewRegistry(uri, 100, testutil.Logger(t), sp)
 	require.NoError(t, err)
-	t.Cleanup(r.Close)
+	t.Cleanup(func() { r.Close() })
 	dbName := testutil.DatabaseName(t)
 	_, err = r.CollectionCreate(ctx, &metadata.CollectionCreateParams{DBName: dbName, Name: "events"})
 	require.NoError(t, err)
@@ -127,11 +129,22 @@ func TestPostgreSQLIndexStatsReset(t *testing.T) {
 		_, err := conn.Exec(ctx, "SELECT pg_stat_reset_single_table_counters($1::regclass)", pgx.Identifier{dbName, name}.Sanitize())
 		require.NoError(t, err)
 	}
+	restart := func() {
+		t.Helper()
+		r.Close()
+		nextState, err := state.NewProvider(file)
+		require.NoError(t, err)
+		next, err := metadata.NewRegistry(uri, 100, testutil.Logger(t), nextState)
+		require.NoError(t, err)
+		r = next
+		c = newCollection(next, dbName, "events")
+	}
 	// Resetting the table advances stats_reset but leaves the index intact.
 	original := stats()
 	resetOne(meta.TableName)
 	require.Equal(t, original, stats())
 	scan()
+	restart()
 	require.EqualValues(t, 2, stats().Ops)
 	require.Equal(t, original.Since, stats().Since)
 	resetOne(meta.Indexes[1].PgIndex)
@@ -143,8 +156,18 @@ func TestPostgreSQLIndexStatsReset(t *testing.T) {
 	require.EqualValues(t, 1, stats().Ops)
 	require.Equal(t, cleared.Since, stats().Since)
 	scan()
+	restart()
+	require.Equal(t, cleared.Since, stats().Since)
 	require.EqualValues(t, 2, stats().Ops)
 	exec("SELECT pg_stat_reset()")
 	require.Zero(t, stats().Ops)
 	require.True(t, stats().Since.After(cleared.Since))
+
+	history := filepath.Join(file+".pg-scans", meta.UUID+".json")
+	require.FileExists(t, history)
+	dropped, err := r.CollectionDrop(ctx, dbName, "events")
+	require.NoError(t, err)
+	require.True(t, dropped)
+	_, err = os.Stat(history)
+	require.ErrorIs(t, err, os.ErrNotExist)
 }

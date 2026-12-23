@@ -77,13 +77,13 @@ type Registry struct {
 	l         *slog.Logger
 	BatchSize int
 
-	// rw protects colls and scanHistory but also acts like a global lock for the whole registry.
+	// rw protects colls but also acts like a global lock for the whole registry.
 	// The latter effectively replaces transactions (see the postgresql backend package description for more info).
 	// One global lock should be replaced by more granular locks – one per database or even one per collection.
 	// But that requires some redesign.
 	// TODO https://github.com/FerretDB/FerretDB/issues/2755
 	rw               sync.RWMutex
-	scanHistory      map[string]map[string]scanSnapshot
+	scanHistory      scanHistory
 	colls            map[string]map[string]*Collection // database name -> collection name -> collection
 	yugabyteDB       bool
 	nativePostgreSQL bool
@@ -103,6 +103,9 @@ func NewRegistry(u string, batchSize int, l *slog.Logger, sp *state.Provider) (*
 		BatchSize: batchSize,
 	}
 
+	if f := sp.Filename(); f != "" {
+		r.scanHistory.dir = f + ".pg-scans"
+	}
 	return r, nil
 }
 
@@ -583,13 +586,17 @@ func (r *Registry) databaseDrop(ctx context.Context, p *pgxpool.Pool, dbName str
 			return false, err
 		}
 		if retained {
-			delete(r.scanHistory, dbName)
+			for _, coll := range db {
+				r.forgetScans(coll.UUID)
+			}
 			clear(db)
 			return true, nil
 		}
 	}
 
-	delete(r.scanHistory, dbName)
+	for _, coll := range db {
+		r.forgetScans(coll.UUID)
+	}
 	delete(r.colls, dbName)
 
 	return true, nil
@@ -1054,7 +1061,7 @@ func (r *Registry) collectionDrop(ctx context.Context, p *pgxpool.Pool, dbName, 
 		return false, lazyerrors.Error(err)
 	}
 
-	delete(r.scanHistory[dbName], collectionName)
+	r.forgetScans(c.UUID)
 	delete(r.colls[dbName], collectionName)
 
 	return true, nil
@@ -1255,12 +1262,8 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *
 		return false, lazyerrors.Error(err)
 	}
 
-	if history := r.scanHistory[dbName]; history != nil {
-		delete(history, newCollectionName)
-		if previous, ok := history[oldCollectionName]; ok {
-			history[newCollectionName] = previous
-		}
-		delete(history, oldCollectionName)
+	if target != nil {
+		r.forgetScans(target.UUID)
 	}
 	r.colls[dbName][newCollectionName] = c
 	delete(r.colls[dbName], oldCollectionName)

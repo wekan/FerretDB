@@ -579,7 +579,7 @@ act_test() {
   go test -count=1 -run '^Test(TransactionLifecycle|WriteSessionLifetime|DurableCommitCancellation)$' ./internal/handler/session || return 1
   go test -count=1 ./internal/handler/common/aggregations ./internal/handler/common/aggregations/operators/... || return 1
   go test -count=1 -run '^TestSelectQueryIndexedAndLegacy$' ./internal/backends/mysql || return 1
-  go test -count=1 -run '^TestIndexScanBaselines$' ./internal/backends/postgresql/metadata || return 1
+  go test -count=1 -run '^TestIndexScan(Baselines|Persistence)$' ./internal/backends/postgresql/metadata || return 1
   go test -count=1 -run '^Test(PrepareWhereClause|VectorCandidateStream|TransactionCommitOutcome)$' ./internal/backends/postgresql || return 1
   go test -count=1 -run '^Test(StagePreparationCancellation|CancelArrayExpressionsInPipeline|CancelMatchExpression)$' ./internal/handler/common/aggregations/stages || return 1
   go test -count=1 -run '^Test((GraphLookup|GraphLocale|Search|SearchDictionary|SearchMatch|SearchSynonym|Fusion|Branch|VectorSearch)Spill|SearchCJK|SearchBrazilianPersian|SearchThai|SearchUkrainian|SearchPhraseDistance|SearchFuzzyPositions|SearchSynonymDistance|SearchWildcardSpill|SearchASCIIFolding|SearchHTMLStrip|WindowCancellationWithinFrame|WindowCancellationNestedInput|WindowOperandResults)$' ./internal/handler/common/aggregations/stages || return 1
