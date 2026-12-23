@@ -232,6 +232,17 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 			if _, err := tx.ExecContext(ctx, query, id, index.key, sqlHashedValueKey(hash), document); err != nil {
 				return err
 			}
+			tuple, err := index.compoundHashKey(doc, hash)
+			if err != nil {
+				return err
+			}
+			if tuple != nil {
+				for _, part := range [][]byte{tuple, compoundHashCoverage[:]} {
+					if _, err := tx.ExecContext(ctx, query, id, index.key, part, document); err != nil {
+						return err
+					}
+				}
+			}
 			if err := c.putHashRange(ctx, tx, id, index.key, document, hash); err != nil {
 				return err
 			}

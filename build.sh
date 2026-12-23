@@ -881,7 +881,7 @@ act_test_sqlstore_local() (
   local tags=ferretdb_enterprise_sql,ferretdb_duckdb,ferretdb_turso work backend
   go_env || return
   export CGO_ENABLED=1
-  go test -count=1 -tags "$tags" -run '^Test(BSONRangeKeyOrder|DuckDB|Turso|SessionCatalogPersistence)$' ./internal/backends/sqlstore || return
+  go test -count=1 -tags "$tags" -run '^Test(BSONRangeKeyOrder|CompoundHashCandidates|DuckDB|Turso|SessionCatalogPersistence)$' ./internal/backends/sqlstore || return
 
   work="$(mktemp -d "${TMPDIR:-$ROOT/tmp}/ferretdb-sqlstore-local.XXXXXX")" || return
   trap 'rm -rf -- "$work"' EXIT

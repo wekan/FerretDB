@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve each branch's prefix and hash together when selecting shared
+  SQL candidates for compound hashed indexes. Older rows without combined
+  keys remain eligible for the full BSON check.
+
 - Automatically select shared SQL compound hashed indexes for bounded
   `$or` branches. Use `$eq` and `$in` alongside additional field conditions
   for hash candidates on SQLite, PostgreSQL, MySQL and shared SQL storage.

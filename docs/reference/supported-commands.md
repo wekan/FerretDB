@@ -3196,10 +3196,18 @@ db.items.find({ $or: [
 ] })
 ```
 
-The planner combines candidate values independently for each field.
-FerretDB checks the original BSON filter to enforce each tenant's conditions
-and discard hash collisions. If a branch omits a required key and no outer
-condition supplies it, automatic selection skips that compound lookup.
+Shared SQL stores an additional key for the ordinary prefix and hashed
+value together. This lets SQL exclude a document with tenant `"a"` and
+value `9` even though both values appear in the query. FerretDB checks the
+original BSON filter to enforce remaining conditions and discard hash
+collisions. If a branch omits a required key and no outer condition
+supplies it, automatic selection skips that compound lookup.
+
+New index builds and document writes store combined keys for supported
+scalar prefixes. Rows without these keys use the hash-only candidate
+check until rewritten. Nested `$and` and `$or` branches can use combined
+keys when expansion fits the planner's work limit and the 32-parameter
+SQL budget. Larger combinations fall back to the broader lookup.
 
 Run the local catalog and wire tests on DuckDB and Turso with
 `./build.sh test-sqlstore-local`. They cover Decimal128 and BSON undefined

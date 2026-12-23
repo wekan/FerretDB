@@ -30,6 +30,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/testbackend"
+	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -1126,6 +1127,25 @@ func testHashedIndex(t *testing.T, ctx context.Context, c *collection) {
 		require.NoError(t, err)
 		return condition(operator, array)
 	}
+	// "different" has the tenant of the first branch and the hash of
+	// the second. Keep true hash collisions, but prune this cross-pair.
+	correlated := branch(filter, docFilter("tenant", "other", "value", int32(9)))
+	require.ElementsMatch(t, []any{"a", "b"}, fetch(correlated))
+	require.ElementsMatch(t, []any{"a", "b"}, fetch(branch(docFilter("tenant", "org", "value", docFilter("$in", must.NotFail(types.NewArray(7.1, 7.9)))), docFilter("tenant", "other", "value", int32(9)))))
+	nested := logical("$and", correlated, condition("rank", condition("$exists", true)))
+	require.ElementsMatch(t, []any{"a", "b"}, fetch(nested))
+	require.Nil(t, compoundHashCandidates(index, nested, 1))
+	require.Len(t, compoundHashCandidates(index, nested, 2), 2)
+	require.Nil(t, compoundHashCandidates(index, incomplete, 20))
+	// Simulate an older writer. Its rows must still reach the handler.
+	compoundKey := sha256.Sum256([]byte(index.Name))
+	legacyDoc := must.NotFail(documentKey("different"))
+	_, err = c.db.ExecContext(ctx, "DELETE FROM ferret_equality_keys WHERE collection_id="+bind(1)+" AND index_key="+bind(2)+" AND document_key="+bind(3)+" AND value_key<>"+bind(4), id, compoundKey[:], legacyDoc, sqlHashedValueKey(must.NotFail(bson.HashedIndexKey(int32(9)))))
+	require.NoError(t, err)
+	require.ElementsMatch(t, []any{"a", "b", "different"}, fetch(correlated))
+	_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{build("different", "org", int32(9))}})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []any{"a", "b"}, fetch(correlated))
 	candidates := func(value any) []any { return fetch(condition("value", value)) }
 	// A hash collision supplies a candidate, while unrelated hash keys are pruned.
 	require.ElementsMatch(t, []any{"a", "b"}, candidates(7.9))
@@ -1422,4 +1442,34 @@ func testIndexVisibility(t *testing.T, ctx context.Context, c *collection) {
 			checkMarker(index.Name, !hidden)
 		}
 	}
+}
+
+func TestCompoundHashCandidates(t *testing.T) {
+	doc := func(args ...any) *types.Document { return must.NotFail(types.NewDocument(args...)) }
+	arr := func(args ...any) *types.Array { return must.NotFail(types.NewArray(args...)) }
+	index := backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "org.id"}, {Field: "zone"}, {Field: "value", Hashed: true}}}
+	storage, _ := hashedEqualityIndex(nil, index)
+	filter := doc("zone", types.Null, "$and", arr(
+		doc("$or", arr(doc("org.id", int32(1)), doc("org.id", int32(2)))),
+		doc("$or", arr(doc("value", "a"), doc("value", "b"))),
+	))
+	require.Nil(t, compoundHashCandidates(index, filter, 3))
+	keys := compoundHashCandidates(index, filter, 4)
+	require.Len(t, keys, 4)
+	for _, id := range []float64{1, 2} {
+		for _, value := range []string{"a", "b"} {
+			// Missing zone must have the same key as an explicit null query.
+			row := doc("org", doc("id", id), "value", value)
+			hash, err := storage.hashedValue(row)
+			require.NoError(t, err)
+			tuple, err := storage.compoundHashKey(row, hash)
+			require.NoError(t, err)
+			require.Contains(t, keys, tuple)
+		}
+	}
+	filter.Set("zone", doc("$in", arr("east", "west")))
+	require.Nil(t, compoundHashCandidates(index, filter, 7))
+	require.Len(t, compoundHashCandidates(index, filter, 8), 8)
+	filter.Set("zone", doc("$ne", "west"))
+	require.Nil(t, compoundHashCandidates(index, filter, 10))
 }

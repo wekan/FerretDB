@@ -242,6 +242,182 @@ func lookupHashes(filter *types.Document, field string, bound int) []any {
 	return hashes
 }
 
+// A coverage marker distinguishes compound entries from legacy rows that
+// only have the hash. Both keys are maintained in the document transaction.
+var compoundHashCoverage = sha256.Sum256([]byte("ferretdb compound hash coverage v1"))
+
+func extendHashTuple(prefix [32]byte, component []byte) [32]byte {
+	var pair [64]byte
+	copy(pair[:], prefix[:])
+	copy(pair[32:], component)
+	return sha256.Sum256(pair[:])
+}
+
+func hashPrefixKey(value any) ([]byte, error) {
+	switch v := value.(type) {
+	case nil, types.NullType:
+		return documentKey(types.Null)
+	case types.Symbol:
+		return equalityValueKey(string(v))
+	case types.Binary, types.Timestamp:
+		return documentKey(v)
+	default:
+		return equalityValueKey(value)
+	}
+}
+
+func (index equalityIndex) compoundHashKey(doc *types.Document, hash int64) ([]byte, error) {
+	prefix := compoundHashCoverage
+	for i, key := range index.hashedKeys {
+		if key.Hashed {
+			if i == 0 {
+				return nil, nil
+			}
+			tuple := extendHashTuple(prefix, sqlHashedValueKey(hash))
+			return tuple[:], nil
+		}
+		value, err := backends.HashedIndexPathValue(doc, strings.Split(key.Field, "."))
+		if err != nil {
+			return nil, err
+		}
+		part, err := hashPrefixKey(value)
+		if err != nil || part == nil {
+			return nil, err
+		}
+		prefix = extendHashTuple(prefix, part)
+	}
+	return nil, nil
+}
+
+// Bound the product before allocating it. An unsupported operand or an
+// oversized branch falls back to the original hash-only lookup for all rows.
+func compoundHashCandidates(index backends.IndexInfo, filter *types.Document, limit int) [][]byte {
+	if limit <= 0 || len(index.Key) < 2 || index.Key[0].Hashed {
+		return nil
+	}
+	budget := 128
+	branches := compoundHashBranches(filter, limit, &budget)
+	var keys [][]byte
+	for _, branch := range branches {
+		part := compoundHashProduct(index, branch, limit-len(keys))
+		if len(part) == 0 {
+			return nil
+		}
+		keys = append(keys, part...)
+	}
+	return keys
+}
+
+// Distribute only positive conjunctions and disjunctions. Stop before a
+// product would exceed the available SQL bindings, even for nested ORs.
+func compoundHashBranches(filter *types.Document, limit int, budget *int) []*types.Document {
+	// Also bound the number of intermediate conjunctions. Long chains
+	// of single-branch predicates do not consume additional SQL bindings.
+	*budget -= filter.Len()
+	if *budget < 0 {
+		return nil
+	}
+	if !filter.Has("$and") && !filter.Has("$or") {
+		return []*types.Document{filter}
+	}
+	direct := types.MakeDocument(filter.Len())
+	for _, field := range filter.Keys() {
+		if !strings.HasPrefix(field, "$") {
+			direct.Set(field, must.NotFail(filter.Get(field)))
+		}
+	}
+	result := []*types.Document{direct}
+	join := func(right []*types.Document) bool {
+		if len(right) == 0 || len(right) > limit/len(result) {
+			return false
+		}
+		combined := make([]*types.Document, 0, len(result)*len(right))
+		for _, a := range result {
+			for _, b := range right {
+				if a.Len() == 0 {
+					combined = append(combined, b)
+					continue
+				}
+				combined = append(combined, must.NotFail(types.NewDocument("$and", must.NotFail(types.NewArray(a, b)))))
+			}
+		}
+		result = combined
+		return true
+	}
+	for _, op := range []string{"$and", "$or"} {
+		raw, err := filter.Get(op)
+		if err != nil {
+			continue
+		}
+		clauses, ok := raw.(*types.Array)
+		if !ok || clauses.Len() == 0 {
+			return nil
+		}
+		var alternatives []*types.Document
+		for i := range clauses.Len() {
+			child, ok := must.NotFail(clauses.Get(i)).(*types.Document)
+			if !ok {
+				return nil
+			}
+			remaining := limit/len(result) - len(alternatives)
+			if remaining <= 0 {
+				return nil
+			}
+			branches := compoundHashBranches(child, remaining, budget)
+			if len(branches) == 0 {
+				return nil
+			}
+			if op == "$or" {
+				alternatives = append(alternatives, branches...)
+			} else if !join(branches) {
+				return nil
+			}
+		}
+		if op == "$or" && !join(alternatives) {
+			return nil
+		}
+	}
+	return result
+}
+
+func compoundHashProduct(index backends.IndexInfo, filter *types.Document, limit int) [][]byte {
+	prefixes := [][32]byte{compoundHashCoverage}
+	for _, key := range index.Key {
+		values := backends.HashedEqualityValues(filter, key.Field)
+		if key.Hashed {
+			values = backends.ScalarEqualityHashes(values)
+		}
+		if len(values) == 0 || len(values) > limit/len(prefixes) {
+			return nil
+		}
+		next := make([][32]byte, 0, len(values)*len(prefixes))
+		for _, value := range values {
+			var part []byte
+			if key.Hashed {
+				part = sqlHashedValueKey(value.(int64))
+			} else {
+				var err error
+				part, err = hashPrefixKey(value)
+				if err != nil || part == nil {
+					return nil
+				}
+			}
+			for _, prefix := range prefixes {
+				next = append(next, extendHashTuple(prefix, part))
+			}
+		}
+		if key.Hashed {
+			keys := make([][]byte, len(next))
+			for i := range next {
+				keys[i] = next[i][:]
+			}
+			return keys
+		}
+		prefixes = next
+	}
+	return nil
+}
+
 func (c *collection) hashLookupCandidates(query string, args []any, index backends.IndexInfo, filter *types.Document) (string, []any) {
 	key := sha256.Sum256([]byte(index.Name))
 	hashIndex, ok := hashedEqualityIndex(key[:], index)
@@ -256,7 +432,12 @@ func (c *collection) hashLookupCandidates(query string, args []any, index backen
 	for i, hash := range hashes {
 		keys[i] = sqlHashedValueKey(hash.(int64))
 	}
-	return c.equalityCandidateSQLForIndex(query, args, hashedFieldMarker(hashIndex.field), keys, hashIndex.key, nil)
+	marker := hashedFieldMarker(hashIndex.field)
+	query, args = c.equalityCandidateSQLForIndex(query, args, marker, keys, hashIndex.key, nil)
+	if tuples := compoundHashCandidates(index, filter, 32-len(args)-3); len(tuples) > 0 {
+		return c.equalityCandidateSQLForIndex(query, args, marker, tuples, hashIndex.key, [][]byte{compoundHashCoverage[:]})
+	}
+	return query, args
 }
 
 // hintedHashRange includes rows with no ordered key yet. Pre-upgrade rows
