@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Make NaN payload bounds and truncation explicit in numeric conversions
+  and escape single quotes in binary diagnostics. Add regression tests for
+  both cases by @xet7. Thanks to xet7.
 - Preserve shared SQL `$indexStats` counts across collection renames by
   another instance, including reuse of the old name and replacement of a
   target collection. Thanks to xet7.

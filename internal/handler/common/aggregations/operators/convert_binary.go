@@ -211,10 +211,9 @@ func binaryOptionTypeError(name string, value any) string {
 	return fmt.Sprintf("$convert requires that %s be a string, found: %s with value %s", quoteDiagnostic(name), handlerparams.AliasFromType(value), expressionDiagnostic(value))
 }
 
-// Only decimal subtype digits, hex bytes and fixed punctuation occur in
-// binaryDiagnostic. Preserve the literal double quotes around the bytes.
+// Escape the delimiter while preserving the literal double quotes around the bytes.
 func quotedBinaryDiagnostic(input types.Binary) string {
-	return "'" + binaryDiagnostic(input) + "'"
+	return "'" + strings.ReplaceAll(binaryDiagnostic(input), "'", "\\'") + "'"
 }
 
 func binaryNumericLengthError(input types.Binary) error {

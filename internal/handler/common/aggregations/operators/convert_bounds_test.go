@@ -44,3 +44,29 @@ func TestConversionBoundariesAndQuoting(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestConversionPayloadAndBinaryDelimiters(t *testing.T) {
+	for text, bits := range map[string]uint64{
+		"NaN(0x7ffffffffffff)":      0x7fffffffffffffff,
+		"NaN(0x8000000000000)":      0x7ff8000000000000,
+		"-NaN(0xffffffffffffffff)":  0xffffffffffffffff,
+		"NaN(18446744073709551616)": 0x7ff8000000000000,
+	} {
+		v, err := parseDoubleString(text)
+		if err != nil || math.Float64bits(v) != bits {
+			t.Fatalf("%s: got %#x, %v", text, math.Float64bits(v), err)
+		}
+		if _, err := doubleToInt64(v, "long"); err == nil {
+			t.Fatalf("accepted %s as a long", text)
+		}
+	}
+	for _, v := range []float64{-1.75, 1.75} {
+		if got, err := doubleToInt64(v, "long"); err != nil || float64(got) != math.Trunc(v) {
+			t.Fatalf("%v: %v, %v", v, got, err)
+		}
+	}
+	input := types.Binary{B: []byte{0x27, 0x22, 0x5c, 0x0a}}
+	if got := quotedBinaryDiagnostic(input); got != `'BinData(0, "27225C0A")'` {
+		t.Fatal(got)
+	}
+}

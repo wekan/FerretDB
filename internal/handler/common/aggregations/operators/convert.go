@@ -173,7 +173,7 @@ func doubleToInt64(v float64, target string) (int64, error) {
 	if v < -0x1p63 || v >= 0x1p63 {
 		return 0, convertError(fmt.Sprintf("Conversion would overflow target type: %v", v))
 	}
-	return int64(v), nil
+	return int64(math.Trunc(v)), nil
 }
 
 // toLongValueConv converts a BSON value to a 64-bit integer.
@@ -222,7 +222,12 @@ func parseDoubleString(text string) (float64, error) {
 		if err != nil {
 			payload = 0
 		}
-		bits := uint64(0x7ff8000000000000) | (payload & ((1 << 51) - 1))
+		// Keep only the low 51 payload bits, leaving the quiet bit set.
+		const maxPayload = 1<<51 - 1
+		if payload > maxPayload {
+			payload &= maxPayload
+		}
+		bits := uint64(0x7ff8000000000000) | payload
 		if text[0] == '-' {
 			bits |= 1 << 63
 		}
