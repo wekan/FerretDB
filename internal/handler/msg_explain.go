@@ -199,7 +199,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 	}
 
 	if params.Count != nil || cmd.Command() == "distinct" {
-		if err := validateLegacySystemVariables(connCtx, params.Filter); err != nil {
+		if err := validateLegacyReadPredicates(connCtx, params.Filter); err != nil {
 			return nil, err
 		}
 	}

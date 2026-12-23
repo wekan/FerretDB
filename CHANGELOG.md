@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Check `$expr` references, operator syntax and constant errors before
+  scanning for `find`, `count`, `distinct` and their explain plans.
+  Include branches of `$and`, `$or` and `$nor` even on empty collections.
+
 - Validate expression field paths and variable suffixes before folding,
   including references in unselected branches. Count the root toward the
   path depth limit in aggregation and computed find projections. Include

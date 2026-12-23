@@ -99,7 +99,6 @@ func TestQueryEvaluationExprErrors(t *testing.T) {
 
 		err        *mongo.CommandError // required
 		altMessage string              // optional, alternative error message
-		skip       string              // optional, skip test with a specified reason
 	}{
 		"TooManyFields": {
 			filter: bson.D{{"$expr", bson.D{{"$type", "v"}, {"$op", "v"}}}},
@@ -189,7 +188,6 @@ func TestQueryEvaluationExprErrors(t *testing.T) {
 				Name:    "Location16020",
 				Message: "Expression $gt takes exactly 2 arguments. 1 were passed in.",
 			},
-			skip: "https://github.com/FerretDB/FerretDB/issues/1456",
 		},
 		"GtOneParameter": {
 			filter: bson.D{{"$expr", bson.D{{"$gt", bson.A{1}}}}},
@@ -198,7 +196,6 @@ func TestQueryEvaluationExprErrors(t *testing.T) {
 				Name:    "Location16020",
 				Message: "Expression $gt takes exactly 2 arguments. 1 were passed in.",
 			},
-			skip: "https://github.com/FerretDB/FerretDB/issues/1456",
 		},
 		"GtThreeParameters": {
 			filter: bson.D{{"$expr", bson.D{{"$gt", bson.A{1, 2, 3}}}}},
@@ -207,15 +204,10 @@ func TestQueryEvaluationExprErrors(t *testing.T) {
 				Name:    "Location16020",
 				Message: "Expression $gt takes exactly 2 arguments. 3 were passed in.",
 			},
-			skip: "https://github.com/FerretDB/FerretDB/issues/1456",
 		},
 	} {
 		name, tc := name, tc
 		t.Run(name, func(t *testing.T) {
-			if tc.skip != "" {
-				t.Skip(tc.skip)
-			}
-
 			t.Parallel()
 
 			require.NotNil(t, tc.filter, "filter must not be nil")
@@ -223,5 +215,61 @@ func TestQueryEvaluationExprErrors(t *testing.T) {
 			_, err := collection.Find(ctx, tc.filter, options.Find().SetSort(bson.D{{"_id", 1}}))
 			AssertEqualAltCommandError(t, *tc.err, tc.altMessage, err)
 		})
+	}
+}
+
+// TestReadExpressionValidation exercises commands with no documents to scan
+// and branches that can short-circuit before the expression is evaluated.
+func TestReadExpressionValidation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	for _, state := range []string{"empty", "populated"} {
+		shapes := []string{"direct", "$and", "$or", "$nor"}
+		if state == "populated" {
+			_, err := c.InsertOne(ctx, bson.M{"k": 1, "label": "$a..b"})
+			require.NoError(t, err)
+			shapes = []string{"$or"}
+		}
+		for _, tc := range []struct {
+			name string
+			expr any
+			code int32
+		}{
+			{"Path", "$a..b", 15998},
+			{"Root", "$$ROOT.", 40353},
+			{"Undefined", "$$unknown", 17276},
+			{"Arity", bson.M{"$gt": bson.A{1}}, 16020},
+			{"Unknown", bson.M{"$unknown": 1}, 168},
+			{"Branch", bson.M{"$cond": bson.A{true, true, "$a."}}, 40353},
+			{"Constant", bson.M{"$divide": bson.A{1, 0}}, 2},
+			{"Dynamic", bson.M{"$divide": bson.A{"$k", 0}}, 0},
+			{"Literal", bson.M{"$literal": "$a."}, 0},
+			{"Local", bson.M{"$let": bson.M{"vars": bson.M{"x": 1}, "in": bson.M{"$eq": bson.A{"$$x", 1}}}}, 0},
+		} {
+			for _, shape := range shapes {
+				filter := bson.M{"$expr": tc.expr}
+				if shape != "direct" {
+					filter = bson.M{shape: bson.A{bson.M{"label": "$a..b"}, filter}}
+				}
+				for _, cmd := range []bson.D{
+					{{"find", c.Name()}, {"filter", filter}},
+					{{"count", c.Name()}, {"query", filter}},
+					{{"distinct", c.Name()}, {"key", "k"}, {"query", filter}},
+				} {
+					t.Run(state+"/"+tc.name+"/"+shape+"/"+cmd[0].Key, func(t *testing.T) {
+						for _, request := range []bson.D{cmd, {{"explain", cmd}, {"verbosity", "queryPlanner"}}} {
+							err := c.Database().RunCommand(ctx, request).Err()
+							if tc.code == 0 {
+								require.NoError(t, err)
+								continue
+							}
+							var ce mongo.CommandError
+							require.ErrorAs(t, err, &ce, "%v", request)
+							require.Equal(t, tc.code, ce.Code, ce.Message)
+						}
+					})
+				}
+			}
+		}
 	}
 }

@@ -561,8 +561,13 @@ func evaluateFilterExpression(ctx context.Context, doc, filter *types.Document) 
 	return v, nil
 }
 
-// ValidateWhere checks find predicates even when the scan produces no rows.
-func ValidateWhere(filter *types.Document) error {
+// ValidateReadPredicates checks expression syntax and constant failures
+// before scanning, including logical branches that may never run. Ordinary
+// selector values are data, even when they start with a dollar sign.
+func ValidateReadPredicates(ctx context.Context, filter *types.Document, checkWhere bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if filter == nil {
 		return nil
 	}
@@ -575,11 +580,23 @@ func ValidateWhere(filter *types.Document) error {
 			}
 			for i := range branches.Len() {
 				branch, _ := must.NotFail(branches.Get(i)).(*types.Document)
-				if err := ValidateWhere(branch); err != nil {
+				if err := ValidateReadPredicates(ctx, branch, checkWhere); err != nil {
 					return err
 				}
 			}
+		case "$expr":
+			value := must.NotFail(filter.Get(key))
+			if err := operators.ValidateExpressionVariables(value, map[string]bool{}); err != nil {
+				return err
+			}
+			if _, _, err := operators.ParseConstantExpression(ctx, value); err != nil {
+				return err
+			}
 		case "$where":
+			if !checkWhere {
+				continue
+			}
+
 			code, err := whereSource(must.NotFail(filter.Get(key)))
 			if err != nil {
 				return err

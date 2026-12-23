@@ -390,9 +390,6 @@ func (h *Handler) parseFindParams(ctx context.Context, document *types.Document)
 	if err != nil {
 		return nil, err
 	}
-	if err := common.ValidateWhere(params.Filter); err != nil {
-		return nil, err
-	}
 	if err := validateTextIndexHint(params.Filter, params.Hint); err != nil {
 		return nil, err
 	}
@@ -438,6 +435,9 @@ func (h *Handler) parseFindParams(ctx context.Context, document *types.Document)
 		}
 	}
 
+	if err := common.ValidateReadPredicates(params.WithFindCollation(ctx), params.Filter, true); err != nil {
+		return nil, err
+	}
 	return params, nil
 }
 

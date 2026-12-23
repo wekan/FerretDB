@@ -61,7 +61,7 @@ func (h *Handler) MsgDistinct(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 	if err != nil {
 		return nil, err
 	}
-	if err := validateLegacySystemVariables(connCtx, params.Filter); err != nil {
+	if err := validateLegacyReadPredicates(connCtx, params.Filter); err != nil {
 		return nil, err
 	}
 

@@ -55,7 +55,7 @@ func (h *Handler) MsgCount(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMs
 	if err != nil {
 		return nil, err
 	}
-	if err := validateLegacySystemVariables(connCtx, params.Filter); err != nil {
+	if err := validateLegacyReadPredicates(connCtx, params.Filter); err != nil {
 		return nil, err
 	}
 

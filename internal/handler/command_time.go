@@ -122,11 +122,13 @@ func referencesSystemVariables(value any) bool {
 
 // Legacy count and distinct do not install these variables, even on a
 // replica set. Visit only expression slots so literal filters still work.
-func validateLegacySystemVariables(ctx context.Context, filter *types.Document) error {
-	if !referencesSystemVariables(filter) {
-		return nil
+func validateLegacyReadPredicates(ctx context.Context, filter *types.Document) error {
+	if referencesSystemVariables(filter) {
+		if err := stages.ValidateLegacyQueryTime(ctx, filter); err != nil {
+			return err
+		}
 	}
-	return stages.ValidateLegacyQueryTime(ctx, filter)
+	return common.ValidateReadPredicates(ctx, filter, false)
 }
 
 // localOperationClock orders completed mutations in one handler. Unlike

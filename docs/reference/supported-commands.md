@@ -150,6 +150,20 @@ An `$expr` filter uses aggregation comparisons. For example,
 documents where `v` is absent. A missing operand compares equal to BSON
 undefined and sorts before null in these comparisons.
 
+### Expression validation in read filters
+
+The `find`, `count` and `distinct` commands check `$expr` before scanning,
+including inside `$and`, `$or` and `$nor`. The same checks apply to
+`explain` with `queryPlanner` verbosity. An empty collection or a matching
+earlier branch cannot hide an unknown variable, a malformed field path,
+an invalid argument count or a constant division by zero.
+
+For example, `{ $expr: { $gt: ["$qty"] } }` fails with 16020 because
+`$gt` needs two operands. A field-dependent division such as
+`{ $expr: { $divide: ["$total", "$qty"] } }` checks the divisor when
+the expression runs on a document. Ordinary selector values and strings
+inside `$literal` remain data.
+
 ### Field existence and sparse indexes
 
 Use Boolean operands for `$exists`. A field containing `null`, `false` or
