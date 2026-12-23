@@ -3202,8 +3202,17 @@ db.users.find({
 ```
 
 When a SQL path lookup stops at an array, the BSON matcher checks the
-document. Explicit array positions such as `items.0.code` are excluded
-from this optimization.
+document. The ordinary branch can also use an explicit array position
+for equality, `$in` or range comparisons. This query can combine indexes on
+`{ "items.0.code": 1 }` and `{ tenant: "hashed" }`.
+
+```js
+db.orders.find({ $or: [{ "items.0.code": "A" }, { tenant: 7 }] })
+```
+
+For an array of items with a `code` field, only the first item counts.
+For an object, the path can instead match a field named `"0"`. A document
+matching both branches appears once.
 
 Ordinary secondary indexes also accept BSON integers, doubles and
 Decimal128 values. For example, `{ tags: { $in: ["staff", 42] } }` matches

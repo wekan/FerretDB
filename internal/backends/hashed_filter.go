@@ -625,9 +625,8 @@ func ordinaryUnionField(index IndexInfo) string {
 		if part == "" || strings.HasPrefix(part, "$") || strings.ContainsRune(part, 0) {
 			return ""
 		}
-		// Array offsets may resolve to a different element from the one
-		// matched by BSON traversal, even when SQL returns a non-null value.
-		if _, err := strconv.Atoi(part); i > 0 && err == nil {
+		// Allow canonical offsets only. Keep signed and padded paths on the fallback.
+		if n, err := strconv.Atoi(part); i > 0 && err == nil && (n < 0 || strconv.Itoa(n) != part) {
 			return ""
 		}
 	}

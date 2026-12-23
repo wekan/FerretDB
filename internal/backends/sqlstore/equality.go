@@ -564,7 +564,7 @@ func (c *collection) filterCandidates(query string, args []any, filter *types.Do
 // condition because different array elements can satisfy the two endpoints.
 func (c *collection) rangeCandidates(query string, args []any, filter *types.Document) (string, []any) {
 	for _, field := range filter.Keys() {
-		if !isEqualityField(field) || hasNumericPathComponent(field) {
+		if !isEqualityField(field) {
 			continue
 		}
 		value, _ := filter.Get(field)

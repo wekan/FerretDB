@@ -899,7 +899,7 @@ func TestHashUnion(t *testing.T) {
 		require.Equal(t, "_id", field)
 		require.True(t, backends.NumericUnion(values))
 	}
-	for _, path := range []string{"items.0.key", "items..key", "items.$.key"} {
+	for _, path := range []string{"items.00.key", "items.-1.key", "items..key", "items.$.key"} {
 		idx := backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: path}}}
 		field, values := backends.OrdinaryUnionValues(idx, doc(path, "x"))
 		require.Empty(t, field)

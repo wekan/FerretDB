@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Combine hashed lookups with ordinary indexes on explicit array
+  positions such as `items.0.code` in `$or` queries. Equality, membership
+  and range filters also match numeric object fields.
+
 - Combine numeric `_id` equality and membership with hashed lookups in
   `$or` queries. Match equivalent BSON numbers while preserving large
   integer precision. Shared SQL retains older rows for BSON checks.

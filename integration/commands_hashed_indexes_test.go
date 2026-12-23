@@ -1101,6 +1101,14 @@ func TestNonfiniteHashUnion(t *testing.T) {
 }
 
 func TestDottedHashUnion(t *testing.T) {
+	testNestedHashUnion(t, "nested.key")
+}
+
+func TestPositionHashUnion(t *testing.T) {
+	testNestedHashUnion(t, "nested.0.key")
+}
+
+func testNestedHashUnion(t *testing.T, path string) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires hashed indexes")
@@ -1108,14 +1116,26 @@ func TestDottedHashUnion(t *testing.T) {
 	ctx, c := setup.Setup(t)
 	decimal, err := primitive.ParseDecimal128("42.00")
 	require.NoError(t, err)
-	for i, nested := range []any{
+	fixtures := []any{
 		bson.M{"key": "abc"},
 		bson.A{bson.M{"key": "wrong"}, bson.M{"key": "abc"}},
 		bson.M{"key": bson.A{int64(42), "abc"}},
 		bson.A{bson.M{"key": decimal}},
 		bson.M{"key": float64(42)},
 		nil, bson.A{}, bson.M{"other": "abc"}, bson.M{"key": "wrong"},
-	} {
+	}
+	if path == "nested.0.key" {
+		fixtures = []any{
+			bson.M{"0": bson.M{"key": "abc"}},
+			bson.A{bson.M{"key": "abc"}, bson.M{"key": "wrong"}},
+			bson.A{bson.M{"key": bson.A{int64(42), "abc"}}},
+			bson.A{bson.M{"key": decimal}},
+			bson.M{"0": bson.M{"key": float64(42)}},
+			bson.A{bson.M{"key": "wrong"}, bson.M{"key": "abc"}},
+			bson.A{}, nil, bson.M{"other": "abc"},
+		}
+	}
+	for i, nested := range fixtures {
 		v := 7.9
 		if i == 0 || i == 8 {
 			v = 7.1
@@ -1125,7 +1145,7 @@ func TestDottedHashUnion(t *testing.T) {
 	}
 	for _, idx := range []mongo.IndexModel{
 		{Keys: bson.D{{"v", "hashed"}}, Options: options.Index().SetName("v_hash")},
-		{Keys: bson.D{{"nested.key", 1}}, Options: options.Index().SetName("nested_lookup")},
+		{Keys: bson.D{{path, 1}}, Options: options.Index().SetName("nested_lookup")},
 	} {
 		_, err := c.Indexes().CreateOne(ctx, idx)
 		require.NoError(t, err)
@@ -1135,10 +1155,11 @@ func TestDottedHashUnion(t *testing.T) {
 		want    []int32
 	}{
 		{"abc", []int32{1, 2, 3, 9}},
+		{bson.M{"$gte": int32(42)}, []int32{1, 3, 4, 5, 9}},
 		{int32(42), []int32{1, 3, 4, 5, 9}},
 		{bson.M{"$in": bson.A{"abc", decimal}}, []int32{1, 2, 3, 4, 5, 9}},
 	} {
-		filter := bson.M{"$or": bson.A{bson.M{"nested.key": tc.operand}, bson.M{"v": 7.1}}}
+		filter := bson.M{"$or": bson.A{bson.M{path: tc.operand}, bson.M{"v": 7.1}}}
 		cur, err := c.Find(ctx, filter, options.Find().SetSort(bson.D{{"_id", 1}}))
 		require.NoError(t, err)
 		var rows []bson.M
