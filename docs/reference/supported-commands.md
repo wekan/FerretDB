@@ -275,6 +275,13 @@ db.schools.find(
 ).collation({ locale: "en", strength: 1, numericOrdering: true })
 ```
 
+A computed projection such as
+`db.orders.find({}, { "items.sample": { $rand: {} }, "items.codes": "$items.code" })`
+draws a separate sample for each item. Every item receives the same list
+of codes from the original order. Nested arrays keep their shape. An
+empty array has no destinations, so document-dependent expressions for
+its children do not run.
+
 Use ordinary field sorts or a `textScore` sort with `$text`. Locale-aware
 finds support `returnKey` and projections for `textScore`, `indexKey`,
 `sortKey` and `recordId`. Custom `backwards` ordering remains unsupported. Locale tables can differ from MongoDB's ICU version.

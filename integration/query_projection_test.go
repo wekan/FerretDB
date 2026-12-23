@@ -1673,3 +1673,38 @@ func TestPercentileOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestQueryProjectionArrayDestinations(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{
+		"rows":  bson.A{bson.M{"v": 1}, bson.M{"v": 2}, bson.A{3}},
+		"empty": bson.A{bson.A{}, bson.A{}}, "zero": 0,
+	})
+	require.NoError(t, err)
+	divide := bson.M{"$divide": bson.A{1, "$zero"}}
+	for _, key := range []string{"empty.x", "rows.x"} {
+		t.Run(key, func(t *testing.T) {
+			fields := bson.M{"rows.sample": bson.M{"$rand": bson.M{}}, "rows.values": "$rows.v", key: divide}
+			var result bson.M
+			err := c.FindOne(ctx, bson.M{}, options.FindOne().SetProjection(fields)).Decode(&result)
+			if key == "rows.x" {
+				var serverErr mongo.ServerError
+				require.ErrorAs(t, err, &serverErr)
+				require.True(t, serverErr.HasErrorCode(2))
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, bson.A{bson.A{}, bson.A{}}, result["empty"])
+			rows := result["rows"].(bson.A)
+			require.Len(t, rows, 3)
+			samples := make(map[float64]bool)
+			for _, item := range []any{rows[0], rows[1], rows[2].(bson.A)[0]} {
+				row := item.(bson.M)
+				require.Equal(t, bson.A{int32(1), int32(2)}, row["values"])
+				samples[row["sample"].(float64)] = true
+			}
+			require.Len(t, samples, 3)
+		})
+	}
+}

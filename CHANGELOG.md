@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate computed `find` projections separately for each destination
+  in nested arrays. Empty arrays skip document-dependent expressions
+  and keep their shape. Field references still read the entire input.
+
 - Evaluate dotted and nested `$set` and `$addFields` expressions at each
   destination in an array. Each element gets its own `$rand` sample.
   Empty arrays skip document-dependent expressions.

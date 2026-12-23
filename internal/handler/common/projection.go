@@ -413,18 +413,19 @@ func ProjectionNeedsWholeDocument(projection *types.Document) bool {
 }
 
 func applyComputedProjection(ctx context.Context, path []string, expression any, source, projected *types.Document) error {
-	value, err := evaluateAddedFieldContext(ctx, expression, source)
+	evaluate := func() (any, error) {
+		return evaluateAddedFieldContext(ctx, expression, source)
+	}
+	_, err := setComputedProjection(path, evaluate, source, projected)
 	if err != nil {
 		return projectionExpressionError(err)
 	}
-	setComputedProjection(path, types.CopyValue(value), source, projected)
 	return nil
 }
 
-// setComputedProjection writes a value evaluated against the whole input.
-// Source arrays supply the shape, including scalar elements that a plain
-// inclusion projection skips.
-func setComputedProjection(path []string, value, source, projected any) any {
+// setComputedProjection uses source arrays to shape the output. Evaluate
+// against the whole document once for each destination, skipping empty arrays.
+func setComputedProjection(path []string, evaluate func() (any, error), source, projected any) (any, error) {
 	if source, ok := source.(*types.Array); ok {
 		existing, _ := projected.(*types.Array)
 		result := types.MakeArray(source.Len())
@@ -446,9 +447,13 @@ func setComputedProjection(path []string, value, source, projected any) any {
 					}
 				}
 			}
-			result.Append(setComputedProjection(path, value, elem, prior))
+			child, err := setComputedProjection(path, evaluate, elem, prior)
+			if err != nil {
+				return nil, err
+			}
+			result.Append(child)
 		}
-		return result
+		return result, nil
 	}
 
 	result, ok := projected.(*types.Document)
@@ -456,8 +461,12 @@ func setComputedProjection(path []string, value, source, projected any) any {
 		result = types.MakeDocument(1)
 	}
 	if len(path) == 1 {
-		setAddedField(result, path, value)
-		return result
+		value, err := evaluate()
+		if err != nil {
+			return nil, err
+		}
+		setAddedField(result, path, types.CopyValue(value))
+		return result, nil
 	}
 
 	key := path[0]
@@ -467,13 +476,16 @@ func setComputedProjection(path []string, value, source, projected any) any {
 		input, _ = inputDoc.Get(key)
 	}
 	prior, _ := result.Get(key)
-	child := setComputedProjection(path[1:], value, input, prior)
+	child, err := setComputedProjection(path[1:], evaluate, input, prior)
+	if err != nil {
+		return nil, err
+	}
 	if prior == nil && inputDoc != nil && inputDoc.Has(key) {
 		setBySourceOrder(key, child, inputDoc, result)
 	} else {
 		result.Set(key, child)
 	}
-	return result
+	return result, nil
 }
 
 // ProjectDocument applies projection to the copy of the document.
