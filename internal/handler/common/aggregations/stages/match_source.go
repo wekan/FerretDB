@@ -80,6 +80,12 @@ func matchSourceProjection(fields *types.Document, path string, preserveOthers, 
 				source = current
 			}
 			if reference && source != "" && !strings.HasPrefix(source, "$") {
+				// MongoDB 8 can move a predicate on a child of a copied
+				// object, but not a copy that traverses a dotted input.
+				// Check the alias before appending the predicate suffix.
+				if strings.Contains(source, ".") {
+					return "", false
+				}
 				if ancestor {
 					source += "." + suffix
 				}

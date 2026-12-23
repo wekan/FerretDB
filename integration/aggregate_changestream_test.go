@@ -2409,9 +2409,35 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 		})
 	}
 
+	// FerretDB follows MongoDB 8 for these optimizer decisions.
+	// Run the same pipelines on MongoDB 9 with its observed expectations.
+	mongo9 := false
+	if setup.IsMongoDB(t) {
+		var build struct {
+			VersionArray []int `bson:"versionArray"`
+		}
+		require.NoError(t, items.Database().RunCommand(ctx, bson.M{"buildInfo": 1}).Decode(&build))
+		require.NotEmpty(t, build.VersionArray)
+		mongo9 = build.VersionArray[0] >= 9
+	}
+
 	redactStage := bson.D{{"$redact", "$$KEEP"}}
 	kindStage := bson.D{{"$project", bson.M{"kind": "$$ROOT.operationType"}}}
 	repeatedRedaction := mongo.Pipeline{redactStage, kindStage, redactStage}
+	check("dotted output between redactions", bson.D{{"sub.kind", "insert"}}, !mongo9, mongo.Pipeline{
+		redactStage, {{"$project", bson.M{"sub.kind": "$$ROOT.operationType"}}}, redactStage,
+	}, false)
+	for _, source := range []string{"$ns.db", "$$ROOT.ns.db", "$$CURRENT.ns.coll", "$documentKey._id", "$updateDescription.updatedFields.v"} {
+		check("dotted input "+source, bson.D{{"kind", "never"}}, mongo9, mongo.Pipeline{
+			{{"$project", bson.M{"kind": source}}},
+		}, false)
+	}
+	check("dotted expression input", bson.D{{"$expr", bson.M{"$eq": bson.A{"$kind", "never"}}}}, mongo9, mongo.Pipeline{
+		{{"$project", bson.M{"kind": "$ns.db"}}},
+	}, false)
+	check("update description child", bson.D{{"info.updatedFields.v", -1}}, true, mongo.Pipeline{
+		{{"$project", bson.M{"info": "$updateDescription"}}},
+	}, false)
 	check("redacted root alias", bson.D{{"kind", "insert"}}, true, repeatedRedaction, false)
 	check("redacted matching alias", bson.D{{"kind", "update"}}, false, repeatedRedaction, false)
 	check("redacted nested conjunctions", bson.D{{"$or", bson.A{
@@ -2494,7 +2520,7 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 		{"expression absent metadata", bson.D{{"$expr", "$updateDescription.updatedFields.missing"}}, true, nil},
 		{"expression present metadata", bson.D{{"$expr", "$operationType"}}, false, nil},
 		{"expression not metadata", bson.D{{"$expr", bson.D{{"$not", bson.A{"$operationType"}}}}}, true, nil},
-		{"expression mixed boolean conjunction", bson.D{{"$expr", bson.D{{"$and", bson.A{"$updateDescription.updatedFields.missing", "$fullDocument.v"}}}}}, false, nil},
+		{"expression mixed boolean conjunction", bson.D{{"$expr", bson.D{{"$and", bson.A{"$updateDescription.updatedFields.missing", "$fullDocument.v"}}}}}, mongo9, nil},
 		{"expression cmp zero", bson.D{{"$expr", bson.D{{"$cmp", bson.A{"$operationType", "update"}}}}}, true, nil},
 		{"expression cmp nonzero", bson.D{{"$expr", bson.D{{"$cmp", bson.A{"$operationType", "insert"}}}}}, false, nil},
 		{"expression letVar", bson.D{{"$expr", bson.M{"$let": bson.M{"vars": bson.M{"op": "$operationType"}, "in": bson.M{"$eq": bson.A{"$$op", "insert"}}}}}}, true, nil},
@@ -2593,12 +2619,12 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 			{{"$project", bson.D{{"type", "$operationType"}}}},
 			{{"$addFields", bson.D{{"kind", "$type"}}}},
 		}},
-		{"replace namespace root", bson.D{{"coll", "different"}}, false, mongo.Pipeline{{{"$replaceWith", "$ns"}}}},
+		{"replace namespace root", bson.D{{"coll", "different"}}, mongo9, mongo.Pipeline{{{"$replaceWith", "$ns"}}}},
 		{"replace namespace root matching", bson.D{{"coll", items.Name()}}, false, mongo.Pipeline{{{"$replaceRoot", bson.D{{"newRoot", "$ns"}}}}}},
-		{"replace document key root", bson.D{{"_id", "visible"}}, false, mongo.Pipeline{{{"$replaceWith", "$documentKey"}}}},
+		{"replace document key root", bson.D{{"_id", "visible"}}, mongo9, mongo.Pipeline{{{"$replaceWith", "$documentKey"}}}},
 		{"replace image root", bson.D{{"v", 1}}, false, mongo.Pipeline{{{"$replaceWith", "$fullDocument"}}}},
 		{"computed root alias", bson.D{{"kind", "insert"}}, false, mongo.Pipeline{{{"$replaceWith", bson.D{{"kind", "$operationType"}}}}}},
-		{"computed field", bson.D{{"kind", "not-update"}}, false, mongo.Pipeline{{{"$set", bson.D{{"kind", bson.D{{"$toUpper", "$operationType"}}}}}}}},
+		{"computed field", bson.D{{"kind", "not-update"}}, mongo9, mongo.Pipeline{{{"$set", bson.D{{"kind", bson.D{{"$toUpper", "$operationType"}}}}}}}},
 		{"removed metadata", bson.D{{"operationType", "insert"}}, false, mongo.Pipeline{{{"$unset", "operationType"}}}},
 		{"overwritten metadata", bson.D{{"operationType", "delete"}}, false, mongo.Pipeline{{{"$set", bson.D{{"operationType", "insert"}}}}}},
 		{"image alias", bson.D{{"snapshot.v", 1}}, false, mongo.Pipeline{{{"$project", bson.D{{"snapshot", "$fullDocument"}}}}}},
@@ -2620,7 +2646,8 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 	check("embedded document key mismatch", bson.D{{"documentKey._id.tenant.name", "beta"}}, true, nil, false)
 	check("embedded document key match", bson.D{{"documentKey._id.tenant.name", "alpha"}}, false, nil, false)
 	check("embedded document key expression", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$documentKey._id.tenant.name", "beta"}}}}}, true, nil, false)
-	check("embedded document key alias", bson.D{{"key.tenant.name", "beta"}}, false, mongo.Pipeline{{{"$project", bson.D{{"key", "$documentKey._id"}}}}}, false)
+	check("whole document key alias", bson.D{{"key._id.tenant.name", "beta"}}, true, mongo.Pipeline{{{"$project", bson.M{"key": "$documentKey"}}}}, false)
+	check("embedded document key alias", bson.D{{"key.tenant.name", "beta"}}, mongo9, mongo.Pipeline{{{"$project", bson.D{{"key", "$documentKey._id"}}}}}, false)
 	id = bson.D{{"tenants", bson.A{bson.D{{"name", "alpha"}}}}, {"01", "alpha"}}
 	_, err = items.InsertOne(ctx, bson.M{"_id": id, "v": 0})
 	require.NoError(t, err)

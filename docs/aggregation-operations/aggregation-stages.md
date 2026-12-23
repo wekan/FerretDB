@@ -960,9 +960,11 @@ Writes made without enabling the setting have no images for `whenAvailable` and 
 `collectionUUID` is available with `showExpandedEvents: true`. This also applies
 through `$project`, `$set`, `$addFields`, and `$unset` when those stages
 preserve the matched field or copy it to a direct alias. Direct predicates
-can also match fields within an embedded `documentKey._id`. A predicate on
-a nested field reached through a projection alias of the key still needs
-the required image.
+can also match fields within an embedded `documentKey._id`. The source path of an alias matters.
+For example, after `{ $project: { key: "$documentKey" } }`, a filter on
+`key._id.tenant.name` can exclude an event before image lookup. After
+`{ $project: { key: "$documentKey._id" } }`, a filter on `key.tenant.name`
+still requires the image because the projection reads a dotted path.
 
 A direct alias can use `$operationType`, `$$ROOT.operationType` or
 `$$CURRENT.operationType`. The output can be nested, as in
@@ -986,9 +988,21 @@ before checking required images. FerretDB follows both aliases back to
 
 Every branch of an `$or` needs a condition that can cross the redactions.
 For example, adding `{ alias: { $ne: "update" } }` as an alternative
-prevents the early check. MongoDB 8 and 9 differ on some combinations
-of dotted paths, redaction and computed projections. Test these pipelines
-against the target version when missing images affect application behavior.
+prevents the early check. FerretDB follows MongoDB 8.0 for the following cases
+when the required image is missing and a filter would exclude the update.
+
+| Pipeline before the filter | FerretDB and MongoDB 8.0 | MongoDB 9.0 |
+| --- | --- | --- |
+| Copy a dotted input such as `$ns.db` | Error 47 | Skip |
+| Replace the root with `$ns` or `$documentKey` | Error 47 | Skip |
+| Compute a field with `$toUpper` on `$operationType` | Error 47 | Skip |
+| Use a missing metadata field and an image field as bare operands of `$and` in `$expr` | Error 47 | Skip |
+| Copy `$$ROOT.operationType` to `sub.kind` between two `$redact` stages | Skip | Error 47 |
+
+Run `bash build.sh test-watch-images` from the repository root to compare
+the required-image integration cases on both MongoDB versions. The command
+requires Go, Docker and locally available `mongo:8.0` and `mongo:9.0` images.
+Each temporary replica set uses a dynamically assigned localhost port.
 
 Metadata-only `$expr` filters support standalone predicates, direct
 comparisons, membership, and negation. Metadata-only `$cmp` also works as a comparison

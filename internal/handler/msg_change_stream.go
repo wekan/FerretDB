@@ -347,9 +347,7 @@ func changeMetadataSource(path string, prefix []aggregations.Stage, redactSafe b
 	}
 	for i := len(prefix) - 1; i >= 0; i-- {
 		source, ok := stages.MatchSourcePath(prefix[i], path, redactSafe)
-		// MongoDB retains the required-image error for a filter through a
-		// projected alias of an embedded document key.
-		if !ok || (source != path && strings.HasPrefix(source, "documentKey._id.")) {
+		if !ok {
 			return "", false
 		}
 		path = source

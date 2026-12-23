@@ -233,10 +233,6 @@ newest push, and the platforms each test image publishes from its registry.
   for pipeline updates. Double identity preserves NaN payloads and signed
   zero for new writes. The local journals use BSON delta sizes to choose
   between nested deltas, complete values, and replacement events.
-  Resolve MongoDB 8 and 9 differences in required-image errors. Version 9
-  can filter earlier through `$replaceWith`, a computed `$toUpper` field or
-  a direct `$ns.db` alias. Version 8 can filter earlier through a dotted
-  output alias between two `$redact` stages.
   Query `$all` supports independent `$elemMatch` members and
   handles missing branches and terminal array positions for literal and
   regex members on dotted paths. `$all`, `$in`, and `$nin` validate array

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.0 required-image behavior for dotted projection inputs
+  and predicates on children of whole-object aliases. Document the
+  differences with MongoDB 9.0 and compare both versions with
+  `bash build.sh test-watch-images`.
 - Follow nested output fields and explicit `$$ROOT` and `$$CURRENT`
   field aliases when filtering change streams before required image
   lookup. Cover repeated redaction, chained aliases and nested logical
