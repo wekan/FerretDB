@@ -2037,3 +2037,63 @@ func TestLegacySecondaryUniqueUpgrade(t *testing.T) {
 		require.ErrorContains(t, insert("4", false), "UNIQUE")
 	}
 }
+
+func TestTimeSeriesBucketCachePressure(t *testing.T) {
+	ctx := testutil.Ctx(t)
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := NewRegistry(testutil.TestSQLiteURI(t, ""), 10, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+	dbName := testutil.DatabaseName(t)
+	const name = "samples"
+	opts := backends.TimeSeriesOptions{TimeField: "t", MetaField: "sensor", HasMetaField: true, BucketMaxSpanSeconds: 60, BucketRoundingSeconds: 60}
+	_, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name, TimeSeries: opts})
+	require.NoError(t, err)
+	table := mustCollectionGet(t, ctx, r, dbName, name).TableName
+	db := r.DatabaseGetExisting(ctx, dbName)
+	insert := func(sensor string, n int, rollback bool) error {
+		return db.InTransaction(ctx, func(tx *fsql.Tx) error {
+			if _, err := tx.ExecContext(ctx, "PRAGMA cache_size=-32"); err != nil {
+				return err
+			}
+			mark, err := TimeSeriesInsertWatermark(ctx, tx, table)
+			if err != nil {
+				return err
+			}
+			q := fmt.Sprintf("INSERT INTO %s (%s) VALUES (jsonb_object('t',1000,'sensor',?,'payload',?))", journalIdentifier(table), DefaultColumn)
+			for range n {
+				if _, err := tx.ExecContext(ctx, q, sensor, strings.Repeat("x", 1000)); err != nil {
+					return err
+				}
+			}
+			if err := RecordTimeSeriesInserts(ctx, tx, table, opts, mark); err != nil {
+				return err
+			}
+			if rollback {
+				return fmt.Errorf("rollback batch")
+			}
+			return nil
+		})
+	}
+	check := func(count, pressure int64) {
+		stats, err := r.TimeSeriesStats(ctx, dbName, name)
+		require.NoError(t, err)
+		require.Equal(t, count, stats.Count)
+		require.Equal(t, pressure, stats.ClosedDueToCachePressure)
+		require.Zero(t, stats.ClosedDueToSize)
+	}
+	require.NoError(t, insert("a", 11, false))
+	check(1, 0)
+	require.NoError(t, insert("b", 1, false))
+	check(2, 0)
+	// Two active buckets halve the target to 8 KiB. Only a has ten samples.
+	require.NoError(t, insert("b", 9, false))
+	check(2, 0)
+	require.ErrorContains(t, insert("a", 1, true), "rollback batch")
+	check(2, 0)
+	require.NoError(t, insert("a", 1, false))
+	check(3, 1)
+	require.NoError(t, insert("b", 1, false))
+	check(4, 2)
+}

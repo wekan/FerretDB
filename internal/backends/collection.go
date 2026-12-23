@@ -645,6 +645,7 @@ type TimeSeriesBucketStats struct {
 	ClosedDueToCount               int64
 	ClosedDueToSchema              int64
 	ClosedDueToSize                int64
+	ClosedDueToCachePressure       int64
 	ClosedDueToTimeForward         int64
 	Reopened                       int64
 	ArchivedDueToTimeBackward      int64

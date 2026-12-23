@@ -43,9 +43,12 @@ db.temperature.find({ sensor: "roof", measuredAt: { $gte: ISODate("2026-01-01T00
   conflict at an existing field or array position also closes the bucket.
   Numeric BSON types share one category, and optional fields can be added or
   omitted. SQLite also closes buckets when another measurement would exceed
-  the stored-byte limits. It uses a 125 KiB
-  target once the bucket has ten measurements, with a 12 MiB limit on adding
-  measurements. These sizes use SQLite storage bytes and count the shared
+  the stored-byte limits. Once a bucket has ten measurements, SQLite
+  applies a target of at most 125 KiB. At the start of each insert batch,
+  it divides half the connection's configured page cache among the
+  collection's active buckets, counting at least one bucket. For example,
+  a 64 MiB cache and 512 active buckets give a 64 KiB target. The hard
+  limit on adding measurements remains 12 MiB. These sizes use SQLite storage bytes and count the shared
   metadata once per bucket. Older measurements written before assignment was
   available keep the maximum-span grace period.
   Cleanup runs on the configured TTL interval.
@@ -118,6 +121,12 @@ index can still cause a lookup attempt. `numBucketsOpenedDueToMetadata` counts o
 first bucket of a metadata series, including a series with missing metadata
 and a series recreated after its buckets are deleted. New counters start at
 zero when an existing catalog upgrades.
+`numBucketsClosedDueToCachePressure` counts rollovers caused only by the
+reduced target. A write exceeding the normal size limit counts under
+`numBucketsClosedDueToSize` instead. Both `collStats` and the `$collStats`
+stage report these counters. The [MongoDB bucket catalog](https://www.mongodb.com/docs/v8.0/reference/command/serverstatus/#mongodb-serverstatus-serverstatus.bucketCatalog)
+uses storage engine cache information. SQLite's page cache budget is a
+local approximation, so rollover points can differ.
 `numBucketsKeptOpenDueToLargeMeasurements` counts a bucket once when it
 first accepts a write past its target size under the minimum-count
 exception. SQLite uses its own stored measurement sizes for this decision.

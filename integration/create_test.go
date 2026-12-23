@@ -1246,3 +1246,38 @@ func TestRenameTimeSeriesNamespace(t *testing.T) {
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"readings", "system.buckets.readings", "ordinary"}, names)
 }
+
+func TestTimeSeriesBucketCachePressure(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) {
+		t.Skip("uses SQLite page cache sizing")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"create", c.Name()}, {"timeseries", bson.D{{"timeField", "t"}, {"metaField", "sensor"}}}}).Err())
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	// With the default 64 MiB cache, 512 active series give a 64 KiB target.
+	docs := make([]any, 512)
+	for i := range docs {
+		docs[i] = bson.M{"t": start, "sensor": i, "reading": "x"}
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	for i := range 10 {
+		docs[i] = bson.M{"t": start, "sensor": 0, "reading": strings.Repeat("x", 8192)}
+	}
+	_, err = c.InsertMany(ctx, docs[:10])
+	require.NoError(t, err)
+	var result bson.Raw
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"collStats", c.Name()}}).Decode(&result))
+	cursor, err := c.Aggregate(ctx, mongo.Pipeline{bson.D{{"$collStats", bson.D{{"storageStats", bson.D{}}}}}})
+	require.NoError(t, err)
+	var rows []bson.Raw
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 1)
+	for _, stats := range []bson.Raw{result.Lookup("timeseries").Document(), rows[0].Lookup("storageStats", "timeseries").Document()} {
+		require.EqualValues(t, 513, stats.Lookup("bucketCount").AsInt64())
+		require.EqualValues(t, 1, stats.Lookup("numBucketsClosedDueToCachePressure").AsInt64())
+		require.Zero(t, stats.Lookup("numBucketsClosedDueToSize").AsInt64())
+	}
+}

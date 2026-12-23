@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Adjust SQLite time-series bucket targets using the page cache budget and
+  active bucket count. Report `numBucketsClosedDueToCachePressure` separately
+  from ordinary size closures in `collStats` and `$collStats`.
+
 - Support logical visibility for SAP HANA DocStore hash indexes through
   `createIndexes`, `collMod` and `listIndexes`. Scope hidden flags to the
   collection and physical index identities. Live HANA verification is pending.
