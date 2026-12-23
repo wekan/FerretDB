@@ -1638,3 +1638,68 @@ func TestAggregateArraySelectionDecimalGroupCount(t *testing.T) {
 		}
 	}
 }
+
+func TestRepeatedSelectionOptions(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.M{"v": 1}, bson.M{"v": 2}})
+	require.NoError(t, err)
+	check := func(t *testing.T, stage bson.M, want any, code int32) {
+		t.Helper()
+		cur, err := c.Aggregate(ctx, []bson.M{{"$sort": bson.M{"v": 1}}, stage})
+		var rows []bson.M
+		if err == nil {
+			err = cur.All(ctx, &rows)
+		}
+		if code != 0 {
+			var cmd mongo.CommandError
+			require.ErrorAs(t, err, &cmd, "%v", stage)
+			require.Equal(t, code, cmd.Code, "%v: %v", stage, err)
+			return
+		}
+		require.NoError(t, err, "%v", stage)
+		require.NotEmpty(t, rows)
+		for _, row := range rows {
+			require.Equal(t, want, row["k"], "%v", stage)
+		}
+	}
+	for _, op := range []string{"$firstN", "$lastN", "$minN", "$maxN", "$top", "$bottom", "$topN", "$bottomN"} {
+		t.Run(op, func(t *testing.T) {
+			both := func(spec bson.D, group, window any, code int32) {
+				t.Helper()
+				expr := bson.M{op: spec}
+				check(t, bson.M{"$group": bson.M{"_id": nil, "k": expr}}, group, code)
+				check(t, bson.M{"$setWindowFields": bson.M{"output": bson.M{"k": expr}}}, window, code)
+			}
+			asc, desc := bson.M{"v": 1}, bson.M{"v": -1}
+			one, two := int32(1), int32(2)
+			switch op {
+			case "$top", "$bottom", "$topN", "$bottomN":
+				wrap := func(v int32) any {
+					if op == "$topN" || op == "$bottomN" {
+						return bson.A{v}
+					}
+					return v
+				}
+				spec := bson.D{{"output", "$v"}, {"sortBy", asc}, {"sortBy", desc}}
+				if op == "$topN" || op == "$bottomN" {
+					spec = append(spec, bson.E{"n", 2}, bson.E{"n", 1})
+				}
+				if op == "$bottom" || op == "$bottomN" {
+					one, two = two, one
+				}
+				both(spec, wrap(two), wrap(one), 0)
+				both(append(spec, bson.E{"output", 3}), wrap(3), wrap(3), 0)
+				both(bson.D{{"sortBy", 1}, {"sortBy", asc}, {"output", 1}, {"n", 1}}, nil, nil, 10065)
+			default:
+				want := bson.A{one, two}
+				if op == "$maxN" {
+					want = bson.A{two, one}
+				}
+				both(bson.D{{"input", 0}, {"input", "$v"}, {"n", 1}, {"n", 2}}, want, want, 0)
+				both(bson.D{{"input", bson.M{"$unknown": 1}}, {"input", "$v"}, {"n", 1}}, nil, nil, 168)
+				check(t, bson.M{"$project": bson.M{"k": bson.M{op: bson.D{{"input", 1}, {"input", bson.A{1, 2}}, {"n", 1}, {"n", 2}}}}}, want, 0)
+			}
+		})
+	}
+}

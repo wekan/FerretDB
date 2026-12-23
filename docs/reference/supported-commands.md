@@ -2898,6 +2898,15 @@ requests the median and 95th percentile. Unknown fields (40415) and
 incorrect method types (14) are checked in BSON order before missing
 fields (40414). Duplicate fields return 40413.
 
+Use each selection option once. If a BSON client sends repeated fields,
+`$firstN`, `$lastN`, `$minN` and `$maxN` parse each operand in order and use
+the last `input` and `n`. An earlier invalid expression can still fail parsing.
+For `$top`, `$bottom`, `$topN` and `$bottomN` accumulators, the last `output`
+and applicable `n` win. MongoDB 8 uses the last `sortBy` in `$group` and
+the first in `$setWindowFields`. FerretDB follows that distinction.
+A client that constructs a JavaScript object can discard repeated keys
+before sending the command.
+
 | Operator                  | Status | Comments                                                  |
 | ------------------------- | ------ | --------------------------------------------------------- |
 | `$abs`                    | ✅     | Returns the absolute value. The minimum int32 input widens to int64. The minimum int64 input raises an overflow error. Supports Decimal128 and preserves its scale. |

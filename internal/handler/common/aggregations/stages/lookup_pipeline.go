@@ -688,12 +688,17 @@ func foldGroupSelection(ctx context.Context, doc *types.Document) (any, error) {
 	if _, err := accumulators.NewAccumulatorContext(ctx, "$group", "result", doc); err != nil {
 		return doc, nil
 	}
-	spec := must.NotFail(doc.Get(name)).(*types.Document).DeepCopy()
+	// Group selections use the last occurrence after syntax validation.
+	options := must.NotFail(doc.Get(name)).(*types.Document).Map()
+	spec := types.MakeDocument(len(options))
+	if pattern := options["sortBy"]; pattern != nil {
+		spec.Set("sortBy", pattern)
+	}
 	key := "input"
 	if isRankSelection(name) {
 		key = "output"
 	}
-	n, _ := spec.Get("n")
+	n := options["n"]
 	var constant bool
 	var err error
 	if n != nil {
@@ -702,7 +707,7 @@ func foldGroupSelection(ctx context.Context, doc *types.Document) (any, error) {
 			return nil, err
 		}
 	}
-	input, _, err := operators.FoldConstantExpressionContext(ctx, must.NotFail(spec.Get(key)))
+	input, _, err := operators.FoldConstantExpressionContext(ctx, options[key])
 	if err != nil {
 		return nil, err
 	}
@@ -771,6 +776,14 @@ func bindPartitionedStage(fields *types.Document, bind expressionBinder, fill, v
 					if isRankSelection(operator) {
 						key = "output"
 					}
+					if _, duplicate := config.DuplicateKey(); duplicate {
+						bound, err := bindRepeatedSelection(config, bind, key)
+						if err != nil {
+							return nil, err
+						}
+						spec.Set(operator, bound)
+						continue
+					}
 					if err := bindExpressionFields(config, bind, key, "n"); err != nil {
 						return nil, err
 					}
@@ -800,6 +813,28 @@ func bindPartitionedStage(fields *types.Document, bind expressionBinder, fill, v
 		}
 	}
 	return result, nil
+}
+
+// Keep repeated options in wire order for the window parser. Each
+// occurrence must survive binding so earlier invalid inputs are diagnosed.
+func bindRepeatedSelection(config *types.Document, bind expressionBinder, input string) (*types.Document, error) {
+	iter := config.Iterator()
+	defer iter.Close()
+	pairs := make([]any, 0, 2*config.Len())
+	for range config.Len() {
+		key, arg, err := iter.Next()
+		if err != nil {
+			return nil, err
+		}
+		if key == input || key == "n" {
+			arg, err = bind(arg)
+			if err != nil {
+				return nil, err
+			}
+		}
+		pairs = append(pairs, key, arg)
+	}
+	return types.NewDocument(pairs...)
 }
 
 func bindExpressionFields(doc *types.Document, bind expressionBinder, keys ...string) error {

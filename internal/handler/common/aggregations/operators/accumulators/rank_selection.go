@@ -43,34 +43,51 @@ func newRankSelection(name string) newAccumulatorFunc {
 		if len(args) != 1 {
 			return nil, rankSelectionError(name, "requires one object argument")
 		}
-		return parseRankSelection(name, args[0])
+		return parseRankSelection(name, args[0], false)
 	}
 }
 
-func parseRankSelection(name string, value any) (*rankSelection, error) {
+func parseRankSelection(name string, value any, window bool) (*rankSelection, error) {
 	multiple := name == "$topN" || name == "$bottomN"
 	spec, ok := value.(*types.Document)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(5788001, "specification must be an object", name)
 	}
-	for _, key := range spec.Keys() {
-		if key != "output" && key != "sortBy" && !(multiple && key == "n") {
+	var n, output any
+	var sortBy *types.Document
+	iter := spec.Iterator()
+	defer iter.Close()
+	for range spec.Len() {
+		key, arg, err := iter.Next()
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case key == "output":
+			output = arg
+		case key == "n" && multiple:
+			n = arg
+		case key == "sortBy":
+			pattern, ok := arg.(*types.Document)
+			if !ok {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(10065, "'sortBy' must be an object", name)
+			}
+			// MongoDB windows use the first sort pattern, groups the last.
+			if !window || sortBy == nil {
+				sortBy = pattern
+			}
+		default:
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(5788002, "Unknown argument: "+key, name)
 		}
 	}
-	n, _ := spec.Get("n")
 	if multiple && n == nil {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(5788003, "Missing value for 'n'", name)
 	}
-	if !spec.Has("output") {
+	if output == nil {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(5788004, "Missing value for 'output'", name)
 	}
-	if !spec.Has("sortBy") {
+	if sortBy == nil {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(5788005, "Missing value for 'sortBy'", name)
-	}
-	sortBy, err := common.GetRequiredParam[*types.Document](spec, "sortBy")
-	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(10065, "'sortBy' must be an object", name)
 	}
 	if sortBy.Has("$natural") {
 		return nil, rankSelectionError(name, "'sortBy' must be a sort specification")
@@ -83,7 +100,7 @@ func parseRankSelection(name string, value any) (*rankSelection, error) {
 	if err != nil {
 		return nil, err
 	}
-	output, _ := spec.Get("output")
+
 	return &rankSelection{name: name, output: output, n: n, multiple: multiple,
 		bottom: name == "$bottom" || name == "$bottomN", sort: sort}, nil
 }
@@ -94,7 +111,7 @@ func rankSelectionError(name, message string) error {
 
 // NewWindowRankSelection binds the constant window size once at parse time.
 func NewWindowRankSelection(name string, value any) (Accumulator, error) {
-	rank, err := parseRankSelection(name, value)
+	rank, err := parseRankSelection(name, value, true)
 	if err != nil {
 		return nil, err
 	}

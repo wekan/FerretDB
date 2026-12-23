@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Prevent repeated BSON options in selection expressions and accumulators
+  from closing the client connection. Match MongoDB 8 operand selection
+  and validation for `$firstN`, `$lastN`, `$minN`, `$maxN`, `$top`, `$bottom`,
+  `$topN` and `$bottomN`, including repeated sort patterns in groups and windows.
+
 - Match MongoDB 8 option validation for `$median` and `$percentile` in
   projections, groups and windows. Report missing, duplicate, unknown and
   mistyped fields separately and preserve stage-specific error codes for

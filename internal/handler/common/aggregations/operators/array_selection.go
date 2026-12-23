@@ -60,27 +60,32 @@ func parseArraySelection(validate func(any) error, name string, args ...any) (in
 	if !ok {
 		return nil, nil, handlererrors.NewCommandErrorMsgWithArgument(objectCode, "specification must be an object", name)
 	}
-	for _, key := range spec.Keys() {
-		if key != "input" && key != "n" {
-			return nil, nil, handlererrors.NewCommandErrorMsgWithArgument(5787901, "Unknown argument for 'n' operator: "+key, name)
-		}
-		if validate == nil {
-			continue
-		}
-		arg, err := spec.Get(key)
+	iter := spec.Iterator()
+	defer iter.Close()
+	for range spec.Len() {
+		key, arg, err := iter.Next()
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := validate(arg); err != nil {
-			return nil, nil, err
+		switch key {
+		case "input":
+			input = arg
+		case "n":
+			n = arg
+		default:
+			return nil, nil, handlererrors.NewCommandErrorMsgWithArgument(5787901, "Unknown argument for 'n' operator: "+key, name)
+		}
+		// Validate every occurrence even when a later operand replaces it.
+		if validate != nil {
+			if err := validate(arg); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
-	n, err = spec.Get("n")
-	if err != nil {
+	if n == nil {
 		return nil, nil, handlererrors.NewCommandErrorMsgWithArgument(5787906, "Missing value for 'n'", name)
 	}
-	input, err = spec.Get("input")
-	if err != nil {
+	if input == nil {
 		return nil, nil, handlererrors.NewCommandErrorMsgWithArgument(5787907, "Missing value for 'input'", name)
 	}
 	return input, n, nil
