@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Distinguish missing and null options in `$serializeEJSON`, `$hash` and
+  `$hexHash` errors. Include invalid argument values in digest type errors
+  and redact sensitive binary data. Check operand order and nested error
+  details in collection validators, including `$deserializeEJSON` fallbacks.
+
 - Validate `$expr` in aggregation `$match` and its `$and`, `$or` and `$nor`
   branches before scanning and during explain. Report malformed operators
   and constant errors even on empty input. Defer field-dependent evaluation

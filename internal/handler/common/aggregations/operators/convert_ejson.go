@@ -82,7 +82,7 @@ func (o *ejsonExpression) processWithContext(ctx context.Context, doc *types.Doc
 	}
 	relaxed := true
 	if o.relaxed != nil {
-		value, err := EvaluateExpressionContext(ctx, o.relaxed, doc)
+		value, err := EvaluateExpressionPreservingMissingContext(ctx, o.relaxed, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -90,7 +90,7 @@ func (o *ejsonExpression) processWithContext(ctx context.Context, doc *types.Doc
 		relaxed, ok = value.(bool)
 		if !ok {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
-				"Unexpected value for relaxed: "+types.FormatAnyValue(value))
+				"Unexpected value for relaxed: "+expressionDiagnostic(value))
 		}
 	}
 

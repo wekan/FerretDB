@@ -4063,7 +4063,7 @@ numeric readings.
 | `$degreesToRadians`       | ✅     | Supports Decimal128 inputs and returns Decimal128 for them. |
 | `$denseRank`              | ✅     | In `$setWindowFields`. Requires one sort field and an empty argument object. Equal rank keys tie without gaps. Dotted rank inputs use aggregation field path traversal. |
 | `$derivative`             | ✅️     | In `$setWindowFields`. Decimal128 sort keys and input values produce Decimal128 slopes. |
-| `$deserializeEJSON`      | ✅     | Converts Extended JSON values and supported type wrappers to BSON, including `{"$undefined": true}`. Accepts an optional `onError` fallback. |
+| `$deserializeEJSON`      | ✅     | Converts Extended JSON values and supported type wrappers to BSON, including `{"$undefined": true}`. Accepts an optional `onError` fallback. A dynamic fallback runs only on conversion failure. A constant error in the fallback can surface before scanning. |
 | `$divide`                 | ✅     | Returns Decimal128 when either operand is Decimal128. A zero divisor raises an error. |
 | `$documentNumber`         | ✅     | In `$setWindowFields`. Requires one sort field and an empty argument object. Counts rows from one, including tied rows. |
 | `$eq`                     | ✅     | Added in FerretDB v1 |
@@ -4078,8 +4078,8 @@ numeric readings.
 | `$getField`               | ✅     | Supports computed field names and preserves missing results in projections and `$type`. Validates syntax before reading documents and evaluates operands for each input document. |
 | `$gt`                     | ✅     | Supported |
 | `$gte`                    | ✅     | Supported |
-| `$hash`                   | ✅     | Hashes a UTF-8 string or BSON binary payload with `md5`, `sha256`, or `xxh64`. Returns binary subtype 0. Null or missing input returns null. |
-| `$hexHash`                | ✅     | Returns the same digest as uppercase hexadecimal. |
+| `$hash`                   | ✅     | Hashes a UTF-8 string or BSON binary payload with `md5`, `sha256`, or `xxh64`. Returns binary subtype 0. Null or missing input returns null. Checks input before evaluating the algorithm at runtime. Type errors include the offending value and distinguish missing from null. FerretDB redacts sensitive binary subtype 8 in diagnostics. |
+| `$hexHash`                | ✅     | Returns the same digest as uppercase hexadecimal. Uses the same operand checks and diagnostics as `$hash`. |
 | `$hour`                   | ✅     | Supported |
 | `$ifNull`                 | ✅     | Accepts two or more operands. Returns the first input that is present and neither null nor undefined, or the final fallback if none qualifies. The optimizer skips constant null and undefined inputs and discards operands after a fixed fallback. Syntax and constant evaluation errors in discarded operands still surface before reading documents. |
 | `$in`                     | ✅     | Supported |
@@ -4140,7 +4140,7 @@ numeric readings.
 | `$round`                  | ✅     | Rounds integers and doubles to the requested decimal place, breaking ties toward the even result. The optional place is an integer from -20 through 100. Supports Decimal128 results and integral Decimal128 places. |
 | `$rtrim`                  | ✅     | Trims the end using the same character and argument rules as `$trim`. |
 | `$second`                 | ✅     | Supported |
-| `$serializeEJSON`        | ✅     | Converts BSON values to Extended JSON wrappers, including `{"$undefined": true}`. Defaults to relaxed mode, matching MongoDB 8.3.0. Set `relaxed: false` for canonical output. |
+| `$serializeEJSON`        | ✅     | Converts BSON values to Extended JSON wrappers, including `{"$undefined": true}`. Defaults to relaxed mode, matching MongoDB 8.3.0. Set `relaxed: false` for canonical output. An explicit `relaxed` expression must return a Boolean. Missing and null values produce distinct error messages even with `onError`. |
 | `$setDifference`          | ✅     | [Set difference](../aggregation-operations/aggregation-pipeline-and-commands.md#set-difference) compares whole elements using the active collation and removes duplicates. |
 | `$setEquals`              | ✅     | Constant operands are validated before execution and the first constant set is reused. Missing and null operands raise errors when evaluated. |
 | `$setField`               | ✅     | Requires a constant field name. Missing values and `$$REMOVE` remove the key. A null or missing input returns null before evaluating the value expression. |

@@ -1217,7 +1217,9 @@ func checkConversionFailure(t *testing.T, ctx context.Context, c *mongo.Collecti
 	require.Equal(t, bson.TypeEmbeddedDocument, d.Type, failure.Details.String())
 	require.Equal(t, code, d.Document().Lookup("code").Int32())
 	name := fmt.Sprintf("Location%d", code)
-	if code == 241 {
+	if code == 2 {
+		name = "BadValue"
+	} else if code == 241 {
 		name = "ConversionFailure"
 	}
 	require.Equal(t, name, d.Document().Lookup("codeName").StringValue())
@@ -1926,6 +1928,53 @@ func TestExpressionRangeBounds(t *testing.T) {
 			checkConversionFailure(t, ctx, c, expr, tc.input, 28691, "$arrayElemAt's second argument must be representable as a 32-bit integer: "+tc.rounded)
 			expr = bson.M{"$eq": bson.A{bson.M{"$slice": bson.A{bson.A{1}, "$s"}}, 0}}
 			checkConversionFailure(t, ctx, c, expr, tc.input, 28726, "Second argument to $slice can't be represented as a 32-bit integer: "+tc.rounded)
+		})
+	}
+}
+
+// TestExpressionEncodingFailures checks dynamic operand precedence and the
+// exception returned by a collection validator for each encoding operator.
+func TestExpressionEncodingFailures(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, c, 8, 3) {
+		t.Skip("Extended JSON and digest expressions require MongoDB 8.3")
+	}
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	divide := bson.M{"$divide": bson.A{1, "$s"}}
+	for _, op := range []string{"$hash", "$hexHash", "$serializeEJSON", "$deserializeEJSON"} {
+		t.Run(op, func(t *testing.T) {
+			check := func(args bson.D, input any, code int32, msg string) {
+				t.Helper()
+				checkConversionFailure(t, ctx, c, bson.M{"$eq": bson.A{bson.M{op: args}, "ok"}}, input, code, msg)
+			}
+			switch op {
+			case "$hash", "$hexHash":
+				check(bson.D{{"algorithm", divide}, {"input", "$s"}}, 0, 10754000, "$hash requires that 'input' be a valid UTF-8 string or binData, found: int with value 0")
+				for _, tc := range []struct {
+					arg   string
+					input any
+					want  string
+				}{
+					{"$missing", nil, "missing with value MISSING"},
+					{"$s", nil, "null with value null"},
+					{"$s", bson.A{1, 2}, "array with value [1, 2]"},
+				} {
+					check(bson.D{{"input", "abc"}, {"algorithm", tc.arg}}, tc.input, 10754001, "$hash requires that 'algorithm' be a string, found: "+tc.want)
+				}
+				// FerretDB redacts sensitive binary data even when nested in a value.
+				if !setup.IsMongoDB(t) {
+					check(bson.D{{"input", "abc"}, {"algorithm", "$s"}}, bson.A{primitive.Binary{Subtype: 8, Data: []byte{123}}}, 10754001,
+						"$hash requires that 'algorithm' be a string, found: array with value [BinData(8, <redacted>)]")
+				}
+			case "$serializeEJSON":
+				check(bson.D{{"onError", divide}, {"relaxed", "$missing"}, {"input", nil}}, nil, 2, "Unexpected value for relaxed: MISSING")
+				check(bson.D{{"input", "$missing"}, {"relaxed", "$s"}}, nil, 2, "Unexpected value for relaxed: null")
+				check(bson.D{{"input", 1}, {"relaxed", "$s"}}, bson.M{"a": "xyz"}, 2, `Unexpected value for relaxed: {a: "xyz"}`)
+			case "$deserializeEJSON":
+				check(bson.D{{"onError", divide}, {"input", bson.M{"$literal": bson.M{"$oid": "bad"}}}}, 0, 2, "can't $divide by zero")
+			}
 		})
 	}
 }

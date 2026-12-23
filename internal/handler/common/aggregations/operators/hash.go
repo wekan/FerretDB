@@ -105,17 +105,17 @@ func (o *hashExpression) processWithContext(ctx context.Context, doc *types.Docu
 		data = v.B
 	default:
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(10754000),
-			"$hash requires that 'input' be a valid UTF-8 string or binData, found: "+handlerparams.AliasFromType(input))
+			"$hash requires that 'input' be a valid UTF-8 string or binData, found: "+setOperandType(input)+" with value "+expressionDiagnostic(input))
 	}
 
-	value, err := EvaluateExpressionContext(ctx, o.algorithm, doc)
+	value, err := EvaluateExpressionPreservingMissingContext(ctx, o.algorithm, doc)
 	if err != nil {
 		return nil, err
 	}
 	algorithm, ok := value.(string)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(10754001),
-			"$hash requires that 'algorithm' be a string, found: "+handlerparams.AliasFromType(value))
+			"$hash requires that 'algorithm' be a string, found: "+setOperandType(value)+" with value "+expressionDiagnostic(value))
 	}
 	var digest []byte
 	switch algorithm {

@@ -20,7 +20,7 @@ newest push, and the platforms each test image publishes from its registry.
 - **Expression parity:** extend constant folding beyond the supported
   arithmetic, trigonometric, comparison, logical, string, type, size and conversion
   operators and the supported array, date extraction, arithmetic and conversion
-  expressions, including Extended JSON and digest operand ordering.
+  expressions.
   Constant string search and substring expressions fold before reading
   documents. Trim operators parse options in BSON order and fold input
   before characters. Hashed index key and vector similarity expressions defer
@@ -86,7 +86,7 @@ newest push, and the platforms each test image publishes from its registry.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
   Extend error 121 exception coverage to nested operands beyond
-  TestExpressionOptionFailures, TestExpressionValueFailures, TestExpressionIndexBounds,
+  TestExpressionEncodingFailures, TestExpressionOptionFailures, TestExpressionValueFailures, TestExpressionIndexBounds,
   TestExpressionRangeBounds,
   TestExpressionBinaryFailures,
   TestExpressionConversionFailures,
