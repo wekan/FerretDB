@@ -243,7 +243,9 @@ func matchesPositionalPredicate(ctx context.Context, operator string, operand an
 		return false
 	}
 
-	if _, ok := operand.(*types.Array); !ok {
+	switch operand.(type) {
+	case *types.Array, types.MinKeyType, types.MaxKeyType:
+	default:
 		return false
 	}
 	for _, array := range positional {

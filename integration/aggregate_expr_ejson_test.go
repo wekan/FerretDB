@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -624,6 +625,44 @@ func TestAggregateExprEJSONFolding(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checkEmptyExpression(t, ctx, c, tc.op, tc.args, tc.code)
+		})
+	}
+}
+
+func TestBSONSentinelRanges(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	minKey, maxKey := primitive.MinKey{}, primitive.MaxKey{}
+	docs := []any{bson.M{"_id": 0}}
+	for i, v := range []any{nil, minKey, maxKey, bson.A{}, bson.A{minKey}, bson.A{maxKey}, "a", bson.A{1}, bson.D{}} {
+		docs = append(docs, bson.M{"_id": i + 1, "v": v})
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		op    string
+		bound any
+		ids   []int
+	}{
+		{"$gt", minKey, []int{0, 1, 3, 4, 5, 6, 7, 8, 9}},
+		{"$gte", minKey, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}},
+		{"$lt", minKey, nil}, {"$lte", minKey, []int{2, 5}},
+		{"$gt", maxKey, nil}, {"$gte", maxKey, []int{3, 6}},
+		{"$lt", maxKey, []int{0, 1, 2, 4, 5, 6, 7, 8, 9}},
+		{"$lte", maxKey, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}},
+	} {
+		t.Run(fmt.Sprintf("%s_%T", tc.op, tc.bound), func(t *testing.T) {
+			cursor, err := c.Find(ctx, bson.M{"v": bson.M{tc.op: tc.bound}})
+			require.NoError(t, err)
+			var rows []struct {
+				ID int `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []int
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.ElementsMatch(t, tc.ids, ids)
 		})
 	}
 }

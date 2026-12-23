@@ -219,6 +219,22 @@ func CompareOrderForOperator(a, b any, order SortType) CompareResult {
 		panic(fmt.Sprintf("CompareOrder: order is %v", order))
 	}
 
+	// MinKey and MaxKey bounds cross type brackets. An array itself is
+	// inside the bounds, but a direct element can also equal the endpoint.
+	switch b.(type) {
+	case MinKeyType, MaxKeyType:
+		result := compareTypeOrder(a, b)
+		if arr, ok := a.(*Array); ok && (order == Ascending && result == Greater || order == Descending && result == Less) {
+			for i := range arr.Len() {
+				item, _ := arr.Get(i)
+				if compareTypeOrder(item, b) == Equal {
+					return Equal
+				}
+			}
+		}
+		return result
+	}
+
 	arrA, isAArray := a.(*Array)
 	arrB, isBArray := b.(*Array)
 

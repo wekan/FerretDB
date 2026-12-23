@@ -656,13 +656,9 @@ func changeMetadataRedactQuery(query *types.Document) *types.Document {
 }
 
 func changeMetadataRedactScalar(value any) bool {
-	_, regex := value.(types.Regex)
-	return regex || changeMetadataScalar(value)
-}
-
-func changeMetadataScalar(value any) bool {
 	switch value.(type) {
-	case string, int32, int64, float64, types.Decimal128, bool, types.Binary, types.ObjectID, types.Timestamp, time.Time:
+	case string, int32, int64, float64, types.Decimal128, bool, types.Binary, types.ObjectID, types.Timestamp, time.Time,
+		types.Regex, types.MinKeyType, types.MaxKeyType, types.Symbol, types.JavaScript, types.CodeWithScope, types.DBPointer:
 		return true
 	default:
 		return false

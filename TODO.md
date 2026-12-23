@@ -233,13 +233,9 @@ newest push, and the platforms each test image publishes from its registry.
   for pipeline updates. Double identity preserves NaN payloads and signed
   zero for new writes. The local journals use BSON delta sizes to choose
   between nested deltas, complete values, and replacement events.
-  Check additional change-stream predicates after `$redact` beyond
-  scalar, type and regex comparisons
-  and eligible parts of same-field conjunctions. Paths
-  with all-digit components stay after redaction. Scalar `$all`,
-  `$elemMatch`, and `$mod` can participate in the early filter.
-  Binary bit tests can also participate. Verify remaining redaction-safe
-  predicates. Query `$all` supports independent `$elemMatch` members and
+  Verify change-stream predicates across multiple redaction and
+  projection stages, including renamed fields and nested logical filters.
+  Query `$all` supports independent `$elemMatch` members and
   handles missing branches and terminal array positions for literal and
   regex members on dotted paths. `$all`, `$in`, and `$nin` validate array
   operands and regex members before scanning. Membership filters accept

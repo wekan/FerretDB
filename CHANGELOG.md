@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Compare MinKey and MaxKey range bounds across BSON types in query
+  filters, including missing fields, arrays and their direct elements.
+  Allow change stream filters after `$redact` to reject events early
+  using MinKey, MaxKey, Symbol, JavaScript, Code with Scope and DBPointer.
 - Support change stream metadata filters using local variables in
   `$let`, `$map`, `$filter` and `$reduce` and date expressions such as
   `$year`, `$dateToString` and `$dateDiff`. Keep required image errors

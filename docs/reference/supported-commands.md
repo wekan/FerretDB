@@ -105,6 +105,16 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `arrayFilters`             | ⚠️     | Unimplemented                                             |
 |                 | `hint`                     | 🟡     | Supports [index names and key patterns](#index-hints-with-collation). |
 
+### MinKey and MaxKey range predicates
+
+The query operators `$gt`, `$gte`, `$lt` and `$lte` compare across BSON
+types when the operand is MinKey or MaxKey. For example,
+`{ v: { $gt: MinKey() } }` matches a missing field, null, an empty array
+and even `[MinKey()]`. It excludes a field whose value is MinKey itself.
+The array also matches `{ v: { $lte: MinKey() } }` because a direct element
+equals the bound. MaxKey works symmetrically. Use `$exists: true` alongside
+the range predicate when the field must be present.
+
 ### Locale-aware find comparisons
 
 Use `collation` on `find` to compare and sort strings with

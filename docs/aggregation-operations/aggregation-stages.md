@@ -1004,7 +1004,12 @@ can use event metadata, for example `{ $year: "$wallTime" }` or
 
 After `$redact`, metadata filters can still exclude an event using positive
 scalar comparisons, `$type`, `$regex` with options, or `$in` with scalar
-values and regular expressions. A membership list containing null stays
+values and regular expressions. Scalar operands include MinKey, MaxKey,
+Symbol, JavaScript, Code with Scope and DBPointer. For example,
+`{ operationType: { $lt: MinKey() } }` rejects an update before image lookup,
+while `{ operationType: { $gt: MinKey() } }` still requires the image.
+Array size, existence tests, and literal array and document equality stay
+after redaction. A membership list containing null stays
 after redaction because redaction can remove the field. Paths containing a
 component made entirely of digits also stay after redaction because array
 positions can change. When conditions on the same metadata field are joined,
