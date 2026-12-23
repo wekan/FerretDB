@@ -1000,6 +1000,16 @@ func testHashedIndex(t *testing.T, ctx context.Context, c *collection) {
 	plan, err := c.Explain(ctx, &backends.ExplainParams{Filter: filter})
 	require.NoError(t, err)
 	require.Equal(t, index.Name, must.NotFail(plan.QueryPlanner.Get("indexName")))
+	docFilter := func(args ...any) *types.Document { return must.NotFail(types.NewDocument(args...)) }
+	branch := func(args ...any) *types.Document { return docFilter("$or", must.NotFail(types.NewArray(args...))) }
+	mixed := branch(docFilter("tenant", "org", "value", docFilter("$in", must.NotFail(types.NewArray(7.1, 7.9)), "$gt", 7.5)), docFilter("tenant", "other", "value", int32(12)))
+	plan, err = c.Explain(ctx, &backends.ExplainParams{Filter: mixed})
+	require.NoError(t, err)
+	require.Equal(t, index.Name, must.NotFail(plan.QueryPlanner.Get("indexName")))
+	incomplete := branch(filter, docFilter("value", int32(9)))
+	plan, err = c.Explain(ctx, &backends.ExplainParams{Filter: incomplete})
+	require.NoError(t, err)
+	require.Equal(t, "COLLSCAN", must.NotFail(plan.QueryPlanner.Get("stage")))
 	noPrefix := must.NotFail(types.NewDocument("value", 7.1))
 	plan, err = c.Explain(ctx, &backends.ExplainParams{Filter: noPrefix, SparseFilter: filter})
 	require.NoError(t, err)

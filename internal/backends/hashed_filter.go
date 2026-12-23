@@ -35,7 +35,7 @@ func HashedEqualityValues(filter *types.Document, field string) []any {
 		return nil
 	}
 	if value, err := filter.Get(field); err == nil {
-		if values := hashedEqualityOperands(value); len(values) != 0 {
+		if values := hashedCandidateOperands(value); len(values) != 0 {
 			return values
 		}
 	}
@@ -74,6 +74,43 @@ func HashedEqualityValues(filter *types.Document, field string) []any {
 	return union
 }
 
+// A field can combine membership or equality with other requirements.
+// Extract only necessary conditions here. Exact key accounting still
+// requires a standalone equality, and the handler checks every operator.
+func hashedCandidateOperands(value any) []any {
+	spec, ok := value.(*types.Document)
+	if !ok || spec.Len() <= 1 {
+		return hashedEqualityOperands(value)
+	}
+	if _, dup := spec.DuplicateKey(); dup {
+		return nil
+	}
+	for _, key := range spec.Keys() {
+		if !strings.HasPrefix(key, "$") {
+			return nil
+		}
+	}
+	if v, err := spec.Get("$eq"); err == nil {
+		return []any{v}
+	}
+	if v, err := spec.Get("$in"); err == nil {
+		return hashedMembership(v)
+	}
+	return nil
+}
+
+func hashedMembership(value any) []any {
+	arr, ok := value.(*types.Array)
+	if !ok || arr.Len() > 128 {
+		return nil
+	}
+	values := make([]any, arr.Len())
+	for i := range values {
+		values[i] = must.NotFail(arr.Get(i))
+	}
+	return values
+}
+
 func hashedEqualityOperands(value any) []any {
 	spec, ok := value.(*types.Document)
 	if !ok {
@@ -86,15 +123,7 @@ func hashedEqualityOperands(value any) []any {
 	case "$eq":
 		return []any{must.NotFail(spec.Get("$eq"))}
 	case "$in":
-		arr, ok := must.NotFail(spec.Get("$in")).(*types.Array)
-		if !ok || arr.Len() > 128 {
-			return nil
-		}
-		values := make([]any, arr.Len())
-		for i := range values {
-			values[i] = must.NotFail(arr.Get(i))
-		}
-		return values
+		return hashedMembership(must.NotFail(spec.Get("$in")))
 	default:
 		return nil
 	}

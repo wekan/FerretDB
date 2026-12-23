@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Automatically select shared SQL compound hashed indexes for bounded
+  `$or` branches. Use `$eq` and `$in` alongside additional field conditions
+  for hash candidates on SQLite, PostgreSQL, MySQL and shared SQL storage.
+  Recheck branch combinations and collisions against the full BSON filter.
+
 - Archive and close least recently written SQLite time-series buckets when
   the estimated catalog working set exceeds its budget. Report both
   memory-threshold counters in `collStats` and `$collStats` and preserve

@@ -198,6 +198,26 @@ func indexHintMatches(hint any, index backends.IndexInfo) bool {
 	}
 }
 
+// Project a necessary condition for each component independently. A
+// disjunction can admit extra combinations, so retain the original BSON
+// filter for branch correlation and collision checks in the handler.
+func hashCandidatePrefix(index backends.IndexInfo, filter *types.Document) (*types.Document, bool) {
+	projected := types.MakeDocument(len(index.Key))
+	for _, key := range index.Key {
+		values := backends.HashedEqualityValues(filter, key.Field)
+		if len(values) == 0 {
+			return nil, false
+		}
+		members := must.NotFail(types.NewArray(values...))
+		projected.Set(key.Field, must.NotFail(types.NewDocument("$in", members)))
+		if key.Hashed {
+			break
+		}
+	}
+	lookup := backends.QueryParams{Filter: projected}
+	return lookup.HashedLookupPrefix(index)
+}
+
 // automaticHashLookup requires a full equality prefix and enough SQL
 // bindings for the namespace, field marker, index name and all buckets.
 // Use only the filter eligible for pushdown, never the wider sparse filter.
@@ -206,9 +226,7 @@ func automaticHashLookup(index backends.IndexInfo, filter *types.Document) bool 
 	if !ok || filter.Len() == 0 {
 		return false
 	}
-	params := backends.QueryParams{Filter: filter}
-	lookup := params.ProfileLookup(index, func(*types.Document) bool { return true })
-	if _, ok := lookup.HashedLookupPrefix(index); !ok {
+	if _, ok := hashCandidatePrefix(index, filter); !ok {
 		return false
 	}
 	return len(lookupHashes(filter, hash.field, 2)) > 0

@@ -284,12 +284,12 @@ newest push, and the platforms each test image publishes from its registry.
   and binary compound prefixes. The lifecycle is verified on MySQL 8.4 and
   MariaDB 12.3. Verify other MySQL-compatible engines and extend query coverage.
   The shared SQL catalog supports hash-key maintenance and direct scalar
-  lookups, including bounded logical filters; verify hosted dialects and
-  extend compound planning. PostgreSQL uses
+  lookups. Verify hosted dialects and extend compound planning to
+  preserve correlated bounds during SQL candidate selection. PostgreSQL uses
   hashed indexes for eligible scalar equality and membership, including finite
   numeric, date, timestamp and binary compound prefixes. Nested `$and`
   clauses can supply index keys. Bounded `$or` filters work when every branch
-  supplies the required keys. Expand planning to other disjunction shapes. Verify multikey
+  supplies the required keys. Extend planning to unions of different indexes. Verify multikey
   restrictions and index behavior against MongoDB. Verify legacy hashed
   values in compound prefix planning and check candidate equality for values
   with nested numeric types.

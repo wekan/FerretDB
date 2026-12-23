@@ -737,3 +737,44 @@ func TestCommandsHashedIndexBounds(t *testing.T) {
 		require.Equal(t, int32(1), rows[0]["_id"])
 	})
 }
+
+func TestCompoundHashBranchCandidates(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires compound hashed indexes")
+	}
+	ctx, c := setup.Setup(t)
+	_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"value", "hashed"}}, Options: options.Index().SetName("by_tenant")})
+	require.NoError(t, err)
+	for i, v := range []float64{7.1, 7.9, 9, 7.9, 9, 7.9} {
+		_, err = c.InsertOne(ctx, bson.M{"_id": i + 1, "tenant": []string{"a", "a", "a", "b", "b", "c"}[i], "value": v})
+		require.NoError(t, err)
+	}
+	for _, tc := range []struct {
+		filter bson.M
+		want   []int32
+	}{
+		{bson.M{"$or": bson.A{
+			bson.M{"tenant": "a", "value": bson.D{{"$gt", 7.5}, {"$in", bson.A{7.1, 7.9}}}},
+			bson.M{"tenant": "b", "value": bson.D{{"$eq", 9}, {"$lte", 9}}},
+		}}, []int32{2, 5}},
+		{bson.M{"$or": bson.A{bson.M{"tenant": "a", "value": 7.9}, bson.M{"tenant": "c"}}}, []int32{2, 6}},
+		{bson.M{"tenant": bson.D{{"$in", bson.A{"a", "b"}}, {"$ne", "a"}}, "value": 7.9}, []int32{4}},
+	} {
+		for _, hint := range []any{nil, "by_tenant"} {
+			opts := options.Find().SetSort(bson.D{{"_id", 1}})
+			if hint != nil {
+				opts.SetHint(hint)
+			}
+			cur, err := c.Find(ctx, tc.filter, opts)
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			var ids []int32
+			for _, row := range rows {
+				ids = append(ids, row["_id"].(int32))
+			}
+			require.Equal(t, tc.want, ids, "%v hint %v", tc.filter, hint)
+		}
+	}
+}

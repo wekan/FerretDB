@@ -3183,7 +3183,24 @@ The shared SQL catalog used by DuckDB, Turso, libSQL, Oracle, SQL Server,
 Firebird, and SAP HANA SQL also stores single-field and compound hashed
 indexes. Its query planner uses scalar equality, `$eq`, and small
 `$in` filters on the hashed field, including in nested `$and` and eligible
-`$or` filters. FerretDB rechecks the full BSON filter.
+`$or` filters. Shared SQL can automatically choose a compound hashed
+index when every branch supplies the hashed key and all preceding keys.
+A field can combine `$eq` or `$in` with additional conditions. For example,
+the following query can use the same index for both tenants.
+
+```js
+db.items.createIndex({ tenant: 1, value: "hashed" })
+db.items.find({ $or: [
+  { tenant: "a", value: { $in: [7.1, 7.9], $gt: 7.5 } },
+  { tenant: "b", value: { $eq: 9, $lte: 9 } }
+] })
+```
+
+The planner combines candidate values independently for each field.
+FerretDB checks the original BSON filter to enforce each tenant's conditions
+and discard hash collisions. If a branch omits a required key and no outer
+condition supplies it, automatic selection skips that compound lookup.
+
 Run the local catalog and wire tests on DuckDB and Turso with
 `./build.sh test-sqlstore-local`. They cover Decimal128 and BSON undefined
 hashed keys, mixed numeric queries with dotted compound prefixes, and
