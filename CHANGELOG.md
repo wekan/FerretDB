@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Report incomplete compact dates, unexpected digits outside the
+  seven-digit calendar range and repeated calendar tokens in automatic
+  date conversions. Verify 24 nested conversion errors in collection
+  validators against MongoDB 8 and 9.
+
 - Parse compact clocks directly after eight-digit dates in `$toDate`,
   `$convert` and `$dateFromString`. Resolve ambiguous trailing years and
   preserve byte positions in conversion errors nested in validation failures.

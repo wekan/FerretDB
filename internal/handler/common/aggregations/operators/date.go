@@ -685,7 +685,61 @@ var automaticMonth = regexp.MustCompile(`^([0-9]{4})-([0-9]{1,2})([Zz]?)$`)
 // Preserve the original byte offsets for conversion diagnostics.
 var joinedCalendarClock = regexp.MustCompile(`^[0-9]{9}`)
 
+// compactCalendarLength returns the longest lexical calendar token.
+// Zero months and days are consumed here and validated after scanning.
+func compactCalendarLength(s string) int {
+	n := 0
+	for n < len(s) && n < 8 && s[n] >= '0' && s[n] <= '9' {
+		n++
+	}
+	switch {
+	case n == 8 && s[4:6] <= "12" && s[6:8] <= "31":
+		return 8
+	case n >= 7 && s[4:7] >= "001" && s[4:7] <= "366":
+		return 7
+	default:
+		return 0
+	}
+}
+
+var shortCompactToken = regexp.MustCompile(`^([0-9]{4,8})(?:([Tt ]+)[0-9:]+)?(?:[Zz]|[+-][0-9]{2}:?[0-9]{2})?$`)
+
+// When there is no calendar token, a clock takes precedence over a
+// four-digit year. Neither can supply a complete date by itself.
+func incompleteCompactDate(input, digits, separator string) error {
+	var issues dateParseIssues
+	used := 4
+	clock := digits[:2] <= "24" && digits[2:4] <= "59"
+	badTime := clock && digits[:2] == "24"
+	if clock && len(digits) >= 6 && digits[4:6] <= "60" {
+		used = 6
+		badTime = badTime || digits[4:6] == "60"
+	}
+	if len(digits)-used == 4 {
+		used += 4
+	}
+	for i := used; i < len(digits); i++ {
+		issues.add(i, "Unexpected character", digits[i])
+	}
+	if clock && separator != "" {
+		pos := len(digits)
+		if separator[0] == ' ' {
+			pos += len(separator)
+		}
+		if separator[0] != ' ' || len(input)-pos >= 6 {
+			issues.add(pos, "Double time specification", input[pos])
+		}
+	}
+	if err := issues.finish(input, len(input)+1, badTime, false); err != nil {
+		return err
+	}
+	return fmt.Errorf("an incomplete date/time string has been found, with elements missing: %q", input)
+}
+
 func normalizeAutomaticISO(s, original string) (string, error) {
+	if m := shortCompactToken.FindStringSubmatch(s); m != nil && compactCalendarLength(m[1]) == 0 && !automaticMonth.MatchString(s) {
+		return "", incompleteCompactDate(original, m[1], m[2])
+	}
 	if month := automaticMonth.FindStringSubmatch(s); month != nil {
 		s = month[1] + "-" + month[2] + "-01" + month[3]
 	}
@@ -728,9 +782,7 @@ func normalizeAutomaticISO(s, original string) (string, error) {
 				date = fmt.Sprintf("%s-01-%02d", m[1], ordinal)
 				break
 			}
-			if len(m[7]) == 1 {
-				return "", fmt.Errorf("Invalid compact date %q", original)
-			}
+			return "", incompleteCompactDate(original, m[1]+m[6]+m[7], "")
 		}
 		date = m[1] + "-" + m[6] + "-" + m[7]
 	}
@@ -908,10 +960,45 @@ func (d *dateParseIssues) finish(input string, pos int, badTime, badDay bool) er
 	return fmt.Errorf("Error parsing date string '%s'%s", input, d.String())
 }
 
+// A second compact calendar token wins over a shorter clock unless
+// an explicit T introduced the clock. Continue scanning for more dates.
+func (d *dateParseIssues) repeatedCalendar(clock string, start int) bool {
+	pos := 0
+	for pos < len(clock) && d.Len() < maxDateDiagnosticBytes {
+		n := compactCalendarLength(clock[pos:])
+		if n == 0 {
+			break
+		}
+		d.add(start+pos, "Double date specification", clock[pos])
+		pos += n
+		for pos < len(clock) && clock[pos] == ' ' {
+			pos++
+		}
+	}
+	if pos == 0 {
+		return false
+	}
+	// A complete trailing clock or year consumes digits without another
+	// calendar diagnostic. Report any remaining unmatched bytes.
+	rest := clock[pos:]
+	if len(rest) >= 6 && rest[:2] <= "24" && rest[2:4] <= "59" && rest[4:6] <= "60" {
+		pos += 6
+	} else if len(rest) >= 4 {
+		pos += 4
+	}
+	for ; pos < len(clock) && d.Len() < maxDateDiagnosticBytes; pos++ {
+		d.add(start+pos, "Unexpected character", clock[pos])
+	}
+	return true
+}
+
 // compactClock consumes the longest recognized compact time token.
 // The five-digit token matches HMMSS but is read as HHMM followed by
 // one second digit. A four-digit token needs a separate wall adjustment.
 func (d *dateParseIssues) compactClock(clock string, start int, hasT bool, date *string) (string, bool) {
+	if !hasT && d.repeatedCalendar(clock, start) {
+		return "", false
+	}
 	digits := clock
 	if i := strings.IndexAny(clock, ". "); i >= 0 {
 		digits = clock[:i]
@@ -946,6 +1033,9 @@ func (d *dateParseIssues) compactClock(clock string, start int, hasT bool, date 
 		pos++
 	}
 	rest := clock[pos:]
+	if used == 6 && d.repeatedCalendar(rest, start+pos) {
+		return normalized, badTime
+	}
 	if len(rest) >= 4 && (used == 0 || used == 6) && !strings.ContainsAny(rest[:4], ". ") {
 		if used == 6 && len(rest) >= 6 && rest[:2] <= "24" && rest[2:4] <= "59" && rest[4:6] <= "60" {
 			d.add(start+pos, "Double time specification", rest[0])

@@ -3404,6 +3404,14 @@ even after a period. For example, `20240615123456.1234` uses year 1234.
 Use `$dateFromString` with an explicit format such as `%Y%m%d%H%M%S`
 when the input must follow a fixed layout.
 
+Automatic conversion can interpret a shorter token as a clock when
+the digits do not form a calendar date. For example, `202401` lacks a
+date and `2024367` leaves an unexpected digit at byte 6 after the clock
+`20:24:36`. A second calendar token also causes a conversion failure.
+For `2024010120250101`, the parser reports a duplicate date at byte 8.
+Offsets start at zero. In a collection validator, look for conversion
+error 241 inside the details of write error 121.
+
 Four-digit clocks resolve ten seconds before the indicated minute.
 For fractional seconds use a colon-separated clock such as
 `T12:34:56.123Z`. The compact form `T123456.123Z` raises error 241.

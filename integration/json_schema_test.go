@@ -1102,6 +1102,15 @@ func TestSchemaLocaleCollation(t *testing.T) {
 
 func calendarValidator(t *testing.T, ctx context.Context, c *mongo.Collection) func(bson.M, string, string) {
 	t.Helper()
+	check := conversionValidator(t, ctx, c)
+	return func(expr bson.M, input, message string) {
+		t.Helper()
+		check(expr, input, "Error parsing date string '"+input+"'; "+message)
+	}
+}
+
+func conversionValidator(t *testing.T, ctx context.Context, c *mongo.Collection) func(bson.M, string, string) {
+	t.Helper()
 	_, err := c.InsertOne(ctx, bson.M{"_id": 0})
 	require.NoError(t, err)
 	return func(expr bson.M, input, message string) {
@@ -1118,7 +1127,7 @@ func calendarValidator(t *testing.T, ctx context.Context, c *mongo.Collection) f
 		require.Equal(t, bson.TypeEmbeddedDocument, d.Type, failure.Details.String())
 		require.EqualValues(t, 241, d.Document().Lookup("code").Int32())
 		require.Equal(t, "ConversionFailure", d.Document().Lookup("codeName").StringValue())
-		require.Equal(t, "Error parsing date string '"+input+"'; "+message, d.Document().Lookup("errmsg").StringValue())
+		require.Equal(t, message, d.Document().Lookup("errmsg").StringValue())
 	}
 }
 
@@ -1216,6 +1225,38 @@ func TestExpressionDateDigits(t *testing.T) {
 		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", filter}}).Err())
 		_, err := c.InsertOne(ctx, bson.M{"s": tc.input})
 		require.NoError(t, err, tc.input)
+	}
+}
+
+func TestExpressionCompactCalendarTokens(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	check := conversionValidator(t, ctx, c)
+	for _, input := range []string{"2024", "202401", "20246100", "20249999Z", "99999999"} {
+		check(bson.M{"$toDate": "$s"}, input, fmt.Sprintf("an incomplete date/time string has been found, with elements missing: %q", input))
+	}
+	for _, tc := range []struct{ input, message string }{
+		{"20240", "4: Unexpected character '0'"},
+		{"202460", "7: The parsed time was invalid '\x00'"},
+		{"202499", "4: Unexpected character '9'; 5: Unexpected character '9'"},
+		{"2024000", "6: Unexpected character '0'"},
+		{"2024367", "6: Unexpected character '7'"},
+		{"2024367T120000", "6: Unexpected character '7'; 7: Double time specification 'T'"},
+		{"2024367 120000", "6: Unexpected character '7'; 8: Double time specification '1'"},
+		{"20246000", "6: Unexpected character '0'; 7: Unexpected character '0'; 9: The parsed time was invalid '\x00'"},
+		{"2024999", "4: Unexpected character '9'; 5: Unexpected character '9'; 6: Unexpected character '9'"},
+		{"2500367", "4: Unexpected character '3'; 5: Unexpected character '6'; 6: Unexpected character '7'"},
+		{"20243670Z", "6: Unexpected character '7'; 7: Unexpected character '0'"},
+		{"2024010120250101", "8: Double date specification '2'"},
+		{"20240101 2025001", "9: Double date specification '2'"},
+		{"2024010120251301", "8: Double date specification '2'; 15: Unexpected character '1'"},
+		{"20240101T12345620250101", "15: Double date specification '2'"},
+		{"202401011234562025001", "14: Double date specification '2'"},
+		{"202401012025010120260101", "8: Double date specification '2'; 16: Double date specification '2'"},
+		{"20240101 20250101 20260101", "9: Double date specification '2'; 18: Double date specification '2'"},
+		{"2024023020250101", "8: Double date specification '2'; 17: The parsed date was invalid '\x00'"},
+	} {
+		check(bson.M{"$dateFromString": bson.M{"dateString": "$s"}}, tc.input, "Error parsing date string '"+tc.input+"'; "+tc.message)
 	}
 }
 
