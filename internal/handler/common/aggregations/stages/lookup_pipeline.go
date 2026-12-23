@@ -622,7 +622,11 @@ func bindStageExpressions(ctx context.Context, stage *types.Document, bind expre
 			}
 			switch {
 			case name == "$group" && key != "_id":
-				expr, err = bindAccumulatorOperand(expr, bind)
+				if doc, ok := expr.(*types.Document); foldConstants && ok && doc.Len() == 1 && isArraySelection(doc.Command()) {
+					expr, err = foldGroupSelection(ctx, doc)
+				} else {
+					expr, err = bindAccumulatorOperand(expr, bind)
+				}
 			case name != "$replaceRoot" || key == "newRoot":
 				expr, err = bind(expr)
 			}
@@ -667,6 +671,39 @@ func bindStageExpressions(ctx context.Context, stage *types.Document, bind expre
 	return types.NewDocument(name, bound)
 }
 
+func isArraySelection(name string) bool {
+	return name == "$firstN" || name == "$lastN" || name == "$minN" || name == "$maxN"
+}
+
+// Group initializers fold before inputs, but count validation follows both folds.
+func foldGroupSelection(ctx context.Context, doc *types.Document) (any, error) {
+	name := doc.Command()
+	input, n, err := operators.ParseArraySelection(name, must.NotFail(doc.Get(name)))
+	if err != nil {
+		return nil, err
+	}
+	n, constant, err := operators.FoldConstantExpressionContext(ctx, n)
+	if err != nil {
+		return nil, err
+	}
+	input, _, err = operators.FoldConstantExpressionContext(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	if constant {
+		raw, err := operators.EvaluateExpressionContext(ctx, n, types.MakeDocument(0))
+		if err != nil {
+			return nil, err
+		}
+		count, err := operators.ArraySelectionCount(name, raw)
+		if err != nil {
+			return nil, handlererrors.NewCommandErrorMsg(7548606, "parameter 'n' must be coercible to a positive 64-bit integer")
+		}
+		n = count
+	}
+	return types.NewDocument(name, must.NotFail(types.NewDocument("input", input, "n", n)))
+}
+
 // bindAccumulatorOperand preserves the accumulator name and binds only the
 // expression it receives. Leave malformed accumulators to the stage parser.
 func bindAccumulatorOperand(value any, bind expressionBinder) (any, error) {
@@ -708,6 +745,12 @@ func bindPartitionedStage(fields *types.Document, bind expressionBinder, fill, v
 		}
 		for _, operator := range spec.Keys() {
 			switch {
+			case isArraySelection(operator):
+				if config, ok := must.NotFail(spec.Get(operator)).(*types.Document); ok {
+					if err := bindExpressionFields(config, bind, "input", "n"); err != nil {
+						return nil, err
+					}
+				}
 			case operator == "$shift":
 				config := must.NotFail(spec.Get(operator))
 				if shift, ok := config.(*types.Document); ok {

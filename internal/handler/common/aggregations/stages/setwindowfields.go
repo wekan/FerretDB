@@ -405,7 +405,7 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 		}
 		out.selection, out.window = selection, window
 
-	case opName == "$firstN" || opName == "$lastN" || opName == "$minN" || opName == "$maxN":
+	case isArraySelection(opName):
 		selection, err := accumulators.NewWindowArraySelection(opName, opValue)
 		if err != nil {
 			return nil, err

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.0 operand optimization order for `$firstN`, `$lastN`,
+  `$minN` and `$maxN` in groups and windows. Check constant group counts
+  even on empty input and validate dynamic counts against each group key.
+
 - Validate `$firstN`, `$lastN`, `$minN` and `$maxN` operands in BSON
   field order in projections, groups and windows. Report nested syntax
   errors before later unknown or missing options.

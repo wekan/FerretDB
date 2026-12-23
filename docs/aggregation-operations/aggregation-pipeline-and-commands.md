@@ -443,6 +443,18 @@ In `$group`, `n` can reference fields of an object-valued group key, as in
 count and support document bounds, range bounds, and the default full
 partition.
 
+When both operands contain constant errors, `$group` optimizes `n` before
+`input`. Windows optimize `input` first. The order of the fields in the
+specification does not change this behavior. An invalid constant group
+count fails even when no documents match (7548606). A count derived from
+the group key is checked when the group exists (7548607). Window counts
+are evaluated without a source document, so a field path such as `$size`
+cannot supply a per-row count.
+
+FerretDB follows MongoDB 8.0.40 for fractional group counts. For example,
+`n: 1.2` fails for all four operators on an empty input. MongoDB 9.0.9
+returned an empty result for `$firstN` and `$lastN` in that case.
+
 ### Range windows
 
 Use `window: { range: [lower, upper] }` in `$setWindowFields` to select

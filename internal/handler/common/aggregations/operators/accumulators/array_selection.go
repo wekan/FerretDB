@@ -19,13 +19,15 @@ import (
 	"errors"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 )
 
 type arraySelection struct {
-	name     string
-	input, n any
+	name       string
+	input, n   any
+	groupCount bool
 }
 
 func newArraySelection(name string) newAccumulatorFunc {
@@ -44,7 +46,7 @@ func NewWindowArraySelection(name string, spec any) (Accumulator, error) {
 	if err != nil {
 		return nil, err
 	}
-	rawN, err := operators.EvaluateConstant(expr, nil)
+	rawN, err := operators.EvaluateWithoutInput(expr, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -74,6 +76,9 @@ func (a *arraySelection) accumulateContext(ctx context.Context, iter types.Docum
 	}
 	n, err := operators.ArraySelectionCount(a.name, rawN)
 	if err != nil {
+		if a.groupCount {
+			return nil, handlererrors.NewCommandErrorMsg(7548607, "parameter 'n' must be coercible to a positive 64-bit integer")
+		}
 		return nil, err
 	}
 	ranked := a.name == "$minN" || a.name == "$maxN"

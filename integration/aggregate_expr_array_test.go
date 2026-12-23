@@ -1444,3 +1444,72 @@ func TestAggregateArraySelectionParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateArraySelectionAccumulatorTiming(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	divide := bson.D{{"$divide", bson.A{1, 0}}}
+	sqrt := bson.D{{"$sqrt", -1}}
+	mongo9 := setup.IsMongoDB(t) && mongoVersionAtLeast(t, ctx, c, 9, 0)
+	for _, op := range []string{"$firstN", "$lastN", "$minN", "$maxN"} {
+		fractional := int32(7548606)
+		// MongoDB 9.0.9 defers fractional positional counts on empty groups.
+		if mongo9 && (op == "$firstN" || op == "$lastN") {
+			fractional = 0
+		}
+		for _, tc := range []struct {
+			name          string
+			args          bson.D
+			group, window int32
+			populated     bool
+		}{
+			{"CountListedFirst", bson.D{{"n", divide}, {"input", sqrt}}, 2, 28714, false},
+			{"InputListedFirst", bson.D{{"input", divide}, {"n", sqrt}}, 28714, 2, false},
+			{"FoldBeforeValidation", bson.D{{"input", divide}, {"n", 0}}, 2, 2, false},
+			{"Zero", bson.D{{"input", "$x"}, {"n", 0}}, 7548606, 5787908, false},
+			{"Fractional", bson.D{{"input", 1}, {"n", 1.2}}, fractional, 5787903, false},
+			{"ComputedZero", bson.D{{"input", 1}, {"n", bson.D{{"$subtract", bson.A{1, 1}}}}}, 7548606, 5787908, false},
+			{"String", bson.D{{"input", 1}, {"n", "x"}}, 7548606, 5787902, false},
+			{"DynamicEmpty", bson.D{{"input", 1}, {"n", "$n"}}, 0, 5787902, false},
+			{"DynamicMissing", bson.D{{"input", 1}, {"n", "$n"}}, 7548607, 5787902, true},
+			{"Valid", bson.D{{"input", 1}, {"n", bson.D{{"$add", bson.A{1, 1}}}}}, 0, 0, true},
+		} {
+			x := bson.D{{op, tc.args}}
+			for _, stage := range []bson.D{
+				{{"$group", bson.D{{"_id", nil}, {"x", x}}}},
+				{{"$setWindowFields", bson.D{{"output", bson.D{{"x", x}}}}}},
+			} {
+				t.Run(op+"/"+stage[0].Key+"/"+tc.name, func(t *testing.T) {
+					code := tc.group
+					if stage[0].Key == "$setWindowFields" {
+						code = tc.window
+					}
+					pipeline := mongo.Pipeline{stage}
+					if !tc.populated {
+						pipeline = append(mongo.Pipeline{bson.D{{"$match", bson.D{{"absent", 1}}}}}, stage)
+					}
+					cursor, err := c.Aggregate(ctx, pipeline)
+					var rows []bson.M
+					if err == nil {
+						err = cursor.All(ctx, &rows)
+					}
+					if code == 0 {
+						require.NoError(t, err)
+						if tc.populated {
+							require.Len(t, rows, 1)
+							require.Equal(t, bson.A{int32(1)}, rows[0]["x"])
+						} else {
+							require.Empty(t, rows)
+						}
+						return
+					}
+					var ce mongo.CommandError
+					require.ErrorAs(t, err, &ce)
+					require.Equal(t, code, ce.Code)
+				})
+			}
+		}
+	}
+}
