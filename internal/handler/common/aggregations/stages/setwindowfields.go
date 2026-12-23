@@ -209,9 +209,6 @@ func newSetWindowFields(ctx context.Context, stage *types.Document) (aggregation
 		}
 
 		if out.op == "$linearFill" {
-			if swf.sortBy.Len() != 1 {
-				return nil, windowRangeError("$linearFill requires exactly one sort field")
-			}
 			if _, err := common.GetSortType(swf.sortBy.Command(), must.NotFail(swf.sortBy.Get(swf.sortBy.Command()))); err != nil {
 				return nil, err
 			}
@@ -378,9 +375,19 @@ func parseWindowOutput(ctx context.Context, field string, v any, sortFields int)
 
 	case opName == "$linearFill" || opName == "$locf":
 		if windowDoc != nil {
-			return nil, windowRangeError(opName + " uses an implicit window")
+			return nil, rangeParseError(opName + " uses an implicit window")
 		}
-		out.input = opValue
+		if opName == "$linearFill" && sortFields != 1 {
+			return nil, handlererrors.NewCommandErrorMsg(605001, "$linearFill requires exactly one sort field")
+		}
+		if err := operators.ValidateExpressionSyntax(ctx, opValue); err != nil {
+			return nil, err
+		}
+		input, err := operators.FoldPipelineExpressionContext(ctx, opValue)
+		if err != nil {
+			return nil, pipelineOptimizationError(err)
+		}
+		out.input = input
 
 	case opName == "$addToSet" || opName == "$concatArrays" || opName == "$mergeObjects" || opName == "$setUnion":
 		window, err := parseWindow(ctx, windowDoc)
@@ -908,7 +915,7 @@ func (s *setWindowFields) computePartition(ctx context.Context, part []*types.Do
 }
 
 func (s *setWindowFields) computeFill(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
-	var positions []linearFillPosition
+	var positions []any
 	if out.op == "$linearFill" {
 		var err error
 		positions, err = linearFillPositions(ctx, part, s.sortBy.Command())
@@ -916,7 +923,7 @@ func (s *setWindowFields) computeFill(ctx context.Context, part, outputs []*type
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return windowRangeError(err.Error())
+			return err
 		}
 	}
 	values := make([]any, len(part))
@@ -934,7 +941,7 @@ func (s *setWindowFields) computeFill(ctx context.Context, part, outputs []*type
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return windowRangeError(err.Error())
+		return err
 	}
 	for i, value := range values {
 		outputs[i].Set(out.field, value)

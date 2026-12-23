@@ -2966,10 +2966,12 @@ func TestWindowStatisticsInputs(t *testing.T) {
 			"from": c.Name(), "as": "results", "let": bson.M{"factor": "$_id"},
 			"pipeline": bson.A{
 				bson.M{"$setWindowFields": bson.M{"sortBy": bson.M{"_id": 1}, "output": bson.M{
-					"slope": bson.M{"$derivative": bson.M{"input": input}, "window": bson.M{"documents": bson.A{-1, 0}}},
-					"area":  bson.M{"$integral": bson.M{"input": input}},
-					"avg":   bson.M{"$expMovingAvg": bson.M{"input": input, "alpha": 0.5}},
-					"pop":   bson.M{"$covariancePop": bson.A{input, "$_id"}},
+					"linear": bson.M{"$linearFill": input},
+					"carry":  bson.M{"$locf": input},
+					"slope":  bson.M{"$derivative": bson.M{"input": input}, "window": bson.M{"documents": bson.A{-1, 0}}},
+					"area":   bson.M{"$integral": bson.M{"input": input}},
+					"avg":    bson.M{"$expMovingAvg": bson.M{"input": input, "alpha": 0.5}},
+					"pop":    bson.M{"$covariancePop": bson.A{input, "$_id"}},
 				}}},
 				bson.M{"$match": bson.M{"_id": 2}},
 			},
@@ -2982,6 +2984,8 @@ func TestWindowStatisticsInputs(t *testing.T) {
 	require.Len(t, joined, 2)
 	for i, outer := range joined {
 		require.Len(t, outer.Results, 1)
+		require.EqualValues(t, 2*(i+1), outer.Results[0]["linear"])
+		require.EqualValues(t, 2*(i+1), outer.Results[0]["carry"])
 		require.Equal(t, float64(i+1), outer.Results[0]["slope"])
 		require.EqualValues(t, 1.5*float64(i+1), outer.Results[0]["area"])
 		require.Equal(t, 1.5*float64(i+1), outer.Results[0]["avg"])
@@ -3093,6 +3097,88 @@ func TestWindowCalculusInputs(t *testing.T) {
 				var ce mongo.CommandError
 				require.ErrorAs(t, err, &ce, "%v %v", tc.key, out)
 				require.Equal(t, want, ce.Code, "%v %v empty=%v: %v", tc.key, out, empty, err)
+			}
+		}
+	}
+}
+
+func TestWindowFillInputs(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "x": 1, "large": 1e308, "dup": 1, "bad": "a"},
+		bson.M{"_id": 1, "dup": 1, "bad": "b"},
+		bson.M{"_id": 2, "x": nil, "dup": 2, "bad": "c"},
+		bson.M{"_id": 3, "x": 2, "large": -1e308, "dup": 3, "bad": "d"},
+	})
+	require.NoError(t, err)
+	run := func(stage, key string, out bson.M, empty bool) ([]bson.M, error) {
+		filter := bson.M{}
+		if empty {
+			filter["_id"] = 100
+		}
+		config := bson.M{"output": out}
+		if key != "" {
+			config["sortBy"] = bson.M{key: 1}
+		}
+		cur, err := c.Aggregate(ctx, bson.A{bson.M{"$match": filter}, bson.M{stage: config}, bson.M{"$sort": bson.M{"_id": 1}}}, options.Aggregate().SetLet(bson.M{"scale": 2}))
+		if err != nil {
+			return nil, err
+		}
+		var rows []bson.M
+		err = cur.All(ctx, &rows)
+		return rows, err
+	}
+	input := bson.M{"$multiply": bson.A{"$x", "$$scale"}}
+	for _, stage := range []string{"$setWindowFields", "$fill"} {
+		field := func(key string) bson.M {
+			if stage == "$fill" {
+				return bson.M{"method": "linear"}
+			}
+			return bson.M{"$linearFill": "$" + key}
+		}
+		out := bson.M{"x": field("x"), "large": field("large")}
+		if stage == "$setWindowFields" {
+			out["scaled"] = bson.M{"$linearFill": input}
+			out["carried"] = bson.M{"$locf": input}
+		}
+		rows, err := run(stage, "_id", out, false)
+		require.NoError(t, err)
+		require.Len(t, rows, 4)
+		for i, want := range []float64{1.3333333333333333, 1.6666666666666665} {
+			require.Equal(t, want, rows[i+1]["x"])
+			require.Equal(t, math.Inf(-1), rows[i+1]["large"])
+			if stage == "$setWindowFields" {
+				require.Equal(t, want*2, rows[i+1]["scaled"])
+				require.EqualValues(t, 2, rows[i+1]["carried"])
+			}
+		}
+		for _, tc := range []struct {
+			key, field string
+			code       int32
+		}{
+			{"", "x", 605001}, {"dup", "x", 6050106}, {"bad", "x", 14}, {"_id", "bad", 14},
+		} {
+			_, err := run(stage, tc.key, bson.M{tc.field: field(tc.field)}, false)
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce, "%s %v", stage, tc)
+			require.Equal(t, tc.code, ce.Code, "%s %v: %v", stage, tc, err)
+		}
+	}
+	for _, op := range []string{"$linearFill", "$locf"} {
+		for _, tc := range []struct {
+			field bson.M
+			code  int32
+		}{
+			{bson.M{op: bson.M{"$divide": bson.A{1, 0}}}, 2},
+			{bson.M{op: bson.M{"$unknown": 1}}, 168},
+			{bson.M{op: "$x", "window": bson.M{"documents": bson.A{-1, 0}}}, 9},
+		} {
+			for _, empty := range []bool{false, true} {
+				_, err := run("$setWindowFields", "_id", bson.M{"v": tc.field}, empty)
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce, "%v", tc.field)
+				require.Equal(t, tc.code, ce.Code, "%v: %v", tc.field, err)
 			}
 		}
 	}

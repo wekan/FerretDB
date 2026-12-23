@@ -47,6 +47,7 @@ newest push, and the platforms each test image publishes from its registry.
   date-valued derivative endpoints, covariance rounding
   for growing and sliding frames, ranked selection
   operand ordering, `$shift` option validation and folding,
+  linear interpolation and carry-forward input binding,
   and the partition keys and dotted outputs covered for `$setWindowFields`
   and `$fill`. Document and range bounds cover constant
   expressions, Decimal128 inputs and sort requirements.

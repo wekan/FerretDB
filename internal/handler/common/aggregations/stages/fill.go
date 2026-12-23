@@ -145,7 +145,7 @@ func newFill(stage *types.Document) (aggregations.Stage, error) {
 			}
 			if out.method == "linear" {
 				if f.sortBy.Len() != 1 {
-					return nil, fillError("linear fill requires exactly one sort field")
+					return nil, handlererrors.NewCommandErrorMsg(605001, "linear fill requires exactly one sort field")
 				}
 				f.linear = true
 			}
@@ -376,7 +376,7 @@ func (f *fill) applyMethods(ctx context.Context, partitions [][]*types.Document)
 				return nil, err
 			}
 		}
-		var positions []linearFillPosition
+		var positions []any
 		if f.linear {
 			var err error
 			positions, err = linearFillPositions(ctx, partition, f.sortBy.Command())
@@ -384,7 +384,7 @@ func (f *fill) applyMethods(ctx context.Context, partitions [][]*types.Document)
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
 				}
-				return nil, fillError(err.Error())
+				return nil, err
 			}
 		}
 
@@ -416,7 +416,7 @@ func (o *fillOutput) applyValue(ctx context.Context, doc, result *types.Document
 	return nil
 }
 
-func (o *fillOutput) apply(ctx context.Context, partition, results []*types.Document, positions []linearFillPosition) error {
+func (o *fillOutput) apply(ctx context.Context, partition, results []*types.Document, positions []any) error {
 	values := make([]any, len(partition))
 	expr := "$" + o.path.String()
 	for i, doc := range partition {
@@ -433,10 +433,7 @@ func (o *fillOutput) apply(ctx context.Context, partition, results []*types.Docu
 		positions = nil
 	}
 	if err := fillSeries(ctx, values, positions); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return fillError(err.Error())
+		return err
 	}
 	for i, doc := range results {
 		common.SetAggregationField(doc, o.path.Slice(), values[i])

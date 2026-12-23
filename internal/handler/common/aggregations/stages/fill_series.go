@@ -16,27 +16,22 @@ package stages
 
 import (
 	"context"
-	"fmt"
-	"math"
+
 	"math/big"
 	"time"
 
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
-type linearFillPosition struct {
-	exact    *big.Rat
-	original any
-}
-
 // linearFillPositions reads an ordered numeric or date axis without losing
 // precision in large BSON integers or Decimal128 sort keys.
-func linearFillPositions(ctx context.Context, partition []*types.Document, key string) ([]linearFillPosition, error) {
+func linearFillPositions(ctx context.Context, partition []*types.Document, key string) ([]any, error) {
 	path, err := types.NewPathFromString(key)
 	if err != nil {
 		return nil, err
 	}
-	positions := make([]linearFillPosition, len(partition))
+	positions := make([]any, len(partition))
 	var dates bool
 	for i, doc := range partition {
 		if err := ctx.Err(); err != nil {
@@ -47,17 +42,17 @@ func linearFillPositions(ctx context.Context, partition []*types.Document, key s
 		if i == 0 {
 			dates = date
 		} else if dates != date {
-			return nil, fmt.Errorf("linear fill requires consistently numeric or date sort values")
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "linear fill requires consistently numeric or date sort values")
 		}
 
 		if !date && !windowStatisticsNumeric(value) {
-			return nil, fmt.Errorf("linear fill requires numeric or date sort values")
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "linear fill requires numeric or date sort values")
 		}
-		position := seriesCoordinate(value)
-		if i != 0 && types.CompareForAggregation(value, positions[i-1].original) == types.Equal {
-			return nil, fmt.Errorf("linear fill requires unique sort values within each partition")
+
+		if i != 0 && types.CompareForAggregation(value, positions[i-1]) == types.Equal {
+			return nil, handlererrors.NewCommandErrorMsg(6050106, "linear fill requires unique sort values within each partition")
 		}
-		positions[i] = linearFillPosition{exact: position, original: value}
+		positions[i] = value
 	}
 	return positions, nil
 }
@@ -85,9 +80,9 @@ func seriesCoordinate(value any) *big.Rat {
 
 // fillSeries fills a caller-owned slice in sorted order. A nil positions slice
 // selects last-observation-carried-forward instead of linear interpolation.
-func fillSeries(ctx context.Context, values []any, positions []linearFillPosition) error {
+func fillSeries(ctx context.Context, values []any, positions []any) error {
 	var previous any = types.Null
-	var leftValue float64
+
 	leftIndex := -1
 	for i, value := range values {
 		if err := ctx.Err(); err != nil {
@@ -106,61 +101,28 @@ func fillSeries(ctx context.Context, values []any, positions []linearFillPositio
 		}
 
 		if !windowStatisticsNumeric(value) {
-			return fmt.Errorf("linear fill requires numeric values")
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "linear fill requires numeric values")
 		}
-		rightValue, _ := toFloat64(value)
-		if leftIndex != -1 && leftIndex+1 < i {
-			left, right := positions[leftIndex], positions[i]
-			arithmeticEndpoints := left.needsArithmetic() || right.needsArithmetic() ||
-				needsFillArithmetic(values[leftIndex]) || needsFillArithmetic(value)
-			var span, fraction big.Rat
-			if !arithmeticEndpoints {
-				span.Sub(right.exact, left.exact)
+		// Keep the BSON operation order even for ordinary doubles. A
+		// weighted average rounds differently and can hide slope overflow.
+		if leftIndex >= 0 && leftIndex+1 < i {
+			slope, err := fillSlope(positions[leftIndex], positions[i], values[leftIndex], value)
+			if err != nil {
+				return err
 			}
-			var slope any
 			for j := leftIndex + 1; j < i; j++ {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				if arithmeticEndpoints || positions[j].needsArithmetic() {
-					if slope == nil {
-						var err error
-						slope, err = fillSlope(left.original, right.original, values[leftIndex], value)
-						if err != nil {
-							return err
-						}
-					}
-					var err error
-					values[j], err = fillAt(left.original, positions[j].original, values[leftIndex], slope)
-					if err != nil {
-						return err
-					}
-					continue
+				values[j], err = fillAt(positions[leftIndex], positions[j], values[leftIndex], slope)
+				if err != nil {
+					return err
 				}
-				fraction.Sub(positions[j].exact, left.exact)
-				fraction.Quo(&fraction, &span)
-				ratio, _ := fraction.Float64()
-				values[j] = (1-ratio)*leftValue + ratio*rightValue
 			}
 		}
-		leftIndex, leftValue = i, rightValue
+		leftIndex = i
 	}
 	return nil
-}
-
-func (p linearFillPosition) needsArithmetic() bool {
-	return p.exact == nil || needsFillArithmetic(p.original)
-}
-
-func needsFillArithmetic(value any) bool {
-	switch value := value.(type) {
-	case types.Decimal128:
-		return true
-	case float64:
-		return math.IsNaN(value) || math.IsInf(value, 0)
-	default:
-		return false
-	}
 }
 
 func fillSlope(left, right, leftValue, rightValue any) (any, error) {

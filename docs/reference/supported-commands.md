@@ -3048,10 +3048,10 @@ numeric readings.
 | `$last` (array operator)  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1454) |
 | `$lastN`                  | ✅     | Returns the last elements in input order, including nulls. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |
 | `$let`                    | ✅     | Supported |
-| `$linearFill`             | ✅️     | In `$setWindowFields`. Accepts Decimal128 readings and sort keys. NaN and infinity follow BSON arithmetic during interpolation. |
+| `$linearFill` | ✅ | Interpolates numeric readings between known values in `$setWindowFields`. Use one numeric or date sort key with unique values per partition. Like `$fill`, it computes the slope using BSON arithmetic, including Decimal128, NaN and infinity. Leading and trailing gaps stay null. |
 | `$literal`                | ✅     | Supported |
 | `$ln`                     | ✅     | Returns the natural logarithm. Zero and negative values raise an error. NaN propagates as a BSON double. Valid positive decimal inputs retain Decimal128 precision. |
-| `$locf`                   | ✅️     | In `$setWindowFields` |
+| `$locf` | ✅ | Carries the last non-null value forward in `$setWindowFields`. Leading gaps stay null. Both `$locf` and `$linearFill` accept computed inputs with command or correlated `$lookup` variables and use implicit windows. |
 | `$log`                    | ✅     | Computes a logarithm with a positive argument and a positive base other than one. Null or missing operands return null. NaN propagates as a BSON double when the other operand is valid. Valid positive decimal inputs retain Decimal128 precision. |
 | `$log10`                  | ✅     | Returns the base-10 logarithm. Zero and negative values raise an error. NaN propagates as a BSON double. Valid positive decimal inputs retain Decimal128 precision. |
 | `$lt`                     | ✅     | Supported |

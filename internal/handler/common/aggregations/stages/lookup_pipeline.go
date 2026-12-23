@@ -806,7 +806,7 @@ func bindPartitionedStage(ctx context.Context, fields *types.Document, bind expr
 						return nil, err
 					}
 				}
-			case (operator == "$covariancePop" || operator == "$covarianceSamp") && !foldConstants:
+			case (operator == "$covariancePop" || operator == "$covarianceSamp" || operator == "$linearFill" || operator == "$locf") && !foldConstants:
 				if err := bindExpressionFields(spec, bind, operator); err != nil {
 					return nil, err
 				}

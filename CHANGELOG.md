@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8 slope rounding, overflow and sort-key errors in
+  `$fill` and `$linearFill`. Bind command and correlated lookup variables
+  in `$linearFill` and `$locf` expressions and validate constant inputs
+  even on empty pipelines.
+
 - Support date-valued `$derivative` readings. Bind command and correlated
   lookup variables in `$derivative` and `$integral` inputs. Check constant
   inputs on empty pipelines and distinguish invalid units, sort keys and
