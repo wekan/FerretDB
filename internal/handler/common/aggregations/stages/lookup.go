@@ -41,7 +41,7 @@ type Lookup struct {
 	readCandidates func(context.Context, *types.Document, *aggregations.LookupSourceStats) ([]*types.Document, error)
 	canPushdown    func(string) bool
 	matchField     string
-	matchValue     func(*types.Document) any
+	matchFilter    func(*types.Document) *types.Document
 }
 
 // newLookup creates a new $lookup stage for an equality join or a subpipeline.
@@ -270,33 +270,52 @@ const maxLookupKeys = 256
 
 func isLookupScalarKey(value any) bool {
 	switch value.(type) {
-	case string, types.ObjectID:
+	case string, types.ObjectID, bool:
 		return true
 	default:
 		return false
 	}
 }
 
-// lookupKeyFilter builds one bounded request for scalar join keys. Other inputs use
-// the full source to preserve null, array, document, and cross-numeric equality.
+// lookupKeyFilter batches the same one-level keys that valuesMatch compares.
 func (l *Lookup) lookupKeyFilter(input []*types.Document) *types.Document {
-	ids := types.MakeArray(min(len(input), maxLookupKeys))
+	return lookupKeyBatch(l.foreignField, len(input), func(i int) any { return lookupJoinValue(input[i], l.localField) })
+}
+
+// Fall back to the full source if any key cannot be represented safely.
+func lookupKeyBatch(field string, count int, keyAt func(int) any) *types.Document {
+	ids := types.MakeArray(min(count, maxLookupKeys))
 	seen := make(map[any]struct{})
-	for _, doc := range input {
-		value := lookupJoinValue(doc, l.localField)
+	add := func(value any) bool {
 		if !isLookupScalarKey(value) {
-			return nil
+			return false
 		}
 		if _, exists := seen[value]; exists {
-			continue
+			return true
 		}
 		if len(seen) == maxLookupKeys {
-			return nil
+			return false
 		}
 		seen[value] = struct{}{}
 		ids.Append(value)
+		return true
 	}
-	return must.NotFail(types.NewDocument(l.foreignField, must.NotFail(types.NewDocument("$in", ids))))
+	for i := 0; i < count; i++ {
+		v := keyAt(i)
+		if arr, ok := v.(*types.Array); ok {
+			if arr.Len() == 0 {
+				return nil
+			}
+			for j := 0; j < arr.Len(); j++ {
+				if !add(must.NotFail(arr.Get(j))) {
+					return nil
+				}
+			}
+		} else if !add(v) {
+			return nil
+		}
+	}
+	return must.NotFail(types.NewDocument(field, must.NotFail(types.NewDocument("$in", ids))))
 }
 
 // lookupPathValues resolves terminal values using local or foreign lookup semantics.

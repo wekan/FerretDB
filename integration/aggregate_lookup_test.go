@@ -430,7 +430,7 @@ func TestAggregateUnionWithInLookup(t *testing.T) {
 	}
 }
 
-// TestAggregateLookupIDCandidates verifies the bounded ID read and the array fallback.
+// TestAggregateLookupIDCandidates verifies bounded scalar and array ID reads.
 func TestAggregateLookupIDCandidates(t *testing.T) {
 	t.Parallel()
 	ctx, local := setup.Setup(t)
@@ -477,7 +477,7 @@ func TestAggregateLookupIDCandidates(t *testing.T) {
 		err = local.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&plan)
 		require.NoError(t, err)
 		lookup := plan.Stages[len(plan.Stages)-1]
-		if array || setup.PushdownDisabled() {
+		if setup.PushdownDisabled() {
 			require.EqualValues(t, 3, lookup["totalDocsExamined"])
 		} else {
 			require.EqualValues(t, 2, lookup["nCandidatesRead"])
@@ -579,6 +579,8 @@ func TestAggregateLookupLeadingIDMatch(t *testing.T) {
 			joined: []string{"a", "a", "b"}, candidates: 2, optimized: true},
 		{name: "Literal", pipeline: bson.A{bson.D{{"$match", bson.D{{"_id", bson.D{{"$eq", "b"}}}}}}},
 			joined: []string{"b", "b", "b"}, candidates: 1, optimized: true},
+		{name: "LiteralIn", pipeline: bson.A{bson.D{{"$match", bson.D{{"_id", bson.D{{"$in", bson.A{"a", "b", "a"}}}}}}}},
+			joined: []string{"a", "a", "a", "b", "b", "b"}, candidates: 2, optimized: true},
 		{name: "AfterSet", pipeline: bson.A{
 			bson.D{{"$set", bson.D{{"_id", "a"}}}},
 			bson.D{{"$match", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$_id", "$$id"}}}}}}},
@@ -1153,6 +1155,43 @@ func TestAggregateLookupForeignPosition(t *testing.T) {
 				require.ElementsMatch(t, tc.want[row.ID], row.IDs, "%s, local row %s, with pipeline %t",
 					tc.path, row.ID, withPipeline)
 			}
+		}
+	}
+}
+
+func TestAggregateLookupKeyBatch(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection(local.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	_, err := foreign.InsertMany(ctx, []any{bson.D{{"_id", false}}, bson.D{{"_id", true}}, bson.D{{"_id", "a"}}, bson.D{{"_id", 42}}, bson.D{{"_id", "unused"}}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		keys bson.A
+		want []any
+	}{
+		{"Mixed", bson.A{false, "a", false}, []any{false, "a"}},
+		{"Fallback", bson.A{true, int64(42)}, []any{true, int32(42)}},
+	} {
+		_, err = local.InsertOne(ctx, bson.D{{"_id", tc.name}, {"items", bson.A{bson.D{{"key", tc.keys}}}}})
+		require.NoError(t, err)
+		for _, withPipeline := range []bool{false, true} {
+			join := bson.D{{"from", foreign.Name()}, {"localField", "items.key"}, {"foreignField", "_id"}, {"as", "joined"}}
+			if withPipeline {
+				join = append(join, bson.E{Key: "pipeline", Value: bson.A{bson.D{{"$match", bson.D{}}}}})
+			}
+			pipeline := bson.A{bson.D{{"$match", bson.D{{"_id", tc.name}}}}, bson.D{{"$lookup", join}}}
+			cursor, err := local.Aggregate(ctx, pipeline)
+			require.NoError(t, err)
+			var rows []struct{ Joined []bson.M }
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			var got []any
+			for _, doc := range rows[0].Joined {
+				got = append(got, doc["_id"])
+			}
+			require.ElementsMatch(t, tc.want, got)
 		}
 	}
 }

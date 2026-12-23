@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Narrow foreign `$lookup` reads for Boolean keys and arrays of strings,
+  Booleans and ObjectIDs, including keys reached through dotted local paths.
+  Reuse candidates for a leading literal `$in` in a foreign pipeline and
+  retain full reads for unsupported key batches.
+
 - Compare document, array and BSON JavaScript bounds when selecting
   partial indexes, including hinted `$geoNear` queries and explain.
   Apply locale rules to nested string values without changing the source

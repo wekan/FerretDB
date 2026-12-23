@@ -101,14 +101,14 @@ func newPipelineLookup(spec *types.Document, from string, compile func(string, *
 		lookup.equality = true
 	}
 	if from != "" {
-		lookup.matchField, lookup.matchValue = lookupLeadingEquality(foreign.pipeline)
+		lookup.matchField, lookup.matchFilter = lookupLeadingFilter(foreign.pipeline)
 	}
 	return lookup, nil
 }
 
-// lookupLeadingEquality recognizes a single leading equality predicate on a
+// lookupLeadingFilter recognizes a single leading equality or literal $in predicate on a
 // foreign field. The original match still validates and compares documents.
-func lookupLeadingEquality(pipeline []any) (string, func(*types.Document) any) {
+func lookupLeadingFilter(pipeline []any) (string, func(*types.Document) *types.Document) {
 	if len(pipeline) == 0 {
 		return "", nil
 	}
@@ -125,10 +125,22 @@ func lookupLeadingEquality(pipeline []any) (string, func(*types.Document) any) {
 		}
 		value := must.NotFail(match.Get(field))
 		if op, ok := value.(*types.Document); ok && op.Len() == 1 {
+			if raw, err := op.Get("$in"); err == nil {
+				keys, ok := raw.(*types.Array)
+				if !ok || keys.Len() == 0 || keys.Len() > maxLookupKeys {
+					return "", nil
+				}
+				for i := 0; i < keys.Len(); i++ {
+					if !isLookupScalarKey(must.NotFail(keys.Get(i))) {
+						return "", nil
+					}
+				}
+				return field, func(*types.Document) *types.Document { return match }
+			}
 			value, _ = op.Get("$eq")
 		}
 		if isLookupScalarKey(value) {
-			return field, func(*types.Document) any { return value }
+			return field, func(*types.Document) *types.Document { return must.NotFail(types.NewDocument(field, value)) }
 		}
 		return "", nil
 	}
@@ -153,16 +165,19 @@ func lookupLeadingEquality(pipeline []any) (string, func(*types.Document) any) {
 		return "", nil
 	}
 	if ref, ok := right.(string); ok && strings.HasPrefix(ref, "$$") {
-		return field, func(vars *types.Document) any {
+		return field, func(vars *types.Document) *types.Document {
 			value, _ := operators.EvaluateWithoutInput(ref, vars)
-			return value
+			if !isLookupScalarKey(value) {
+				return nil
+			}
+			return must.NotFail(types.NewDocument(field, value))
 		}
 	}
 	if literal, ok := right.(*types.Document); ok && literal.Len() == 1 {
 		if literal.Has("$literal") || literal.Has("$const") {
 			value := must.NotFail(literal.Get(literal.Command()))
 			if isLookupScalarKey(value) {
-				return field, func(*types.Document) any { return value }
+				return field, func(*types.Document) *types.Document { return must.NotFail(types.NewDocument(field, value)) }
 			}
 		}
 	}
@@ -170,7 +185,7 @@ func lookupLeadingEquality(pipeline []any) (string, func(*types.Document) any) {
 		return "", nil
 	}
 	if isLookupScalarKey(right) {
-		return field, func(*types.Document) any { return right }
+		return field, func(*types.Document) *types.Document { return must.NotFail(types.NewDocument(field, right)) }
 	}
 	return "", nil
 }
@@ -354,15 +369,15 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document, sta
 		source, err = l.readSource(ctx, vars)
 	} else {
 		var filter *types.Document
-		var field string
-		var value any
-		if l.equality && l.canPushdown(l.foreignField) && isLookupScalarKey(localValue) {
-			field, value = l.foreignField, localValue
-		} else if l.matchValue != nil && l.canPushdown(l.matchField) {
-			field, value = l.matchField, l.matchValue(vars)
+		if l.equality && l.canPushdown(l.foreignField) {
+			if isLookupScalarKey(localValue) {
+				filter = must.NotFail(types.NewDocument(l.foreignField, localValue))
+			} else if _, ok := localValue.(*types.Array); ok {
+				filter = lookupKeyBatch(l.foreignField, 1, func(int) any { return localValue })
+			}
 		}
-		if isLookupScalarKey(value) {
-			filter = must.NotFail(types.NewDocument(field, value))
+		if filter == nil && l.matchFilter != nil && l.canPushdown(l.matchField) {
+			filter = l.matchFilter(vars)
 		}
 		source, err = l.readCandidates(ctx, filter, lookupStats)
 	}

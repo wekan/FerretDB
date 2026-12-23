@@ -872,7 +872,7 @@ func (l *Lookup) bindLookupDocuments(ctx context.Context, open foreignCollection
 	l.canPushdown = func(field string) bool {
 		return lookupFieldCanPushDown(field) && canPushdown(field)
 	}
-	if l.documents == nil && (l.canPushdown(l.foreignField) || l.matchValue != nil && l.canPushdown(l.matchField)) {
+	if l.documents == nil && (l.canPushdown(l.foreignField) || l.matchFilter != nil && l.canPushdown(l.matchField)) {
 		var all []*types.Document
 		loaded := false
 		type candidateKey struct {
@@ -889,7 +889,9 @@ func (l *Lookup) bindLookupDocuments(ctx context.Context, open foreignCollection
 			if l.pipeline != nil && filter.Len() == 1 {
 				key.field = filter.Command()
 				key.value, _ = filter.Get(key.field)
-				cacheable = isLookupScalarKey(key.value)
+				// A literal leading $in reuses one immutable predicate across inputs.
+				_, predicate := key.value.(*types.Document)
+				cacheable = isLookupScalarKey(key.value) || predicate && !l.equality
 			}
 			if cacheable {
 				if docs, found := cached[key]; found {
