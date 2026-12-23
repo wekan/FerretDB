@@ -968,12 +968,20 @@ func TestMixedHashUnion(t *testing.T) {
 	}
 	ctx, c := setup.Setup(t)
 	oid := primitive.ObjectID{1, 2, 3}
+	decimal, err := primitive.ParseDecimal128("42.00")
+	require.NoError(t, err)
+	const large = int64(9007199254740993)
 	for _, row := range []bson.M{
 		{"_id": "a", "v": 7.1, "tag": "x"},
 		{"_id": "b", "v": 7.9, "tag": bson.A{"x", "y"}},
 		{"_id": "c", "v": 7.9, "tag": "z"},
 		{"_id": "d", "v": 1, "tag": oid},
 		{"_id": "e", "v": 7.1, "tag": "z"},
+		{"_id": "f", "v": 1, "tag": decimal},
+		{"_id": "g", "v": 1, "tag": bson.A{int64(42)}},
+		{"_id": "h", "v": 1, "tag": float64(42)},
+		{"_id": "i", "v": 1, "tag": large},
+		{"_id": "j", "v": 1, "tag": float64(large)},
 	} {
 		_, err := c.InsertOne(ctx, row)
 		require.NoError(t, err)
@@ -991,6 +999,9 @@ func TestMixedHashUnion(t *testing.T) {
 		want         []string
 	}{
 		{"tag", "tag_lookup", bson.M{"$in": bson.A{"x", oid}}, []string{"a", "b", "d", "e"}},
+		{"tag", "tag_lookup", int32(42), []string{"a", "e", "f", "g", "h"}},
+		{"tag", "tag_lookup", bson.M{"$eq": decimal}, []string{"a", "e", "f", "g", "h"}},
+		{"tag", "tag_lookup", bson.M{"$in": bson.A{"x", large}}, []string{"a", "b", "e", "i"}},
 		{"_id", "_id_", bson.M{"$eq": "c"}, []string{"a", "c", "e"}},
 	} {
 		filter := bson.M{"$or": bson.A{bson.M{tc.field: tc.value}, bson.M{"v": 7.1}}}
@@ -1011,7 +1022,7 @@ func TestMixedHashUnion(t *testing.T) {
 				require.Contains(t, plan, "_ferretdb_hashed_key")
 				require.Contains(t, plan, tc.field)
 			} else {
-				require.Contains(t, plan, "v_hash")
+				require.Contains(t, plan, "v_hash", "%v", tc.value)
 				require.Contains(t, plan, tc.index)
 			}
 		}

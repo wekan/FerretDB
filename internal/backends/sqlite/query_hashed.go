@@ -47,6 +47,14 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document, require
 			if field == "" {
 				continue
 			}
+			if backends.NumericUnion(terms) {
+				sql, args := hashEqualityCondition(field, terms, true)
+				if sql == "" {
+					continue
+				}
+				expr := jsonPathExpr(field)
+				return "(" + sql + " OR (" + expr + " >= '[' AND " + expr + " < '\\'))", args, []string{field}
+			}
 			if sql, args, ok := inCondition(jsonPathExpr(field), field, must.NotFail(types.NewArray(terms...))); ok {
 				return sql, args, []string{field}
 			}
@@ -117,6 +125,10 @@ func hashedLookupCondition(expr string, count int) string {
 // Compound hashed indexes reject arrays along every indexed path. Null
 // equality keeps both absent fields and explicitly stored JSON null.
 func hashedPrefixCondition(field string, values []any) (string, []any) {
+	return hashEqualityCondition(field, values, false)
+}
+
+func hashEqualityCondition(field string, values []any, ordinary bool) (string, []any) {
 	var args []any
 	var hasNull, numeric, decimal bool
 	var tags []string
@@ -178,8 +190,18 @@ func hashedPrefixCondition(field string, values []any) (string, []any) {
 			clauses = append(clauses, typeExpr+"->>'t'"+" IN ("+strings.Join(tags, ",")+")")
 
 		}
-		if numeric || decimal {
+		if !ordinary && (numeric || decimal) {
 			clauses = append(clauses, typeExpr+"->>'t'"+backends.HashedNumericTypeCondition(decimal))
+		} else if numeric || decimal {
+			// Keep the type fallback searchable through the JSON expression
+			// index. Decimal128 is quoted hex and finite JSON numbers start
+			// with a minus sign or decimal digit.
+			bounds := expr + ` >= '"00000000000000000000000000000000"' AND ` + expr + ` <= '"ffffffffffffffffffffffffffffffff"'`
+			kind := typeExpr + "->>'t'" + backends.HashedNumericTypeCondition(decimal)
+			clauses = append(clauses, "("+bounds+" AND "+kind+")")
+			if decimal {
+				clauses = append(clauses, "("+expr+" >= '-' AND "+expr+" < ':' AND "+kind+")")
+			}
 		}
 	}
 	if len(clauses) == 0 {

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support finite numeric equality and mixed `$in` lists on ordinary
+  secondary indexes combined with hashed lookups in `$or` queries.
+  Preserve matches across BSON numeric types and array elements.
+
 - Combine hashed lookups with ordinary indexes or `_id` in bounded `$or`
   queries on SQLite, PostgreSQL, MySQL and shared SQL backends. Support
   string and ObjectID equality and membership, including array elements.

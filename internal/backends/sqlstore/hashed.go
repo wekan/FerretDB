@@ -634,8 +634,8 @@ func (c *collection) hashUnionSQL(query string, args []any, union []hashBranch) 
 		if len(branch.ordinary) > 0 {
 			keys := make([][]byte, len(branch.ordinary))
 			for i, value := range branch.ordinary {
-				key, err := documentKey(value)
-				if err != nil {
+				key, err := equalityValueKey(value)
+				if err != nil || key == nil {
 					return query, args
 				}
 				keys[i] = key
@@ -650,7 +650,11 @@ func (c *collection) hashUnionSQL(query string, args []any, union []hashBranch) 
 				predicates = append(predicates, "d.document_key IN ("+strings.Join(markers, ",")+")")
 			} else {
 				indexKey := sha256.Sum256([]byte(branch.index.Name))
-				cond, next := c.equalityCandidateSQLForIndex("", bindings, field, keys, indexKey[:], [][]byte{equalityCoverageKey[:]})
+				coverage := [][]byte{equalityCoverageKey[:]}
+				if backends.NumericUnion(branch.ordinary) {
+					coverage = append(coverage, allNumericEqualityCoverageKey[:])
+				}
+				cond, next := c.equalityCandidateSQLForIndex("", bindings, field, keys, indexKey[:], coverage)
 				predicates = append(predicates, strings.TrimPrefix(cond, " AND "))
 				bindings = next
 			}

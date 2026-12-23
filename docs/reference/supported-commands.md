@@ -3190,6 +3190,11 @@ The ordinary branch can use `_id` or the leading top-level field of a
 visible ordinary index without a sparse, partial or custom collation
 definition. It accepts strings and ObjectIDs in direct equality, `$eq`
 and `$in` when the backend can compare their stored representation safely.
+Ordinary secondary indexes also accept finite BSON integers, doubles and
+Decimal128 values. For example, `{ tags: { $in: ["staff", 42] } }` matches
+an array containing `NumberDecimal("42.00")`. The BSON recheck preserves
+integer precision. Numeric `_id` and nonfinite numeric operands fall back
+to the regular query path when no other branch index is available.
 
 SQLite, PostgreSQL and MySQL can combine up to 32 branches within 512
 predicate parameters. Shared SQL allows up to 10 branches within

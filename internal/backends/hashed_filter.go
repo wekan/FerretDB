@@ -636,9 +636,31 @@ func OrdinaryUnionValues(index IndexInfo, branch *types.Document) (string, []any
 				return "", nil
 			}
 		case types.ObjectID:
+		case int32, int64, float64, types.Decimal128:
+			// Document identity keys do not canonicalize numeric types.
+			if field == "_id" {
+				return "", nil
+			}
+			if n, ok := value.(float64); ok && (math.IsInf(n, 0) || math.IsNaN(n)) {
+				return "", nil
+			}
+			if d, ok := value.(types.Decimal128); ok && (d.IsInf() != 0 || d.IsNaN()) {
+				return "", nil
+			}
 		default:
 			return "", nil
 		}
 	}
 	return field, values
+}
+
+// NumericUnion reports whether any member needs cross-type numeric matching.
+func NumericUnion(values []any) bool {
+	for _, value := range values {
+		switch value.(type) {
+		case int32, int64, float64, types.Decimal128:
+			return true
+		}
+	}
+	return false
 }

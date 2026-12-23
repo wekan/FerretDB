@@ -46,6 +46,14 @@ func hashedWhere(p *metadata.Placeholder, schema string, indexes metadata.Indexe
 			if field == "" {
 				continue
 			}
+			if backends.NumericUnion(terms) {
+				sql, args := hashedPrefixWhere(&next, field, terms)
+				if sql == "" {
+					return "", nil, nil
+				}
+				expr := metadata.IndexFieldExpr(field)
+				return "(" + sql + " OR (" + expr + " >= '[null]'::jsonb AND " + expr + " < '{}'::jsonb))", args, []string{field}
+			}
 			var predicates []string
 			var args []any
 			for _, term := range terms {

@@ -221,6 +221,15 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 					if field == "" {
 						continue
 					}
+					if backends.NumericUnion(terms) {
+						sql, params := hashedPrefixCondition(field, terms)
+						if sql == "" {
+							continue
+						}
+						union = append(union, idx)
+						col := metadata.QuoteIdent(metadata.SafeColumnName(field))
+						return "(" + sql + " OR " + col + " LIKE '[%')", params, []string{field}
+					}
 					in := must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray(terms...))))
 					projected := must.NotFail(types.NewDocument(field, in))
 					if sql, params := indexedNarrowing(projected, map[string]struct{}{field: {}}); sql != "" {

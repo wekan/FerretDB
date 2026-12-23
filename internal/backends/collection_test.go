@@ -874,6 +874,20 @@ func TestHashedDocumentCandidates(t *testing.T) {
 func TestHashUnion(t *testing.T) {
 	t.Parallel()
 	doc := func(k string, v any) *types.Document { return must.NotFail(types.NewDocument(k, v)) }
+	for _, tc := range []struct {
+		field string
+		value any
+	}{
+		{"_id", int64(42)},
+		{"x", math.Inf(1)},
+		{"x", math.NaN()},
+		{"x", doc("$in", must.NotFail(types.NewArray("x", math.Inf(-1))))},
+	} {
+		idx := backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: tc.field}}}
+		field, values := backends.OrdinaryUnionValues(idx, doc(tc.field, tc.value))
+		require.Empty(t, field)
+		require.Nil(t, values)
+	}
 	a, b := doc("x", int32(1)), doc("y", int32(2))
 	filter := doc("$or", must.NotFail(types.NewArray(a, b)))
 	for _, size := range []int{256, 257} {
