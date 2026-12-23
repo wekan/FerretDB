@@ -793,6 +793,8 @@ func normalizeAutomaticISO(s, original string) (string, error) {
 		return s, nil
 	}
 	var date string
+	var issues dateParseIssues
+	var badDay bool
 	switch {
 	case m[2] != "":
 		year, _ := strconv.Atoi(m[1])
@@ -811,18 +813,13 @@ func normalizeAutomaticISO(s, original string) (string, error) {
 		ordinal, _ := strconv.Atoi(m[8])
 		date = m[1] + "-01-" + m[8][1:]
 		if ordinal == 0 || ordinal > 31 {
-			var issues dateParseIssues
+			badDay = ordinal <= 366
 			if ordinal == 0 {
 				issues.add(7, "Unexpected character", s[7])
 			} else if ordinal > 366 {
 				issues.add(6, "Unexpected character", s[6])
 				issues.add(7, "Unexpected character", s[7])
 			}
-			badTime := false
-			if strings.Contains(m[9], ":") {
-				_, badTime = issues.automaticClock(m[9], len(s)-len(m[10])-len(m[9]), &date)
-			}
-			return "", issues.finish(original, len(original)+1, badTime, ordinal <= 366)
 		}
 	case m[4] != "":
 		date = fmt.Sprintf("%s-%02s-%02s", m[1], m[4], m[5])
@@ -832,12 +829,9 @@ func normalizeAutomaticISO(s, original string) (string, error) {
 		if len(m[7]) == 1 || m[6] > "12" || m[7] > "31" {
 			ordinal, _ := strconv.Atoi(m[6] + m[7][:1])
 			if ordinal >= 1 && ordinal <= 366 {
-				var issues dateParseIssues
+				badDay = ordinal > 31
 				if len(m[7]) == 2 {
 					issues.add(7, "Unexpected character", m[7][1])
-				}
-				if err := issues.finish(original, len(original)+1, false, ordinal > 31); err != nil {
-					return "", err
 				}
 				date = fmt.Sprintf("%s-01-%02d", m[1], ordinal)
 				break
@@ -847,28 +841,29 @@ func normalizeAutomaticISO(s, original string) (string, error) {
 		date = m[1] + "-" + m[6] + "-" + m[7]
 	}
 	clock, zone := m[9], m[10]
-	if strings.Contains(clock, ":") {
-		var issues dateParseIssues
-		start := len(s) - len(zone) - len(clock)
-		var badTime bool
-		clock, badTime = issues.automaticClock(clock, start, &date)
-		if badTime || issues.Len() != 0 {
-			_, dayErr := time.Parse("2006-01-02", date)
-			return "", issues.finish(original, len(original)+1, badTime, dayErr != nil)
-		}
-	} else if clock != "" {
-		start := len(s) - len(zone) - len(clock)
+	start := len(s) - len(zone) - len(clock)
+	compact := clock != "" && !strings.Contains(clock, ":")
+	var badTime bool
+	if compact {
 		hasT := s[start-1] != ' '
 		if joined {
 			start--
 		}
-		var issues dateParseIssues
-		var badTime bool
-		clock, badTime = issues.compactClock(clock, start, hasT, &date)
-		_, dayErr := time.Parse("2006-01-02", date)
-		if err := issues.finish(original, len(original)+1, badTime, dayErr != nil); err != nil {
+		// Only a full compact calendar token accepts a single seconds digit.
+		clock, badTime = issues.compactClock(clock, start, hasT, len(m[7]) == 2, &date)
+	} else if clock != "" {
+		clock, badTime = issues.automaticClock(clock, start, &date)
+	}
+	if compact || badDay || badTime || issues.Len() != 0 {
+		if m[8] == "" {
+			_, dayErr := time.Parse("2006-01-02", date)
+			badDay = badDay || dayErr != nil
+		}
+		if err := issues.finish(original, len(original)+1, badTime, badDay); err != nil {
 			return "", err
 		}
+	}
+	if compact {
 		// MongoDB's four-digit automatic clock is ten seconds before
 		// HH:MM:00. Adjust wall time before resolving a zone or offset.
 		if len(clock) == 4 {
@@ -1066,7 +1061,7 @@ func (d *dateParseIssues) repeatedCalendar(clock string, start int) bool {
 // compactClock consumes the longest recognized compact time token.
 // The five-digit token matches HMMSS but is read as HHMM followed by
 // one second digit. A four-digit token needs a separate wall adjustment.
-func (d *dateParseIssues) compactClock(clock string, start int, hasT bool, date *string) (string, bool) {
+func (d *dateParseIssues) compactClock(clock string, start int, hasT, compactCalendar bool, date *string) (string, bool) {
 	if !hasT && d.repeatedCalendar(clock, start) {
 		return "", false
 	}
@@ -1082,7 +1077,7 @@ func (d *dateParseIssues) compactClock(clock string, start int, hasT bool, date 
 	case n >= 6 && two(0) <= 24 && two(2) < 60 && two(4) <= 60:
 		used = 6
 		normalized = digits[:2] + ":" + digits[2:4] + ":" + digits[4:6]
-	case hasT && n >= 5 && two(1) < 60 && two(3) <= 60:
+	case compactCalendar && hasT && n >= 5 && two(1) < 60 && two(3) <= 60:
 		used = 5
 		normalized = digits[:2] + ":" + digits[2:4] + ":0" + digits[4:5]
 	case n >= 4 && two(0) <= 24 && two(2) < 60:
@@ -1107,7 +1102,7 @@ func (d *dateParseIssues) compactClock(clock string, start int, hasT bool, date 
 	if used == 6 && d.repeatedCalendar(rest, start+pos) {
 		return normalized, badTime
 	}
-	if len(rest) >= 4 && (used == 0 || used == 6) && !strings.ContainsAny(rest[:4], ". ") {
+	if len(rest) >= 4 && (used == 0 || used == 6 || !compactCalendar && (used == 1 || used == 2)) && !strings.ContainsAny(rest[:4], ". ") {
 		if used == 6 && len(rest) >= 6 && rest[:2] <= "24" && rest[2:4] <= "59" && rest[4:6] <= "60" {
 			d.add(start+pos, "Double time specification", rest[0])
 			pos += 6

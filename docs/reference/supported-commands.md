@@ -3487,7 +3487,17 @@ shows how the shared parser interprets these inputs in UTC.
 | `20240101T0000Z` | December 31, 2023 at 23:59:50 |
 | `20240101T1234+02:00` | January 1, 2024 at 10:33:50 |
 | `20240101T12345Z` | January 1, 2024 at 12:34:05 |
+| `2024-01-01T12345` | Conversion error at the final digit |
+| `2024-001T25000` | January 1, 5000 at 02:00:00 |
+| `2024-01-01T236000` | January 1, 6000 at 23:00:00 |
 | `2024031T010000` | January 31, 2024 at 01:00:00 |
+
+A five-digit clock such as `T12345` can supply a single seconds digit
+after `YYYYMMDD`. After a hyphenated calendar date, week date or ordinal
+date, the parser reads `1234` and flags the extra `5`. If only the hour
+fits, four remaining digits can replace the year. Invalid ordinal dates
+retain clock diagnostics in validation errors. For example,
+`2024-366T240000` reports the invalid time before the invalid date.
 
 After an eight-digit date, `$toDate`, `$convert` and `$dateFromString`
 recognize a four- or six-digit clock without a separator. A four-digit

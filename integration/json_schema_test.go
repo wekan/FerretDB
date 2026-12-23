@@ -1667,6 +1667,16 @@ func TestExpressionOrdinalDates(t *testing.T) {
 	ctx, c := setup.Setup(t)
 	check := conversionValidator(t, ctx, c)
 	for _, tc := range []struct{ input, message string }{
+		{"2024-032T256100", "14: Unexpected character '0'; 16: The parsed date was invalid '\x00'"},
+		{"2024032T256100", "13: Unexpected character '0'; 15: The parsed date was invalid '\x00'"},
+		{"2024-366T240000", "16: The parsed time was invalid '\x00'; 16: The parsed date was invalid '\x00'"},
+		{"2024-000T235960", "7: Unexpected character '0'; 16: The parsed time was invalid '\x00'; 16: The parsed date was invalid '\x00'"},
+		{"2024-367T250000", "6: Unexpected character '6'; 7: Unexpected character '7'; 14: Unexpected character '0'"},
+		{"2024-032T12345Z", "13: Unexpected character '5'; 16: The parsed date was invalid '\x00'"},
+		{"2024-032 999999", "13: Unexpected character '9'; 14: Unexpected character '9'; 16: The parsed date was invalid '\x00'"},
+		{"2024060T25:00Z", "9: Double time specification '5'; 15: The parsed date was invalid '\x00'"},
+		{"2024-01-01T12345", "15: Unexpected character '5'"},
+		{"2024-W01-1T12345", "15: Unexpected character '5'"},
 		{"2024-000", "7: Unexpected character '0'; 9: The parsed date was invalid '\x00'"},
 		{"2024-032T25:00Z", "10: Double time specification '5'; 16: The parsed date was invalid '\x00'"},
 		{"2024-032", "9: The parsed date was invalid '\x00'"},

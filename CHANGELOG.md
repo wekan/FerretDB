@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Report compact clock and ordinal date errors together in MongoDB
+  order for both `YYYYDDD` and `YYYY-DDD`. Distinguish five-digit clocks
+  following compact calendar dates from those following week, ordinal
+  and hyphenated calendar dates. Cover trailing year tokens in automatic
+  date conversion.
+
 - Support automatic `YYYY-DDD` dates in `$dateFromString`, `$toDate` and
   `$convert`. Match MongoDB 8 and 9 for January days, UTC offsets and
   validation details when a date and its colon-separated clock both fail.
