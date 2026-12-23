@@ -38,7 +38,7 @@ type IndexProjection struct {
 	spatial    bool
 	bounds     *indexbounds.Bounds
 	reverse    bool
-	matches    func([]any) bool
+	matches    indexbounds.KeyPredicate
 	branches   []projectionBranch
 	candidates [][]projectionBranch
 	competing  []projectionBranch
@@ -493,9 +493,14 @@ type boundField struct {
 	scope elementScope
 }
 
+func (scope elementScope) child(field string) string {
+	child, _, _ := strings.Cut(strings.TrimPrefix(field, scope.path+"."), ".")
+	return child
+}
+
 func (seen boundScopes) add(field string, scope elementScope) bool {
 	root, _, _ := strings.Cut(field, ".")
-	child, _, _ := strings.Cut(strings.TrimPrefix(field, scope.path+"."), ".")
+	child := scope.child(field)
 	for _, prior := range seen[root] {
 		if scope.clause == nil || scope.nested || prior.scope != scope || prior.child == child {
 			return false
@@ -508,10 +513,17 @@ func (seen boundScopes) add(field string, scope elementScope) bool {
 // Compound bounds on siblings of a multikey path require a shared
 // $elemMatch. Otherwise separate array elements may satisfy the filter.
 func indexPredicate(keys []backends.IndexKeyPair, filter *types.Document) func([]any) bool {
-	return projectionPredicate(keys, filter, nil, false)
+	return projectionPredicate(keys, filter, nil, false).For(nil)
 }
 
-func projectionPredicate(keys []backends.IndexKeyPair, filter *types.Document, p *FindParams, mismatch bool) func([]any) bool {
+func projectionPredicate(keys []backends.IndexKeyPair, filter *types.Document, p *FindParams, mismatch bool) indexbounds.KeyPredicate {
+	type splitRange struct {
+		pos   int
+		path  []string
+		depth int
+		test  *types.Document
+	}
+	var ranges []splitRange
 	var tests []*types.Document
 	roots := make(boundScopes)
 	for _, key := range keys {
@@ -525,6 +537,27 @@ func projectionPredicate(keys []backends.IndexKeyPair, filter *types.Document, p
 				tests = append(tests, union)
 			}
 			break
+		}
+		// A dotted condition inside an object match may cross a second
+		// array. Only split its endpoints if that array actually exists.
+		if expr, ok := v.(*types.Document); ok && scope.clause != nil && !scope.nested && key.Field != scope.path && expr.Len() == 2 && profileRangeExpression(expr) {
+			pos := len(tests)
+			ops := []string{"$lt", "$lte"}
+			// Prefer a forward lower-bound seek when the next component
+			// constrains a different child of the same outer element.
+			if pos == 0 && !key.Descending && len(keys) > 1 {
+				next, other := keyCondition(filter, keys[1].Field)
+				if next != nil && other == scope && scope.child(keys[1].Field) != scope.child(key.Field) {
+					ops = []string{"$gt", "$gte"}
+				}
+			}
+			for _, op := range ops {
+				if value := indexCondition(expr, op); value != nil {
+					test := must.NotFail(types.NewDocument("v", must.NotFail(types.NewDocument(op, value))))
+					ranges = append(ranges, splitRange{pos, strings.Split(key.Field, "."), strings.Count(scope.path, ".") + 1, test})
+					break
+				}
+			}
 		}
 		if expr, ok := v.(*types.Document); ok && expr.Len() > 1 && (scope.clause == nil || (scope.nested && profileRangeExpression(expr))) {
 			// Separate elements can satisfy unscoped bounds. MongoDB also
@@ -559,28 +592,76 @@ func projectionPredicate(keys []backends.IndexKeyPair, filter *types.Document, p
 	if len(tests) == 0 {
 		return nil
 	}
-	return func(values []any) bool {
-		if len(values) < len(tests) {
-			return false
-		}
-		for i, test := range tests {
-			if test == nil {
-				continue
-			}
-			if checks != nil && checks[i] != nil {
-				text, ok := values[i].(string)
-				if !ok || !checks[i](text) {
-					return false
-				}
-				continue
-			}
-			ok, err := FilterDocument(must.NotFail(types.NewDocument("v", values[i])), test)
-			if err != nil || !ok {
+	compile := func(tests []*types.Document, checks []func(string) bool) func([]any) bool {
+		return func(values []any) bool {
+			if len(values) < len(tests) {
 				return false
 			}
+			for i, test := range tests {
+				if test == nil {
+					continue
+				}
+				if checks != nil && checks[i] != nil {
+					text, ok := values[i].(string)
+					if !ok || !checks[i](text) {
+						return false
+					}
+					continue
+				}
+				ok, err := FilterDocument(must.NotFail(types.NewDocument("v", values[i])), test)
+				if err != nil || !ok {
+					return false
+				}
+			}
+			return true
 		}
-		return true
 	}
+	normal := compile(tests, checks)
+	return func(doc *types.Document) func([]any) bool {
+		var selected []*types.Document
+		var locale []func(string) bool
+		for _, r := range ranges {
+			if r.pos >= len(tests) || !arrayBelowScope(doc, r.path, r.depth) {
+				continue
+			}
+			if selected == nil {
+				selected = slices.Clone(tests)
+				locale = slices.Clone(checks)
+			}
+			selected[r.pos] = r.test
+			if locale != nil && locale[r.pos] != nil {
+				v, _ := r.test.Get("v")
+				locale[r.pos], _ = p.localeIndexCondition(v)
+			}
+		}
+		if selected == nil {
+			return normal
+		}
+		return compile(selected, locale)
+	}
+}
+
+// Arrays up to and including the matched path belong to the outer
+// object match. Only a further array can separate the range endpoints.
+func arrayBelowScope(value any, path []string, depth int) bool {
+	switch v := value.(type) {
+	case *types.Array:
+		if depth < 0 {
+			return true
+		}
+		for i := 0; i < v.Len(); i++ {
+			item, _ := v.Get(i)
+			if arrayBelowScope(item, path, depth) {
+				return true
+			}
+		}
+	case *types.Document:
+		if v != nil && len(path) > 0 {
+			child, _ := v.Get(path[0])
+			return arrayBelowScope(child, path[1:], depth-1)
+		}
+	}
+	return false
 }
 
 func indexSortDirection(keys []backends.IndexKeyPair, sort *types.Document) (bool, bool) {
@@ -658,7 +739,7 @@ func trialScores(ctx context.Context, coll backends.Collection, qp *backends.Que
 				if match {
 					cost := 1
 					if scan := branch.plan; scan != nil && scan.bounds != nil {
-						cost, err = scan.bounds.TrialKeyCount(ctx, doc, scan.matches)
+						cost, err = scan.bounds.TrialKeyCount(ctx, doc, scan.matches.For(doc))
 						if err != nil {
 							return nil, err
 						}
@@ -727,6 +808,12 @@ func (branch *projectionBranch) resolve(ctx context.Context, coll backends.Colle
 		branch.name = name
 	}
 	return err
+}
+
+// SingleScan reports whether storage sees the full query before projection.
+// Union readers instead count each branch before document deduplication.
+func (plan *IndexProjection) SingleScan() bool {
+	return plan == nil || (plan.bounds != nil && !plan.spatial && len(plan.branches) == 0)
 }
 
 // MeasureUnionKeys attaches a batch counter to the selected scans after
@@ -852,7 +939,7 @@ func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *bac
 			}
 			// Count before suppressing documents seen through an earlier index.
 			if plan.recordKeys != nil {
-				n, countErr := branch.plan.bounds.DistinctKeyCount(ctx, doc, branch.plan.matches)
+				n, countErr := branch.plan.bounds.DistinctKeyCount(ctx, doc, branch.plan.matches.For(doc))
 				plan.recordKeys(n, countErr)
 				if countErr != nil {
 					plan.recordKeys = nil
@@ -911,7 +998,7 @@ func projectedIndexKey(ctx context.Context, doc *types.Document) (*types.Documen
 		}
 		lookup = lookup.branches[pos].plan
 	}
-	return lookup.bounds.ProjectionKey(doc, lookup.reverse, lookup.matches)
+	return lookup.bounds.ProjectionKey(doc, lookup.reverse, lookup.matches.For(doc))
 }
 
 // ReturnKeyIterator replaces each matching document with its scan key.
@@ -1224,15 +1311,15 @@ func compileProfileFactor(filter *types.Document, index *backends.IndexInfo, lea
 	return result
 }
 
-func (f *profileFactor) matches(values, tmp []any, active []bool) bool {
+func (f *profileFactor) matches(values, tmp []any, active []func([]any) bool) bool {
 	if f.leaf != nil {
-		if !active[f.slot] {
+		if active[f.slot] == nil {
 			return false
 		}
 		for j, pos := range f.positions {
 			tmp[j] = values[pos]
 		}
-		return f.leaf.plan.matches(tmp[:len(f.positions)])
+		return active[f.slot](tmp[:len(f.positions)])
 	}
 	for _, child := range f.children {
 		if child.matches(values, tmp, active) == f.union {
@@ -1283,7 +1370,7 @@ func factoredKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []stri
 				return 0, errors.New("cannot intersect multikey profile bounds")
 			}
 		}
-		active := make([]bool, len(leaves))
+		active := make([]func([]any) bool, len(leaves))
 		for i, leaf := range leaves {
 			if err := ctx.Err(); err != nil {
 				return 0, err
@@ -1292,7 +1379,9 @@ func factoredKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []stri
 			if err != nil {
 				return 0, err
 			}
-			active[i] = ok
+			if ok {
+				active[i] = leaf.plan.matches.For(doc)
+			}
 		}
 		tmp := make([]any, len(index.Key))
 		return base.plan.bounds.DistinctKeyCount(ctx, doc, func(values []any) bool {
@@ -1618,15 +1707,19 @@ func FindKeyCounter(p *FindParams, index *backends.IndexInfo, decoded []string) 
 			if err != nil || !ok {
 				return 0, err
 			}
-			return branches[0].plan.bounds.DistinctKeyCount(ctx, doc, branches[0].plan.matches)
+			return branches[0].plan.bounds.DistinctKeyCount(ctx, doc, branches[0].plan.matches.For(doc))
 		}
 		active, err := activeProfileBranches(ctx, doc, branches)
 		if err != nil || len(active) == 0 {
 			return 0, err
 		}
+		predicates := make([]func([]any) bool, len(active))
+		for i, branch := range active {
+			predicates[i] = branch.plan.matches.For(doc)
+		}
 		return branches[0].plan.bounds.DistinctKeyCount(ctx, doc, func(values []any) bool {
-			for _, branch := range active {
-				if branch.plan.matches == nil || branch.plan.matches(values) {
+			for _, matches := range predicates {
+				if matches == nil || matches(values) {
 					return true
 				}
 			}

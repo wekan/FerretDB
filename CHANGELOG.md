@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Handle dotted ranges inside an outer `$elemMatch` when different
+  inner array elements satisfy each endpoint. Keep both bounds on
+  scalar paths. Use the same key selection for ordinary index ordering,
+  key projections and profiler counts. Report `keysExamined` for
+  measurable single-index queries that project index keys.
+
 - Match MongoDB 8.0.40 range scans on ascending and descending indexes
   starting with a nested array quantity. Nested object `$elemMatch`
   scans use the upper bound while direct inner array matches use

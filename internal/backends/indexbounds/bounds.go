@@ -344,7 +344,7 @@ func (b *Bounds) Wrap(ctx context.Context, source types.DocumentsIterator, order
 	if b == nil {
 		return source
 	}
-	matches, _ := ctx.Value(predicateContextKey{}).(func([]any) bool)
+	matches, _ := ctx.Value(predicateContextKey{}).(KeyPredicate)
 	bounded := &boundedIndexIterator{DocumentsIterator: source, bounds: b, matches: matches}
 	if !ordered {
 		return bounded
@@ -387,7 +387,7 @@ func (b *Bounds) documentKey(doc *types.Document, firstInOrder bool) ([]any, err
 type boundedIndexIterator struct {
 	types.DocumentsIterator
 	bounds  *Bounds
-	matches func([]any) bool
+	matches KeyPredicate
 }
 
 func (it *boundedIndexIterator) Next() (struct{}, *types.Document, error) {
@@ -412,7 +412,7 @@ func (it *boundedIndexIterator) nextMatch(firstInOrder bool) (*types.Document, [
 		}
 		var key []any
 		if firstInOrder && it.matches != nil {
-			key, err = it.bounds.preferredKey(doc, false, it.matches)
+			key, err = it.bounds.preferredKey(doc, false, it.matches.For(doc))
 		} else {
 			key, err = it.bounds.documentKey(doc, firstInOrder)
 		}
@@ -536,9 +536,20 @@ func (it *orderedBoundsIterator) clear() {
 
 type predicateContextKey struct{}
 
+// KeyPredicate selects tuple bounds once per document before array expansion.
+type KeyPredicate func(*types.Document) func([]any) bool
+
+// For returns the unbounded predicate for a scan without key conditions.
+func (p KeyPredicate) For(doc *types.Document) func([]any) bool {
+	if p == nil {
+		return nil
+	}
+	return p(doc)
+}
+
 // WithKeyPredicate lets ordered scans use the same matching tuple as the
 // projection. Document filtering remains the responsibility of the caller.
-func WithKeyPredicate(ctx context.Context, matches func([]any) bool) context.Context {
+func WithKeyPredicate(ctx context.Context, matches KeyPredicate) context.Context {
 	return context.WithValue(ctx, predicateContextKey{}, matches)
 }
 

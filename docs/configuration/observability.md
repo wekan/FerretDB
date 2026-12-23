@@ -912,6 +912,19 @@ reports.items.findOne({ _id: "item-42" })
 reports.runCommand({ profile: 0, filter: "unset" })
 ```
 
+A single ordinary index scan with `returnKey` or `$meta: "indexKey"`
+reports `keysExamined` under the same conditions as a regular find.
+The count uses the source document before projection.
+
+For a dotted range inside an outer `$elemMatch`, FerretDB checks each
+source document for an array below the matched path. Scalar fields
+retain both bounds. For an inner array, FerretDB uses the lower bound
+when the range leads an ascending index and the next field constrains
+a different child of the same matched object. Otherwise it uses the
+upper bound. This deterministic choice matches the tested MongoDB
+8.0.40 examples. MongoDB can choose another plan based on the data
+and can use multikey information from other documents in the collection.
+
 When `returnKey` or `$meta: "indexKey"` selects separate indexes for
 `$or` branches, the profiler lists the selected indexes in scan order.
 For example, `IXSCAN { a: 1 }, IXSCAN { b: 1 }` appears on the initial

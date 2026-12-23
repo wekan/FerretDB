@@ -3388,4 +3388,36 @@ func TestProfilerOuterInnerKeys(t *testing.T) {
 		require.NoError(t, c.FindOne(ctx, filter, options.FindOne().SetHint(tc.index).SetReturnKey(true)).Decode(&key))
 		require.Equal(t, bson.M{"orders.zone": tc.zone, "orders.items.code": tc.code, "orders.items.qty": tc.qty}, key)
 	}
+
+	// No item in this order meets both comparisons on its own.
+	_, err = c.UpdateOne(ctx, bson.M{}, bson.M{"$set": bson.M{"orders": bson.A{
+		bson.M{"zone": "east", "items": bson.A{item("a", 3)}},
+		bson.M{"zone": "west", "items": bson.A{item("a", 1), item("b", 5)}},
+	}}})
+	require.NoError(t, err)
+	require.ErrorIs(t, c.FindOne(ctx, bson.M{"orders": bson.M{"$elemMatch": ranged}}).Err(), mongo.ErrNoDocuments)
+	filter := bson.M{"orders": bson.M{"$elemMatch": bson.M{"zone": "west", "items.code": "b", "items.qty": bson.M{"$gte": 3, "$lt": 5}}}}
+	for _, tc := range []struct {
+		index, code string
+		qty         int32
+	}{
+		{"by_qty", "b", 5}, {"descending", "a", 1}, {"zone_descending", "a", 1},
+	} {
+		opts := options.FindOne().SetHint(tc.index)
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+		var key bson.M
+		require.NoError(t, c.FindOne(ctx, filter, opts.SetReturnKey(true)).Decode(&key))
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+		want := bson.M{"orders.zone": "west", "orders.items.code": tc.code, "orders.items.qty": tc.qty}
+		require.Equal(t, want, key, tc.index)
+		logs := db.Collection("system.profile")
+		var row bson.M
+		require.NoError(t, logs.FindOne(ctx, bson.M{"op": "query"}).Decode(&row))
+		require.EqualValues(t, 1, row["keysExamined"], "%v", row)
+		require.NoError(t, logs.Drop(ctx))
+		var result bson.M
+		proj := bson.M{"_id": 0, "key": bson.M{"$meta": "indexKey"}}
+		require.NoError(t, c.FindOne(ctx, filter, options.FindOne().SetHint(tc.index).SetProjection(proj)).Decode(&result))
+		require.Equal(t, want, result["key"])
+	}
 }

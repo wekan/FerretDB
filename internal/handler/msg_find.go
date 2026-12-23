@@ -217,7 +217,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 			measuredKeys = &connCtx.Value(profileReadKey{}).(*profileRead).batchKeys
 		}
 	}
-	if reads != nil && !params.Tailable && lookup == nil && near == nil && reads.plan.Summary != "" {
+	if reads != nil && !params.Tailable && lookup.SingleScan() && near == nil && reads.plan.Summary != "" {
 		measured := *params
 		if qp.Min.Len() != 0 || qp.Max.Len() != 0 {
 			// Count every key in the explicit interval, before makeFindIter

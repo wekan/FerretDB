@@ -640,3 +640,25 @@ func TestProfileFindKeysNestedElements(t *testing.T) {
 	require.True(t, indexPredicate(idx.Key, separate)([]any{"a", int32(1)}))
 	require.Nil(t, FindKeyCounter(&FindParams{Filter: separate}, idx, nil))
 }
+
+func TestProfileFindKeysDottedRange(t *testing.T) {
+	doc := func(kv ...any) *types.Document { return must.NotFail(types.NewDocument(kv...)) }
+	arr := func(v ...any) *types.Array { return must.NotFail(types.NewArray(v...)) }
+	quantity := func(n int32) *types.Document { return doc("qty", n) }
+	order := func(items any) *types.Document { return doc("zone", "west", "items", items) }
+	r := doc("$lte", int32(4), "$gt", int32(2))
+	filter := doc("orders", doc("$elemMatch", doc("zone", "west", "items.qty", r)))
+	split := doc("orders", arr(order(arr(quantity(1), quantity(5)))))
+	scalar := doc("orders", arr(order(quantity(1)), order(quantity(3)), order(quantity(5))))
+	zone := backends.IndexKeyPair{Field: "orders.zone"}
+	qty := backends.IndexKeyPair{Field: "orders.items.qty"}
+	for _, keys := range [][]backends.IndexKeyPair{{zone, qty}, {qty, zone}} {
+		counter := FindKeyCounter(&FindParams{Filter: filter}, &backends.IndexInfo{Key: keys}, nil)
+		require.NotNil(t, counter)
+		for _, row := range []*types.Document{split, scalar, split} {
+			n, err := counter(t.Context(), row)
+			require.NoError(t, err)
+			require.Equal(t, 1, n)
+		}
+	}
+}

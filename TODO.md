@@ -102,8 +102,8 @@ newest push, and the platforms each test image publishes from its registry.
   Handle MySQL choosing only the ordinary prefix index for a mixed union
   when a separate hash predicate can discard rows inside storage.
   Resolve multikey bounds for independent union groups that share
-  array paths. Verify endpoint selection for dotted ranges inside a single outer `$elemMatch`.
-  MongoDB can choose different endpoints for different index orders.
+  array paths. Investigate collection-wide multikey path metadata for
+  mixed scalar and array documents and cost-based range selection.
   Verify automatic hash plans on remote shared SQL services.
   Measure keys discarded by SQL filters when storage statistics permit.
   Investigate MongoDB interval boundary counts beyond logical hits for

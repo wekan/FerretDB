@@ -1404,6 +1404,23 @@ array such as `groups.items`, put `$elemMatch` on `groups.items` to
 combine bounds for `groups.items.sku` and `groups.items.price`.
 An outer match on `groups` alone leaves the inner elements independent.
 
+For example, the following query matches a western order with two
+items of quantities 1 and 5. The first item satisfies `$lt` and the
+second satisfies `$gte`. The indicated index returns the key for 5.
+Putting `$elemMatch` on `items` inside the order instead requires one
+item to satisfy both comparisons and excludes this order.
+
+```javascript
+db.runCommand({
+  find: "orders",
+  filter: { orders: { $elemMatch: {
+    zone: "west", "items.qty": { $gte: 3, $lt: 5 }
+  } } },
+  hint: { "orders.items.qty": 1, "orders.zone": 1 },
+  returnKey: true
+})
+```
+
 Nesting two object matches also requires a single matching item. The
 scan can have broader bounds. In the following query, the scan bounds
 only the SKU. If the matching document has both `(1, 2)` and `(1, 4)`
