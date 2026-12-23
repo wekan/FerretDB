@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support scoped `find` privileges on custom SCRAM roles for document
+  reads, counts, distinct values, read-only aggregations and read explains.
+  Recheck access to every source collection, including nested joins,
+  before returning another cursor batch.
+
 - Support collection and database `killAnyCursor` privileges on custom
   SCRAM roles. Apply inherited grants and revocations to open cursors
   without authorizing document reads or crossing transaction boundaries.

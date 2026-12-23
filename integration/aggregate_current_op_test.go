@@ -808,6 +808,48 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, current())
 		denied(sessions())
 	}
+	t.Run("ScopedFind", func(t *testing.T) {
+		primary, foreign := "daily", "products"
+		_, err := db.Collection(primary).InsertMany(ctx, []any{bson.M{"v": 1}, bson.M{"v": 2}})
+		require.NoError(t, err)
+		defer db.Collection(primary).Drop(ctx)
+		reader := client.Database(db.Name())
+		edit := func(cmd, coll string) {
+			privilege := bson.M{"resource": bson.M{"db": db.Name(), "collection": coll}, "actions": bson.A{"find"}}
+			require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{privilege}}}).Err())
+		}
+		edit("grantPrivilegesToRole", primary)
+		defer edit("revokePrivilegesFromRole", primary)
+		for _, cmd := range []bson.D{{{"find", primary}}, {{"count", primary}}, {{"distinct", primary}, {"key", "v"}}, {{"explain", bson.D{{"find", primary}}}}} {
+			require.NoError(t, reader.RunCommand(ctx, cmd).Err())
+		}
+		denied(reader.RunCommand(ctx, bson.D{{"find", foreign}}).Err())
+		denied(reader.RunCommand(ctx, bson.D{{"delete", primary}, {"deletes", bson.A{bson.M{"q": bson.M{}, "limit": 1}}}}).Err())
+		aggregate := func(stage bson.M) bson.D {
+			return bson.D{{"aggregate", primary}, {"pipeline", bson.A{stage}}, {"cursor", bson.M{"batchSize": 0}}}
+		}
+		denied(reader.RunCommand(ctx, aggregate(bson.M{"$indexStats": bson.M{}})).Err())
+		nested := aggregate(bson.M{"$facet": bson.M{"branch": bson.A{bson.M{"$unionWith": foreign}}}})
+		denied(reader.RunCommand(ctx, nested).Err())
+		denied(reader.RunCommand(ctx, bson.D{{"explain", nested}}).Err())
+		edit("grantPrivilegesToRole", foreign)
+		var result struct{ Cursor struct{ ID int64 } }
+		require.NoError(t, reader.RunCommand(ctx, nested).Decode(&result))
+		require.NotZero(t, result.Cursor.ID)
+		more := bson.D{{"getMore", result.Cursor.ID}, {"collection", primary}}
+		edit("revokePrivilegesFromRole", foreign)
+		denied(reader.RunCommand(ctx, more).Err())
+		edit("grantPrivilegesToRole", foreign)
+		defer edit("revokePrivilegesFromRole", foreign)
+		require.NoError(t, reader.RunCommand(ctx, more).Err())
+		require.NoError(t, reader.RunCommand(ctx, bson.D{{"find", primary}, {"batchSize", 1}}).Decode(&result))
+		require.NotZero(t, result.Cursor.ID)
+		more[0].Value = result.Cursor.ID
+		edit("revokePrivilegesFromRole", primary)
+		denied(reader.RunCommand(ctx, more).Err())
+		edit("grantPrivilegesToRole", primary)
+		require.NoError(t, reader.RunCommand(ctx, more).Err())
+	})
 	t.Run("DropDatabaseRoles", func(t *testing.T) {
 		target := "role_scope_" + primitive.NewObjectID().Hex()
 		grant := bson.M{"role": "read", "db": target}

@@ -80,8 +80,7 @@ func walkPipelineSources(ctx context.Context, pipeline *types.Array, visit func(
 	return nil
 }
 
-// Local grants cover the command database. Foreign reads use that same
-// database, so getMore rechecks the grant for every branch on each batch.
+// System namespaces remain restricted even with a database-wide read grant.
 func authorizeReadSources(ctx context.Context, command *types.Document) error {
 	if !common.HasLocalRoleRestrictions(ctx) || diagnosticPipeline(command) {
 		return nil
@@ -101,4 +100,87 @@ func authorizeReadSources(ctx context.Context, command *types.Document) error {
 	raw, _ := command.Get("pipeline")
 	pipeline, _ := raw.(*types.Array)
 	return walkPipelineSources(ctx, pipeline, check)
+}
+
+// scopedPipelineSources returns nil for pipelines requiring more than find.
+// Preserve a non-nil empty slice for ordinary single-collection pipelines.
+func scopedPipelineSources(ctx context.Context, pipeline *types.Array) []string {
+	sources := []string{}
+	allowed := true
+	err := walkPipelineSources(ctx, pipeline, func(stage, collection string) error {
+		switch stage {
+		case "$lookup", "$graphLookup", "$unionWith":
+			sources = append(sources, collection)
+		case "$facet", "$rankFusion", "$scoreFusion", "$match", "$bucket", "$bucketAuto", "$geoNear", "$vectorSearch",
+			"$search", "$searchMeta", "$sort", "$skip", "$limit", "$count", "$densify", "$unset", "$unwind", "$sample",
+			"$project", "$set", "$addFields", "$sortByCount", "$fill", "$replaceRoot", "$replaceWith", "$score", "$redact",
+			"$documents", "$setWindowFields", "$group":
+		default:
+			allowed = false
+		}
+		return nil
+	})
+	if err != nil || !allowed {
+		return nil
+	}
+	return sources
+}
+
+// hasScopedRead uses the outer command database even for explain.
+func (h *Handler) hasScopedRead(ctx context.Context, db string, doc *types.Document) bool {
+	explain := doc.Command() == "explain"
+	if explain {
+		raw, _ := doc.Get("explain")
+		doc, _ = raw.(*types.Document)
+		if doc.Len() == 0 {
+			return false
+		}
+	}
+	canRead := func(coll string) bool {
+		return coll != "" && !strings.HasPrefix(coll, "system.") && !strings.HasPrefix(coll, "$") && common.HasCollectionAction(ctx, db, coll, "find")
+	}
+	name := doc.Command()
+	raw, _ := doc.Get(name)
+	coll, _ := raw.(string)
+	var sources []string
+	switch name {
+	case "find", "count", "distinct":
+		return canRead(coll)
+	case "aggregate":
+		if !canRead(coll) {
+			return false
+		}
+		value, _ := doc.Get("pipeline")
+		pipeline, ok := value.(*types.Array)
+		if !ok {
+			return false
+		}
+		sources = scopedPipelineSources(ctx, pipeline)
+	case "getMore":
+		id, ok := raw.(int64)
+		if !ok || explain {
+			return false
+		}
+		value, _ := doc.Get("collection")
+		coll, _ = value.(string)
+		c := h.cursors.Get(id)
+		if c == nil || c.DB != db || c.Collection != coll || !canRead(coll) {
+			return false
+		}
+		if c.Origin == "find" {
+			return true
+		}
+		if c.Origin != "aggregate" {
+			return false
+		}
+		sources = c.ReadSources
+	default:
+		return false
+	}
+	for _, source := range sources {
+		if !canRead(source) {
+			return false
+		}
+	}
+	return sources != nil
 }

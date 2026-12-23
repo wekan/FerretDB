@@ -1648,7 +1648,8 @@ The check covers `explain` and nested pipelines, including branches of
 Documents in literal expressions do not count as stages.
 
 These joins read from the same database. Each `getMore` checks the current
-database-wide read grant. After revocation, the cursor owner can still
+database-wide read grant or the `find` grants for all source collections.
+After revocation, the cursor owner can still
 release the cursor with `killCursors`.
 
 Local SCRAM accounts with `hostManager` or `clusterAdmin` on `admin`
@@ -1701,7 +1702,7 @@ The setup account's implicit access is outside the grant list.
 Built-in roles have no inherited authentication restrictions.
 
 Coverage is partial. Administrative operations and system namespaces have
-additional restrictions. Direct data privileges beyond `killAnyCursor`
+additional restrictions. Direct data privileges beyond `find` and `killAnyCursor`
 and complete command and cursor authorization remain unsupported.
 Do not use these checks as a tenant security boundary.
 
@@ -2049,6 +2050,35 @@ cluster privileges. Other databases reject those grants with error 49.
 FerretDB rejects role definitions on `local` and `$external`. The same
 address restrictions and inheritance checks apply to application roles.
 
+#### Scoped reads
+
+To let an existing local SCRAM user read one collection, run these
+commands as the setup account.
+
+```javascript
+const reports = db.getSiblingDB("reports")
+const dailyRead = {
+  resource: { db: "reports", collection: "daily" },
+  actions: ["find"]
+}
+reports.runCommand({ createRole: "dailyReader", roles: [], privileges: [dailyRead] })
+reports.runCommand({ grantRolesToUser: "analyst", roles: ["dailyReader"] })
+```
+
+The analyst can run `find`, `count`, `distinct`, read-only aggregations
+and supported read explains on `reports.daily`. A join with `products`
+requires a second grant for `reports.products`, even inside a `$facet`
+branch. Each `getMore` checks the current grants again. To revoke access
+while the analyst is connected, run the following as the setup account.
+
+```javascript
+reports.runCommand({ revokePrivilegesFromRole: "dailyReader", privileges: [dailyRead] })
+```
+
+Other roles may still grant access. Scoped reads alone exclude system
+collections, change streams, diagnostic stages, catalog commands and
+writes including `$out` and `$merge`.
+
 #### Scoped cursor cancellation
 
 Use `killAnyCursor` on a collection resource to let an operator close
@@ -2142,7 +2172,7 @@ cleanup and definition deletion are separate writes.
 | Command                    | Argument                     | Status | Comments                                                  |
 | -------------------------- | ---------------------------- | ------ | --------------------------------------------------------- |
 | `createRole`               |                              | ⚠️     | Create a local SCRAM role |
-|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `killAnyCursor` |
+|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `find` and `killAnyCursor` |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
@@ -2154,7 +2184,7 @@ cleanup and definition deletion are separate writes.
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantPrivilegesToRole`    |                              | ⚠️     | Local custom roles |
-|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `killAnyCursor` |
+|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `find` and `killAnyCursor` |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `grantRolesToRole`         |                              | ⚠️     | Local SCRAM roles |
@@ -2163,7 +2193,7 @@ cleanup and definition deletion are separate writes.
 |                            | `comment`                    | ⚠️     |                                                           |
 | `invalidateUserCache`      |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1533) |
 | `revokePrivilegesFromRole` |                              | ⚠️     | Local custom roles |
-|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `killAnyCursor` |
+|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `find` and `killAnyCursor` |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `revokeRolesFromRole`      |                              | ⚠️     | Local SCRAM roles |
@@ -2176,7 +2206,7 @@ cleanup and definition deletion are separate writes.
 |                            | `showBuiltinRoles`           | ✅     | Lists supported built-ins for rolesInfo: 1                |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `updateRole`               |                              | ⚠️     | Replace parents, privileges or address rules |
-|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `killAnyCursor` |
+|                            | `privileges`                 | ⚠️     | Cluster actions and scoped `find` and `killAnyCursor` |
 |                            | `roles`                      | ⚠️     | Supported built-ins and custom roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |

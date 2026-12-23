@@ -572,8 +572,17 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	if (maintenance || adminOnly) && common.HasDatabaseAdmin(ctx, target) {
 		return ctx, nil
 	}
-	if adminOnly || !common.HasDatabaseRole(ctx, target, write) {
-		return deny()
+	if !adminOnly && common.HasDatabaseRole(ctx, target, write) {
+		return ctx, nil
 	}
-	return ctx, nil
+	if !write && !maintenance && !adminOnly {
+		doc, err := opMsgDocument(msg)
+		if err != nil {
+			return nil, err
+		}
+		if h.hasScopedRead(ctx, target, doc) {
+			return ctx, nil
+		}
+	}
+	return deny()
 }

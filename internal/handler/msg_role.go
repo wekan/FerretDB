@@ -88,7 +88,7 @@ func applyRolePrivileges(doc *types.Document, db, cmd string, role common.Custom
 		actions := make([]string, 0, names.Len())
 		for j := range names.Len() {
 			action, _ := must.NotFail(names.Get(j)).(string)
-			if cluster == true && !common.SupportedClusterAction(action) || cluster != true && action != "killAnyCursor" {
+			if cluster == true && !common.SupportedClusterAction(action) || cluster != true && action != "killAnyCursor" && action != "find" {
 				return role, roleError("Unsupported action for resource")
 			}
 			actions = append(actions, action)

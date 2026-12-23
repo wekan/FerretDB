@@ -138,10 +138,11 @@ type NewParams struct {
 
 	// those fields are used for limited authorization checks
 	// before we implement proper authz and/or sessions
-	DB         string
-	Collection string
-	Owner      conninfo.Principal
-	Origin     string
+	DB          string
+	Collection  string
+	Owner       conninfo.Principal
+	Origin      string
+	ReadSources []string // Collections required to continue a read-only aggregate.
 
 	Type            Type
 	ShowRecordID    bool

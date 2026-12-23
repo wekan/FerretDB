@@ -237,6 +237,10 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			return nil, err
 		}
 	}
+	var sources []string
+	if common.HasLocalRoleRestrictions(connCtx) {
+		sources = scopedPipelineSources(connCtx, pipeline)
+	}
 	aggregationStages := must.NotFail(iterator.ConsumeValues(pipeline.Iterator()))
 	if locale != nil {
 		connCtx, err = aggregateReadCollation(connCtx, document, aggregationStages, locale)
@@ -875,6 +879,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		Data:        listingData,
 		Owner:       owner,
 		Origin:      "aggregate",
+		ReadSources: sources,
 		Aggregate:   execution,
 		Candidates:  candidates,
 		PlanSummary: summary,
