@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support nested diagnostic roles on `admin` with `grantRolesToRole`,
+  `revokeRolesFromRole`, `createRole` and `updateRole`. Report direct and
+  inherited privileges separately, reject cycles and remove parent links
+  when a role is dropped.
+
 - Support `grantPrivilegesToRole` and `revokePrivilegesFromRole` for
   custom diagnostic roles. Validate all actions before changing a role
   and preserve unrelated grants.

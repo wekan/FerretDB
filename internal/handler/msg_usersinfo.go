@@ -454,6 +454,12 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			continue
 		}
 		role := must.NotFail(types.NewDocument("db", scope, "role", name, "roles", types.MakeArray(0), "inheritedRoles", types.MakeArray(0), "isBuiltin", builtin))
+		if !builtin {
+			direct := common.DiagnosticReferences(common.DiagnosticRoles(ctx)[name].Parents)
+			role.Set("_id", "admin."+name)
+			role.Set("roles", direct)
+			role.Set("inheritedRoles", common.ExpandDiagnosticRoles(ctx, direct))
+		}
 		if grant.Global && grant.Write {
 			parent := must.NotFail(types.NewArray(must.NotFail(types.NewDocument("role", "readAnyDatabase", "db", "admin"))))
 			role.Set("roles", parent)
@@ -476,6 +482,10 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			}
 			role.Set("privileges", actions)
 			inherited := actions.DeepCopy()
+			if !builtin {
+				refs := common.ExpandDiagnosticRoles(ctx, common.DiagnosticReferences([]string{name}))
+				inherited = databasePrivileges(ctx, refs)
+			}
 			if grant.Global && grant.Write {
 				appendListDatabases(inherited)
 			}
@@ -505,7 +515,7 @@ func addInheritedDetails(ctx context.Context, user *types.Document, roles *types
 			break
 		}
 	}
-	inherited := common.ChangeUserRoles(parents, roles, true)
+	inherited := common.ExpandDiagnosticRoles(ctx, common.ChangeUserRoles(parents, roles, true))
 	user.Set("inheritedRoles", inherited)
 	user.Set("inheritedPrivileges", databasePrivileges(ctx, inherited))
 	if restrictions {

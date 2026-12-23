@@ -743,6 +743,75 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, current())
 		denied(sessions())
 	}
+	t.Run("Inheritance", func(t *testing.T) {
+		const parent = "sessionObserver"
+		const child = "combinedObserver"
+		parentCmd := define("createRole", "listSessions")
+		parentCmd[0].Value = parent
+		require.NoError(t, admin.RunCommand(ctx, parentCmd).Err())
+		dropParent := bson.D{{"dropRole", parent}}
+		defer func() { require.NoError(t, admin.RunCommand(ctx, dropParent).Err()) }()
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"createRole", child}, {"roles", bson.A{parent}}, {"privileges", bson.A{}}}).Err())
+		defer func() { require.NoError(t, admin.RunCommand(ctx, bson.D{{"dropRole", child}}).Err()) }()
+		change := func(cmd, target string, parents ...any) bson.D {
+			return bson.D{{cmd, target}, {"roles", bson.A(parents)}}
+		}
+		const add = "grantRolesToRole"
+		const remove = "revokeRolesFromRole"
+		link := change(add, name, bson.M{"role": child, "db": "admin"})
+		denied(observer.RunCommand(ctx, link).Err())
+		denied(observer.RunCommand(ctx, change(remove, name, child)).Err())
+		require.NoError(t, admin.RunCommand(ctx, link).Err())
+		require.NoError(t, admin.RunCommand(ctx, link).Err())
+		require.NoError(t, current())
+		require.NoError(t, sessions())
+		for _, tc := range []struct {
+			q    bson.D
+			code int32
+		}{
+			{change(add, parent, name), 49},
+			{change("updateRole", parent, name), 49},
+			{change(add, name, name), 49},
+			{change(add, name, "clusterMonitor", "missingRole"), 31},
+		} {
+			var ce mongo.CommandError
+			require.ErrorAs(t, admin.RunCommand(ctx, tc.q).Err(), &ce)
+			require.Equal(t, tc.code, ce.Code)
+		}
+		denied(observer.RunCommand(ctx, bson.D{{"serverStatus", 1}}).Err())
+		require.Error(t, admin.RunCommand(ctx, change(add, name, bson.M{"db": db.Name(), "role": "read"})).Err())
+		require.NoError(t, admin.RunCommand(ctx, change(add, name, parent)).Err())
+		var details struct{ Roles []bson.M }
+		require.NoError(t, observer.RunCommand(ctx, bson.D{{"rolesInfo", name}, {"showPrivileges", true}}).Decode(&details))
+		require.Len(t, details.Roles, 1)
+		role := details.Roles[0]
+		require.Equal(t, create[1].Value, role["privileges"])
+		require.Equal(t, define("createRole", "inprog", "listSessions")[1].Value, role["inheritedPrivileges"])
+		require.ElementsMatch(t, bson.A{bson.M{"db": "admin", "role": parent}, bson.M{"db": "admin", "role": child}}, role["inheritedRoles"])
+		var effective struct{ Users []bson.M }
+		require.NoError(t, client.Database(db.Name()).RunCommand(ctx, bson.D{{"usersInfo", user}, {"showPrivileges", true}}).Decode(&effective))
+		require.Len(t, effective.Users, 1)
+		require.Equal(t, bson.A{ref}, effective.Users[0]["roles"])
+		require.ElementsMatch(t, bson.A{ref, bson.M{"role": parent, "db": "admin"}, bson.M{"role": child, "db": "admin"}}, effective.Users[0]["inheritedRoles"])
+		require.Equal(t, role["inheritedPrivileges"], effective.Users[0]["inheritedPrivileges"])
+		require.NoError(t, admin.RunCommand(ctx, define("updateRole")[:2]).Err())
+		denied(current())
+		require.NoError(t, sessions())
+		require.NoError(t, admin.RunCommand(ctx, define("grantPrivilegesToRole", "inprog")[:2]).Err())
+		require.NoError(t, current())
+		require.NoError(t, sessions())
+		require.NoError(t, admin.RunCommand(ctx, change(remove, name, parent)).Err())
+		require.NoError(t, sessions())
+		require.NoError(t, admin.RunCommand(ctx, dropParent).Err())
+		require.NoError(t, admin.RunCommand(ctx, parentCmd).Err())
+		denied(sessions())
+		require.NoError(t, current())
+		require.NoError(t, admin.RunCommand(ctx, change("updateRole", child, "clusterMonitor")).Err())
+		require.NoError(t, sessions())
+		require.NoError(t, admin.RunCommand(ctx, change(remove, name, child)).Err())
+		denied(sessions())
+		require.NoError(t, current())
+	})
 	require.NoError(t, admin.RunCommand(ctx, define("updateRole", "listSessions")).Err())
 	denied(current())
 	require.NoError(t, sessions())

@@ -85,7 +85,7 @@ func (h *Handler) roleCatalog(ctx context.Context) (context.Context, error) {
 		return nil, err
 	}
 	defer qr.Iter.Close()
-	roles := map[string][]string{}
+	roles := map[string]common.DiagnosticRole{}
 	for {
 		_, doc, err := qr.Iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
@@ -107,9 +107,21 @@ func (h *Handler) roleCatalog(ctx context.Context) (context.Context, error) {
 		if err != nil {
 			return nil, err
 		}
-		roles[name] = actions
+		parents, err := diagnosticParents(doc)
+		if err != nil {
+			return nil, err
+		}
+		roles[name] = common.DiagnosticRole{Actions: actions, Parents: parents}
 	}
-	return common.WithDiagnosticRoles(ctx, roles), nil
+	ctx = common.WithDiagnosticRoles(ctx, roles)
+	for _, role := range roles {
+		for _, parent := range role.Parents {
+			if _, ok := common.ResolveRole(ctx, "admin", parent); !ok {
+				return nil, roleError("Missing diagnostic parent")
+			}
+		}
+	}
+	return ctx, nil
 }
 
 // MsgRole manages local admin roles under the same mutation gate as user grants.
@@ -165,34 +177,25 @@ func (h *Handler) MsgRole(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, er
 		if err = h.removeRoleGrants(ctx, name); err != nil {
 			return nil, err
 		}
+		var changed []*types.Document
+		for child, role := range common.DiagnosticRoles(ctx) {
+			if slices.Contains(role.Parents, name) {
+				role.Parents = slices.DeleteFunc(slices.Clone(role.Parents), func(n string) bool { return n == name })
+				changed = append(changed, diagnosticDocument(child, role))
+			}
+		}
+		if len(changed) > 0 {
+			if _, err = coll.UpdateAll(ctx, &backends.UpdateAllParams{Docs: changed}); err != nil {
+				return nil, err
+			}
+		}
 		_, err = coll.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{id}})
 	} else {
-		if cmd == "createRole" || doc.Has("roles") {
-			parents, e := common.GetRequiredParam[*types.Array](doc, "roles")
-			if e != nil {
-				return nil, e
-			}
-			if parents.Len() != 0 {
-				return nil, roleError("Role inheritance is unsupported")
-			}
+		updated, errUpdate := changeDiagnosticRole(ctx, doc, name, current)
+		if errUpdate != nil {
+			return nil, errUpdate
 		}
-		actions, e := diagnosticActions(doc)
-		if e != nil {
-			return nil, e
-		}
-		switch cmd {
-		case "grantPrivilegesToRole":
-			actions = slices.Concat(current, actions)
-			slices.Sort(actions)
-			actions = slices.Compact(actions)
-		case "revokePrivilegesFromRole":
-			actions = slices.DeleteFunc(slices.Clone(current), func(action string) bool { return slices.Contains(actions, action) })
-		}
-		privileges := types.MakeArray(1)
-		if len(actions) > 0 {
-			appendDiagnosticPrivileges(privileges, actions)
-		}
-		saved := must.NotFail(types.NewDocument("_id", id, "role", name, "db", "admin", "roles", types.MakeArray(0), "privileges", privileges))
+		saved := diagnosticDocument(name, updated)
 		if cmd == "createRole" {
 			_, err = coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{saved}})
 		} else {
@@ -254,4 +257,84 @@ func (h *Handler) removeRoleGrants(ctx context.Context, name string) error {
 	}
 	_, err = users.UpdateAll(ctx, &backends.UpdateAllParams{Docs: changed})
 	return err
+}
+
+func diagnosticDocument(name string, role common.DiagnosticRole) *types.Document {
+	privileges := types.MakeArray(1)
+	if len(role.Actions) > 0 {
+		appendDiagnosticPrivileges(privileges, role.Actions)
+	}
+	return must.NotFail(types.NewDocument("_id", "admin."+name, "role", name, "db", "admin", "roles", common.DiagnosticReferences(role.Parents), "privileges", privileges))
+}
+
+func diagnosticParents(doc *types.Document) ([]string, error) {
+	refs, err := common.GetRequiredParam[*types.Array](doc, "roles")
+	if err != nil {
+		return nil, err
+	}
+	var parents []string
+	for i := range refs.Len() {
+		name, scope, err := common.ParseRoleReference("admin", must.NotFail(refs.Get(i)))
+		if err != nil {
+			return nil, err
+		}
+		grant, builtin := common.LookupDatabaseRole(scope, name)
+		if scope != "admin" || builtin && len(grant.ClusterActions) == 0 {
+			return nil, roleError("Only admin diagnostic roles can be inherited")
+		}
+		parents = append(parents, name)
+	}
+	slices.Sort(parents)
+	return slices.Compact(parents), nil
+}
+
+func changeDiagnosticRole(ctx context.Context, doc *types.Document, name string, role common.DiagnosticRole) (common.DiagnosticRole, error) {
+	cmd := doc.Command()
+	editParents := cmd == "grantRolesToRole" || cmd == "revokeRolesFromRole"
+	editActions := cmd == "grantPrivilegesToRole" || cmd == "revokePrivilegesFromRole"
+	if editParents && doc.Has("privileges") || editActions && doc.Has("roles") || cmd == "updateRole" && !doc.Has("roles") && !doc.Has("privileges") {
+		return role, roleError("Invalid role update fields")
+	}
+	if cmd == "createRole" || editParents || doc.Has("roles") {
+		parents, err := diagnosticParents(doc)
+		if err != nil {
+			return role, err
+		}
+		switch cmd {
+		case "grantRolesToRole":
+			parents = slices.Concat(role.Parents, parents)
+			slices.Sort(parents)
+			parents = slices.Compact(parents)
+		case "revokeRolesFromRole":
+			parents = slices.DeleteFunc(slices.Clone(role.Parents), func(n string) bool { return slices.Contains(parents, n) })
+		}
+		inherited := common.ExpandDiagnosticRoles(ctx, common.DiagnosticReferences(parents))
+		for i := range inherited.Len() {
+			ref := must.NotFail(inherited.Get(i)).(*types.Document)
+			parent := must.NotFail(ref.Get("role")).(string)
+			if parent == name {
+				return role, handlererrors.NewCommandErrorMsg(49, "Role inheritance would introduce a cycle")
+			}
+			if _, ok := common.ResolveRole(ctx, "admin", parent); !ok {
+				return role, handlererrors.NewCommandErrorMsg(handlererrors.ErrRoleNotFound, "Unknown parent role: "+parent)
+			}
+		}
+		role.Parents = parents
+	}
+	if cmd == "createRole" || editActions || doc.Has("privileges") {
+		actions, err := diagnosticActions(doc)
+		if err != nil {
+			return role, err
+		}
+		switch cmd {
+		case "grantPrivilegesToRole":
+			actions = slices.Concat(role.Actions, actions)
+			slices.Sort(actions)
+			actions = slices.Compact(actions)
+		case "revokePrivilegesFromRole":
+			actions = slices.DeleteFunc(slices.Clone(role.Actions), func(action string) bool { return slices.Contains(actions, action) })
+		}
+		role.Actions = actions
+	}
+	return role, nil
 }

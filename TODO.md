@@ -93,7 +93,7 @@ newest push, and the platforms each test image publishes from its registry.
   backend-specific write paths outside local insert/update transactions.
   Extend local database grants to remaining built-ins, custom database and collection roles,
   remaining `dbAdmin` privileges such as plan cache management, `dbAdminAnyDatabase` support for `applyOps`,
-  general role inheritance, role-based authentication restrictions,
+  data role inheritance, role-based authentication restrictions,
   collection privileges, remaining `clusterAdmin` actions,
   collection-scoped `killAnyCursor` grants,
   remaining command authorization, and concurrent

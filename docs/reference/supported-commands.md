@@ -1701,7 +1701,7 @@ The setup account's implicit access is outside the grant list.
 Built-in roles have no inherited authentication restrictions.
 
 Coverage is partial. Administrative operations and system namespaces have
-additional restrictions. Custom database and collection roles, general role inheritance, complete command and
+additional restrictions. Custom database and collection roles, data role inheritance, complete command and
 cursor authorization, and collection-specific privileges remain unsupported.
 Do not use these checks as a tenant security boundary.
 
@@ -1949,7 +1949,7 @@ admin.runCommand({
 ```
 
 Existing connections use the new privileges on their next command.
-An empty privilege list grants no actions. Use
+An empty privilege list clears direct actions and preserves inherited actions. Use
 `admin.runCommand({ dropRole: "operationObserver" })` to remove assignments
 and the role definition. Recreating the name does not restore assignments.
 FerretDB stores these definitions in `admin.system.roles`. Role changes and
@@ -1957,9 +1957,34 @@ user updates are serialized within one server process. Removing assignments
 and deleting a role are separate writes. If a drop fails, inspect the
 remaining assignments before retrying.
 
-Only direct cluster actions are supported. Supply `roles: []` on creation.
-Role inheritance, authentication restrictions on roles and database or
-collection resources are unsupported.
+#### Inheriting diagnostic roles
+
+A custom role on `admin` can inherit other custom diagnostic roles and
+the supported actions of `clusterMonitor`, `clusterManager`, `hostManager`
+and `clusterAdmin`. Use `roles: []` for no parents. A string names a role
+on `admin`. You can also use `{ role: "operationObserver", db: "admin" }`.
+
+```javascript
+admin.runCommand({
+  createRole: "onCall",
+  roles: ["operationObserver"],
+  privileges: []
+})
+admin.runCommand({ grantRolesToRole: "onCall", roles: ["clusterMonitor"] })
+admin.runCommand({ rolesInfo: "onCall", showPrivileges: true })
+admin.runCommand({ revokeRolesFromRole: "onCall", roles: ["clusterMonitor"] })
+```
+
+The `roles` and `privileges` fields show direct grants. Check
+`inheritedRoles` for all parents and `inheritedPrivileges` for the
+combined actions. Revoking one parent preserves actions available
+through another parent or a direct grant. Dropping a role removes its
+links from other roles as well as users.
+
+Use `updateRole` with just `roles` to replace the parents while keeping
+direct actions. A missing parent fails with error 31. Direct and indirect
+cycles fail with error 49. Role authentication restrictions and inheritance
+of database or collection permissions remain unsupported.
 
 ### Role Management Commands
 
@@ -1967,7 +1992,7 @@ collection resources are unsupported.
 | -------------------------- | ---------------------------- | ------ | --------------------------------------------------------- |
 | `createRole`               |                              | ⚠️     | Create a custom diagnostic role on admin |
 |                            | `privileges`                 | ⚠️     | Direct cluster actions only |
-|                            | `roles`                      | ⚠️     | Empty array only |
+|                            | `roles`                      | ⚠️     | Admin diagnostic roles only |
 |                            | `authenticationRestrictions` | ❌     | Unsupported |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
@@ -1981,8 +2006,8 @@ collection resources are unsupported.
 |                            | `privileges`                 | ⚠️     | Direct cluster actions only |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `grantRolesToRole`         |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1532) |
-|                            | `roles`                      | ⚠️     |                                                           |
+| `grantRolesToRole`         |                              | ⚠️     | Custom diagnostic roles on admin |
+|                            | `roles`                      | ⚠️     | Built-in and custom diagnostic roles |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `invalidateUserCache`      |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1533) |
@@ -1990,8 +2015,8 @@ collection resources are unsupported.
 |                            | `privileges`                 | ⚠️     | Direct cluster actions only |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `revokeRolesFromRole`      |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1535) |
-|                            | `roles`                      | ⚠️     |                                                           |
+| `revokeRolesFromRole`      |                              | ⚠️     | Custom diagnostic roles on admin |
+|                            | `roles`                      | ⚠️     | Built-in and custom diagnostic roles |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `rolesInfo`                |                              | ⚠️     | Data roles and custom diagnostic roles                       |
@@ -2001,7 +2026,7 @@ collection resources are unsupported.
 |                            | `comment`                    | ⚠️     |                                                           |
 | `updateRole`               |                              | ⚠️     | Replace a diagnostic role's privileges |
 |                            | `privileges`                 | ⚠️     | Direct cluster actions only |
-|                            | `roles`                      | ⚠️     | Empty array only |
+|                            | `roles`                      | ⚠️     | Admin diagnostic roles only |
 |                            | `authenticationRestrictions` | ❌     | Unsupported |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
