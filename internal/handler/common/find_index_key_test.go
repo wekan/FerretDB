@@ -624,6 +624,17 @@ func TestProfileFindKeysNestedElements(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, tc.want, total)
 	}
+	// A direct match on the inner array intersects both endpoints.
+	r := doc("$gte", int32(3), "$lt", int32(5))
+	keys := []backends.IndexKeyPair{{Field: "orders.items.qty"}, {Field: "orders.items.code"}}
+	inner := doc("qty", r, "code", "b")
+	nestedRange := indexPredicate(keys, elem("orders", elem("items", inner)))
+	directRange := indexPredicate(keys, elem("orders.items", inner))
+	require.True(t, nestedRange([]any{int32(1), "a"}))
+	require.False(t, nestedRange([]any{int32(5), "b"}))
+	require.False(t, directRange([]any{int32(1), "b"}))
+	require.False(t, directRange([]any{int32(3), "a"}))
+	require.True(t, directRange([]any{int32(3), "b"}))
 	// Separate inner clauses can select different items at the same path.
 	separate := doc("$and", arr(elem("orders", elem("items", doc("code", "a"))), elem("orders.items", doc("qty", int32(3)))))
 	require.True(t, indexPredicate(idx.Key, separate)([]any{"a", int32(1)}))

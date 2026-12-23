@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.0.40 range scans on ascending and descending indexes
+  starting with a nested array quantity. Nested object `$elemMatch`
+  scans use the upper bound while direct inner array matches use
+  both endpoints. Keep both conditions in the document filter.
+
 - Match MongoDB 8.0.40 index bounds for nested and dotted object
   `$elemMatch` queries, including compound indexes with outer and inner
   array fields. Use the scan bounds for `returnKey`, `$meta: "indexKey"`

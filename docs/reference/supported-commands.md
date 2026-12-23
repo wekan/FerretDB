@@ -1410,6 +1410,12 @@ only the SKU. If the matching document has both `(1, 2)` and `(1, 4)`
 in this ascending index, `returnKey` returns `(1, 2)`. The document must
 still contain `(1, 4)` to pass the filter.
 
+Replacing the SKU equality below with `sku: { $gte: 1, $lt: 3 }`
+allows the nested scan to return a key with SKU 0 from a matching
+document. The scan uses the upper endpoint. Putting the object
+`$elemMatch` directly on `groups.items` binds both SKU endpoints
+and the price.
+
 ```javascript
 db.runCommand({
   find: "orders",

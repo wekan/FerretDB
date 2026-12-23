@@ -588,6 +588,28 @@ the zone and code. The quantity is checked later. With a nested
 `$elemMatch` on `items`, the scan bounds only the zone. These examples
 follow MongoDB 8.0.40 with the indicated index order.
 
+Consider an ascending index on `orders.items.qty`, `orders.zone` and
+`orders.items.code`, in that order. One document has an eastern order
+with quantity 3 and a western order with quantities 1, 3 and 5.
+For the following filter, the profiler counts three distinct keys
+with quantities below 5, including the eastern order. The document
+matches only if the western order has a code `"b"` item in the range.
+
+```javascript
+{ orders: { $elemMatch: {
+  zone: "west",
+  items: { $elemMatch: { code: "b", qty: { $gte: 3, $lt: 5 } } }
+} } }
+```
+
+With ascending quantity, the first key has quantity 1. Reversing
+only the quantity direction gives the eastern key with quantity 3
+first because the ascending zone breaks the tie. Both scans examine
+three keys.
+
+FerretDB uses the upper endpoint for this nested scan. The MongoDB
+planner may choose different bounds for other indexes and data.
+
 For example, consider an index on `{ tenant: 1, group: 1, score: 1 }`.
 One group lists 35 allowed tenant and group pairs. Another lists 35
 score intervals. The profiler checks the pair and score on the same

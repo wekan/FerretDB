@@ -526,8 +526,10 @@ func projectionPredicate(keys []backends.IndexKeyPair, filter *types.Document, p
 			}
 			break
 		}
-		if expr, ok := v.(*types.Document); ok && scope.clause == nil && expr.Len() > 1 {
-			// Without $elemMatch two range conditions may refer to different elements.
+		if expr, ok := v.(*types.Document); ok && expr.Len() > 1 && (scope.clause == nil || (scope.nested && profileRangeExpression(expr))) {
+			// Separate elements can satisfy unscoped bounds. MongoDB also
+			// scans one endpoint for nested object matches, even though
+			// the document filter checks both on the same inner element.
 			for _, op := range []string{"$lt", "$lte"} {
 				if upper := indexCondition(expr, op); upper != nil {
 					v = must.NotFail(types.NewDocument(op, upper))

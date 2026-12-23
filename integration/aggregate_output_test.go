@@ -3348,20 +3348,36 @@ func TestProfilerOuterInnerKeys(t *testing.T) {
 		bson.M{"zone": "west", "items": bson.A{item("a", 1), item("b", 3), item("b", 5)}},
 	}})
 	require.NoError(t, err)
-	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"orders.zone", 1}, {"orders.items.code", 1}, {"orders.items.qty", 1}}, Options: options.Index().SetName("by_zone")})
-	require.NoError(t, err)
-	for _, tc := range []struct {
-		clause   bson.M
-		examined int
-		code     string
-		qty      int32
+	for _, idx := range []struct {
+		name string
+		keys bson.D
 	}{
-		{bson.M{"zone": "west", "items": bson.M{"$elemMatch": item("b", 5)}}, 3, "a", 1},
-		{bson.M{"zone": "west", "items.code": "b", "items.qty": 5}, 2, "b", 3},
+		{"by_zone", bson.D{{"orders.zone", 1}, {"orders.items.code", 1}, {"orders.items.qty", 1}}},
+		{"by_qty", bson.D{{"orders.items.qty", 1}, {"orders.zone", 1}, {"orders.items.code", 1}}},
+		{"descending", bson.D{{"orders.items.qty", -1}, {"orders.zone", 1}, {"orders.items.code", 1}}},
+		{"zone_descending", bson.D{{"orders.zone", 1}, {"orders.items.qty", -1}, {"orders.items.code", 1}}},
+	} {
+		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: idx.keys, Options: options.Index().SetName(idx.name)})
+		require.NoError(t, err)
+	}
+	ranged := bson.M{"zone": "west", "items": bson.M{"$elemMatch": bson.M{"code": "b", "qty": bson.M{"$gte": 3, "$lt": 5}}}}
+	for _, tc := range []struct {
+		index      string
+		clause     bson.M
+		examined   int
+		zone, code string
+		qty        int32
+	}{
+		{"by_zone", bson.M{"zone": "west", "items": bson.M{"$elemMatch": item("b", 5)}}, 3, "west", "a", 1},
+		{"by_zone", bson.M{"zone": "west", "items.code": "b", "items.qty": 5}, 2, "west", "b", 3},
+		{"by_zone", ranged, 3, "west", "a", 1},
+		{"by_qty", ranged, 3, "west", "a", 1},
+		{"descending", ranged, 3, "east", "a", 3},
+		{"zone_descending", ranged, 3, "west", "b", 5},
 	} {
 		filter := bson.M{"orders": bson.M{"$elemMatch": tc.clause}}
 		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
-		require.NoError(t, c.FindOne(ctx, filter, options.FindOne().SetHint("by_zone")).Err())
+		require.NoError(t, c.FindOne(ctx, filter, options.FindOne().SetHint(tc.index)).Err())
 		require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
 		logs := db.Collection("system.profile")
 		var row bson.M
@@ -3369,7 +3385,7 @@ func TestProfilerOuterInnerKeys(t *testing.T) {
 		require.EqualValues(t, tc.examined, row["keysExamined"], "%v", row)
 		require.NoError(t, logs.Drop(ctx))
 		var key bson.M
-		require.NoError(t, c.FindOne(ctx, filter, options.FindOne().SetHint("by_zone").SetReturnKey(true)).Decode(&key))
-		require.Equal(t, bson.M{"orders.zone": "west", "orders.items.code": tc.code, "orders.items.qty": tc.qty}, key)
+		require.NoError(t, c.FindOne(ctx, filter, options.FindOne().SetHint(tc.index).SetReturnKey(true)).Decode(&key))
+		require.Equal(t, bson.M{"orders.zone": tc.zone, "orders.items.code": tc.code, "orders.items.qty": tc.qty}, key)
 	}
 }
