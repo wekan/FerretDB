@@ -577,12 +577,13 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 func BindStageExpressions(ctx context.Context, stage, vars *types.Document) (*types.Document, error) {
 	return bindStageExpressions(ctx, stage, func(value any) (any, error) {
 		return operators.BindLookupExpressionContext(ctx, value, vars)
-	}, true, false)
+	}, true, pipelineBindOptions{})
 }
 
 type expressionBinder func(any) (any, error)
 
-func bindStageExpressions(ctx context.Context, stage *types.Document, bind expressionBinder, lookupScope, foldConstants bool) (*types.Document, error) {
+func bindStageExpressions(ctx context.Context, stage *types.Document, bind expressionBinder, lookupScope bool, options pipelineBindOptions) (*types.Document, error) {
+	foldConstants := options.foldConstants
 	name := stage.Command()
 	spec := must.NotFail(stage.Get(name))
 	var bound any
@@ -661,7 +662,7 @@ func bindStageExpressions(ctx context.Context, stage *types.Document, bind expre
 		if !ok {
 			return stage, nil
 		}
-		bound, err = bindPartitionedStage(ctx, fields, bind, name == "$fill", lookupScope, foldConstants)
+		bound, err = bindPartitionedStage(ctx, fields, bind, name == "$fill", lookupScope, options)
 
 	default:
 		return stage, nil
@@ -746,7 +747,8 @@ func bindAccumulatorOperand(value any, bind expressionBinder) (any, error) {
 
 // bindPartitionedStage binds partition keys and output expressions while
 // preserving sort directions, fill methods, shift offsets, and window bounds.
-func bindPartitionedStage(ctx context.Context, fields *types.Document, bind expressionBinder, fill, lookupScope, foldConstants bool) (*types.Document, error) {
+func bindPartitionedStage(ctx context.Context, fields *types.Document, bind expressionBinder, fill, lookupScope bool, options pipelineBindOptions) (*types.Document, error) {
+	foldConstants := options.foldConstants
 	result := fields.DeepCopy()
 	output, _ := result.Get("output")
 	outputs, _ := output.(*types.Document)
@@ -770,6 +772,16 @@ func bindPartitionedStage(ctx context.Context, fields *types.Document, bind expr
 		}
 		for _, operator := range spec.Keys() {
 			switch {
+			case operator == "window" && options.windowBound != nil:
+				if _, dup := spec.DuplicateKey(); dup {
+					continue
+				}
+				raw, _ := spec.Get(operator)
+				if window, ok := raw.(*types.Document); ok {
+					if err := bindWindowBounds(window, options.windowBound); err != nil {
+						return nil, err
+					}
+				}
 			case isArraySelection(operator) || isRankSelection(operator):
 				if config, ok := must.NotFail(spec.Get(operator)).(*types.Document); ok {
 					key := "input"
@@ -857,6 +869,33 @@ func bindPartitionedStage(ctx context.Context, fields *types.Document, bind expr
 		}
 	}
 	return result, nil
+}
+
+// Only object expressions accept variables. Strings are literal boundary
+// keywords, and correlated lookup bindings cannot supply constant offsets.
+func bindWindowBounds(window *types.Document, bind expressionBinder) error {
+	if _, dup := window.DuplicateKey(); dup {
+		return nil
+	}
+	for _, kind := range []string{"documents", "range"} {
+		raw, _ := window.Get(kind)
+		bounds, ok := raw.(*types.Array)
+		if !ok || bounds.Len() != 2 {
+			continue
+		}
+		for i := range bounds.Len() {
+			expr, ok := must.NotFail(bounds.Get(i)).(*types.Document)
+			if !ok {
+				continue
+			}
+			bound, err := bind(expr)
+			if err != nil {
+				return err
+			}
+			must.NoError(bounds.Set(i, bound))
+		}
+	}
+	return nil
 }
 
 // Parse every option before optimizing the surviving output. Defaults must

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support command-level `let` variables inside constant expressions for
+  `$setWindowFields` document and range bounds. Validate variable references
+  and apply the same bound checks during execution and query planning.
+
 - Bind command and correlated lookup variables in window inputs for
   `$median`, `$percentile`, `$addToSet`, `$concatArrays`, `$setUnion` and
   `$mergeObjects`. Validate constant expressions on empty pipelines and

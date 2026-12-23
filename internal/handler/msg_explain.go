@@ -795,7 +795,17 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 	}
 	scope := aggregateVariableScope(vars)
 	for _, raw := range params.StagesDocs {
-		if err := stages.ValidateStageForExplain(ctx, raw.(*types.Document), scope); err != nil {
+		stage := raw.(*types.Document)
+		// The window parser checks constant bounds during explain. Bind a
+		// working copy so plan rendering retains the submitted expressions.
+		if stage.Command() == "$setWindowFields" && vars.Len() != 0 {
+			copyStage := []any{stage}
+			if err := stages.BindPipelineConstants(ctx, copyStage, vars); err != nil {
+				return err
+			}
+			stage = copyStage[0].(*types.Document)
+		}
+		if err := stages.ValidateStageForExplain(ctx, stage, scope); err != nil {
 			return err
 		}
 	}

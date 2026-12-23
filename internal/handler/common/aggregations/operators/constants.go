@@ -181,6 +181,14 @@ func BindLookupExpressionContext(ctx context.Context, expr any, variables *types
 	return replaceConstantReferences(ctx, expr, variables, nil, map[string]bool{"ROOT": true, "CURRENT": true, "REMOVE": true}, false)
 }
 
+// BindWindowBound substitutes command constants without treating runtime
+// system variables as constants during window parsing.
+func BindWindowBound(ctx context.Context, expr any, variables *types.Document) (any, error) {
+	return replaceConstantReferences(ctx, expr, variables, nil, map[string]bool{
+		"ROOT": true, "CURRENT": true, "REMOVE": true, "NOW": true, "CLUSTER_TIME": true, "USER_ROLES": true,
+	}, false)
+}
+
 // ValidateExpressionVariables checks variable references without substituting values.
 func ValidateExpressionVariables(expr any, scope map[string]bool) error {
 	_, err := replaceConstantReferences(context.Background(), expr, nil, nil, scope, false)

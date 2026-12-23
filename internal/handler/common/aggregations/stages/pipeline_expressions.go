@@ -147,9 +147,10 @@ func validateStage(ctx context.Context, stage *types.Document, scope map[string]
 				}
 			}
 		}
-		_, err := bindPipelineStage(ctx, stage, func(value any) (any, error) {
+		validate := func(value any) (any, error) {
 			return value, operators.ValidateExpressionVariables(value, scope)
-		}, pipelineBindOptions{})
+		}
+		_, err := bindPipelineStage(ctx, stage, validate, pipelineBindOptions{windowBound: validate})
 		var cmdErr *handlererrors.CommandError
 		if name == "$project" && errors.As(err, &cmdErr) && cmdErr.Code() == handlererrors.ErrFailedToParse {
 			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse,
@@ -239,7 +240,7 @@ func BindPipelineConstants(ctx context.Context, pipeline []any, vars *types.Docu
 	}
 	return bindPipelineExpressions(ctx, pipeline, func(value any) (any, error) {
 		return operators.BindLookupExpressionContext(ctx, value, vars)
-	}, pipelineBindOptions{})
+	}, pipelineBindOptions{windowBound: func(value any) (any, error) { return operators.BindWindowBound(ctx, value, vars) }})
 }
 
 // FoldPipelineConstants prepares deterministic expressions in aggregate
@@ -249,6 +250,7 @@ func FoldPipelineConstants(ctx context.Context, pipeline []any) error {
 }
 
 type pipelineBindOptions struct {
+	windowBound      expressionBinder
 	bindGeoNearQuery bool
 	bindLookup       bool
 	bindMerge        bool
@@ -380,7 +382,7 @@ func bindPipelineStage(ctx context.Context, value any, bind expressionBinder, op
 		}
 		return types.NewDocument(name, fields)
 	default:
-		return bindStageExpressions(ctx, stage, bind, false, options.foldConstants)
+		return bindStageExpressions(ctx, stage, bind, false, options)
 	}
 }
 

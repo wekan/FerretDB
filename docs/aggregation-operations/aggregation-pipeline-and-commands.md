@@ -548,6 +548,29 @@ Decimal128 values and constant expressions such as
 directly. A window entirely outside the partition is empty, so
 `$sum` returns zero.
 
+Both `documents` and `range` accept command-level `let` variables inside
+constant numeric expressions. This example includes the current reading
+and up to three preceding readings.
+
+```javascript
+db.readings.aggregate([
+  { $setWindowFields: {
+    sortBy: { measuredAt: 1 },
+    output: {
+      movingTotal: {
+        $sum: "$value",
+        window: { documents: [{ $subtract: [0, "$$limits.before"] }, "current"] }
+      }
+    }
+  } }
+], { let: { limits: { before: 3 } } })
+```
+
+A bare variable string such as `"$$lower"` is invalid as a bound.
+Use `{ $add: ["$$lower", 0] }` for a signed offset. Document fields,
+correlated lookup variables and runtime values such as `$$NOW` cannot
+supply constant offsets. These rules also apply to `explain`.
+
 Use `["unbounded", "current"]` for a running total. At the extreme
 lower offset `-2147483648`, MongoDB 8.0.40 and 9.0.9 discard preceding
 rows for sliding accumulators including `$sum`, `$integral`, covariance,

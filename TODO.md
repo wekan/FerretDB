@@ -52,7 +52,7 @@ newest push, and the platforms each test image publishes from its registry.
   linear interpolation and carry-forward input binding,
   and the partition keys and dotted outputs covered for `$setWindowFields`
   and `$fill`. Document and range bounds cover constant
-  expressions, Decimal128 inputs and sort requirements.
+  expressions with command variables, Decimal128 inputs and sort requirements.
   Verify collated compound multikey
   sorts on remote SQL services beyond the six local backends.
   Extend Decimal128 fractional power rounding coverage around the near-one

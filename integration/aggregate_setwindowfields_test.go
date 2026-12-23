@@ -3375,3 +3375,63 @@ func TestWindowAccumulatorInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowBoundVariables(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.M{"_id": 1}, bson.M{"_id": 2}, bson.M{"_id": 3}})
+	require.NoError(t, err)
+	vars := bson.M{"limits": bson.M{"before": 1, "after": 1}}
+	for _, kind := range []string{"documents", "range"} {
+		stage := func(bounds bson.A) bson.M {
+			return bson.M{"$setWindowFields": bson.M{"sortBy": bson.M{"_id": 1}, "output": bson.M{
+				"total": bson.M{"$sum": "$_id", "window": bson.M{kind: bounds}},
+			}}}
+		}
+		for _, tc := range []struct {
+			name   string
+			bounds bson.A
+			want   []int32
+			code   int32
+		}{
+			{"Both", bson.A{bson.M{"$multiply": bson.A{-1, "$$limits.before"}}, bson.M{"$add": bson.A{"$$limits.after", 0}}}, []int32{3, 6, 5}, 0},
+			{"Current", bson.A{bson.M{"$subtract": bson.A{0, "$$limits.before"}}, "current"}, []int32{1, 3, 5}, 0},
+			{"Bare", bson.A{"$$limits.before", 0}, nil, 9},
+			{"Unknown", bson.A{bson.M{"$add": bson.A{"$$unknown", 0}}, 0}, nil, 17276},
+			{"Literal", bson.A{bson.M{"$literal": "$$limits.before"}, 0}, nil, 9},
+			{"Clock", bson.A{bson.M{"$subtract": bson.A{"$$NOW", "$$NOW"}}, 0}, nil, 9},
+			{"Field", bson.A{bson.M{"$subtract": bson.A{"$_id", "$$limits.before"}}, 0}, nil, 9},
+			{"Reversed", bson.A{bson.M{"$add": bson.A{"$$limits.before", 0}}, 0}, nil, 5339900},
+		} {
+			t.Run(kind+tc.name, func(t *testing.T) {
+				pipeline := bson.A{stage(tc.bounds)}
+				cur, err := c.Aggregate(ctx, pipeline, options.Aggregate().SetLet(vars))
+				var rows []struct{ Total int32 }
+				if err == nil {
+					err = cur.All(ctx, &rows)
+				}
+				explain := bson.D{{"aggregate", c.Name()}, {"pipeline", pipeline}, {"let", vars}, {"cursor", bson.M{}}}
+				planErr := c.Database().RunCommand(ctx, bson.D{{"explain", explain}, {"verbosity", "queryPlanner"}}).Err()
+				for _, e := range []error{err, planErr} {
+					if tc.code != 0 {
+						var ce mongo.CommandError
+						require.ErrorAs(t, e, &ce)
+						require.Equal(t, tc.code, ce.Code, "%v", e)
+					} else {
+						require.NoError(t, e)
+					}
+				}
+				if tc.code == 0 {
+					require.Len(t, rows, len(tc.want))
+					for i, row := range rows {
+						require.Equal(t, tc.want[i], row.Total)
+					}
+				}
+			})
+		}
+		_, err := c.Aggregate(ctx, bson.A{bson.M{"$lookup": bson.M{"from": c.Name(), "as": "results", "let": bson.M{"local": -1}, "pipeline": bson.A{stage(bson.A{bson.M{"$add": bson.A{"$$local", 0}}, 0})}}}})
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.Equal(t, int32(9), ce.Code)
+	}
+}
