@@ -394,7 +394,7 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 			return nil, err
 		}
 
-	case opName == "$top" || opName == "$topN" || opName == "$bottom" || opName == "$bottomN":
+	case isRankSelection(opName):
 		selection, err := accumulators.NewWindowRankSelection(opName, opValue)
 		if err != nil {
 			return nil, err

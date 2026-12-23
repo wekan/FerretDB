@@ -25,6 +25,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators/accumulators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -622,7 +623,7 @@ func bindStageExpressions(ctx context.Context, stage *types.Document, bind expre
 			}
 			switch {
 			case name == "$group" && key != "_id":
-				if doc, ok := expr.(*types.Document); foldConstants && ok && doc.Len() == 1 && isArraySelection(doc.Command()) {
+				if doc, ok := expr.(*types.Document); foldConstants && ok && doc.Len() == 1 && (isArraySelection(doc.Command()) || isRankSelection(doc.Command())) {
 					expr, err = foldGroupSelection(ctx, doc)
 				} else {
 					expr, err = bindAccumulatorOperand(expr, bind)
@@ -675,18 +676,33 @@ func isArraySelection(name string) bool {
 	return name == "$firstN" || name == "$lastN" || name == "$minN" || name == "$maxN"
 }
 
+func isRankSelection(name string) bool {
+	return name == "$top" || name == "$bottom" || name == "$topN" || name == "$bottomN"
+}
+
 // Group initializers fold before inputs, but count validation follows both folds.
 func foldGroupSelection(ctx context.Context, doc *types.Document) (any, error) {
 	name := doc.Command()
-	input, n, err := operators.ParseArraySelection(name, must.NotFail(doc.Get(name)))
-	if err != nil {
-		return nil, err
+	// Leave malformed specifications to the stage parser so syntax errors
+	// do not acquire a pipeline optimization error prefix.
+	if _, err := accumulators.NewAccumulatorContext(ctx, "$group", "result", doc); err != nil {
+		return doc, nil
 	}
-	n, constant, err := operators.FoldConstantExpressionContext(ctx, n)
-	if err != nil {
-		return nil, err
+	spec := must.NotFail(doc.Get(name)).(*types.Document).DeepCopy()
+	key := "input"
+	if isRankSelection(name) {
+		key = "output"
 	}
-	input, _, err = operators.FoldConstantExpressionContext(ctx, input)
+	n, _ := spec.Get("n")
+	var constant bool
+	var err error
+	if n != nil {
+		n, constant, err = operators.FoldConstantExpressionContext(ctx, n)
+		if err != nil {
+			return nil, err
+		}
+	}
+	input, _, err := operators.FoldConstantExpressionContext(ctx, must.NotFail(spec.Get(key)))
 	if err != nil {
 		return nil, err
 	}
@@ -701,7 +717,11 @@ func foldGroupSelection(ctx context.Context, doc *types.Document) (any, error) {
 		}
 		n = count
 	}
-	return types.NewDocument(name, must.NotFail(types.NewDocument("input", input, "n", n)))
+	spec.Set(key, input)
+	if n != nil {
+		spec.Set("n", n)
+	}
+	return types.NewDocument(name, spec)
 }
 
 // bindAccumulatorOperand preserves the accumulator name and binds only the
@@ -745,9 +765,13 @@ func bindPartitionedStage(fields *types.Document, bind expressionBinder, fill, v
 		}
 		for _, operator := range spec.Keys() {
 			switch {
-			case isArraySelection(operator):
+			case isArraySelection(operator) || isRankSelection(operator):
 				if config, ok := must.NotFail(spec.Get(operator)).(*types.Document); ok {
-					if err := bindExpressionFields(config, bind, "input", "n"); err != nil {
+					key := "input"
+					if isRankSelection(operator) {
+						key = "output"
+					}
+					if err := bindExpressionFields(config, bind, key, "n"); err != nil {
 						return nil, err
 					}
 				}

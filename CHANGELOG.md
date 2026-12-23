@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Match group and window operand ordering for `$topN` and `$bottomN`.
+  Preserve literal sort patterns, distinguish constant and dynamic count
+  errors, and report missing and unknown options for all four top and
+  bottom accumulators.
+
 - Match MongoDB 8.0 operand optimization order for `$firstN`, `$lastN`,
   `$minN` and `$maxN` in groups and windows. Check constant group counts
   even on empty input and validate dynamic counts against each group key.

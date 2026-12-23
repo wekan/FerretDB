@@ -77,7 +77,7 @@ func (a *arraySelection) accumulateContext(ctx context.Context, iter types.Docum
 	n, err := operators.ArraySelectionCount(a.name, rawN)
 	if err != nil {
 		if a.groupCount {
-			return nil, handlererrors.NewCommandErrorMsg(7548607, "parameter 'n' must be coercible to a positive 64-bit integer")
+			return nil, invalidGroupCount()
 		}
 		return nil, err
 	}
@@ -114,4 +114,8 @@ func (a *arraySelection) accumulateContext(ctx context.Context, iter types.Docum
 	result := types.MakeArray(count)
 	result.Append(values...)
 	return result, nil
+}
+
+func invalidGroupCount() error {
+	return handlererrors.NewCommandErrorMsg(7548607, "parameter 'n' must be coercible to a positive 64-bit integer")
 }

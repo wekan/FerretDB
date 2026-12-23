@@ -30,11 +30,12 @@ import (
 )
 
 type rankSelection struct {
-	name      string
-	output, n any
-	multiple  bool
-	bottom    bool
-	sort      *common.DocumentSort
+	name       string
+	output, n  any
+	multiple   bool
+	groupCount bool
+	bottom     bool
+	sort       *common.DocumentSort
 }
 
 func newRankSelection(name string) newAccumulatorFunc {
@@ -49,20 +50,29 @@ func newRankSelection(name string) newAccumulatorFunc {
 func parseRankSelection(name string, value any) (*rankSelection, error) {
 	multiple := name == "$topN" || name == "$bottomN"
 	spec, ok := value.(*types.Document)
-	if !ok || !spec.Has("sortBy") || !spec.Has("output") {
-		return nil, rankSelectionError(name, "requires 'sortBy' and 'output'")
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(5788001, "specification must be an object", name)
+	}
+	for _, key := range spec.Keys() {
+		if key != "output" && key != "sortBy" && !(multiple && key == "n") {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(5788002, "Unknown argument: "+key, name)
+		}
 	}
 	n, _ := spec.Get("n")
-	if multiple {
-		if n == nil || spec.Len() != 3 {
-			return nil, rankSelectionError(name, "requires exactly 'sortBy', 'output', and 'n'")
-		}
-	} else if spec.Len() != 2 {
-		return nil, rankSelectionError(name, "requires exactly 'sortBy' and 'output'")
+	if multiple && n == nil {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(5788003, "Missing value for 'n'", name)
 	}
-
+	if !spec.Has("output") {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(5788004, "Missing value for 'output'", name)
+	}
+	if !spec.Has("sortBy") {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(5788005, "Missing value for 'sortBy'", name)
+	}
 	sortBy, err := common.GetRequiredParam[*types.Document](spec, "sortBy")
-	if err != nil || sortBy.Has("$natural") {
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(10065, "'sortBy' must be an object", name)
+	}
+	if sortBy.Has("$natural") {
 		return nil, rankSelectionError(name, "'sortBy' must be a sort specification")
 	}
 	if sortBy.Len() == 0 {
@@ -89,7 +99,7 @@ func NewWindowRankSelection(name string, value any) (Accumulator, error) {
 		return nil, err
 	}
 	if rank.multiple {
-		raw, err := operators.EvaluateConstant(rank.n, nil)
+		raw, err := operators.EvaluateWithoutInput(rank.n, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -114,6 +124,9 @@ func (r *rankSelection) accumulateContext(ctx context.Context, iter types.Docume
 		}
 		n, err = operators.ArraySelectionCount(r.name, raw)
 		if err != nil {
+			if r.groupCount {
+				return nil, invalidGroupCount()
+			}
 			return nil, err
 		}
 	}

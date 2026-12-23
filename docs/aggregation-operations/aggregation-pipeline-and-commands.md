@@ -554,9 +554,16 @@ db.readings.aggregate([
 `sortBy` object to rank candidates and an `output` expression to select
 what to return. FerretDB rejects empty sort objects as MongoDB 8.3 does.
 MongoDB 8.0 accepts them. Missing output values become null. The `N` forms take a
-positive
-`n` and return an array in ranking order. A group can derive `n` from its
+positive `n` and return an array in ranking order. A group can derive `n` from its
 object-valued group key, while a window requires a constant count.
+
+For `$topN` and `$bottomN`, groups optimize `n` before `output` and
+windows optimize `output` before `n`. The `sortBy` document stays a
+sort specification. An invalid constant group count returns error
+7548606 even on empty input. An invalid count derived from a group key
+returns 7548607 when that group is processed. FerretDB follows MongoDB
+8.0.40 in rejecting a fractional count such as 1.2. MongoDB 9.0.9
+accepted that count in the same group queries.
 
 ```javascript
 db.readings.aggregate([

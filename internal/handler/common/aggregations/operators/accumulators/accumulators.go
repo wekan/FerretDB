@@ -79,12 +79,17 @@ func NewAccumulatorContext(ctx context.Context, stage, key string, value any) (A
 	switch operator {
 	case "$mergeObjects":
 		return newMergeObjects(stage, expr), nil
-	case "$firstN", "$lastN", "$minN", "$maxN":
+	case "$top", "$bottom", "$topN", "$bottomN", "$firstN", "$lastN", "$minN", "$maxN":
 		acc, err := Accumulators[operator](expr)
 		if err != nil {
 			return nil, err
 		}
-		acc.(*arraySelection).groupCount = stage == "$group"
+		switch a := acc.(type) {
+		case *arraySelection:
+			a.groupCount = stage == "$group"
+		case *rankSelection:
+			a.groupCount = stage == "$group"
+		}
 		return acc, nil
 	case "$addToSet", "$concatArrays", "$setUnion":
 		return Accumulators[operator](expr)

@@ -1453,10 +1453,11 @@ func TestAggregateArraySelectionAccumulatorTiming(t *testing.T) {
 	divide := bson.D{{"$divide", bson.A{1, 0}}}
 	sqrt := bson.D{{"$sqrt", -1}}
 	mongo9 := setup.IsMongoDB(t) && mongoVersionAtLeast(t, ctx, c, 9, 0)
-	for _, op := range []string{"$firstN", "$lastN", "$minN", "$maxN"} {
+	for _, op := range []string{"$firstN", "$lastN", "$minN", "$maxN", "$topN", "$bottomN"} {
 		fractional := int32(7548606)
 		// MongoDB 9.0.9 defers fractional positional counts on empty groups.
-		if mongo9 && (op == "$firstN" || op == "$lastN") {
+		ranked := op == "$topN" || op == "$bottomN"
+		if mongo9 && (ranked || op == "$firstN" || op == "$lastN") {
 			fractional = 0
 		}
 		for _, tc := range []struct {
@@ -1476,6 +1477,14 @@ func TestAggregateArraySelectionAccumulatorTiming(t *testing.T) {
 			{"DynamicMissing", bson.D{{"input", 1}, {"n", "$n"}}, 7548607, 5787902, true},
 			{"Valid", bson.D{{"input", 1}, {"n", bson.D{{"$add", bson.A{1, 1}}}}}, 0, 0, true},
 		} {
+			if ranked {
+				for i := range tc.args {
+					if tc.args[i].Key == "input" {
+						tc.args[i].Key = "output"
+					}
+				}
+				tc.args = append(tc.args, bson.E{Key: "sortBy", Value: bson.D{{"_id", 1}}})
+			}
 			x := bson.D{{op, tc.args}}
 			for _, stage := range []bson.D{
 				{{"$group", bson.D{{"_id", nil}, {"x", x}}}},
@@ -1508,6 +1517,58 @@ func TestAggregateArraySelectionAccumulatorTiming(t *testing.T) {
 					var ce mongo.CommandError
 					require.ErrorAs(t, err, &ce)
 					require.Equal(t, code, ce.Code)
+				})
+			}
+		}
+	}
+}
+
+func TestAggregateTopBottomAccumulatorParsing(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	for _, op := range []string{"$top", "$bottom", "$topN", "$bottomN"} {
+		multiple := op == "$topN" || op == "$bottomN"
+		spec := func(fields ...bson.E) bson.D {
+			if multiple {
+				fields = append(fields, bson.E{Key: "n", Value: 1})
+			}
+			return bson.D(fields)
+		}
+		sort := bson.E{Key: "sortBy", Value: bson.D{{"_id", 1}}}
+		output := bson.E{Key: "output", Value: 1}
+		missing := int32(5788004)
+		if multiple {
+			missing = 5788003
+		}
+		for _, tc := range []struct {
+			name string
+			args any
+			code int32
+		}{
+			{"Scalar", 1, 5788001},
+			{"Unknown", spec(sort, output, bson.E{Key: "extra", Value: 1}), 5788002},
+			{"Empty", bson.D{}, missing},
+			{"MissingOutput", spec(sort), 5788004},
+			{"MissingSort", spec(output), 5788005},
+			{"ScalarSort", spec(output, bson.E{Key: "sortBy", Value: 1}), 10065},
+			{"FoldOutput", spec(sort, bson.E{Key: "output", Value: bson.D{{"$divide", bson.A{1, 0}}}}), 2},
+		} {
+			x := bson.D{{op, tc.args}}
+			for _, stage := range []bson.D{
+				{{"$group", bson.D{{"_id", nil}, {"x", x}}}},
+				{{"$setWindowFields", bson.D{{"output", bson.D{{"x", x}}}}}},
+			} {
+				t.Run(op+"/"+stage[0].Key+"/"+tc.name, func(t *testing.T) {
+					cursor, err := c.Aggregate(ctx, mongo.Pipeline{bson.D{{"$match", bson.D{{"absent", 1}}}}, stage})
+					if err == nil {
+						var rows []bson.D
+						err = cursor.All(ctx, &rows)
+					}
+					var ce mongo.CommandError
+					require.ErrorAs(t, err, &ce)
+					require.Equal(t, tc.code, ce.Code)
 				})
 			}
 		}
