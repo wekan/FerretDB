@@ -217,7 +217,7 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 			spec.Set(key, operand)
 		}
 		return must.NotFail(types.NewDocument(name, spec)), false, nil
-	case "$dateFromString", "$dateToString", "$dateFromParts", "$dateToParts", "$dateTrunc", "$dateDiff", "$dateAdd", "$dateSubtract", "$convert", "$trim", "$ltrim", "$rtrim", "$regexFind", "$regexFindAll", "$regexMatch":
+	case "$dateFromString", "$dateToString", "$dateFromParts", "$dateToParts", "$dateTrunc", "$dateDiff", "$dateAdd", "$dateSubtract", "$convert", "$trim", "$ltrim", "$rtrim", "$serializeEJSON", "$deserializeEJSON", "$regexFind", "$regexFindAll", "$regexMatch":
 		// Parse in source order, then optimize in argument order even when
 		// an earlier operand would make a fallback unreachable at runtime.
 		if _, err := newOperatorContext(ctx, value); err != nil {
@@ -243,6 +243,8 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 			keys = []string{"startDate", "unit", "amount", "timezone"}
 		case "$regexFind", "$regexFindAll", "$regexMatch":
 			keys = []string{"input", "regex", "options"}
+		case "$serializeEJSON", "$deserializeEJSON":
+			keys = []string{"input", "relaxed", "onError"}
 		case "$convert":
 			keys = []string{"input", "to", "base", "format", "onError", "onNull", "byteOrder"}
 		}
@@ -582,7 +584,7 @@ func validateUnfoldedExpression(ctx context.Context, expr any) error {
 				return nil
 			}
 			switch value.Command() {
-			case "$function", "$dateFromString", "$dateToString", "$dateFromParts", "$dateToParts", "$dateTrunc", "$dateDiff", "$dateAdd", "$dateSubtract", "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll",
+			case "$function", "$dateFromString", "$dateToString", "$dateFromParts", "$dateToParts", "$dateTrunc", "$dateDiff", "$dateAdd", "$dateSubtract", "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll", "$serializeEJSON", "$deserializeEJSON",
 				"$regexFind", "$regexFindAll", "$regexMatch":
 				return nil
 			}

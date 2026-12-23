@@ -24,7 +24,7 @@ newest push, and the platforms each test image publishes from its registry.
 - **Expression parity:** extend constant folding beyond the supported
   arithmetic, trigonometric, comparison, logical, string, type, size and conversion
   operators and the supported array, date extraction, arithmetic and conversion
-  expressions.
+  expressions, including Extended JSON operand ordering.
   Constant string search and substring expressions fold before reading
   documents. Trim operators parse options in BSON order and fold input
   before characters. Hashed index key expressions defer operand evaluation. Verify

@@ -826,6 +826,13 @@ It defaults to relaxed mode, matching MongoDB 8.3.0. Set `relaxed: false`
 to wrap finite numeric values with their BSON types. Use `$toString` on
 the resulting object or array when you need JSON text.
 
+Both expressions check option names and expression syntax in BSON field
+order. Before reading documents, FerretDB folds constant operands in the
+order `input`, `relaxed` (serialization only), then `onError`. A constant
+division by zero in `onError` therefore fails even if the pipeline matches
+no documents. The conversion itself and the boolean check for `relaxed`
+run only when a document reaches the expression.
+
 `$deserializeEJSON` recursively restores BSON values from type wrappers
 in an input value. If your source is a JSON object or array string, parse
 it with `$convert` first. Use `$literal` when you supply a wrapper

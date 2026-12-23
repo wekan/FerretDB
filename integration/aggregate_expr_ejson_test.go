@@ -596,3 +596,49 @@ func TestBSONSymbolConversion(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateExprEJSONFolding(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, c, 8, 3) {
+		t.Skip("Extended JSON expressions require MongoDB 8.3")
+	}
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	divide := bson.D{{"$divide", bson.A{1, 0}}}
+	sqrt := bson.D{{"$sqrt", -1}}
+	unknown := bson.D{{"$unknownExpression", 1}}
+	for _, tc := range []struct {
+		name, op string
+		args     bson.D
+		code     int32
+	}{
+		{"InputFirst", "$serializeEJSON", bson.D{{"onError", sqrt}, {"relaxed", sqrt}, {"input", divide}}, 2},
+		{"RelaxedBeforeFallback", "$serializeEJSON", bson.D{{"onError", divide}, {"relaxed", sqrt}, {"input", "$x"}}, 28714},
+		{"UnusedFallback", "$deserializeEJSON", bson.D{{"input", "$x"}, {"onError", divide}}, 2},
+		{"DeserializeInputFirst", "$deserializeEJSON", bson.D{{"onError", sqrt}, {"input", divide}}, 2},
+		{"InvalidExpressionFirst", "$serializeEJSON", bson.D{{"input", unknown}, {"extra", 1}}, 168},
+		{"InvalidOptionFirst", "$deserializeEJSON", bson.D{{"extra", 1}, {"input", unknown}}, 9},
+		{"DeferredRelaxed", "$serializeEJSON", bson.D{{"input", 1}, {"relaxed", 1}}, 0},
+		{"DeferredConversion", "$deserializeEJSON", bson.D{{"input", bson.D{{"$literal", bson.D{{"$oid", "bad"}}}}}}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := c.Aggregate(ctx, mongo.Pipeline{
+				bson.D{{"$match", bson.D{{"absent", 1}}}},
+				bson.D{{"$project", bson.D{{"x", bson.D{{tc.op, tc.args}}}}}},
+			})
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code == 0 {
+				require.NoError(t, err)
+				require.Empty(t, rows)
+				return
+			}
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce)
+			require.Equal(t, tc.code, ce.Code)
+		})
+	}
+}

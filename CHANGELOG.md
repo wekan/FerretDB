@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB's option validation and constant folding order for
+  `$serializeEJSON` and `$deserializeEJSON`, including unused error
+  fallbacks and pipelines that match no documents.
+
 - Count distinct collated index tuples per document in profiler
   `keysExamined` totals. Handle bounded scans, overlapping predicates
   on one index and partial index membership across cursor batches.

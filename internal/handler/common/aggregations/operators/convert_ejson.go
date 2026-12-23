@@ -38,7 +38,7 @@ type ejsonExpression struct {
 	serialize               bool
 }
 
-func newEJSONExpression(name string) newOperatorFunc {
+func newEJSONExpression(name string, validate func(any) error) newOperatorFunc {
 	return func(args ...any) (Operator, error) {
 		spec, ok := args[0].(*types.Document)
 		if !ok {
@@ -57,6 +57,11 @@ func newEJSONExpression(name string) newOperatorFunc {
 				op.relaxed = value
 			default:
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, name+" found an unknown argument: "+key)
+			}
+			if validate != nil {
+				if err := validate(value); err != nil {
+					return nil, err
+				}
 			}
 		}
 		if op.input == nil {

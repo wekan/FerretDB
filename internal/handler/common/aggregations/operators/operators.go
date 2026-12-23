@@ -169,6 +169,8 @@ func newOperatorContext(ctx context.Context, doc *types.Document) (Operator, err
 		return parseReduce(expr, validate)
 	case "$zip":
 		return parseZip(expr, validate)
+	case "$serializeEJSON", "$deserializeEJSON":
+		return newEJSONExpression(operator, validate)(expr)
 	case "$regexMatch", "$regexFind", "$regexFindAll":
 		return newRegexExpression(operator, validate)(expr)
 	case "$trim", "$ltrim", "$rtrim":
@@ -181,7 +183,7 @@ func newOperatorContext(ctx context.Context, doc *types.Document) (Operator, err
 		return parseSetField(operator, expr, validate)
 	case "$switch":
 		return parseSwitch(expr, validate)
-	case "$literal", "$const", "$rand", "$createObjectId", "$sigmoid", "$median", "$percentile", "$serializeEJSON", "$deserializeEJSON", "$hash", "$hexHash", "$top", "$bottom", "$topN", "$bottomN", "$firstN", "$lastN", "$minN", "$maxN":
+	case "$literal", "$const", "$rand", "$createObjectId", "$sigmoid", "$median", "$percentile", "$hash", "$hexHash", "$top", "$bottom", "$topN", "$bottomN", "$firstN", "$lastN", "$minN", "$maxN":
 		return newOperator(expr)
 	}
 
@@ -280,7 +282,7 @@ var Operators = map[string]newOperatorFunc{
 	"$dayOfWeek":        newDayOfWeek,
 	"$dayOfYear":        newDayOfYear,
 	"$degreesToRadians": newDegreesToRadians,
-	"$deserializeEJSON": newEJSONExpression("$deserializeEJSON"),
+	"$deserializeEJSON": newEJSONExpression("$deserializeEJSON", nil),
 	"$divide":           newDivide,
 	"$eq":               newEq,
 	"$exp":              newExp,
@@ -347,7 +349,7 @@ var Operators = map[string]newOperatorFunc{
 	"$round":            newRound,
 	"$rtrim":            newRtrim,
 	"$second":           newSecond,
-	"$serializeEJSON":   newEJSONExpression("$serializeEJSON"),
+	"$serializeEJSON":   newEJSONExpression("$serializeEJSON", nil),
 	"$setDifference":    newSetDifference,
 	"$setEquals":        newSetEquals,
 	"$setIntersection":  newSetIntersection,
