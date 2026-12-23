@@ -468,6 +468,26 @@ calculation can exceed the Decimal128 range while the final result
 remains finite. The regression suite checks 77 reference values against
 MongoDB 8.0.40 and 9.0.9. Other inputs may still differ in the last digit.
 
+### Decimal128 inverse hyperbolic rounding
+
+For `$acosh` inputs between 1 and 1.03125, FerretDB computes the
+difference between the squared input and one before rounding to
+Decimal128. This preserves small offsets from one. At 1.03125 and
+above, the calculation switches to a binary128 intermediate.
+For large decimal exponents, both `$acosh` and `$asinh` compute the
+logarithm of the coefficient separately from the exponent term.
+
+| Expression | Decimal128 result |
+| --- | --- |
+| `$acosh(1.000000000000000000000000000000001)` | `4.472135954999579392818347337462552E-17` |
+| `$acosh(1.03125)` | `0.2493534938428854878514390754100189` |
+| `$asinh(-1E+35)` | `-81.28362543535154425004693303541093` |
+
+These examples use Decimal128 operands. Pass them as strings to
+`Decimal128()` in the shell to avoid losing precision before the query
+reaches the server. The regression suite checks 55 values against MongoDB
+8.0.40 and 9.0.9. Last-digit agreement outside tested inputs is unverified.
+
 ### Tiny Decimal128 inputs to asinh
 
 For very small Decimal128 inputs, `$asinh` rounds through binary128

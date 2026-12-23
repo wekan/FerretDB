@@ -303,23 +303,49 @@ func decimalInverseHyperbolic(name string, value types.Decimal128) (types.Decima
 		}
 	}
 
-	ctx := decimalContext.WithPrecision(64)
+	ctx := decimalContext.WithPrecision(100)
 	ops := apd.MakeErrDecimal(ctx)
 	var root, other apd.Decimal
-	if x.Cmp(apd.New(1, 18)) >= 0 {
-		// The relative correction to log(2*x) is below Decimal128 precision.
-		ops.Ln(&other, apd.New(2, 0))
+	if x.Exponent > 34 {
+		// At this scale both functions reduce to ln(2*coefficient) +
+		// exponent*ln(10). Round each binary128 term before adding.
+		exponent := x.Exponent
+		x.Exponent = 0
+		ops.Add(x, x, x)
 		ops.Ln(x, x)
+		ops.Ln(&other, apd.New(10, 0))
+		if err := roundHyperbolicBinary(&other); err != nil {
+			return types.Decimal128{}, err
+		}
+		ops.Mul(&other, &other, apd.New(int64(exponent), 0))
+		for _, part := range []*apd.Decimal{x, &other} {
+			if err := roundHyperbolicBinary(part); err != nil {
+				return types.Decimal128{}, err
+			}
+		}
 		ops.Add(x, x, &other)
 	} else {
-		if sine {
+		// Near one, acosh(x) = asinh(sqrt(x*x-1)). Compute the difference
+		// before rounding to Decimal128 so a small offset from one survives.
+		if !sine && x.Cmp(apd.New(103125, -5)) < 0 {
 			ops.Mul(&root, x, x)
+			ops.Sub(&root, &root, one)
+			narrow := apd.MakeErrDecimal(&decimalContext)
+			narrow.Round(&root, &root)
+			narrow.Sqrt(x, &root)
+			if err := narrow.Err(); err != nil {
+				return types.Decimal128{}, err
+			}
+			sine = true
+		}
+		if err := roundHyperbolicBinary(x); err != nil {
+			return types.Decimal128{}, err
+		}
+		ops.Mul(&root, x, x)
+		if sine {
 			ops.Add(&root, &root, one)
 		} else {
-			// Factoring x² - 1 retains the difference when x is close to 1.
-			ops.Sub(&root, x, one)
-			ops.Add(&other, x, one)
-			ops.Mul(&root, &root, &other)
+			ops.Sub(&root, &root, one)
 		}
 		ops.Sqrt(&root, &root)
 		ops.Add(x, x, &root)
@@ -327,6 +353,9 @@ func decimalInverseHyperbolic(name string, value types.Decimal128) (types.Decima
 	}
 	if err := ops.Err(); err != nil {
 		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(2, err.Error())
+	}
+	if err := roundHyperbolicBinary(x); err != nil {
+		return types.Decimal128{}, err
 	}
 	x.Negative = negative
 	if _, err := decimalContext.Round(x, x); err != nil {

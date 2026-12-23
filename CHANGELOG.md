@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Improve Decimal128 `$asinh` and `$acosh` rounding near one and for
+  large exponents. Check 55 additional results against MongoDB 8 and 9.
+
 - Improve Decimal128 rounding for `$sinh`, `$cosh`, `$tanh` and `$atanh`.
   Preserve precision for tiny arguments and scale large exponentials
   before converting the result to Decimal128. Check 77 reference values
