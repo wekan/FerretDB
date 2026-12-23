@@ -455,7 +455,7 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 		}
 		role := must.NotFail(types.NewDocument("db", scope, "role", name, "roles", types.MakeArray(0), "inheritedRoles", types.MakeArray(0), "isBuiltin", builtin))
 		if !builtin {
-			direct := common.DiagnosticReferences(common.DiagnosticRoles(ctx)[name].Parents)
+			direct := common.RoleReferences(common.DiagnosticRoles(ctx)[name].Parents)
 			role.Set("_id", "admin."+name)
 			role.Set("roles", direct)
 			role.Set("inheritedRoles", common.ExpandDiagnosticRoles(ctx, direct))

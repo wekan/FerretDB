@@ -267,14 +267,32 @@ func SupportedClusterAction(action string) bool {
 type DiagnosticRole struct {
 	Restrictions *types.Array
 	Actions      []string
-	Parents      []string
+	Parents      []RoleReference
 }
 
-// DiagnosticReferences qualifies local diagnostic names for wire replies and storage.
+// RoleReference identifies a role by its defining database and name.
+type RoleReference struct {
+	DB, Name string
+}
+
+func (r RoleReference) document() *types.Document {
+	return must.NotFail(types.NewDocument("role", r.Name, "db", r.DB))
+}
+
+// RoleReferences produces qualified grant documents for storage and wire replies.
+func RoleReferences(refs []RoleReference) *types.Array {
+	result := types.MakeArray(len(refs))
+	for _, ref := range refs {
+		result.Append(ref.document())
+	}
+	return result
+}
+
+// DiagnosticReferences qualifies local admin role names.
 func DiagnosticReferences(names []string) *types.Array {
 	result := types.MakeArray(len(names))
 	for _, name := range names {
-		result.Append(must.NotFail(types.NewDocument("role", name, "db", "admin")))
+		result.Append(RoleReference{DB: "admin", Name: name}.document())
 	}
 	return result
 }
@@ -286,25 +304,27 @@ func ExpandDiagnosticRoles(ctx context.Context, roles *types.Array) *types.Array
 		return roles
 	}
 	result := roles.DeepCopy()
-	seen := map[string]bool{}
+	seen := map[RoleReference]bool{}
+	var queue []string
+	add := func(ref RoleReference) bool {
+		if seen[ref] {
+			return false
+		}
+		seen[ref] = true
+		if ref.DB == "admin" {
+			queue = append(queue, ref.Name)
+		}
+		return true
+	}
 	for i := range roles.Len() {
 		ref := must.NotFail(roles.Get(i)).(*types.Document)
-		if must.NotFail(ref.Get("db")) == "admin" {
-			seen[must.NotFail(ref.Get("role")).(string)] = true
-		}
+		add(RoleReference{DB: must.NotFail(ref.Get("db")).(string), Name: must.NotFail(ref.Get("role")).(string)})
 	}
-	for i := 0; i < result.Len(); i++ {
-		ref := must.NotFail(result.Get(i)).(*types.Document)
-		if must.NotFail(ref.Get("db")) != "admin" {
-			continue
-		}
-		name := must.NotFail(ref.Get("role")).(string)
-		for _, parent := range catalog[name].Parents {
-			if seen[parent] {
-				continue
+	for i := 0; i < len(queue); i++ {
+		for _, parent := range catalog[queue[i]].Parents {
+			if add(parent) {
+				result.Append(parent.document())
 			}
-			seen[parent] = true
-			result.Append(must.NotFail(types.NewDocument("role", parent, "db", "admin")))
 		}
 	}
 	return result

@@ -677,7 +677,7 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 	drop := bson.D{{"dropRole", name}}
 	require.Error(t, db.RunCommand(ctx, create).Err())
 	require.Error(t, admin.RunCommand(ctx, define("createRole", "unknown")).Err())
-	require.Error(t, admin.RunCommand(ctx, bson.D{{"createRole", name}, {"roles", bson.A{"read"}}, {"privileges", bson.A{}}}).Err())
+	require.Error(t, admin.RunCommand(ctx, bson.D{{"createRole", name}, {"roles", bson.A{"unsupportedRole"}}, {"privileges", bson.A{}}}).Err())
 	require.Error(t, admin.RunCommand(ctx, bson.D{{"createRole", name}, {"roles", bson.A{}}, {"privileges", bson.A{bson.M{"resource": bson.M{"db": "admin", "collection": ""}, "actions": bson.A{"inprog"}}}}}).Err())
 	require.NoError(t, admin.RunCommand(ctx, create).Err())
 	defer func() { require.NoError(t, admin.RunCommand(ctx, drop).Err()) }()
@@ -767,6 +767,44 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, query())
 		require.NoError(t, db.RunCommand(ctx, bson.D{{"revokeRolesFromUser", user}, {"roles", bson.A{grant}}}).Err())
 	})
+	t.Run("DatabaseParents", func(t *testing.T) {
+		const parent = "reportingAccess"
+		target := "role_scope_" + primitive.NewObjectID().Hex()
+		read := bson.M{"role": "read", "db": db.Name()}
+		other := bson.M{"role": "read", "db": target}
+		write := bson.M{"role": "readWrite", "db": db.Name()}
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"createRole", parent}, {"roles", bson.A{read, other, read}}, {"privileges", bson.A{}}}).Err())
+		defer func() { require.NoError(t, admin.RunCommand(ctx, bson.D{{"dropRole", parent}}).Err()) }()
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"grantRolesToRole", name}, {"roles", bson.A{parent}}}).Err())
+		query := func(scope string) error {
+			return client.Database(scope).RunCommand(ctx, bson.D{{"find", s.Collection.Name()}, {"filter", bson.M{}}}).Err()
+		}
+		insert := func() error {
+			_, err := client.Database(db.Name()).Collection(s.Collection.Name()).InsertOne(ctx, bson.M{"x": 1})
+			return err
+		}
+		require.NoError(t, query(db.Name()))
+		require.NoError(t, query(target))
+		denied(insert())
+		denied(query(target + "_other"))
+		var details struct{ Roles []bson.M }
+		require.NoError(t, observer.RunCommand(ctx, bson.D{{"rolesInfo", name}, {"showPrivileges", true}}).Decode(&details))
+		require.Len(t, details.Roles, 1)
+		require.ElementsMatch(t, bson.A{read, other, bson.M{"role": parent, "db": "admin"}}, details.Roles[0]["inheritedRoles"])
+		require.Len(t, details.Roles[0]["inheritedPrivileges"], 5)
+		require.NoError(t, db.Client().Database(target).RunCommand(ctx, bson.D{{"dropAllRolesFromDatabase", 1}}).Err())
+		denied(query(target))
+		require.NoError(t, query(db.Name()))
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"grantRolesToRole", parent}, {"roles", bson.A{write}}}).Err())
+		require.NoError(t, insert())
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"revokeRolesFromRole", parent}, {"roles", bson.A{write}}}).Err())
+		denied(insert())
+		require.NoError(t, query(db.Name()))
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"updateRole", parent}, {"roles", bson.A{other}}}).Err())
+		denied(query(db.Name()))
+		require.NoError(t, query(target))
+		require.NoError(t, current())
+	})
 	t.Run("AddressRestrictions", func(t *testing.T) {
 		const parent = "limitedNetwork"
 		blocked := bson.A{bson.M{"clientSource": bson.A{"192.0.2.1"}}}
@@ -852,7 +890,7 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 			require.Equal(t, tc.code, ce.Code)
 		}
 		denied(observer.RunCommand(ctx, bson.D{{"serverStatus", 1}}).Err())
-		require.Error(t, admin.RunCommand(ctx, change(add, name, bson.M{"db": db.Name(), "role": "read"})).Err())
+		require.Error(t, admin.RunCommand(ctx, change(add, name, bson.M{"db": db.Name(), "role": "clusterMonitor"})).Err())
 		require.NoError(t, admin.RunCommand(ctx, change(add, name, parent)).Err())
 		var details struct{ Roles []bson.M }
 		require.NoError(t, observer.RunCommand(ctx, bson.D{{"rolesInfo", name}, {"showPrivileges", true}}).Decode(&details))

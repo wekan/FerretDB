@@ -136,8 +136,8 @@ func (h *Handler) roleCatalog(ctx context.Context) (context.Context, error) {
 	ctx = common.WithDiagnosticRoles(ctx, roles)
 	for _, role := range roles {
 		for _, parent := range role.Parents {
-			if _, ok := common.ResolveRole(ctx, "admin", parent); !ok {
-				return nil, roleError("Missing diagnostic parent")
+			if _, ok := common.ResolveRole(ctx, parent.DB, parent.Name); !ok {
+				return nil, roleError("Missing parent role")
 			}
 		}
 	}
@@ -197,18 +197,6 @@ func (h *Handler) MsgRole(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, er
 		if err = h.removeRoleGrants(ctx, "admin", name); err != nil {
 			return nil, err
 		}
-		var changed []*types.Document
-		for child, role := range common.DiagnosticRoles(ctx) {
-			if slices.Contains(role.Parents, name) {
-				role.Parents = slices.DeleteFunc(slices.Clone(role.Parents), func(n string) bool { return n == name })
-				changed = append(changed, diagnosticDocument(child, role))
-			}
-		}
-		if len(changed) > 0 {
-			if _, err = coll.UpdateAll(ctx, &backends.UpdateAllParams{Docs: changed}); err != nil {
-				return nil, err
-			}
-		}
 		_, err = coll.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{id}})
 	} else {
 		updated, errUpdate := changeDiagnosticRole(ctx, doc, name, current)
@@ -254,7 +242,7 @@ func (h *Handler) MsgDropAllRolesFromDatabase(ctx context.Context, msg *wire.OpM
 		return nil, err
 	}
 	var deleted int32
-	// All supported custom roles and their parent links live on admin.
+	// All supported custom definitions live on admin.
 	if scope == "admin" && len(common.DiagnosticRoles(ctx)) > 0 {
 		db, err := h.b.Database("admin")
 		if err != nil {
@@ -282,6 +270,29 @@ func (h *Handler) removeRoleGrants(ctx context.Context, database, name string) e
 	db, err := h.b.Database("admin")
 	if err != nil {
 		return err
+	}
+	// Remove inherited grants as well as direct user grants. When dropping
+	// all admin roles the definitions themselves will be deleted together.
+	if database != "admin" || name != "" {
+		var updates []*types.Document
+		for child, role := range common.DiagnosticRoles(ctx) {
+			parents := slices.DeleteFunc(slices.Clone(role.Parents), func(ref common.RoleReference) bool {
+				return ref.DB == database && (name == "" || ref.Name == name)
+			})
+			if len(parents) != len(role.Parents) {
+				role.Parents = parents
+				updates = append(updates, diagnosticDocument(child, role))
+			}
+		}
+		if len(updates) > 0 {
+			coll, err := db.Collection("system.roles")
+			if err != nil {
+				return err
+			}
+			if _, err = coll.UpdateAll(ctx, &backends.UpdateAllParams{Docs: updates}); err != nil {
+				return err
+			}
+		}
 	}
 	users, err := db.Collection("system.users")
 	if err != nil {
@@ -339,32 +350,37 @@ func diagnosticDocument(name string, role common.DiagnosticRole) *types.Document
 	if len(role.Actions) > 0 {
 		appendDiagnosticPrivileges(privileges, role.Actions)
 	}
-	doc := must.NotFail(types.NewDocument("_id", "admin."+name, "role", name, "db", "admin", "roles", common.DiagnosticReferences(role.Parents), "privileges", privileges))
+	doc := must.NotFail(types.NewDocument("_id", "admin."+name, "role", name, "db", "admin", "roles", common.RoleReferences(role.Parents), "privileges", privileges))
 	if role.Restrictions.Len() > 0 {
 		doc.Set("authenticationRestrictions", role.Restrictions.DeepCopy())
 	}
 	return doc
 }
 
-func diagnosticParents(doc *types.Document) ([]string, error) {
+func diagnosticParents(doc *types.Document) ([]common.RoleReference, error) {
 	refs, err := common.GetRequiredParam[*types.Array](doc, "roles")
 	if err != nil {
 		return nil, err
 	}
-	var parents []string
+	parents := make([]common.RoleReference, 0, refs.Len())
 	for i := range refs.Len() {
 		name, scope, err := common.ParseRoleReference("admin", must.NotFail(refs.Get(i)))
 		if err != nil {
 			return nil, err
 		}
-		grant, builtin := common.LookupDatabaseRole(scope, name)
-		if scope != "admin" || builtin && len(grant.ClusterActions) == 0 {
-			return nil, roleError("Only admin diagnostic roles can be inherited")
-		}
-		parents = append(parents, name)
+		parents = append(parents, common.RoleReference{DB: scope, Name: name})
 	}
-	slices.Sort(parents)
-	return slices.Compact(parents), nil
+	return uniqueParents(parents), nil
+}
+
+func uniqueParents(parents []common.RoleReference) []common.RoleReference {
+	slices.SortFunc(parents, func(a, b common.RoleReference) int {
+		if a.DB != b.DB {
+			return strings.Compare(a.DB, b.DB)
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return slices.Compact(parents)
 }
 
 func changeDiagnosticRole(ctx context.Context, doc *types.Document, name string, role common.DiagnosticRole) (common.DiagnosticRole, error) {
@@ -388,20 +404,19 @@ func changeDiagnosticRole(ctx context.Context, doc *types.Document, name string,
 		}
 		switch cmd {
 		case "grantRolesToRole":
-			parents = slices.Concat(role.Parents, parents)
-			slices.Sort(parents)
-			parents = slices.Compact(parents)
+			parents = uniqueParents(slices.Concat(role.Parents, parents))
 		case "revokeRolesFromRole":
-			parents = slices.DeleteFunc(slices.Clone(role.Parents), func(n string) bool { return slices.Contains(parents, n) })
+			parents = slices.DeleteFunc(slices.Clone(role.Parents), func(n common.RoleReference) bool { return slices.Contains(parents, n) })
 		}
-		inherited := common.ExpandDiagnosticRoles(ctx, common.DiagnosticReferences(parents))
+		inherited := common.ExpandDiagnosticRoles(ctx, common.RoleReferences(parents))
 		for i := range inherited.Len() {
 			ref := must.NotFail(inherited.Get(i)).(*types.Document)
 			parent := must.NotFail(ref.Get("role")).(string)
-			if parent == name {
+			scope := must.NotFail(ref.Get("db")).(string)
+			if scope == "admin" && parent == name {
 				return role, handlererrors.NewCommandErrorMsg(49, "Role inheritance would introduce a cycle")
 			}
-			if _, ok := common.ResolveRole(ctx, "admin", parent); !ok {
+			if _, ok := common.ResolveRole(ctx, scope, parent); !ok {
 				return role, handlererrors.NewCommandErrorMsg(handlererrors.ErrRoleNotFound, "Unknown parent role: "+parent)
 			}
 		}

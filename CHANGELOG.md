@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Let custom roles on `admin` inherit supported built-in database roles
+  across databases. Preserve grants with the same name on different
+  databases and remove matching parent links on `dropAllRolesFromDatabase`.
+
 - Support `dropAllRolesFromDatabase` for the local SCRAM setup account.
   Remove assignments to built-in and custom roles defined on the target
   database, retain built-in definitions and count only deleted custom roles.

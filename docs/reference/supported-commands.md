@@ -1701,8 +1701,8 @@ The setup account's implicit access is outside the grant list.
 Built-in roles have no inherited authentication restrictions.
 
 Coverage is partial. Administrative operations and system namespaces have
-additional restrictions. Custom database and collection roles, data role inheritance, complete command and
-cursor authorization, and collection-specific privileges remain unsupported.
+additional restrictions. Custom roles outside `admin`, collection-specific grants
+and complete command and cursor authorization remain unsupported.
 Do not use these checks as a tenant security boundary.
 
 #### Session listing privileges
@@ -1958,7 +1958,7 @@ user updates are serialized within one server process. Removing assignments
 and deleting a role are separate writes. If a drop fails, inspect the
 remaining assignments before retrying.
 
-#### Inheriting diagnostic roles
+#### Inheriting diagnostic and database roles
 
 A custom role on `admin` can inherit other custom diagnostic roles and
 the supported actions of `clusterMonitor`, `clusterManager`, `hostManager`
@@ -1984,8 +1984,38 @@ links from other roles as well as users.
 
 Use `updateRole` with just `roles` to replace the parents while keeping
 direct actions. A missing parent fails with error 31. Direct and indirect
-cycles fail with error 49. Inheritance of database or collection permissions
-remains unsupported.
+cycles fail with error 49.
+
+A custom role on `admin` can also inherit supported built-in database
+roles. Qualify each role with the database where it applies. For example,
+the following commands let a user read two databases and write only to
+`reports` through a nested role.
+
+```javascript
+admin.runCommand({
+  createRole: "reportReader",
+  roles: [
+    { role: "read", db: "reports" },
+    { role: "read", db: "archive" }
+  ],
+  privileges: []
+})
+admin.runCommand({
+  createRole: "reportEditor",
+  roles: ["reportReader", { role: "readWrite", db: "reports" }],
+  privileges: []
+})
+db.getSiblingDB("reports").runCommand({
+  grantRolesToUser: "analyst",
+  roles: [{ role: "reportEditor", db: "admin" }]
+})
+```
+
+Removing `readWrite@reports` from `reportEditor` leaves read access through
+`reportReader`. Check `rolesInfo` with `showPrivileges: true` for the
+combined permissions. A database role retains its original scope through
+each level of inheritance. Custom role definitions still require `admin`.
+Direct privileges on database and collection resources remain unsupported.
 
 #### Restricting diagnostic roles by address
 
@@ -2023,7 +2053,8 @@ The user's rules and other roles' rules still apply.
 
 Only the local SCRAM setup account can run `dropAllRolesFromDatabase`.
 The target is the database that defines the roles. The command removes
-assignments from users across **all** authentication databases.
+assignments from users across **all** authentication databases and removes
+matching parent links from custom roles on `admin`.
 
 For example, `db.getSiblingDB("reports").runCommand({ dropAllRolesFromDatabase: 1 })`
 revokes assignments such as `read@reports` and `readWrite@reports`.
@@ -2032,7 +2063,7 @@ grants defined elsewhere. A user with `readAnyDatabase@admin` may still
 have access to reports.
 
 **Review grants before running this command on admin.** It also deletes
-all local custom diagnostic roles, including their parent links and
+all local custom roles, including their parent links and
 address restrictions. Removing a restriction may allow new logins.
 The reply field `n` counts deleted custom definitions only. A zero count
 can still mean that users lost built-in role assignments. Assignment
@@ -2042,33 +2073,33 @@ cleanup and definition deletion are separate writes.
 
 | Command                    | Argument                     | Status | Comments                                                  |
 | -------------------------- | ---------------------------- | ------ | --------------------------------------------------------- |
-| `createRole`               |                              | ⚠️     | Create a custom diagnostic role on admin |
+| `createRole`               |                              | ⚠️     | Create a custom role on admin |
 |                            | `privileges`                 | ⚠️     | Direct cluster actions only |
-|                            | `roles`                      | ⚠️     | Admin diagnostic roles only |
+|                            | `roles`                      | ⚠️     | Supported built-ins and custom admin roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `dropRole`                 |                              | ⚠️     | Remove a diagnostic role and its assignments |
+| `dropRole`                 |                              | ⚠️     | Remove a custom role and its assignments |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `dropAllRolesFromDatabase` |                              | ⚠️     | [Local SCRAM roles and grants](#removing-all-roles-defined-on-a-database) |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `grantPrivilegesToRole`    |                              | ⚠️     | Custom diagnostic roles on admin |
+| `grantPrivilegesToRole`    |                              | ⚠️     | Custom roles on admin |
 |                            | `privileges`                 | ⚠️     | Direct cluster actions only |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `grantRolesToRole`         |                              | ⚠️     | Custom diagnostic roles on admin |
-|                            | `roles`                      | ⚠️     | Built-in and custom diagnostic roles |
+| `grantRolesToRole`         |                              | ⚠️     | Custom roles on admin |
+|                            | `roles`                      | ⚠️     | Supported built-ins and custom admin roles |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `invalidateUserCache`      |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1533) |
-| `revokePrivilegesFromRole` |                              | ⚠️     | Custom diagnostic roles on admin |
+| `revokePrivilegesFromRole` |                              | ⚠️     | Custom roles on admin |
 |                            | `privileges`                 | ⚠️     | Direct cluster actions only |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `revokeRolesFromRole`      |                              | ⚠️     | Custom diagnostic roles on admin |
-|                            | `roles`                      | ⚠️     | Built-in and custom diagnostic roles |
+| `revokeRolesFromRole`      |                              | ⚠️     | Custom roles on admin |
+|                            | `roles`                      | ⚠️     | Supported built-ins and custom admin roles |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `rolesInfo`                |                              | ⚠️     | Data roles and custom diagnostic roles                       |
@@ -2078,7 +2109,7 @@ cleanup and definition deletion are separate writes.
 |                            | `comment`                    | ⚠️     |                                                           |
 | `updateRole`               |                              | ⚠️     | Replace a diagnostic role's privileges |
 |                            | `privileges`                 | ⚠️     | Direct cluster actions only |
-|                            | `roles`                      | ⚠️     | Admin diagnostic roles only |
+|                            | `roles`                      | ⚠️     | Supported built-ins and custom admin roles |
 |                            | `authenticationRestrictions` | ⚠️     | Local SCRAM address rules |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |

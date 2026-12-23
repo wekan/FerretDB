@@ -329,7 +329,7 @@ func TestDropAllRolesFromDatabase(t *testing.T) {
 	require.NoError(t, err)
 	_, err = roles.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
 		diagnosticDocument("monitor", common.DiagnosticRole{Actions: []string{"inprog"}}),
-		diagnosticDocument("child", common.DiagnosticRole{Parents: []string{"monitor"}}),
+		diagnosticDocument("child", common.DiagnosticRole{Parents: []common.RoleReference{{DB: "admin", Name: "monitor"}}}),
 	}})
 	require.NoError(t, err)
 	users, err := admin.Collection("system.users")
