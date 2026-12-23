@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Plan compound hashed lookups with Symbol, JavaScript, MinKey, MaxKey,
+  DBPointer and Code with Scope before the hashed field. Recheck BSON
+  equality for mixed `$in` lists and colliding hash values.
+
 - Use hashed indexes for bounded embedded-document equality and membership.
   Include alternate hashes for equal Decimal128 and double values inside
   documents and nested arrays, preserving field order and array positions.

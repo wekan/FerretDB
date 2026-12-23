@@ -84,7 +84,13 @@ func hashedLookupCondition(expr string, count int) string {
 func hashedPrefixCondition(field string, values []any) (string, []any) {
 	var args []any
 	var hasNull, numeric, decimal bool
-	for _, value := range values {
+	var tags []string
+	for _, raw := range values {
+		value, tag := backends.HashPrefixJSON(raw)
+		if tag != "" {
+			tags = append(tags, tag)
+			continue
+		}
 		switch v := value.(type) {
 		case string:
 			if !pushdownSafeString(v) {
@@ -128,12 +134,18 @@ func hashedPrefixCondition(field string, values []any) (string, []any) {
 	if hasNull {
 		clauses = append(clauses, expr+" IS NULL")
 	}
-	if numeric || decimal {
+	if numeric || decimal || len(tags) > 0 {
 		typeExpr := metadata.DefaultColumn
 		for _, part := range strings.Split(field, ".") {
 			typeExpr += `->'$."$s"'->'p'->` + quoteJSONLabel(part)
 		}
-		clauses = append(clauses, typeExpr+"->>'t'"+backends.HashedNumericTypeCondition(decimal))
+		if len(tags) > 0 {
+			clauses = append(clauses, typeExpr+"->>'t'"+" IN ("+strings.Join(tags, ",")+")")
+
+		}
+		if numeric || decimal {
+			clauses = append(clauses, typeExpr+"->>'t'"+backends.HashedNumericTypeCondition(decimal))
+		}
 	}
 	if len(clauses) == 0 {
 		return "", nil

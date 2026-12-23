@@ -813,3 +813,46 @@ func TestHashedDocumentEquality(t *testing.T) {
 		require.Equal(t, []int32{1, 2, 3, 4}, ids)
 	}
 }
+
+func TestHashedLegacyPrefix(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires hashed indexes")
+	}
+	ctx, c := setup.Setup(t)
+	code := primitive.JavaScript("name")
+	pointer := primitive.DBPointer{DB: "élan.items", Pointer: primitive.ObjectID{1, 2}}
+	scoped := primitive.CodeWithScope{Code: code, Scope: bson.D{{"amount", int32(7)}}}
+	values := []any{"name", primitive.Symbol("name"), code, primitive.MinKey{}, primitive.MaxKey{}, pointer, scoped, true}
+	for i, v := range values {
+		for j, n := range []float64{7.1, 7.9} {
+			_, err := c.InsertOne(ctx, bson.M{"_id": i + 1 + j*10, "tenant": v, "v": n})
+			require.NoError(t, err)
+		}
+	}
+	_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"v", "hashed"}}, Options: options.Index().SetName("tenant_hash")})
+	require.NoError(t, err)
+	for i, v := range append(values, bson.M{"$in": bson.A{code, pointer, scoped, int32(3)}}) {
+		want := []int32{int32(i + 1)}
+		if i < 2 {
+			want = []int32{1, 2}
+		} else if i == len(values) {
+			want = []int32{3, 6, 7}
+		}
+		for _, hint := range []string{"", "tenant_hash"} {
+			opts := options.Find().SetSort(bson.D{{"_id", 1}})
+			if hint != "" {
+				opts.SetHint(hint)
+			}
+			cur, err := c.Find(ctx, bson.M{"tenant": v, "v": 7.1}, opts)
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			var ids []int32
+			for _, row := range rows {
+				ids = append(ids, row["_id"].(int32))
+			}
+			require.Equal(t, want, ids, "%T hint %s", v, hint)
+		}
+	}
+}

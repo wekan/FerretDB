@@ -3165,6 +3165,16 @@ An array directly on the indexed path is still invalid. For the example
 above, MongoDB 8.0.40 collection scans matched all four combinations of
 double and Decimal128 values for direct equality, `$eq` and `$in`.
 
+SQLite, PostgreSQL, MySQL and shared SQL backends can plan compound
+hashed lookups with Symbol, JavaScript, MinKey, MaxKey, DBPointer and
+Code with Scope in fields before the hashed field. For example, with
+`{ tenant: 1, account: "hashed" }`, the filter
+`{ tenant: { $in: [MinKey(), MaxKey()] }, account: 42 }` selects both
+sentinels. SQL may also select candidates with the same JSON representation.
+Native SQL filters DBPointer and Code with Scope by BSON type. Shared SQL
+can fall back to the hash bucket for Code with Scope. The BSON recheck
+distinguishes JavaScript from strings and matches Symbols to equal strings.
+
 SQLite and PostgreSQL support single-field and compound hashed indexes with one hashed key,
 such as `{ "tenant": 1, "account.id": "hashed" }`. Hashed indexes must be
 non-unique, and no indexed path may traverse or end in an array. Sparse or

@@ -267,7 +267,7 @@ func hashPrefixKey(value any) ([]byte, error) {
 		return documentKey(types.Null)
 	case types.Symbol:
 		return equalityValueKey(string(v))
-	case types.Binary, types.Timestamp:
+	case types.Binary, types.Timestamp, types.JavaScript, types.MinKeyType, types.MaxKeyType, types.DBPointer:
 		return documentKey(v)
 	default:
 		return equalityValueKey(value)

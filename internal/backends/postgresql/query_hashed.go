@@ -76,7 +76,13 @@ func hashedWhere(p *metadata.Placeholder, schema string, indexes metadata.Indexe
 func hashedPrefixWhere(p *metadata.Placeholder, field string, values []any) (string, []any) {
 	var args []any
 	var null, numeric, decimal bool
-	for _, value := range values {
+	var tags []string
+	for _, raw := range values {
+		value, tag := backends.HashPrefixJSON(raw)
+		if tag != "" {
+			tags = append(tags, tag)
+			continue
+		}
 		switch v := value.(type) {
 		case string:
 			if strings.ContainsRune(v, 0) {
@@ -126,6 +132,9 @@ func hashedPrefixWhere(p *metadata.Placeholder, field string, values []any) (str
 	}
 	if numeric || decimal {
 		clauses = append(clauses, metadata.IndexFieldTypeExpr(field)+backends.HashedNumericTypeCondition(decimal))
+	}
+	if len(tags) > 0 {
+		clauses = append(clauses, metadata.IndexFieldTypeExpr(field)+" IN ("+strings.Join(tags, ",")+")")
 	}
 	if len(clauses) == 0 {
 		return "", nil

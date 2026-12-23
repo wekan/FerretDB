@@ -703,6 +703,12 @@ func TestHashedKeyAccounting(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, doc("tenant", "east"), prefix)
 	require.True(t, lookup.KeyPerCandidateLookup(compound))
+	for _, v := range []any{types.Symbol("name"), types.JavaScript("name"), types.MinKeyType{}, types.MaxKeyType{}, types.DBPointer{}, types.CodeWithScope{Scope: doc("a", int32(1))}} {
+		q := backends.QueryParams{Filter: doc("tenant", v, "group", "key")}
+		got, ok := q.HashedLookupPrefix(compound)
+		require.True(t, ok)
+		require.Equal(t, doc("tenant", v), got)
+	}
 	tags := doc("tags", doc("$size", int32(2)))
 	nested := doc("$and", arr(filter, tags))
 	query := backends.QueryParams{Filter: nested, PlanStats: new(backends.QueryPlanStats)}

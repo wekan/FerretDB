@@ -76,7 +76,13 @@ func hashedNarrowing(filter *types.Document, indexes metadata.Indexes, hinted bo
 func hashedPrefixCondition(field string, values []any) (string, []any) {
 	var args []any
 	var null, numeric, decimal bool
-	for _, value := range values {
+	var tags []string
+	for _, raw := range values {
+		value, tag := backends.HashPrefixJSON(raw)
+		if tag != "" {
+			tags = append(tags, tag)
+			continue
+		}
 		switch value := value.(type) {
 		case types.NullType:
 			null = true
@@ -126,22 +132,28 @@ func hashedPrefixCondition(field string, values []any) (string, []any) {
 	if null {
 		clauses = append(clauses, col+" IS NULL")
 	}
-	if numeric || decimal {
+	if numeric || decimal || len(tags) > 0 {
 		path := "$"
 		for _, part := range strings.Split(field, ".") {
 			path += `."$s"."p"` + strings.TrimPrefix(jsonPath(part), "$")
 		}
 		typeExpr := "JSON_UNQUOTE(JSON_EXTRACT(" + metadata.DefaultColumn + ", ?))"
-		condition := typeExpr + backends.HashedNumericTypeCondition(decimal)
-		if !decimal {
-			// Decimal128 is stored as a quoted, lowercase 32-digit hex string.
-			// Bound the type fallback so the ordinary numeric alternatives can
-			// still seek through both parts of a compound hashed index.
-			const bounds = ` BETWEEN '"00000000000000000000000000000000"' AND '"ffffffffffffffffffffffffffffffff"' AND `
-			condition = "(" + col + bounds + condition + ")"
+		if len(tags) > 0 {
+			clauses = append(clauses, typeExpr+" IN ("+strings.Join(tags, ",")+")")
+			args = append(args, path+`."t"`)
 		}
-		clauses = append(clauses, condition)
-		args = append(args, path+`."t"`)
+		if numeric || decimal {
+			condition := typeExpr + backends.HashedNumericTypeCondition(decimal)
+			if !decimal {
+				// Decimal128 is stored as a quoted, lowercase 32-digit hex string.
+				// Bound the type fallback so the ordinary numeric alternatives can
+				// still seek through both parts of a compound hashed index.
+				const bounds = ` BETWEEN '"00000000000000000000000000000000"' AND '"ffffffffffffffffffffffffffffffff"' AND `
+				condition = "(" + col + bounds + condition + ")"
+			}
+			clauses = append(clauses, condition)
+			args = append(args, path+`."t"`)
+		}
 	}
 	if len(clauses) == 0 {
 		return "", nil

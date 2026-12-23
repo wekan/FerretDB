@@ -426,6 +426,7 @@ func (p *QueryParams) hashPrefix(index IndexInfo, allowGaps bool) (*types.Docume
 		// extra Decimal128 values, binary subtypes and empty binary payloads.
 		for _, value := range values {
 			switch v := value.(type) {
+			case types.Symbol, types.JavaScript, types.MinKeyType, types.MaxKeyType, types.DBPointer, types.CodeWithScope:
 			case string, types.ObjectID, bool, time.Time, types.Timestamp, int32, int64, types.Decimal128, types.NullType, types.Binary:
 			case float64:
 				if math.IsNaN(v) || math.IsInf(v, 0) {
@@ -482,4 +483,23 @@ func collectLookupEqualities(filter, out *types.Document, limit int) bool {
 		out.Set(field, value)
 	}
 	return true
+}
+
+// HashPrefixJSON maps scalar prefixes to their SJSON representation. For
+// objects use fixed schema tags to avoid comparing serialized field order
+// or numeric encodings inside scopes. The handler rechecks the BSON value.
+func HashPrefixJSON(value any) (any, string) {
+	switch v := value.(type) {
+	case types.JavaScript:
+		return string(v), ""
+	case types.Symbol:
+		return string(v), ""
+	case types.MinKeyType, types.MaxKeyType:
+		return true, ""
+	case types.DBPointer:
+		return nil, "'dbPointer'"
+	case types.CodeWithScope:
+		return nil, "'javascriptWithScope'"
+	}
+	return value, ""
 }

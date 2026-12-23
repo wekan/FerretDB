@@ -290,8 +290,7 @@ newest push, and the platforms each test image publishes from its registry.
   numeric, date, timestamp and binary compound prefixes. Nested `$and`
   clauses can supply index keys. Bounded `$or` filters work when every branch
   supplies the required keys. Extend planning to unions of different indexes. Verify multikey
-  restrictions and index behavior against MongoDB. Verify legacy hashed
-  values in compound prefix planning. Verify nested numeric document
+  restrictions and index behavior against MongoDB. Verify nested numeric document
   equality on hosted SQL engines.
 - **Index statistics parity:** track index use on remaining backends and
   align native SQL counter lifetimes and operation counts with MongoDB, including
