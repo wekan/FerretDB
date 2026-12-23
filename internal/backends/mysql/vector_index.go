@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -223,6 +224,38 @@ func (idx *mariaVectorIndex) sync(ctx context.Context, tx *fsql.Tx) error {
 	}
 }
 
+// VectorIndexReady checks the native key and all change capture objects.
+func (c *collection) VectorIndexReady(ctx context.Context, spec backends.VectorIndexSpec) (bool, error) {
+	idx, err := c.vectorIndex(ctx, spec)
+	if errors.Is(err, backends.ErrVectorIndexUnsupported) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var ready bool
+	err = idx.db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		var e error
+		ready, e = idx.ready(ctx, tx, c.dbName)
+		return e
+	})
+	return ready, err
+}
+
+func (idx *mariaVectorIndex) ready(ctx context.Context, tx *fsql.Tx, db string) (bool, error) {
+	name := metadata.VectorTableName(idx.spec.Owner, idx.spec.ID)
+	const check = `SELECT
+  (SELECT COUNT(*) FROM information_schema.TRIGGERS
+   WHERE TRIGGER_SCHEMA=? AND TRIGGER_NAME IN (?,?,?))=3 AND
+  (SELECT COUNT(*) FROM information_schema.TABLES
+   WHERE TABLE_SCHEMA=? AND TABLE_NAME IN (?,?) AND TABLE_COMMENT='FerretDB vector')=2 AND
+  EXISTS(SELECT 1 FROM information_schema.STATISTICS
+   WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND COLUMN_NAME='v' AND INDEX_TYPE='VECTOR')`
+	var ready bool
+	err := tx.QueryRowContext(ctx, check, db, name+"_I", name+"_U", name+"_D", db, name, name+"_q", db, name).Scan(&ready)
+	return ready, err
+}
+
 // VectorCandidates retrieves nearest neighbors with the metric of the
 // native index. Filtered searches inspect up to 1000 neighbors before ranking.
 func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorIndexSpec, query []float64, count int, filter backends.VectorCandidateFilter, visit func(*types.Document) error) error {
@@ -240,6 +273,16 @@ func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorI
 	}
 	q := idx.candidateSQL()
 	return idx.db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		// A missing trigger leaves a plausible but stale nearest-neighbor
+		// result. Fail before consuming the queue until a rebuild captures
+		// every source row again. Exact searches bypass the native index.
+		ready, err := idx.ready(ctx, tx, c.dbName)
+		if err != nil {
+			return err
+		}
+		if !ready {
+			return fmt.Errorf("incomplete MariaDB vector index, rebuild with updateSearchIndex or use exact: true")
+		}
 		if err := idx.sync(ctx, tx); err != nil {
 			return err
 		}

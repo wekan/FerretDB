@@ -96,6 +96,7 @@ func TestNativeVectorIndex(t *testing.T) {
 			ID: "test", Owner: owner, Path: "model.embedding", Metric: tc.metric, Dimensions: 2,
 		}
 		require.NoError(t, indexed.CreateVectorIndex(ctx, spec))
+		require.True(t, must.NotFail(indexed.VectorIndexReady(ctx, spec)))
 		// A failed ranker must stop immediately and leave the next query usable.
 		stop := errors.New("stop ranking")
 		for _, filter := range []backends.VectorCandidateFilter{nil, func(*types.Document) (bool, error) { return true, nil }} {
@@ -150,6 +151,7 @@ func TestNativeVectorIndex(t *testing.T) {
 			require.NoError(t, err)
 		}
 		require.NoError(t, indexed.DropVectorIndex(ctx, spec))
+		require.False(t, must.NotFail(indexed.VectorIndexReady(ctx, spec)))
 		_, err = collect(spec, []float64{1, 0}, 2, nil)
 		require.ErrorContains(t, err, "native vector index does not exist")
 	}

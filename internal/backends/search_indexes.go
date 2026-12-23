@@ -53,6 +53,7 @@ type VectorCandidateFilter func(*types.Document) (bool, error)
 
 // VectorIndexCollection is the optional native approximate vector index API.
 type VectorIndexCollection interface {
+	VectorIndexReady(context.Context, VectorIndexSpec) (bool, error)
 	CreateVectorIndex(context.Context, VectorIndexSpec) error
 	DropVectorIndex(context.Context, VectorIndexSpec) error
 	// VectorCandidates calls visit synchronously in index order and stops on its first error.
@@ -81,4 +82,12 @@ func (cc *collectionContract) VectorCandidates(ctx context.Context, spec VectorI
 		return ErrVectorIndexUnsupported
 	}
 	return collection.VectorCandidates(ctx, spec, query, count, filter, visit)
+}
+
+func (cc *collectionContract) VectorIndexReady(ctx context.Context, spec VectorIndexSpec) (bool, error) {
+	collection, ok := cc.c.(VectorIndexCollection)
+	if !ok {
+		return false, nil
+	}
+	return collection.VectorIndexReady(ctx, spec)
 }

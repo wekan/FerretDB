@@ -203,6 +203,39 @@ counts can exceed the number of matching documents. Live DocStore verification
 is pending. Set `FERRETDB_HANA_URL` when running `./build.sh unit` to check
 candidate counts and compare named searches with unindexed searches.
 
+### Checking and repairing a native vector index
+
+For a named HNSW index, `$listSearchIndexes` checks the physical index
+on PostgreSQL and MariaDB. MariaDB also checks the change queue and the
+insert, update and delete triggers. A missing component produces
+`status: "FAILED"` and `queryable: false`. These checks verify the presence
+of the required objects. They cannot detect every missing vector or a
+trigger whose contents have changed.
+
+On MariaDB, a missing trigger can let a write bypass the queue. Approximate
+queries then return an error to avoid stale results. Use `exact: true`
+without `numCandidates` to search the source documents during repair.
+To rebuild a named native index from the current collection, submit its
+existing definition again. The public ID stays the same.
+
+```javascript
+const [index] = db.items.aggregate([
+  { $listSearchIndexes: { name: "items_ann" } }
+]).toArray()
+if (index && !index.queryable) {
+  db.runCommand({
+    updateSearchIndex: "items",
+    name: index.name,
+    definition: index.latestDefinition
+  })
+}
+db.items.aggregate([{ $listSearchIndexes: { name: "items_ann" } }])
+```
+
+Check for `READY` and `queryable: true` after rebuilding. Each explicit
+native index update builds a replacement, even if the definition matches.
+Allow space for both generations while the rebuild runs.
+
 ### Approximate search on MariaDB
 
 Use the MySQL backend with [MariaDB Vector](https://mariadb.com/docs/server/reference/sql-structure/vectors/create-table-with-vectors)
@@ -242,7 +275,6 @@ changed record in the same transaction as the write. Index creation
 backfills existing documents. An approximate query applies queued changes
 before reading neighbors. Allow disk space for queued documents per index
 and extra latency on the first approximate read after a write burst.
-An index rebuild temporarily needs storage for both generations.
 
 Filtered searches examine up to 1,000 neighbors and count only matching
 documents toward `numCandidates`. Selective filters may return fewer than

@@ -386,8 +386,9 @@ func (h *Handler) modifySearchIndex(ctx context.Context, msg *wire.OpMsg, drop b
 		if err != nil {
 			return nil, err
 		}
-		rebuild := newNative && (!oldNative || newSpec != oldSpec)
-		if rebuild {
+		// An explicit update with the current definition also repairs missing
+		// or outdated physical storage. Preserve the public search index ID.
+		if newNative {
 			// A new physical identity keeps one concurrent cleanup from
 			// removing another update's rebuilt index.
 			newSpec.ID = uuid.NewString()
@@ -400,7 +401,7 @@ func (h *Handler) modifySearchIndex(ctx context.Context, msg *wire.OpMsg, drop b
 			record.Remove("nativeId")
 		}
 		result, err := catalog.collection.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{record}})
-		if rebuild && (err != nil || result.Updated == 0) {
+		if newNative && (err != nil || result.Updated == 0) {
 			h.cleanupVectorIndex(ctx, catalog, newSpec)
 		}
 		if err != nil {
@@ -409,7 +410,7 @@ func (h *Handler) modifySearchIndex(ctx context.Context, msg *wire.OpMsg, drop b
 		if result.Updated == 0 {
 			return nil, missing
 		}
-		if oldNative && (!newNative || oldSpec != newSpec) {
+		if oldNative {
 			h.cleanupVectorIndex(ctx, catalog, oldSpec)
 		}
 	}
@@ -436,9 +437,26 @@ func listSearchIndexes(ctx context.Context, db backends.Database, name string, s
 	}
 	results := make([]*types.Document, 0, len(records))
 	for _, record := range records {
+		status, ready := "READY", true
+		physical, native, err := catalog.nativeSpec(record)
+		if err != nil {
+			return nil, err
+		}
+		if native {
+			ready = false
+			if catalog.native != nil {
+				ready, err = catalog.native.VectorIndexReady(ctx, physical)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if !ready {
+				status = "FAILED"
+			}
+		}
 		results = append(results, must.NotFail(types.NewDocument(
 			"id", must.NotFail(record.Get("id")), "name", must.NotFail(record.Get("name")),
-			"type", searchIndexType(record), "status", "READY", "queryable", true,
+			"type", searchIndexType(record), "status", status, "queryable", ready,
 			"latestDefinition", must.NotFail(record.Get("definition")),
 		)))
 	}

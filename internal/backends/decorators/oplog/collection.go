@@ -76,6 +76,14 @@ func (c *collection) OpenArchivedChangeJournal(ctx context.Context, id string) (
 	return source.OpenArchivedChangeJournal(ctx, id)
 }
 
+func (c *collection) VectorIndexReady(ctx context.Context, spec backends.VectorIndexSpec) (bool, error) {
+	source, ok := c.origC.(backends.VectorIndexCollection)
+	if !ok {
+		return false, nil
+	}
+	return source.VectorIndexReady(ctx, spec)
+}
+
 func (c *collection) CreateVectorIndex(ctx context.Context, spec backends.VectorIndexSpec) error {
 	source, ok := c.origC.(backends.VectorIndexCollection)
 	if !ok {

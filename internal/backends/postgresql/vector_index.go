@@ -102,6 +102,24 @@ func (c *collection) vectorIndex(ctx context.Context, spec backends.VectorIndexS
 	return p, index, nil
 }
 
+// VectorIndexReady checks the physical generation on the current source table.
+func (c *collection) VectorIndexReady(ctx context.Context, spec backends.VectorIndexSpec) (bool, error) {
+	p, index, err := c.vectorIndex(ctx, spec)
+	if errors.Is(err, backends.ErrVectorIndexUnsupported) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	name := pgx.Identifier{c.dbName, index.name}.Sanitize()
+	var ready bool
+	err = c.withVectorRead(ctx, p, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_index
+ WHERE indexrelid=to_regclass($1) AND indrelid=to_regclass($2) AND indisvalid AND indisready)`, name, index.table).Scan(&ready)
+	})
+	return ready, err
+}
+
 // CreateVectorIndex creates an expression index maintained by PostgreSQL writes.
 func (c *collection) CreateVectorIndex(ctx context.Context, spec backends.VectorIndexSpec) error {
 	p, index, err := c.vectorIndex(ctx, spec)

@@ -25,7 +25,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 
+	"github.com/FerretDB/FerretDB/internal/backends/mysql/metadata"
 	"github.com/FerretDB/FerretDB/internal/clientconn"
+	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/handler/registry"
 	"github.com/FerretDB/FerretDB/internal/util/password"
 	"github.com/FerretDB/FerretDB/internal/util/state"
@@ -322,4 +324,31 @@ func setupListener(tb testtb.TB, ctx context.Context, logger *slog.Logger, opts 
 	logger.InfoContext(ctx, "Listener started", slog.String("handler", handler), slog.String("uri", uri))
 
 	return uri
+}
+
+// InterruptMariaDBVectorCapture simulates partial DDL on a freshly created
+// index. Only allow the in-process backend's disposable database.
+func InterruptMariaDBVectorCapture(tb testtb.TB, ctx context.Context, db, collection, id string) {
+	tb.Helper()
+	require.True(tb, IsMySQL(tb))
+	require.Empty(tb, *targetURLF)
+	require.NotEmpty(tb, *mysqlURLF)
+	u, err := url.Parse(*mysqlURLF)
+	require.NoError(tb, err)
+	u.Path = testutil.DirectoryName(tb)
+	sp, err := state.NewProvider("")
+	require.NoError(tb, err)
+	r, err := metadata.NewRegistry(u.String(), testutil.Logger(tb), sp)
+	require.NoError(tb, err)
+	defer r.Close()
+	ctx = conninfo.Ctx(ctx, conninfo.New())
+	pool, err := r.DatabaseGetExisting(ctx, db)
+	require.NoError(tb, err)
+	require.NotNil(tb, pool)
+	meta, err := r.ReadIndexCatalog(ctx, db, collection)
+	require.NoError(tb, err)
+	require.NotNil(tb, meta)
+	trigger := metadata.VectorTableName(meta.UUID, id) + "_I"
+	_, err = pool.ExecContext(ctx, "DROP TRIGGER "+metadata.QuoteIdent(db)+"."+metadata.QuoteIdent(trigger))
+	require.NoError(tb, err)
 }

@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Report missing physical vector indexes in `$listSearchIndexes` on
+  PostgreSQL and MariaDB. Reject approximate MariaDB reads when change
+  capture is incomplete. Rebuild native storage with `updateSearchIndex`
+  even when the definition is unchanged, retaining the public index ID.
+  Verified MariaDB Vector on 11.7.2, 11.8.10 and 13.1.2.
+
 - Support native MariaDB Vector indexes for named cosine and Euclidean
   searches through the MySQL backend. Backfill existing embeddings,
   track writes transactionally, filter neighbors before counting candidates,
