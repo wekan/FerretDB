@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -42,6 +43,76 @@ type Accumulator interface {
 	// It should always close iterator.
 	accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error)
 }
+
+// WindowFrame evaluates an inclusive frame using absolute partition positions.
+type WindowFrame func(context.Context, int, []*types.Document) (any, error)
+
+// NewWindowFrame isolates evaluated inputs per output and partition. Each
+// frame still uses the original documents for ranking and sort keys.
+func NewWindowFrame(acc Accumulator, input any, size int) WindowFrame {
+	var cache windowInputs
+	switch a := acc.(type) {
+	case *arraySelection:
+		copy := *a
+		copy.window = &cache
+		acc = &copy
+	case *rankSelection:
+		copy := *a
+		copy.window = &cache
+		acc = &copy
+	case *push:
+		acc = &push{set: a.set, value: input, window: &cache}
+	case nil: // $push has no separate accumulator in the stage parser.
+		acc = &push{value: input, window: &cache}
+	case *collectArrays:
+		copy := *a
+		copy.window = &cache
+		acc = &copy
+	default:
+		return nil
+	}
+	cache.values = make([]any, size)
+	return func(ctx context.Context, lo int, docs []*types.Document) (any, error) {
+		// Drop references to expired rows. Empty frames may precede the
+		// first contributing row, so never evaluate the entire partition.
+		if lo > cache.first {
+			clear(cache.values[cache.first:lo])
+		}
+		cache.first, cache.pos = lo, lo
+		return AccumulateGroup(ctx, acc, iterator.Values(iterator.ForSlice(docs)), nil)
+	}
+}
+
+type windowInputs struct {
+	values     []any
+	first, pos int
+}
+
+// next is called once per row in frame order. A missing operand is a
+// cached result too, distinct from both BSON null and an unevaluated row.
+func (w *windowInputs) next(ctx context.Context, expr any, doc *types.Document) (any, error) {
+	if w == nil {
+		return operators.EvaluateExpressionContext(ctx, expr, doc)
+	}
+	i := w.pos
+	w.pos++
+	if w.values[i] == nil {
+		value, err := operators.EvaluateExpressionPreservingMissingContext(ctx, expr, doc)
+		if err != nil {
+			return nil, err
+		}
+		if value == nil {
+			value = missingWindowInput{}
+		}
+		w.values[i] = value
+	}
+	if _, missing := w.values[i].(missingWindowInput); missing {
+		return nil, nil
+	}
+	return w.values[i], nil
+}
+
+type missingWindowInput struct{}
 
 // UsesBucketInputOrder reports which accumulators observe pipeline order
 // even after $bucketAuto sorts documents to determine bucket boundaries.

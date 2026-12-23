@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate each contributing row once per output and partition for
+  overlapping `$setWindowFields` selection, array and set frames. This
+  keeps `$rand` values stable as rows move through the window. Rows
+  outside every frame do not trigger input errors.
+
 - Accept Decimal128 counts through 9223372036854775807 in the
   `$firstN`, `$lastN`, `$minN` and `$maxN` array expressions. Match
   MongoDB 8.0.40 errors for non-finite and overflowing decimal counts

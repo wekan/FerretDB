@@ -53,6 +53,7 @@ newest push, and the platforms each test image publishes from its registry.
   and recovery after non-finite rows expire, covariance rounding
   for growing and sliding frames, ranked selection
   operand ordering and tied rows in groups and windows,
+  evaluation of selection, array and set inputs in overlapping frames,
   `$shift` option validation, folding and missing defaults,
   linear interpolation and carry-forward input binding,
   and the partition keys and dotted outputs covered for `$setWindowFields`

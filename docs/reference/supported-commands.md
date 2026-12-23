@@ -3806,6 +3806,34 @@ the first in `$setWindowFields`. FerretDB follows that distinction.
 A client that constructs a JavaScript object can discard repeated keys
 before sending the command.
 
+In `$setWindowFields`, the selection operators `$firstN`, `$lastN`,
+`$minN`, `$maxN`, `$top`, `$bottom`, `$topN` and `$bottomN` reuse each
+row's evaluated input or output across overlapping frames. The same
+applies to `$push`, `$addToSet`, `$concatArrays` and `$setUnion`.
+Each output field and partition has its own values. For example,
+the second sample in one full two-row frame becomes the first sample
+in the next frame.
+
+```javascript
+db.readings.aggregate([
+  { $setWindowFields: {
+    partitionBy: "$sensor",
+    sortBy: { _id: 1 },
+    output: {
+      samples: {
+        $push: { $rand: {} },
+        window: { documents: [-1, "current"] }
+      }
+    }
+  } }
+])
+```
+
+FerretDB evaluates a row when it first enters a frame. For example,
+with `documents: [1, 2]`, the first row never contributes an input.
+The window still returns a result for that row. At the end of the
+partition an empty frame produces an empty array for `$push`.
+
 Moving averages, covariance, derivatives and integrals accept input expressions that use command
 `let` variables or variables from a correlated `$lookup`. For example, this
 pipeline scales each reading before calculating the statistics.

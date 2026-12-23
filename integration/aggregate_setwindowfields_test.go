@@ -3627,3 +3627,116 @@ func TestWindowRankTies(t *testing.T) {
 		})
 	}
 }
+
+// TestWindowSelectionInputs verifies that an expression belongs to a row
+// even when several frames include that row. No random value is predicted.
+func TestWindowSelectionInputs(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	var docs []any
+	for i := 1; i <= 6; i++ {
+		docs = append(docs, bson.M{"_id": i, "part": (i - 1) / 3})
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	n, err := primitive.ParseDecimal128("9223372036854775807")
+	require.NoError(t, err)
+	ops := []string{"$firstN", "$lastN", "$minN", "$maxN", "$topN", "$bottomN", "$top", "$bottom", "$push", "$addToSet"}
+	if !setup.IsMongoDB(t) || mongoVersionAtLeast(t, ctx, c, 9, 0) {
+		ops = append(ops, "$concatArrays", "$setUnion")
+	}
+	for _, op := range ops {
+		t.Run(op, func(t *testing.T) {
+			v := bson.D{{"id", "$_id"}, {"sample", bson.M{"$rand": bson.M{}}}}
+			var arg any = v
+			switch op {
+			case "$firstN", "$lastN", "$minN", "$maxN":
+				arg = bson.M{"input": v, "n": "$$count"}
+			case "$top", "$bottom", "$topN", "$bottomN":
+				cfg := bson.M{"output": v, "sortBy": bson.M{"_id": 1}}
+				if op == "$topN" || op == "$bottomN" {
+					cfg["n"] = "$$count"
+				}
+				arg = cfg
+			case "$concatArrays", "$setUnion":
+				arg = bson.A{v}
+			}
+			output := bson.M{"whole": bson.M{op: arg}}
+			for name, bounds := range map[string]bson.M{
+				"recent":  {"documents": bson.A{-1, "current"}},
+				"future":  {"range": bson.A{0, 1}},
+				"growing": {"documents": bson.A{"unbounded", "current"}},
+			} {
+				output[name] = bson.M{op: arg, "window": bounds}
+			}
+			stage := bson.M{"partitionBy": "$part", "sortBy": bson.M{"_id": 1}, "output": output}
+			cur, err := c.Aggregate(ctx, bson.A{bson.M{"$setWindowFields": stage}, bson.M{"$sort": bson.M{"_id": 1}}}, options.Aggregate().SetLet(bson.M{"count": n}))
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Len(t, rows, 6)
+			for name := range output {
+				seen := map[int32]float64{}
+				for i, row := range rows {
+					lo, hi := max(i-1, i/3*3), i
+					if name == "future" {
+						lo, hi = i, min(i+1, i/3*3+2)
+					}
+					if name == "growing" {
+						lo = i / 3 * 3
+					}
+					if name == "whole" {
+						lo, hi = i/3*3, i/3*3+2
+					}
+					if op == "$top" {
+						hi = lo
+					}
+					if op == "$bottom" {
+						lo = hi
+					}
+					values, ok := row[name].(bson.A)
+					if !ok {
+						values = bson.A{row[name]}
+					}
+					require.Len(t, values, hi-lo+1)
+					var ids, want []int32
+					for j := lo; j <= hi; j++ {
+						want = append(want, int32(j+1))
+					}
+					for _, raw := range values {
+						item := raw.(bson.M)
+						id, sample := item["id"].(int32), item["sample"].(float64)
+						ids = append(ids, id)
+						if prev, ok := seen[id]; ok {
+							require.Equal(t, prev, sample, "%s row %d", name, id)
+						}
+						seen[id] = sample
+					}
+					require.ElementsMatch(t, want, ids)
+				}
+			}
+		})
+	}
+
+	// The first row never contributes to a forward-only frame.
+	divide := bson.M{"$divide": bson.A{1, bson.M{"$subtract": bson.A{"$_id", 1}}}}
+	for _, lower := range []int{1, 0} {
+		field := bson.M{"$firstN": bson.M{"input": divide, "n": 2}, "window": bson.M{"documents": bson.A{lower, 2}}}
+		stage := bson.M{"sortBy": bson.M{"_id": 1}, "output": bson.M{"result": field}}
+		cur, err := c.Aggregate(ctx, bson.A{bson.M{"$setWindowFields": stage}})
+		var rows []bson.M
+		if err == nil {
+			err = cur.All(ctx, &rows)
+		}
+		if lower == 0 {
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.EqualValues(t, 2, cmdErr.Code)
+			continue
+		}
+		require.NoError(t, err)
+		require.Len(t, rows, 6)
+		require.Equal(t, bson.A{1.0, 0.5}, rows[0]["result"])
+		require.Equal(t, bson.A{}, rows[5]["result"])
+	}
+}

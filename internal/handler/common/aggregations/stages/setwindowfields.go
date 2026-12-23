@@ -1136,6 +1136,10 @@ func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs 
 			return computeSlidingNumeric(ctx, part, outputs, out, sortValues, &aggregations.SlidingDeviation{}, out.op == "$stdDevSamp")
 		}
 	}
+	var frame accumulators.WindowFrame
+	if out.window != nil && (out.selection != nil || out.op == "$push") {
+		frame = accumulators.NewWindowFrame(out.selection, out.input, len(part))
+	}
 	var fullPartition any
 	for i := range part {
 		if err := ctx.Err(); err != nil {
@@ -1151,26 +1155,24 @@ func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs 
 			windowDocs = part[lo : hi+1]
 		}
 
+		whole := len(windowDocs) == len(part) && (out.selection != nil || out.op == "$push")
 		var value any
-		if out.selection != nil {
-			if len(windowDocs) == len(part) && fullPartition != nil {
-				value = fullPartition
-			} else {
-				it := iterator.Values(iterator.ForSlice(windowDocs))
-				var err error
-				value, err = accumulators.AccumulateGroup(ctx, out.selection, it, nil)
-				if err != nil {
-					return err
-				}
-				if len(windowDocs) == len(part) {
-					fullPartition = value
-				}
-			}
-		} else {
+		switch {
+		case whole && fullPartition != nil:
+			value = fullPartition
+		case frame != nil:
+			value, err = frame(ctx, lo, windowDocs)
+		case out.selection != nil:
+			it := iterator.Values(iterator.ForSlice(windowDocs))
+			value, err = accumulators.AccumulateGroup(ctx, out.selection, it, nil)
+		default:
 			value, err = computeWindowValue(ctx, out.op, out.input, windowDocs, out.window)
-			if err != nil {
-				return err
-			}
+		}
+		if err != nil {
+			return err
+		}
+		if whole {
+			fullPartition = value
 		}
 		outputs[i].Set(out.field, value)
 	}

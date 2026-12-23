@@ -33,6 +33,7 @@ import (
 // that are not already there. A document where the expression resolves to nothing
 // contributes nothing - the array is shorter, it does not gain a null.
 type push struct {
+	window     *windowInputs
 	expression *aggregations.Expression
 	operator   operators.Operator
 	value      any
@@ -112,6 +113,14 @@ func (p *push) accumulateContext(ctx context.Context, iter types.DocumentsIterat
 		var value any
 
 		switch {
+		case p.window != nil:
+			value, err = p.window.next(ctx, p.value, doc)
+			if err != nil {
+				return nil, err
+			}
+			if value == nil {
+				continue
+			}
 		case p.operator != nil:
 			if value, err = operators.ProcessContext(ctx, p.operator, doc); err != nil {
 				return nil, err

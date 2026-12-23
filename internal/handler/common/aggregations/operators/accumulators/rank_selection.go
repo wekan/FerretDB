@@ -30,6 +30,7 @@ import (
 )
 
 type rankSelection struct {
+	window     *windowInputs
 	name       string
 	output, n  any
 	multiple   bool
@@ -162,7 +163,7 @@ func (r *rankSelection) accumulateContext(ctx context.Context, iter types.Docume
 			return nil, err
 		}
 
-		value, err := operators.EvaluateExpressionContext(ctx, r.output, doc)
+		value, err := r.window.next(ctx, r.output, doc)
 		if err != nil {
 			return nil, err
 		}

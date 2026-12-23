@@ -28,6 +28,7 @@ import (
 )
 
 type collectArrays struct {
+	window  *windowInputs
 	name    string
 	operand any
 	field   *aggregations.Expression
@@ -61,7 +62,15 @@ func (c *collectArrays) accumulateContext(ctx context.Context, iter types.Docume
 		}
 
 		var value any
-		if c.field != nil {
+		if c.window != nil {
+			value, err = c.window.next(ctx, c.operand, doc)
+			if err != nil {
+				return nil, err
+			}
+			if value == nil {
+				continue
+			}
+		} else if c.field != nil {
 			value, err = c.field.Evaluate(doc)
 			if err != nil {
 				// A missing field contributes no elements.

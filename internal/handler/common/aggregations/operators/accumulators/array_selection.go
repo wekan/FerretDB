@@ -25,6 +25,7 @@ import (
 )
 
 type arraySelection struct {
+	window     *windowInputs
 	name       string
 	input, n   any
 	groupCount bool
@@ -94,7 +95,7 @@ func (a *arraySelection) accumulateContext(ctx context.Context, iter types.Docum
 		if err != nil {
 			return nil, err
 		}
-		value, err := operators.EvaluateExpressionContext(ctx, a.input, doc)
+		value, err := a.window.next(ctx, a.input, doc)
 		if err != nil {
 			return nil, err
 		}
