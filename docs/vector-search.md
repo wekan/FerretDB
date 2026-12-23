@@ -215,7 +215,8 @@ assigns a new ID.
 On `WriteConflict` (112), read `$listSearchIndexes` again. Check the ID
 and current definition before deciding whether to retry. Upgrade every
 server writing to the catalog before relying on this protection. Existing
-indexes need no migration. Legacy HANA DocStore lacks this check.
+indexes need no migration. Legacy HANA DocStore also checks revisions,
+but concurrent writes still need verification on a live server.
 
 ### Checking and repairing a native vector index
 

@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/testbackend"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -136,6 +137,11 @@ func TestHANACollectionUUIDLifecycle(t *testing.T) {
 	require.NoError(t, db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: "retained"}))
 	retained := id("retained")
 	catalog := must.NotFail(backends.SearchIndexCatalog(db))
+	peer, err := NewBackend(&NewBackendParams{URI: testutil.TestHanaURI(t), L: testutil.Logger(t)})
+	require.NoError(t, err)
+	t.Cleanup(peer.Close)
+	peerDB := must.NotFail(peer.Database(dbName))
+	testbackend.SearchIndexPublication(t, ctx, first, catalog, must.NotFail(backends.SearchIndexCatalog(peerDB)))
 	record := func(owner string) *types.Document {
 		return must.NotFail(types.NewDocument("_id", owner+"/index", "owner", owner))
 	}

@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -93,5 +94,34 @@ func checkBatch(t *testing.T, c *collection, insert, count string) {
 			require.NoError(t, c.hdb.QueryRowContext(t.Context(), count).Scan(&got))
 			require.Equal(t, want, got)
 		})
+	}
+}
+
+func TestHANASearchRevision(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	_, err = db.Exec(`CREATE TABLE catalog (_id TEXT PRIMARY KEY, id TEXT, revision TEXT);
+ INSERT INTO catalog VALUES ('owner/a''_$b','initial',NULL),('other','initial',NULL)`)
+	require.NoError(t, err)
+	apply := func(statement, expected string, count int64) {
+		t.Helper()
+		where, args, err := catalogWhere("owner/a'$b", expected)
+		require.NoError(t, err)
+		// A missing DocStore property maps to SQL NULL in this fixture.
+		result, err := db.Exec(statement+strings.ReplaceAll(where, "IS UNSET", "IS NULL"), args...)
+		require.NoError(t, err)
+		n, err := result.RowsAffected()
+		require.NoError(t, err)
+		require.Equal(t, count, n)
+	}
+	apply("UPDATE catalog SET revision='next'", "initial", 1)
+	apply("UPDATE catalog SET revision='stale'", "initial", 0)
+	apply("DELETE FROM catalog", "initial", 0)
+	apply("DELETE FROM catalog", "next", 1)
+	apply("DELETE FROM catalog", "", 0)
+	for _, invalid := range []any{nil, "", int32(7)} {
+		_, _, err := catalogWhere(invalid, "initial")
+		require.Error(t, err)
 	}
 }

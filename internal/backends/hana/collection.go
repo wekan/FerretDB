@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/SAP/go-hdb/driver"
 	"github.com/google/uuid"
@@ -167,7 +168,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			return lazyerrors.Error(err)
 		}
 
-		line := fmt.Sprintf(insertSQL, c.database, c.name, jsonBytes)
+		line := fmt.Sprintf(insertSQL, c.database, c.name, strings.ReplaceAll(string(jsonBytes), "'", "''"))
 
 		_, err = tx.ExecContext(ctx, line)
 		if err != nil {
@@ -187,6 +188,22 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	}
 
 	return new(backends.InsertAllResult), nil
+}
+
+// catalogWhere compares the revision in the mutation itself. Catalog IDs
+// are strings and use the same schema marker escaping as marshalHana.
+func catalogWhere(value any, expected string) (string, []any, error) {
+	id, ok := value.(string)
+	if !ok || id == "" {
+		return "", nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Expected a nonempty search index catalog ID")
+	}
+	where := ` WHERE "_id" = ?`
+	args := []any{string(strToHanaJSON([]byte(id)))}
+	if expected != "" {
+		where += ` AND ("revision" = ? OR ("revision" IS UNSET AND "id" = ?))`
+		args = append(args, expected, expected)
+	}
+	return where, args, nil
 }
 
 // UpdateAll implements backends.Collection interface.
@@ -210,7 +227,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		return &res, nil
 	}
 
-	updateSQL := "UPDATE %q.%q SET %q = parse_json('%s') WHERE \"_id\" = '%s'"
+	updateSQL := "UPDATE %q.%q SET %q = parse_json('%s')"
 
 	err = c.writeBatch(ctx, len(params.Docs), func(tx *fsql.Tx, i int) error {
 		doc := params.Docs[i]
@@ -220,11 +237,22 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		}
 
 		id := params.LookupID(i)
-		must.NotBeZero(id)
 
-		line := fmt.Sprintf(updateSQL, c.database, c.name, c.name, jsonBytes, id)
+		line := fmt.Sprintf(updateSQL, c.database, c.name, c.name, strings.ReplaceAll(string(jsonBytes), "'", "''"))
+		var args []any
+		if c.name == backends.SearchIndexCatalogName {
+			where, bindings, err := catalogWhere(id, params.SearchIndexRevision)
+			if err != nil {
+				return err
+			}
+			line += where
+			args = bindings
+		} else {
+			must.NotBeZero(id)
+			line += fmt.Sprintf(` WHERE "_id" = '%s'`, id)
+		}
 
-		execResult, err := tx.ExecContext(ctx, line)
+		execResult, err := tx.ExecContext(ctx, line, args...)
 		if err != nil {
 			return lazyerrors.Error(err)
 		}
@@ -265,14 +293,23 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 	}
 
 	var res backends.DeleteAllResult
-	deleteSQL := "DELETE FROM %q.%q WHERE \"_id\" = %s"
+	deleteSQL := fmt.Sprintf("DELETE FROM %q.%q", c.database, c.name)
 
 	err = c.writeBatch(ctx, len(params.IDs), func(tx *fsql.Tx, i int) error {
 		id := params.IDs[i]
-		idString := jsonToHanaQueryString(string(must.NotFail(sjson.MarshalSingleValue(id))))
-		line := fmt.Sprintf(deleteSQL, c.database, c.name, idString)
+		var where string
+		var args []any
+		if c.name == backends.SearchIndexCatalogName {
+			var err error
+			where, args, err = catalogWhere(id, params.SearchIndexRevision)
+			if err != nil {
+				return err
+			}
+		} else {
+			where = ` WHERE "_id" = ` + jsonToHanaQueryString(string(must.NotFail(sjson.MarshalSingleValue(id))))
+		}
 
-		execResult, err := tx.ExecContext(ctx, line)
+		execResult, err := tx.ExecContext(ctx, deleteSQL+where, args...)
 		if err != nil {
 			return lazyerrors.Error(err)
 		}

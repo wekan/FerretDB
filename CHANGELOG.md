@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Check search index revisions during updates and drops on legacy HANA
+  DocStore. Bind catalog IDs and revisions in the write predicate.
+  Live HANA concurrency verification remains pending.
+
 - Protect named text and vector indexes against stale updates and drops
   across FerretDB processes on SQLite, PostgreSQL, MySQL, MariaDB and
   shared SQL storage. Concurrent changes to the same revision return
