@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Reuse sorted constant keys for `$setUnion` and `$setIntersection`.
+  Preserve the original spelling and BSON type when merging values
+  that compare equal. Thanks to xet7.
 - Prepare constant `$setDifference` exclusion keys once per collation.
   Preserve the order and original BSON values of the first surviving
   occurrences. Thanks to xet7.

@@ -708,6 +708,11 @@ and check membership. This covers `$setUnion`, `$setIntersection`,
 English strength 1, `{ $setDifference: [["Blue", "Green"], ["BLUE"]] }`
 returns `["Green"]`. Nested arrays and documents remain whole set elements.
 
+For mixed constant and field-dependent operands, `$setUnion` and
+`$setIntersection` reuse the constant array’s sorted keys. They preserve
+the first matching value in evaluation order, including its BSON numeric
+type and spelling.
+
 For `$setEquals`, FerretDB prepares comparison keys for the first constant
 array. For `$setIsSubset` and `$setDifference`, it prepares the right
 operand when constant.

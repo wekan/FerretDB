@@ -124,3 +124,39 @@ func TestPreparedSetDifference(t *testing.T) {
 	check(ctx, arr("x", "Y"), arr())
 	require.Equal(t, 2, calls)
 }
+
+func TestPreparedSetMerge(t *testing.T) {
+	t.Parallel()
+	obj := func(args ...any) *types.Document { return must.NotFail(types.NewDocument(args...)) }
+	arr := func(args ...any) *types.Array { return must.NotFail(types.NewArray(args...)) }
+	calls := 0
+	ctx := aggregations.WithCollation(t.Context(), func(v any) any {
+		calls++
+		return strings.ToLower(v.(string))
+	})
+	for _, op := range []string{"$setIntersection", "$setUnion"} {
+		t.Run(op, func(t *testing.T) {
+			literal := arr("B", "b", "A", "a")
+			expr := obj(op, arr(literal, "$items"))
+			folded, constant, err := FoldConstantExpressionContext(ctx, expr)
+			require.NoError(t, err)
+			require.False(t, constant)
+			check := func(scope context.Context, items, union, intersection *types.Array) {
+				t.Helper()
+				calls = 0
+				got, err := EvaluateExpressionContext(scope, folded, obj("items", items))
+				require.NoError(t, err)
+				if op == "$setUnion" {
+					require.Equal(t, union, got)
+				} else {
+					require.Equal(t, intersection, got)
+				}
+			}
+			check(ctx, arr("b", "C", "B"), arr("A", "b", "C"), arr("b"))
+			require.Equal(t, 3, calls)
+			check(t.Context(), arr("b", "C"), arr("A", "B", "C", "a", "b"), arr("b"))
+			check(ctx, arr("a"), arr("a", "B"), arr("a"))
+			require.Equal(t, 1, calls)
+		})
+	}
+}

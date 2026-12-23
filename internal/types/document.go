@@ -74,8 +74,9 @@ func (d *Document) CompiledRegex() *CompiledRegex {
 // PreparedSet holds distinct comparison keys for one collation. The literal
 // retains its original values in case another operation needs different keys.
 type PreparedSet struct {
-	scope *AggregationCollation
-	keys  *Array
+	scope  *AggregationCollation
+	keys   *Array
+	values *Array
 }
 
 // Keys returns nil when the caller must rebuild the set from the literal.
@@ -86,10 +87,18 @@ func (s *PreparedSet) Keys(ctx context.Context) *Array {
 	return s.keys
 }
 
-// SetAggregationSet attaches sorted, deduplicated keys to a constant operand.
-func (d *Document) SetAggregationSet(ctx context.Context, set *Array) {
+// Values returns the matching original BSON values for union and intersection.
+func (s *PreparedSet) Values(ctx context.Context) *Array {
+	if s.Keys(ctx) == nil {
+		return nil
+	}
+	return s.values
+}
+
+// SetAggregationSet attaches distinct sorted keys and optional original values.
+func (d *Document) SetAggregationSet(ctx context.Context, set, values *Array) {
 	d.checkFrozen()
-	d.aggregationSet = &PreparedSet{scope: aggregationScope(ctx), keys: set}
+	d.aggregationSet = &PreparedSet{scope: aggregationScope(ctx), keys: set, values: values}
 }
 
 // AggregationSet returns the prepared set associated with this literal.

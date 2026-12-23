@@ -682,6 +682,25 @@ func foldCommutativeOperands(ctx context.Context, name string, expr *types.Docum
 	if dynamic.Len() == 0 {
 		return constants[0], true, nil
 	}
+	if len(constants) == 1 && (name == "$setUnion" || name == "$setIntersection") {
+		// A lone scalar or null still participates in runtime error ordering.
+		value, err := EvaluateExpressionPreservingMissingContext(ctx, constants[0], types.MakeDocument(0))
+		if err != nil {
+			return nil, false, err
+		}
+		if array, ok := value.(*types.Array); ok {
+			set, err := sortedMergeSet(ctx, array.DeepCopy())
+			if err != nil {
+				return nil, false, err
+			}
+			set.keys.Freeze()
+			set.values.Freeze()
+			literal := constantLiteral(array)
+			literal.SetAggregationSet(ctx, set.keys, set.values)
+			literal.Freeze()
+			constants[0] = literal
+		}
+	}
 	dynamic.Append(constants...)
 	return must.NotFail(types.NewDocument(name, dynamic)), false, nil
 }
@@ -914,7 +933,7 @@ func preparedSetLiteral(ctx context.Context, array *types.Array) (*types.Documen
 	}
 	set.Freeze()
 	literal := constantLiteral(array)
-	literal.SetAggregationSet(ctx, set)
+	literal.SetAggregationSet(ctx, set, nil)
 	literal.Freeze()
 	return literal, nil
 }

@@ -298,21 +298,27 @@ var (
 	_ Operator = (*sortArray)(nil)
 )
 
+type collationEntry struct{ key, value any }
+
+// sortedCollationEntries keeps the original elements alongside their keys
+// so set merges and array sorts can retain the first representation on ties.
+func sortedCollationEntries(ctx context.Context, arr *types.Array, collation aggregations.Collation, compare func(any, any) types.CompareResult) ([]collationEntry, error) {
+	rows := make([]collationEntry, arr.Len())
+	for i := range rows {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		v := must.NotFail(arr.Get(i))
+		rows[i] = collationEntry{collation.Key(v), v}
+	}
+	return sortutil.StableSortContext(ctx, rows, func(a, b collationEntry) int { return int(compare(a.key, b.key)) })
+}
+
 // sortedValues uses a stable merge sort so a canceled operation can stop
 // even during the last merge. The source array may be shared or frozen.
 func sortedValues(ctx context.Context, arr *types.Array, compare func(any, any) types.CompareResult) ([]any, error) {
 	if collation := aggregations.ReadCollation(ctx); collation != nil {
-		// Compute comparison keys once and retain original elements on ties.
-		type entry struct{ key, value any }
-		rows := make([]entry, arr.Len())
-		for i := range rows {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			v := must.NotFail(arr.Get(i))
-			rows[i] = entry{collation.Key(v), v}
-		}
-		ordered, err := sortutil.StableSortContext(ctx, rows, func(a, b entry) int { return int(compare(a.key, b.key)) })
+		ordered, err := sortedCollationEntries(ctx, arr, collation, compare)
 		if err != nil {
 			return nil, err
 		}

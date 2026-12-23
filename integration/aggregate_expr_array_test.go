@@ -1988,6 +1988,8 @@ func TestAggregateSetOperandFolding(t *testing.T) {
 			{"NestedNull", bson.A{nested(nil), bad}, nil, 2, false},
 			{"NestedScalar", bson.A{nested(1), "$n"}, nil, 0, false},
 			{"NestedConstants", bson.A{"$n", nested(1), bson.A{}}, nil, invalid, true},
+			{"CombinedNumericTypes", bson.A{bson.A{int64(1)}, "$a", bson.A{float64(1)}}, bson.A{int32(1)}, 0, false},
+			{"RepeatedDynamic", bson.A{"$a", bson.A{int64(1), float64(1)}, "$a"}, bson.A{int32(1)}, 0, false},
 			{"DynamicNumericType", bson.A{bson.A{int64(1)}, "$a"}, bson.A{int32(1)}, 0, false},
 			{"AllConstant", bson.A{bson.A{int64(1)}, bson.A{1}}, bson.A{int64(1)}, 0, false},
 			{"Empty", bson.A{}, bson.A{}, 0, false},

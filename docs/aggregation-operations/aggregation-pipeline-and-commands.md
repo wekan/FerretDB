@@ -130,8 +130,12 @@ db.orders.aggregate([
 ])
 ```
 
-The first expression combines the two constant arrays once. If `tags`
-is null, the result is null. A single invalid constant operand in a mixed
+The first expression combines the two constant arrays once. Both expressions
+reuse sorted comparison keys for the constant array when processing each
+order. FerretDB keeps the original BSON value alongside each key. For
+example, under English collation at strength 2, if `tags` contains
+`"Priority"`, the union retains that spelling when it encounters the
+constant `"priority"`. If `tags` is null, the result is null. A single invalid constant operand in a mixed
 expression can be skipped when a field is null. Two constants evaluated
 together can raise a type error even when no documents match.
 

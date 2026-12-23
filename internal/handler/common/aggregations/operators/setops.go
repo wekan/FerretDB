@@ -381,9 +381,51 @@ func setIsSubsetOperandError(code handlererrors.ErrorCode, position string, valu
 		position, setOperandType(value)))
 }
 
+// mergeSet keeps the BSON representative beside its comparison key.
+// Binary comparisons can share the same array for both.
+type mergeSet struct{ keys, values *types.Array }
+
+func newMergeSet(n int, collated bool) mergeSet {
+	values := types.MakeArray(n)
+	keys := values
+	if collated {
+		keys = types.MakeArray(n)
+	}
+	return mergeSet{keys, values}
+}
+
+func (s mergeSet) append(key, value any) {
+	if s.keys != s.values {
+		s.keys.Append(key)
+	}
+	s.values.Append(value)
+}
+
+func sortedMergeSet(ctx context.Context, array *types.Array) (mergeSet, error) {
+	locale := aggregations.ReadCollation(ctx)
+	if locale == nil {
+		values, err := sortedSetContext(ctx, array)
+		return mergeSet{values, values}, err
+	}
+	ordered, err := sortedCollationEntries(ctx, array, locale, types.CompareForAggregation)
+	if err != nil {
+		return mergeSet{}, err
+	}
+	result := newMergeSet(len(ordered), true)
+	for i, row := range ordered {
+		if err := ctx.Err(); err != nil {
+			return mergeSet{}, err
+		}
+		if i == 0 || types.CompareForAggregation(ordered[i-1].key, row.key) != types.Equal {
+			result.append(row.key, row.value)
+		}
+	}
+	return result, nil
+}
+
 // evalSets combines sorted, distinct operands in argument order.
 func evalSets(ctx context.Context, op string, args []any, doc *types.Document) (any, error) {
-	var result *types.Array
+	var result mergeSet
 	for _, arg := range args {
 		v, err := EvaluateExpressionContext(ctx, arg, doc)
 		if err != nil {
@@ -401,11 +443,18 @@ func evalSets(ctx context.Context, op string, args []any, doc *types.Document) (
 			return nil, handlererrors.NewCommandErrorMsg(code,
 				fmt.Sprintf("All operands of %s must be arrays. One argument is of type: %s", op, handlerparams.AliasFromType(v)))
 		}
-		set, err := sortedSetContext(ctx, arr)
-		if err != nil {
-			return nil, err
+		var set mergeSet
+		if literal, ok := arg.(*types.Document); ok {
+			cached := literal.AggregationSet()
+			set = mergeSet{cached.Keys(ctx), cached.Values(ctx)}
 		}
-		if result == nil {
+		if set.values == nil {
+			set, err = sortedMergeSet(ctx, arr)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if result.values == nil {
 			result = set
 			continue
 		}
@@ -414,42 +463,42 @@ func evalSets(ctx context.Context, op string, args []any, doc *types.Document) (
 			return nil, err
 		}
 	}
-	if result == nil {
+	if result.values == nil {
 		return types.MakeArray(0), nil
 	}
-	return result, nil
+	return result.values, nil
 }
 
 // mergeSets retains the first operand's BSON representation for equal values.
-func mergeSets(ctx context.Context, op string, left, right *types.Array) (*types.Array, error) {
-	result := types.MakeArray(left.Len())
+func mergeSets(ctx context.Context, op string, left, right mergeSet) (mergeSet, error) {
+	result := newMergeSet(left.keys.Len(), aggregations.ReadCollation(ctx) != nil)
 	i, j := 0, 0
-	for i < left.Len() || j < right.Len() {
+	for i < left.keys.Len() || j < right.keys.Len() {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return mergeSet{}, err
 		}
 		var order types.CompareResult
 		switch {
-		case i == left.Len():
+		case i == left.keys.Len():
 			order = types.Greater
-		case j == right.Len():
+		case j == right.keys.Len():
 			order = types.Less
 		default:
-			order = compareOperands(ctx, must.NotFail(left.Get(i)), must.NotFail(right.Get(j)))
+			order = types.CompareForAggregation(must.NotFail(left.keys.Get(i)), must.NotFail(right.keys.Get(j)))
 		}
 		switch order {
 		case types.Less:
 			if op != "$setIntersection" {
-				result.Append(must.NotFail(left.Get(i)))
+				result.append(must.NotFail(left.keys.Get(i)), must.NotFail(left.values.Get(i)))
 			}
 			i++
 		case types.Greater:
 			if op == "$setUnion" {
-				result.Append(must.NotFail(right.Get(j)))
+				result.append(must.NotFail(right.keys.Get(j)), must.NotFail(right.values.Get(j)))
 			}
 			j++
 		case types.Equal:
-			result.Append(must.NotFail(left.Get(i)))
+			result.append(must.NotFail(left.keys.Get(i)), must.NotFail(left.values.Get(i)))
 			i++
 			j++
 		}
