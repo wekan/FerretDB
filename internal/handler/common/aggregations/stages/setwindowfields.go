@@ -485,10 +485,18 @@ func parseShift(ctx context.Context, v any) (*shiftSpec, error) {
 		return fail("Argument to $shift must be an object")
 	}
 	shift := &shiftSpec{def: types.Null}
-	for _, key := range doc.Keys() {
-		arg := must.NotFail(doc.Get(key))
+	iter := doc.Iterator()
+	defer iter.Close()
+	for range doc.Len() {
+		key, arg, err := iter.Next()
+		if err != nil {
+			return nil, err
+		}
 		switch key {
 		case "output":
+			if err := operators.ValidateExpressionSyntax(ctx, arg); err != nil {
+				return nil, err
+			}
 			shift.output = arg
 		case "by":
 			by, ok := windowOffset(arg)

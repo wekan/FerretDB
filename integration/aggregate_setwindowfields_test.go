@@ -2483,7 +2483,7 @@ func TestWindowShift(t *testing.T) {
 	require.NoError(t, err)
 	fraction, err := primitive.ParseDecimal128("1.00000000000000000001")
 	require.NoError(t, err)
-	run := func(spec bson.M, window, empty bool) (bson.A, error) {
+	run := func(spec any, window, empty bool) (bson.A, error) {
 		field := bson.M{"$shift": spec}
 		if window {
 			field["window"] = bson.M{"documents": bson.A{0, 0}}
@@ -2510,6 +2510,40 @@ func TestWindowShift(t *testing.T) {
 	}
 	fallback := bson.M{"$add": bson.A{90, 9}}
 	n := int32(99)
+	divide := bson.M{"$divide": bson.A{1, 0}}
+	for _, tc := range []struct {
+		name string
+		spec bson.D
+		want bson.A
+		code int32
+	}{
+		{"RepeatedOutput", bson.D{{"output", divide}, {"output", "$_id"}, {"by", 0}}, bson.A{int32(1), int32(2), int32(3)}, 0},
+		{"RepeatedOffset", bson.D{{"output", "$_id"}, {"by", 0}, {"by", 1}}, bson.A{int32(2), int32(3), nil}, 0},
+		{"RepeatedDefault", bson.D{{"output", "$x"}, {"by", 1}, {"default", 3}, {"default", bson.M{"$literal": "$fallback"}}}, bson.A{nil, int32(42), "$fallback"}, 0},
+		{"EarlierDynamicDefault", bson.D{{"output", 1}, {"by", 1}, {"default", "$x"}, {"default", 4}}, nil, 9},
+		{"EarlierInvalidDefault", bson.D{{"output", 1}, {"by", 1}, {"default", divide}, {"default", 4}}, nil, 2},
+		{"EarlierInvalidOffset", bson.D{{"output", 1}, {"by", false}, {"by", 1}}, nil, 9},
+		{"EarlierInvalidOutput", bson.D{{"output", bson.M{"$unknown": 1}}, {"output", 1}, {"by", 0}}, nil, 168},
+		{"ParseBeforeFolding", bson.D{{"output", divide}, {"by", false}}, nil, 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, empty := range []bool{false, true} {
+				rows, err := run(tc.spec, false, empty)
+				if tc.code != 0 {
+					var ce mongo.CommandError
+					require.ErrorAs(t, err, &ce)
+					require.Equal(t, tc.code, ce.Code)
+				} else {
+					require.NoError(t, err)
+					if empty {
+						require.Empty(t, rows)
+					} else {
+						require.Equal(t, tc.want, rows)
+					}
+				}
+			}
+		})
+	}
 	for _, tc := range []struct {
 		name string
 		by   any

@@ -661,7 +661,7 @@ func bindStageExpressions(ctx context.Context, stage *types.Document, bind expre
 		if !ok {
 			return stage, nil
 		}
-		bound, err = bindPartitionedStage(fields, bind, name == "$fill", validateShiftDefault, foldConstants)
+		bound, err = bindPartitionedStage(ctx, fields, bind, name == "$fill", validateShiftDefault, foldConstants)
 
 	default:
 		return stage, nil
@@ -746,7 +746,7 @@ func bindAccumulatorOperand(value any, bind expressionBinder) (any, error) {
 
 // bindPartitionedStage binds partition keys and output expressions while
 // preserving sort directions, fill methods, shift offsets, and window bounds.
-func bindPartitionedStage(fields *types.Document, bind expressionBinder, fill, validateShiftDefault, foldConstants bool) (*types.Document, error) {
+func bindPartitionedStage(ctx context.Context, fields *types.Document, bind expressionBinder, fill, validateShiftDefault, foldConstants bool) (*types.Document, error) {
 	result := fields.DeepCopy()
 	output, _ := result.Get("output")
 	outputs, _ := output.(*types.Document)
@@ -777,7 +777,7 @@ func bindPartitionedStage(fields *types.Document, bind expressionBinder, fill, v
 						key = "output"
 					}
 					if _, duplicate := config.DuplicateKey(); duplicate {
-						bound, err := bindRepeatedSelection(config, bind, key)
+						bound, err := bindWindowOptions(config, key, bind, "n", bind)
 						if err != nil {
 							return nil, err
 						}
@@ -791,19 +791,11 @@ func bindPartitionedStage(fields *types.Document, bind expressionBinder, fill, v
 			case operator == "$shift":
 				config := must.NotFail(spec.Get(operator))
 				if shift, ok := config.(*types.Document); ok {
-					keys := []string{"output"}
-					if !validateShiftDefault {
-						keys = append(keys, "default")
-					}
-					if err := bindExpressionFields(shift, bind, keys...); err != nil {
+					bound, err := bindShift(ctx, shift, bind, validateShiftDefault, foldConstants)
+					if err != nil {
 						return nil, err
 					}
-					if fallback, err := shift.Get("default"); err == nil && validateShiftDefault {
-						if _, err := operators.EvaluateConstant(fallback, types.MakeDocument(0)); err != nil {
-							return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse,
-								"$shift default expression must yield a constant value", "$setWindowFields (stage)")
-						}
-					}
+					spec.Set(operator, bound)
 				}
 			case isAccumulatorWindowOperator(operator) && operator != "$count":
 				if err := bindExpressionFields(spec, bind, operator); err != nil {
@@ -815,9 +807,35 @@ func bindPartitionedStage(fields *types.Document, bind expressionBinder, fill, v
 	return result, nil
 }
 
-// Keep repeated options in wire order for the window parser. Each
-// occurrence must survive binding so earlier invalid inputs are diagnosed.
-func bindRepeatedSelection(config *types.Document, bind expressionBinder, input string) (*types.Document, error) {
+// Parse every option before optimizing the surviving output. Defaults must
+// be constant even if a later occurrence replaces them.
+func bindShift(ctx context.Context, config *types.Document, bind expressionBinder, validateDefault, fold bool) (*types.Document, error) {
+	if fold {
+		shift, err := parseShift(ctx, config)
+		if err != nil {
+			return nil, err
+		}
+		output, err := bind(shift.output)
+		if err != nil {
+			return nil, err
+		}
+		fallback := must.NotFail(types.NewDocument("$literal", shift.def))
+		return types.NewDocument("output", output, "by", shift.by, "default", fallback)
+	}
+	bindDefault := bind
+	if validateDefault {
+		bindDefault = func(arg any) (any, error) {
+			if _, err := operators.EvaluateConstantContext(ctx, arg, types.MakeDocument(0)); err != nil {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse, "$shift default expression must yield a constant value", "$setWindowFields (stage)")
+			}
+			return arg, nil
+		}
+	}
+	return bindWindowOptions(config, "output", bind, "default", bindDefault)
+}
+
+// Preserve repeated options in wire order for validation by the window parser.
+func bindWindowOptions(config *types.Document, input string, bindInput expressionBinder, option string, bindOption expressionBinder) (*types.Document, error) {
 	iter := config.Iterator()
 	defer iter.Close()
 	pairs := make([]any, 0, 2*config.Len())
@@ -826,11 +844,14 @@ func bindRepeatedSelection(config *types.Document, bind expressionBinder, input 
 		if err != nil {
 			return nil, err
 		}
-		if key == input || key == "n" {
-			arg, err = bind(arg)
-			if err != nil {
-				return nil, err
-			}
+		switch key {
+		case input:
+			arg, err = bindInput(arg)
+		case option:
+			arg, err = bindOption(arg)
+		}
+		if err != nil {
+			return nil, err
 		}
 		pairs = append(pairs, key, arg)
 	}

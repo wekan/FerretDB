@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Handle repeated BSON `$shift` options without closing the connection.
+  Validate offsets, defaults and output syntax before folding the final
+  output expression. Preserve literal defaults that begin with `$`.
+
 - Prevent repeated BSON options in selection expressions and accumulators
   from closing the client connection. Match MongoDB 8 operand selection
   and validation for `$firstN`, `$lastN`, `$minN`, `$maxN`, `$top`, `$bottom`,

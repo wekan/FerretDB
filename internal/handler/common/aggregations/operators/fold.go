@@ -574,8 +574,12 @@ func foldLogicalOperands(ctx context.Context, name string, args []any) (any, boo
 	return must.NotFail(types.NewDocument(name, pending)), false, nil
 }
 
-// validateUnfoldedExpression checks syntax without evaluating operands.
+// ValidateExpressionSyntax checks syntax without evaluating operands.
 // It also preserves syntax errors in branches the optimizer removes.
+func ValidateExpressionSyntax(ctx context.Context, expr any) error {
+	return validateUnfoldedExpression(ctx, expr)
+}
+
 func validateUnfoldedExpression(ctx context.Context, expr any) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -600,8 +604,14 @@ func validateUnfoldedExpression(ctx context.Context, expr any) error {
 				return nil
 			}
 		}
-		for _, key := range value.Keys() {
-			if err := validateUnfoldedExpression(ctx, must.NotFail(value.Get(key))); err != nil {
+		iter := value.Iterator()
+		defer iter.Close()
+		for range value.Len() {
+			_, arg, err := iter.Next()
+			if err != nil {
+				return err
+			}
+			if err := validateUnfoldedExpression(ctx, arg); err != nil {
 				return err
 			}
 		}
