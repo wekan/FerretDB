@@ -383,9 +383,7 @@ func fractionalDecimalPower(ctx *apd.Context, result, base, exponent *apd.Decima
 	}
 
 	// Powers of 2 and 10 use separate exponentiation functions in MongoDB.
-	// Retain guard digits for those bases and for logarithms near zero.
-	bound.Abs(&logarithm)
-	if base.Cmp(apd.New(2, 0)) == 0 || base.Cmp(apd.New(10, 0)) == 0 || bound.Cmp(apd.New(3689348814741910323, -27)) < 0 {
+	if base.Cmp(apd.New(2, 0)) == 0 || base.Cmp(apd.New(10, 0)) == 0 {
 		wide.Exp(result, &product)
 		return wide.Err()
 	}
@@ -394,19 +392,51 @@ func fractionalDecimalPower(ctx *apd.Context, result, base, exponent *apd.Decima
 	truncate.Rounding = apd.RoundDown
 	parts := apd.MakeErrDecimal(&truncate)
 	var leading, correction, rounded apd.Decimal
-	parts.Quantize(&leading, &logarithm, -28)
-	parts.Quantize(&correction, &logarithm, -47)
-	wide.Sub(&correction, &correction, &leading)
-	wide.Mul(&leading, &leading, exponent)
 	narrow := apd.MakeErrDecimal(&decimalContext)
+	// Below 2^65 * 10^-28, splitting at a fixed decimal place loses
+	// significant digits. Match the Decimal128 log1p expansion used by
+	// MongoDB's Intel BID power implementation, including its residual sign.
+	bound.Abs(&logarithm)
+	var threshold apd.Decimal
+	wide.Mul(&threshold, apd.New(1<<32, -28), apd.New(1<<33, 0))
+	if bound.Cmp(&threshold) < 0 {
+		var t, square, cube, fourth, tail, term, third apd.Decimal
+		narrow.Sub(&t, base, apd.New(1, 0))
+		narrow.Mul(&square, &t, &t)
+		narrow.Mul(&cube, &square, &t)
+		narrow.Mul(&fourth, &cube, &t)
+		narrow.Mul(&tail, &square, apd.New(-5, -1))
+		narrow.Quo(&third, apd.New(1, 0), apd.New(3, 0))
+		narrow.Mul(&term, &cube, &third)
+		narrow.Add(&tail, &tail, &term)
+		narrow.Mul(&term, &fourth, apd.New(-25, -2))
+		narrow.Add(&tail, &tail, &term)
+		narrow.Add(&leading, &t, &tail)
+		narrow.Sub(&correction, &leading, &t)
+		narrow.Sub(&correction, &correction, &tail)
+	} else {
+		// The fixed-point logarithm uses ln(2) and ln(10) truncated
+		// at 160 fractional bits. Their errors accumulate with the
+		// bit length of the coefficient and the decimal exponent.
+		var adjustment apd.Decimal
+		wide.Mul(&adjustment, apd.New(int64(base.Coeff.BitLen()), 0), apd.New(3062895607857829271, -67))
+		wide.Sub(&logarithm, &logarithm, &adjustment)
+		wide.Mul(&adjustment, apd.New(int64(base.Exponent), 0), apd.New(2818920203385814668, -67))
+		wide.Sub(&logarithm, &logarithm, &adjustment)
+		parts.Quantize(&leading, &logarithm, -28)
+		parts.Quantize(&correction, &logarithm, -47)
+		wide.Sub(&correction, &correction, &leading)
+	}
+	wide.Mul(&leading, &leading, exponent)
 	narrow.Round(&rounded, &leading)
 	wide.Sub(&leading, &leading, &rounded)
 	wide.Mul(&correction, &correction, exponent)
 	wide.Add(&correction, &correction, &leading)
 	narrow.Round(&correction, &correction)
 
-	wide.Exp(result, &rounded)
-	narrow.Round(result, result)
+	if err := powerExponential(ctx, result, &rounded); err != nil {
+		return err
+	}
 	if result.Form == apd.Finite && !result.IsZero() {
 		wide.Mul(&correction, result, &correction)
 		wide.Add(result, result, &correction)
@@ -418,4 +448,57 @@ func fractionalDecimalPower(ctx *apd.Context, result, base, exponent *apd.Decima
 		}
 	}
 	return nil
+}
+
+// powerExponential mirrors the binary128 intermediate rounding in the
+// Decimal128 exponential. Split the argument into a 113-bit value and
+// its residual, then apply exp(x + r) = exp(x) * (1 + r) at that precision.
+func powerExponential(ctx *apd.Context, result, x *apd.Decimal) error {
+	const bits = 113
+	arg, _, err := big.ParseFloat(x.String(), 10, 320, big.ToNearestEven)
+	if err != nil {
+		return err
+	}
+	high := new(big.Float).SetPrec(bits).SetMode(big.ToZero).Set(arg)
+	low := new(big.Float).SetPrec(bits).SetMode(big.ToZero).Sub(arg, high)
+	var shift int64
+	if high.Cmp(big.NewFloat(11000)) > 0 {
+		shift = 11000
+	} else if high.Cmp(big.NewFloat(-11000)) < 0 {
+		shift = -11000
+	}
+	high.SetMode(big.ToNearestEven)
+	low.SetMode(big.ToNearestEven)
+	high.Sub(high, new(big.Float).SetInt64(shift))
+	input, _, err := apd.NewFromString(high.Text('e', 90))
+	if err != nil {
+		return err
+	}
+	var exp apd.Decimal
+	if _, err = ctx.Exp(&exp, input); err != nil {
+		return err
+	}
+	q, _, err := big.ParseFloat(exp.String(), 10, bits, big.ToNearestEven)
+	if err != nil {
+		return err
+	}
+	q.Add(q, low.Mul(low, q))
+	if _, _, err = result.SetString(q.Text('e', 90)); err != nil {
+		return err
+	}
+	if _, err = decimalContext.Round(result, result); err != nil {
+		return err
+	}
+	// The BID scale factors are truncated to 34 significant digits.
+	if shift != 0 {
+		factor := "1.735005819277738509638425077349642E+4777"
+		if shift < 0 {
+			factor = "5.763669429168183696272822960961269E-4778"
+		}
+		if _, _, err = exp.SetString(factor); err != nil {
+			return err
+		}
+		_, err = decimalContext.Mul(result, result, &exp)
+	}
+	return err
 }

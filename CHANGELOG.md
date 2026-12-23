@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Improve Decimal128 fractional `$pow` rounding near one and for very
+  small results. Cover the logarithm algorithm transition, binary128
+  intermediates and subnormal results with 70 MongoDB reference cases.
+
 - Fold `n` before `input` or `output` in bucket selection accumulators,
   preserving error precedence in either BSON field order. Verify fractional
   counts against MongoDB 8 and 9 and retain MongoDB 8 integer checks.

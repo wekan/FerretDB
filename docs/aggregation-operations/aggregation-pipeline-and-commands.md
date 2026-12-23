@@ -441,6 +441,34 @@ db.collection.aggregate([
 ])
 ```
 
+### Decimal128 power rounding
+
+Use Decimal128 strings for both operands to preserve the input digits.
+For example, the following projection returns
+`Decimal128("40.01877838444152712136334668719346")` for each input row.
+
+```javascript
+db.readings.aggregate([
+  { $project: {
+    result: { $pow: [
+      Decimal128("1.00000000368934881"),
+      Decimal128("1000000000.1")
+    ] }
+  } }
+])
+```
+
+With a base near one, a large exponent magnifies small rounding
+differences in the logarithm. FerretDB computes a separate correction
+and rounds the intermediate exponential at binary128 precision.
+For very small results, fewer than 34 significant digits may fit.
+For example, raising Decimal128 `7` to Decimal128 `-7269.0974409269`
+returns `7.94328234773180183210981121183602E-6144`.
+
+The regression suite compares 70 exact Decimal128 results with MongoDB
+8.0.40 and 9.0.9, including values on both sides of the near-one
+transition. Last-digit agreement outside these cases is unverified.
+
 ### Array selection expressions
 
 In aggregation and update pipelines, use `$firstN` and `$lastN` to select

@@ -60,8 +60,7 @@ newest push, and the platforms each test image publishes from its registry.
   Decimal128 inputs and sort requirements.
   Verify collated compound multikey
   sorts on remote SQL services beyond the six local backends.
-  Extend Decimal128 fractional power rounding coverage around the near-one
-  algorithm boundary and across the subnormal range. Verify Decimal128 behavior
+  Verify Decimal128 behavior
   in remaining accumulators,
   indexed queries and mixed numeric comparisons across storage backends.
   Verify last-place rounding parity for Decimal128 `$tanh`, `$atanh`,
