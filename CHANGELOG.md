@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support scoped `changeStream` grants alongside `find` for local SCRAM
+  collection, database and deployment watches. Recheck both permissions
+  when explaining or resuming a watch and before each cursor batch.
+  Test recovery of writes made between connections on SQLite and PostgreSQL.
+
 - Support local SCRAM `backup`, `restore` and `root` roles on `admin`
   for application databases. Report their supported privileges, including
   inherited grants, and keep setup identity protections in place.

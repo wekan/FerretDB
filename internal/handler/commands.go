@@ -558,6 +558,14 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	if name == "getMore" {
 		collection, _ = header.Get("collection").(string)
 		if id, ok := header.Get("getMore").(int64); ok {
+			if c := h.cursors.Get(id); c != nil && c.DB == target && c.Collection == collection {
+				if stream, ok := c.Data.(*changeStreamCursor); ok {
+					if !canWatch(ctx, target, collection, stream.collection == nil, stream.options.allChangesForCluster) {
+						return deny()
+					}
+					return ctx, nil
+				}
+			}
 			diagnostic, err := h.checkDiagnosticCursor(ctx, id, target, collection)
 			if err != nil {
 				return nil, err
@@ -567,12 +575,12 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 			}
 		}
 	}
-	if name == "aggregate" && (target == "admin" || target == "config") {
+	if (name == "aggregate" || name == "explain") && (target == "admin" || target == "config") {
 		doc, err := opMsgDocument(msg)
 		if err != nil {
 			return nil, err
 		}
-		if diagnosticPipeline(doc) {
+		if diagnosticPipeline(doc) || target == "admin" && canOpenWatch(ctx, target, doc) {
 			return ctx, nil
 		}
 	}

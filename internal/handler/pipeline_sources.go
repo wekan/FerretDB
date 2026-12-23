@@ -171,6 +171,9 @@ func (h *Handler) hasScopedRead(ctx context.Context, db string, doc *types.Docum
 	case "find", "count", "distinct":
 		return canRead(coll)
 	case "aggregate":
+		if canOpenWatch(ctx, db, doc) {
+			return true
+		}
 		value, _ := doc.Get("pipeline")
 		pipeline, ok := value.(*types.Array)
 		if !ok {

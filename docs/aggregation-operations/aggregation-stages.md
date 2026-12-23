@@ -767,6 +767,37 @@ const stream = db.watch([
 ], { fullDocument: "updateLookup" })
 ```
 
+With local SCRAM, a custom role needs both `find` and `changeStream`
+at the scope of the watch. For example, the setup account can create
+a role for an existing user that watches only the orders collection.
+
+```javascript
+const sales = db.getSiblingDB("sales")
+sales.runCommand({
+  createRole: "orderObserver",
+  roles: [],
+  privileges: [{
+    resource: { db: "sales", collection: "orders" },
+    actions: ["find", "changeStream"]
+  }]
+})
+sales.runCommand({ grantRolesToUser: "observer", roles: ["orderObserver"] })
+```
+
+| Watch | Resource for both actions |
+| --- | --- |
+| Collection | `{ db: "sales", collection: "orders" }` |
+| Database | `{ db: "sales", collection: "" }` |
+| Deployment | `{ db: "", collection: "" }` on a role defined in `admin` |
+
+A built-in read grant covering the watch also suffices. A pipeline
+filter on `ns` does not reduce the required scope. FerretDB checks grants
+when opening, explaining or resuming a watch and on every `getMore`.
+If access is revoked, the next request fails with error 13. After
+access is restored, a newly authenticated client can reopen the same
+watch with `resumeAfter` and the last processed event token, provided
+the event history is still retained.
+
 Collection and database watches accept `allChangesForCluster: false` explicitly.
 On SQLite and native PostgreSQL, `allChangesForCluster: true`
 requires a collectionless

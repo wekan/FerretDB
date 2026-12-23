@@ -105,6 +105,54 @@ func validateChangeStreamStage(stage *types.Document, index, length int, watchin
 	return nil
 }
 
+// canOpenWatch recognizes only the first stage of a watch. The stream
+// parser validates the subsequent event transformations before opening it.
+func canOpenWatch(ctx context.Context, db string, doc *types.Document) bool {
+	if doc.Command() == "explain" {
+		value, _ := doc.Get("explain")
+		doc, _ = value.(*types.Document)
+	}
+	if doc.Len() == 0 || doc.Command() != "aggregate" {
+		return false
+	}
+	raw, _ := doc.Get("pipeline")
+	pipeline, _ := raw.(*types.Array)
+	if pipeline.Len() == 0 {
+		return false
+	}
+	first, _ := pipeline.Get(0)
+	stage, _ := first.(*types.Document)
+	if stage.Len() != 1 || stage.Command() != "$changeStream" {
+		return false
+	}
+	value, _ := stage.Get("$changeStream")
+	spec, ok := value.(*types.Document)
+	if !ok {
+		return false
+	}
+	cluster, _ := spec.Get("allChangesForCluster")
+	coll, collectionless, err := common.AggregateCollection(doc)
+	return err == nil && canWatch(ctx, db, coll, collectionless, cluster == true)
+}
+
+// canWatch uses the same scope for opening, explaining and continuing a
+// watch. A namespace filter in the pipeline never narrows this requirement.
+func canWatch(ctx context.Context, db, coll string, collectionless, cluster bool) bool {
+	if validateChangeStreamNamespace(db, coll, !collectionless, cluster) != nil {
+		return false
+	}
+	if cluster {
+		db = ""
+	}
+	if collectionless {
+		coll = ""
+	} else if coll == "" || strings.HasPrefix(coll, "$") {
+		return false
+	}
+	return common.HasDatabaseRole(ctx, db, false) ||
+		common.HasCollectionAction(ctx, db, coll, "find") && common.HasCollectionAction(ctx, db, coll, "changeStream")
+}
+
 // validateChangeStreamNamespace checks the requested watch scope.
 func validateChangeStreamNamespace(db, collection string, collectionLevel, cluster bool) error {
 	if cluster {

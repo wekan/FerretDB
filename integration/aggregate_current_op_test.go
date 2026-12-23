@@ -813,6 +813,87 @@ func TestCustomDiagnosticRoles(t *testing.T) {
 		require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{privilege}}}).Err())
 	}
 	const grantCatalog, revokeCatalog = "grantPrivilegesToRole", "revokePrivilegesFromRole"
+	t.Run("WatchPrivileges", func(t *testing.T) {
+		const coll = "watch_grants"
+		source := db.Collection(coll)
+		_, err := source.InsertOne(ctx, bson.M{"v": 0})
+		require.NoError(t, err)
+		defer source.Drop(ctx)
+		local := client.Database(db.Name())
+		watch := func(target any, cluster bool, token bson.M) bson.D {
+			opts := bson.M{"allChangesForCluster": cluster}
+			if token != nil {
+				opts["resumeAfter"] = token
+			}
+			return bson.D{{"aggregate", target}, {"pipeline", bson.A{bson.M{"$changeStream": opts}, bson.M{"$match": bson.M{"ns.db": db.Name(), "ns.coll": coll, "operationType": "insert"}}}}, {"cursor", bson.M{"batchSize": 0}}}
+		}
+		collection := watch(coll, false, nil)
+		database := watch(1, false, nil)
+		deployment := watch(1, true, nil)
+		editCatalog(grantCatalog, coll, "changeStream")
+		denied(local.RunCommand(ctx, collection).Err())
+		editCatalog(grantCatalog, coll, "find")
+		denied(local.RunCommand(ctx, database).Err())
+		denied(local.RunCommand(ctx, watch("other", false, nil)).Err())
+		require.NoError(t, local.RunCommand(ctx, bson.D{{"explain", collection}}).Err())
+		open := func(reader *mongo.Database, cmd bson.D, ns string) bson.D {
+			t.Helper()
+			var reply struct{ Cursor struct{ ID int64 } }
+			require.NoError(t, reader.RunCommand(ctx, cmd).Decode(&reply))
+			require.NotZero(t, reply.Cursor.ID)
+			t.Cleanup(func() { reader.RunCommand(ctx, bson.D{{"killCursors", ns}, {"cursors", bson.A{reply.Cursor.ID}}}) })
+			return bson.D{{"getMore", reply.Cursor.ID}, {"collection", ns}, {"maxTimeMS", 500}, {"batchSize", 1}}
+		}
+		next := func(reader *mongo.Database, more bson.D, v int32) bson.M {
+			t.Helper()
+			_, err := source.InsertOne(ctx, bson.M{"v": v})
+			require.NoError(t, err)
+			var reply struct{ Cursor struct{ NextBatch []bson.M } }
+			require.NoError(t, reader.RunCommand(ctx, more).Decode(&reply))
+			require.Len(t, reply.Cursor.NextBatch, 1)
+			event := reply.Cursor.NextBatch[0]
+			require.Equal(t, v, event["fullDocument"].(bson.M)["v"])
+			return event["_id"].(bson.M)
+		}
+		more := open(local, collection, coll)
+		token := next(local, more, 1)
+		editCatalog(revokeCatalog, coll, "changeStream")
+		denied(local.RunCommand(ctx, more).Err())
+		denied(local.RunCommand(ctx, watch(coll, false, token)).Err())
+		denied(local.RunCommand(ctx, bson.D{{"explain", collection}}).Err())
+		editCatalog(grantCatalog, coll, "changeStream")
+		// Write during the gap and resume through a fresh authenticated
+		// connection. The old cursor must not be needed to recover the event.
+		require.NoError(t, local.RunCommand(ctx, bson.D{{"killCursors", coll}, {"cursors", bson.A{more[0].Value}}}).Err())
+		_, err = source.InsertOne(ctx, bson.M{"v": 2})
+		require.NoError(t, err)
+		reconnect, err := mongo.Connect(ctx, options.Client().ApplyURI(s.MongoDBURI).SetAuth(options.Credential{AuthSource: db.Name(), Username: user, Password: "test-pass", AuthMechanism: "SCRAM-SHA-256"}))
+		require.NoError(t, err)
+		t.Cleanup(func() { reconnect.Disconnect(ctx) })
+		fresh := reconnect.Database(db.Name())
+		resumed := open(fresh, watch(coll, false, token), coll)
+		var recovered struct{ Cursor struct{ NextBatch []bson.M } }
+		require.NoError(t, fresh.RunCommand(ctx, resumed).Decode(&recovered))
+		require.Len(t, recovered.Cursor.NextBatch, 1)
+		require.EqualValues(t, 2, recovered.Cursor.NextBatch[0]["fullDocument"].(bson.M)["v"])
+		editCatalog(revokeCatalog, coll, "find", "changeStream")
+		editCatalog(grantCatalog, "", "find", "changeStream")
+		denied(observer.RunCommand(ctx, deployment).Err())
+		more = open(local, database, "$cmd.aggregate")
+		next(local, more, 3)
+		editCatalog(revokeCatalog, "", "find")
+		denied(local.RunCommand(ctx, more).Err())
+		editCatalog(revokeCatalog, "", "changeStream")
+		global := bson.M{"resource": bson.M{"db": "", "collection": ""}, "actions": bson.A{"find", "changeStream"}}
+		change := func(cmd string) {
+			require.NoError(t, admin.RunCommand(ctx, bson.D{{cmd, name}, {"privileges", bson.A{global}}}).Err())
+		}
+		change(grantCatalog)
+		more = open(observer, deployment, "$cmd.aggregate")
+		next(observer, more, 4)
+		change(revokeCatalog)
+		denied(observer.RunCommand(ctx, more).Err())
+	})
 	t.Run("OperationalRoles", func(t *testing.T) {
 		local := client.Database(db.Name())
 		const coll = "snapshot"
