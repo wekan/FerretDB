@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support automatic `YYYY-DDD` dates in `$dateFromString`, `$toDate` and
+  `$convert`. Match MongoDB 8 and 9 for January days, UTC offsets and
+  validation details when a date and its colon-separated clock both fail.
+
 - Match MongoDB 8 and 9 validation diagnostics for malformed ISO week
   dates in `$toDate` and automatic `$dateFromString` parsing. Error 121
   now includes the character positions and ordered clock and time zone

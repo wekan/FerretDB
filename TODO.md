@@ -85,7 +85,8 @@ newest push, and the platforms each test image publishes from its registry.
   TestExpressionBinaryFailures, TestExpressionConversionFailures,
   TestExpressionCalendarFailures,
   TestExpressionAutomaticClocks, TestExpressionClockFailures and
-  TestExpressionDateDigits and TestExpressionISOWeekFailures.
+  TestExpressionDateDigits, TestExpressionISOWeekFailures and TestExpressionOrdinalDates.
+  Verify combined invalid compact clocks and invalid ordinal dates.
   Check remaining query predicate details beyond the ten-value
   diagnostic samples covered by TestQueryValidationSamples.
   Verify validator races at remote SQL isolation levels and on

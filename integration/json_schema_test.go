@@ -1661,3 +1661,21 @@ func TestExpressionISOWeekFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestExpressionOrdinalDates(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	check := conversionValidator(t, ctx, c)
+	for _, tc := range []struct{ input, message string }{
+		{"2024-000", "7: Unexpected character '0'; 9: The parsed date was invalid '\x00'"},
+		{"2024-032T25:00Z", "10: Double time specification '5'; 16: The parsed date was invalid '\x00'"},
+		{"2024-032", "9: The parsed date was invalid '\x00'"},
+		{"2024-060T12:23Z", "16: The parsed date was invalid '\x00'"},
+		{"2024-366", "9: The parsed date was invalid '\x00'"},
+		{"2024-367", "6: Unexpected character '6'; 7: Unexpected character '7'"},
+	} {
+		for _, expr := range []bson.M{{"$toDate": "$s"}, {"$dateFromString": bson.M{"dateString": "$s"}}} {
+			check(expr, tc.input, "Error parsing date string '"+tc.input+"'; "+tc.message)
+		}
+	}
+}

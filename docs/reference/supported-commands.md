@@ -3439,6 +3439,13 @@ source uses a different convention.
 
 Automatic parsing accepts compact timestamps such as `20210102T123456Z`,
 lowercase `t` and `z`, and year-month dates such as `2024-02` (February 1).
+Automatic parsing treats the three digits in `YYYY-DDD` as a January
+day. For example, `2024-015T12:23Z` means January 15 at 12:23 UTC.
+Only `001` through `031` are valid. Even in a leap year, `2024-060`
+raises conversion error 241. This behavior applies to `$toDate`,
+`$convert` to date and `$dateFromString` without a format.
+Explicit `%Y-%j` parsing follows separate rules.
+
 ISO week dates accept optional separators and default to Monday when the
 weekday is omitted. For example, `2021W012T15:04:05.321+0530` means
 January 5, 2021 at 09:34:05.321 UTC. Offsets such as `+05`, `+530` and

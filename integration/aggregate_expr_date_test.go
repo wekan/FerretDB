@@ -925,6 +925,10 @@ func TestAggregateDateFromStringAutomatic(t *testing.T) {
 	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}})
 	require.NoError(t, err)
 	for _, tc := range []struct{ input, want string }{
+		{"2024-001", "2024-01-01T00:00:00Z"},
+		{"2024-031", "2024-01-31T00:00:00Z"},
+		{"2024-015T12:23Z", "2024-01-15T12:23:00Z"},
+		{"2024-001T15:00:00+0200", "2024-01-01T13:00:00Z"},
 		{"Jan 1, 2021", "2021-01-01T00:00:00Z"},
 		{"1 January 2021", "2021-01-01T00:00:00Z"},
 		{"01/02/2021", "2021-01-02T00:00:00Z"},

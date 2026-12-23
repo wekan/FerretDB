@@ -676,7 +676,7 @@ func (o *dateFromString) errorResult(ctx context.Context, doc *types.Document, e
 // clock. Week dates must first be mapped to a calendar day in UTC so a
 // local offset cannot move them into the previous day.
 var automaticISO = regexp.MustCompile(
-	`^([0-9]{4})(?:-?W([0-9]{2})(?:-?([0-7]))?|-([0-9]{1,2})-([0-9]{1,2})|([0-9]{2})([0-9]{1,2}))` +
+	`^([0-9]{4})(?:-?W([0-9]{2})(?:-?([0-7]))?|-([0-9]{1,2})-([0-9]{1,2})|([0-9]{2})([0-9]{1,2})|-([0-9]{3}))` +
 		`(?:[Tt ]([0-9]{1,2}:[0-9]{1,2}(?::[0-9]{1,2}(?:[.,][0-9]*)?)?|[0-9]+(?:[. ][0-9]+)?))?` +
 		`([Zz]|[+-][0-9]{1,2}(?::?[0-9]{2})?| UTC| GMT)?$`)
 var weekToken = regexp.MustCompile(`^[0-9]{4}-?([Ww])([0-9]{1,2})(-?[0-9])?([Tt][0-9]{2}:[0-9]{2}(?::[0-9]{2})?)?([Zz])?$`)
@@ -805,6 +805,25 @@ func normalizeAutomaticISO(s, original string) (string, error) {
 			day, _ = strconv.Atoi(m[3])
 		}
 		date = isoPartsToTime(year, week, day, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+	case m[8] != "":
+		// Like YYYYDDD, automatic YYYY-DDD sets the January day.
+		// Outside 001..366 the scanner falls back to a month token.
+		ordinal, _ := strconv.Atoi(m[8])
+		date = m[1] + "-01-" + m[8][1:]
+		if ordinal == 0 || ordinal > 31 {
+			var issues dateParseIssues
+			if ordinal == 0 {
+				issues.add(7, "Unexpected character", s[7])
+			} else if ordinal > 366 {
+				issues.add(6, "Unexpected character", s[6])
+				issues.add(7, "Unexpected character", s[7])
+			}
+			badTime := false
+			if strings.Contains(m[9], ":") {
+				_, badTime = issues.automaticClock(m[9], len(s)-len(m[10])-len(m[9]), &date)
+			}
+			return "", issues.finish(original, len(original)+1, badTime, ordinal <= 366)
+		}
 	case m[4] != "":
 		date = fmt.Sprintf("%s-%02s-%02s", m[1], m[4], m[5])
 	default:
@@ -827,7 +846,7 @@ func normalizeAutomaticISO(s, original string) (string, error) {
 		}
 		date = m[1] + "-" + m[6] + "-" + m[7]
 	}
-	clock, zone := m[8], m[9]
+	clock, zone := m[9], m[10]
 	if strings.Contains(clock, ":") {
 		var issues dateParseIssues
 		start := len(s) - len(zone) - len(clock)
