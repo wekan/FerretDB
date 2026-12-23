@@ -85,6 +85,13 @@ func TestFindSparseIndex(t *testing.T) {
 		sparse bool
 	}{
 		{"exists", bson.M{"b": bson.M{"$exists": true}}, []int32{4}, true},
+		{"element field", bson.M{"a": bson.M{"$elemMatch": bson.M{"x": "matched"}}}, []int32{2}, true},
+		{"element conjunction", bson.M{"a": bson.M{"$elemMatch": bson.M{"$and": bson.A{bson.M{"x": bson.M{"$exists": true}}, bson.M{"y": nil}}}}}, []int32{2}, true},
+		{"element disjunction", bson.M{"a": bson.M{"$elemMatch": bson.M{"$or": bson.A{bson.M{"x": "matched"}, bson.M{"x": 2}}}}}, []int32{2}, true},
+		{"element alternative missing key", bson.M{"a": bson.M{"$elemMatch": bson.M{"$or": bson.A{bson.M{"x": "matched"}, bson.M{"y": 2}}}}}, []int32{2, 3}, false},
+		{"element null matches missing", bson.M{"a": bson.M{"$elemMatch": bson.M{"x": nil}}}, []int32{2, 3}, false},
+		{"empty indexed array", bson.M{"a.x": bson.M{"$size": 0}}, []int32{5}, true},
+		{"explicit null type", bson.M{"b": bson.M{"$type": "null"}}, []int32{4}, true},
 		{"numeric exists", bson.M{"b": bson.M{"$exists": -1}}, []int32{4}, true},
 		{"empty string exists", bson.M{"a.x": bson.M{"$exists": ""}}, []int32{2, 5}, true},
 		{"numeric missing", bson.M{"a.x": bson.M{"$exists": 0}}, []int32{1, 3, 4, 6}, false},
@@ -130,6 +137,11 @@ func TestFindSparseIndex(t *testing.T) {
 		ids      []int32
 		sparse   bool
 	}{
+		{"$elemMatch", bson.M{"$gt": 3}, []int32{1}, true},
+		{"$size", 2, []int32{1}, true},
+		{"$mod", bson.A{3, 0}, []int32{3}, true},
+		{"$not", bson.M{"$eq": nil}, []int32{1, 3}, true},
+		{"$not", bson.M{"$eq": 3}, []int32{1, 2, 4, 5, 6}, false},
 		{"$lt", 2, []int32{1}, true},
 		{"$lte", 3, []int32{1, 3}, true},
 		{"$gt", 3, []int32{1}, true},
@@ -736,6 +748,8 @@ func TestFindPostgreSQLSparseIndex(t *testing.T) {
 	}
 	find(key, bson.M{}, []int32{2, 4, 5, 7})
 	find(nil, bson.M{"b": nil}, []int32{1, 2, 3, 4, 5, 6, 7})
+	find(nil, bson.M{"a": bson.M{"$elemMatch": bson.M{"x": 7}}}, []int32{7})
+	find(nil, bson.M{"a": bson.M{"$elemMatch": bson.M{"x": nil}}}, []int32{2, 3})
 	find(nil, bson.M{"a.x": bson.M{"$exists": true}}, []int32{2, 5, 7})
 	_, err = coll.UpdateOne(ctx, bson.M{"_id": 2}, bson.M{"$unset": bson.M{"a": 1}})
 	require.NoError(t, err)

@@ -160,6 +160,21 @@ select missing fields. Nonzero numbers, strings (including `""` and
 A query for missing fields alone cannot use that index to find documents
 without entries.
 
+Sparse index selection also recognizes `$type`, `$size`, `$mod` and
+`$elemMatch` on an indexed field. The planner can follow a child field
+through an array of documents. For example, this query requires an
+index entry for `items.sku`.
+
+```javascript
+db.orders.createIndex({ "items.sku": 1 }, { sparse: true });
+db.orders.find({ items: { $elemMatch: { sku: "A" } } }).explain("executionStats")
+```
+
+With `$or` inside `$elemMatch`, every branch must require an indexed
+field. Replacing `{ sku: "A" }` with `{ sku: null }` allows an item with
+no SKU, so the planner skips this index. It also avoids inferring
+membership from a numeric child name that could be an array position.
+
 ### MinKey and MaxKey range predicates
 
 The query operators `$gt`, `$gte`, `$lt` and `$lte` compare across BSON

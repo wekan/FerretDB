@@ -131,6 +131,7 @@ newest push, and the platforms each test image publishes from its registry.
   Native PostgreSQL supports ordinary sparse B-trees, including unique keys,
   and uses membership predicates for hinted reads and eligible filters. Extend
   PostgreSQL range seeks to remaining endpoint types.
+  Resolve ambiguous numeric child paths inside `$elemMatch` for sparse plans.
   Extend sparse index support to the remaining backends. Verify automatic selection,
   hinted membership, and uniqueness on remote engines beyond the local Turso and DuckDB tests.
   PostgreSQL narrows bounded scans for numeric, Boolean,

@@ -26,6 +26,12 @@ import (
 // A dotted predicate can prove membership when query and index traversal
 // interpret each path component in the same way.
 func SparseFilterImpliesMembership(filter *types.Document, fields []string) bool {
+	return sparseFilterAt(filter, fields, "")
+}
+
+// Inside an object $elemMatch the field names are relative to its array.
+// Logical operators keep that scope, including each alternative of an $or.
+func sparseFilterAt(filter *types.Document, fields []string, prefix string) bool {
 	for _, field := range filter.Keys() {
 		value := must.NotFail(filter.Get(field))
 		switch field {
@@ -38,7 +44,7 @@ func SparseFilterImpliesMembership(filter *types.Document, fields []string) bool
 			implied := all
 			for i := 0; i < clauses.Len(); i++ {
 				clause, valid := must.NotFail(clauses.Get(i)).(*types.Document)
-				proven := valid && SparseFilterImpliesMembership(clause, fields)
+				proven := valid && sparseFilterAt(clause, fields, prefix)
 				if proven != all {
 					implied = proven
 					break
@@ -51,8 +57,30 @@ func SparseFilterImpliesMembership(filter *types.Document, fields []string) bool
 			if strings.HasPrefix(field, "$") {
 				continue
 			}
+			// Numeric child names can refer to an array position or a literal
+			// key. Do not infer the outer index path from such a relative key.
+			if prefix != "" {
+				first, _, _ := strings.Cut(field, ".")
+				if strings.Trim(first, "0123456789") == "" {
+					continue
+				}
+			}
+			field = prefix + field
 			if slices.Contains(fields, field) &&
 				requiresSparseField(value, strings.Contains(field, ".")) && sparsePathCompatible(field) {
+				return true
+			}
+			expr, ok := value.(*types.Document)
+			if !ok || !strings.HasPrefix(expr.Command(), "$") || expr.Has("$ref") {
+				continue
+			}
+			arg, _ := expr.Get("$elemMatch")
+			child, ok := arg.(*types.Document)
+			if !ok {
+				continue
+			}
+			childPrefix := field + "."
+			if slices.ContainsFunc(fields, func(key string) bool { return strings.HasPrefix(key, childPrefix) }) && sparseFilterAt(child, fields, childPrefix) {
 				return true
 			}
 		}
@@ -76,6 +104,14 @@ func requiresSparseField(value any, dotted bool) bool {
 	for _, operator := range predicates.Keys() {
 		operand := must.NotFail(predicates.Get(operator))
 		switch operator {
+		case "$type", "$mod", "$size", "$elemMatch":
+			return true
+		case "$not":
+			if inner, ok := operand.(*types.Document); ok && !dotted && inner.Len() == 1 && inner.Has("$eq") {
+				if _, null := must.NotFail(inner.Get("$eq")).(types.NullType); null {
+					return true
+				}
+			}
 		case "$regex":
 			switch operand.(type) {
 			case string, types.Regex:

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Select sparse indexes for `$elemMatch` on indexed arrays and their
+  indexed child fields. Track relative paths through nested elements,
+  conjunctions and disjunctions. Also recognize `$size`, `$type`, `$mod`
+  and direct `$not: { $eq: null }` as evidence that a field exists.
+
 - Accept truthy `$exists` operands in ordinary partial index filters and
   validate `$type`, `$in` and `$all` arguments at creation. SQLite and
   shared SQL can select these indexes for queries that require a present
