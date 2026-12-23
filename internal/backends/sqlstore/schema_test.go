@@ -1192,6 +1192,27 @@ func testHashedIndex(t *testing.T, ctx context.Context, c *collection) {
 		require.NoError(t, err)
 		return condition(operator, array)
 	}
+	// The ID arm uses numeric equality, preserves legacy rows without
+	// coverage and resumes pruning after a rewrite.
+	numericDoc := docFilter("_id", int64(42), "tenant", "org", "value", int32(111))
+	require.NoError(t, insert(numericDoc))
+	idUnion := branch(condition("_id", 42.0), filter)
+	require.ElementsMatch(t, []any{"a", "b", int64(42)}, fetch(idUnion))
+	miss := branch(condition("_id", int32(43)), filter)
+	require.ElementsMatch(t, []any{"a", "b"}, fetch(miss))
+	numericKey := must.NotFail(documentKey(int64(42)))
+	canonical := must.NotFail(equalityValueKey(int64(42)))
+	_, err = c.db.ExecContext(ctx, "DELETE FROM ferret_equality_keys WHERE collection_id="+bind(1)+" AND document_key="+bind(2)+" AND value_key IN ("+bind(3)+","+bind(4)+")", id, numericKey, numericIDCoverage[:], canonical)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []any{"a", "b", int64(42)}, fetch(idUnion))
+	require.ElementsMatch(t, []any{"a", "b", int64(42)}, fetch(miss))
+	_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{numericDoc}})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []any{"a", "b"}, fetch(miss))
+	_, err = c.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{int64(42)}})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []any{"a", "b"}, fetch(idUnion))
+
 	// "different" has the tenant of the first branch and the hash of
 	// the second. Keep true hash collisions, but prune this cross-pair.
 	correlated := branch(filter, docFilter("tenant", "other", "value", int32(9)))

@@ -574,6 +574,9 @@ func (c *collection) backfillHashIndex(ctx context.Context, tx *sql.Tx, id int64
 	}
 }
 
+// Rows from older writers lack this marker and must reach the BSON matcher.
+var numericIDCoverage = sha256.Sum256([]byte("ferretdb numeric id coverage v1"))
+
 type hashBranch struct {
 	rangeFilter *types.Document
 	ordinary    []any
@@ -672,11 +675,33 @@ func (c *collection) hashUnionSQL(query string, args []any, union []hashBranch) 
 			field := branch.index.Key[0].Field
 			if field == "_id" {
 				var markers []string
-				for _, key := range keys {
+				var numeric [][]byte
+				for i, key := range keys {
+					if backends.NumericUnion(branch.ordinary[i : i+1]) {
+						numeric = append(numeric, key)
+						continue
+					}
 					markers = append(markers, c.dialect.bind(len(bindings)+1))
 					bindings = append(bindings, key)
 				}
-				predicates = append(predicates, "d.document_key IN ("+strings.Join(markers, ",")+")")
+				if len(markers) > 0 {
+					predicates = append(predicates, "d.document_key IN ("+strings.Join(markers, ",")+")")
+				}
+				if len(numeric) > 0 {
+					// Any hashed arm provides the same canonical ID entries.
+					// Its catalog and coverage guards preserve legacy rows and
+					// protect a concurrent drop or replacement of that index.
+					owner := slices.IndexFunc(union, func(b hashBranch) bool { return b.filter != nil })
+					if owner < 0 {
+						return query, args
+					}
+					idx := union[owner].index
+					key := sha256.Sum256([]byte(idx.Name))
+					hashed, _ := hashedEqualityIndex(key[:], idx)
+					cond, next := c.equalityCandidateSQLForIndex("", bindings, hashedFieldMarker(hashed.field), numeric, key[:], [][]byte{numericIDCoverage[:]})
+					predicates = append(predicates, strings.TrimPrefix(cond, " AND "))
+					bindings = next
+				}
 			} else {
 				indexKey := sha256.Sum256([]byte(branch.index.Name))
 				coverage := [][]byte{equalityCoverageKey[:]}

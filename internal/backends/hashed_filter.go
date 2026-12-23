@@ -653,10 +653,6 @@ func OrdinaryUnionValues(index IndexInfo, branch *types.Document) (string, []any
 			}
 		case types.ObjectID:
 		case int32, int64, float64, types.Decimal128:
-			// Document identity keys do not canonicalize numeric types.
-			if field == "_id" {
-				return "", nil
-			}
 		default:
 			return "", nil
 		}

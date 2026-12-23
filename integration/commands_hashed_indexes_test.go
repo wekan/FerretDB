@@ -1247,3 +1247,60 @@ func TestRangeHashUnion(t *testing.T) {
 		}
 	}
 }
+
+func TestNumericIDHashUnion(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires hashed indexes")
+	}
+	ctx, c := setup.Setup(t)
+	decimal, err := primitive.ParseDecimal128("42.00")
+	require.NoError(t, err)
+	other, err := primitive.ParseDecimal128("7.50")
+	require.NoError(t, err)
+	const large = int64(9007199254740993)
+	for i, id := range []any{decimal, 7.5, large, float64(large), int64(0), "other", int32(22), "42"} {
+		if i == 3 {
+			_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", "hashed"}}, Options: options.Index().SetName("v_hash")})
+			require.NoError(t, err)
+		}
+		v := 7.9
+		if i == 6 {
+			v = 7.1
+		}
+		_, err = c.InsertOne(ctx, bson.M{"_id": id, "v": v, "n": i + 1})
+		require.NoError(t, err)
+	}
+	for _, tc := range []struct {
+		operand any
+		want    []int32
+	}{
+		{int32(42), []int32{1, 7}},
+		{bson.M{"$eq": other}, []int32{2, 7}},
+		{large, []int32{3, 7}},
+		{float64(large), []int32{4, 7}},
+		{bson.M{"$in": bson.A{math.Copysign(0, -1), "other", int64(22)}}, []int32{5, 6, 7}},
+	} {
+		filter := bson.M{"$or": bson.A{bson.M{"_id": tc.operand}, bson.M{"v": 7.1}}}
+		cur, err := c.Find(ctx, filter, options.Find().SetSort(bson.D{{"n", 1}}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		var ids []int32
+		for _, row := range rows {
+			ids = append(ids, row["n"].(int32))
+		}
+		require.Equal(t, tc.want, ids, "%v", filter)
+		if setup.IsSQLite(t) || setup.IsSQLStore(t) || setup.IsPostgreSQL(t) {
+			var explain bson.Raw
+			require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", bson.D{{"find", c.Name()}, {"filter", filter}}}}).Decode(&explain))
+			plan := explain.Lookup("queryPlanner").Document().String()
+			if setup.IsPostgreSQL(t) {
+				require.Contains(t, plan, "_ferretdb_hashed_key")
+			} else {
+				require.Contains(t, plan, "v_hash")
+				require.Contains(t, plan, "_id_")
+			}
+		}
+	}
+}

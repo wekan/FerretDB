@@ -251,6 +251,20 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 			if _, err := tx.ExecContext(ctx, query, id, index.key, sqlHashedValueKey(hash), document); err != nil {
 				return err
 			}
+			// The primary document key preserves SJSON spelling. Record
+			// numeric equivalence separately for a mixed _id/hash lookup.
+			if _, err := tx.ExecContext(ctx, query, id, index.key, numericIDCoverage[:], document); err != nil {
+				return err
+			}
+			if value, err := doc.Get("_id"); err == nil && backends.NumericUnion([]any{value}) {
+				key, err := equalityValueKey(value)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, query, id, index.key, key, document); err != nil {
+					return err
+				}
+			}
 			if index.hasHashPrefix() {
 				if err := c.putCompoundHash(ctx, tx, id, index, document, doc, hash); err != nil {
 					return err

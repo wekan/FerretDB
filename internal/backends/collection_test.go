@@ -896,8 +896,8 @@ func TestHashUnion(t *testing.T) {
 	idx := backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "_id"}}}
 	for _, value := range []any{int64(42), math.NaN(), doc("$in", must.NotFail(types.NewArray("x", math.Inf(-1))))} {
 		field, values := backends.OrdinaryUnionValues(idx, doc("_id", value))
-		require.Empty(t, field)
-		require.Nil(t, values)
+		require.Equal(t, "_id", field)
+		require.True(t, backends.NumericUnion(values))
 	}
 	for _, path := range []string{"items.0.key", "items..key", "items.$.key"} {
 		idx := backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: path}}}

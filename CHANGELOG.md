@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Combine numeric `_id` equality and membership with hashed lookups in
+  `$or` queries. Match equivalent BSON numbers while preserving large
+  integer precision. Shared SQL retains older rows for BSON checks.
+
 - Plan mixed hashed and ordinary index queries with NaN, infinity, and
   Decimal128 range bounds beyond the double range. Preserve array matches
   when separate elements satisfy the two endpoints.

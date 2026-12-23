@@ -3208,8 +3208,21 @@ from this optimization.
 Ordinary secondary indexes also accept BSON integers, doubles and
 Decimal128 values. For example, `{ tags: { $in: ["staff", 42] } }` matches
 an array containing `NumberDecimal("42.00")`. The BSON recheck preserves
-integer precision. Numeric `_id` operands fall back to the regular query
-path when no other branch index is available.
+integer precision. The `_id` branch also supports numeric equality and
+membership. For example, with `{ email: "hashed" }`, this query includes
+an `_id` stored as `NumberDecimal("42.00")`.
+
+```javascript
+db.users.find({
+  $or: [{ _id: { $in: [42, "guest"] } }, { email: "alex@example.org" }]
+})
+```
+
+Shared SQL keeps the original document keys. Each hashed index stores one
+additional coverage entry per document and a numeric equality key for
+numeric IDs. Index creation populates both for existing documents. After
+an upgrade, documents without coverage remain candidates for BSON checks
+until rewritten or the index is rebuilt.
 
 Double and Decimal128 NaN, positive infinity and negative infinity work
 as hashed values, compound prefixes and ordinary secondary values in
