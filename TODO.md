@@ -299,8 +299,6 @@ newest push, and the platforms each test image publishes from its registry.
   SQLite excludes explain and TTL cleanup reads from its counters.
   Unhinted whole-collection fast counts leave counters unchanged, and hinted
   document counts increment them.
-- **Secondary uniqueness:** migrate older SQLite and native PostgreSQL unique
-  expression indexes to BSON key enforcement after checking existing conflicts.
 - **Staged uniqueness:** extend conversion to HANA DocStore.
   Verify staged conversion and locale-aware index rebuilds on hosted
   shared SQL dialects.

@@ -3236,9 +3236,28 @@ such as `["x", "x", "y"]` reserves both `"x"` and `"y"` for its document.
 A second document containing either value fails with error 11000.
 Updating or deleting the owner releases the keys it no longer uses.
 
-Existing SQL-only unique indexes retain their original constraints.
-Check for conflicting documents before rebuilding those indexes.
-The `_id` index keeps its existing enforcement.
+When opening a database, FerretDB automatically upgrades older SQL-only
+ordinary secondary unique indexes on regular collections. The upgrade
+scans existing documents and builds a BSON key table for each affected
+index. It keeps an expression index for reads. The `_id` index retains
+its existing enforcement.
+
+Before upgrading, back up your database, stop other writers and allow
+time and space for the scan and key tables. Check for documents that
+share a missing or null key and for overlapping array elements. For
+example, to find documents that share a missing or null `alias` in a
+single-field unique index, run the following query with the old version.
+
+```javascript
+db.accounts.find({ alias: null }, { _id: 1, alias: 1 })
+```
+
+If the upgrade detects conflicting keys, opening the database fails
+with `E11000`. The transaction rolls back for that collection and
+preserves the original index. Other collections may already have
+upgraded. Resolve conflicts on a pre-upgrade backup using the previous
+version, then retry with the repaired data. Avoid running older writers
+against an upgraded database.
 
 #### Unique B-tree indexes on shared SQL
 

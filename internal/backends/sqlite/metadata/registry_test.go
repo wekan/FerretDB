@@ -1985,3 +1985,55 @@ func TestUnicodeUpgradeReader(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacySecondaryUniqueUpgrade(t *testing.T) {
+	ctx := testutil.Ctx(t)
+	uri := testutil.TestSQLiteURI(t, "")
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	open := func() *Registry {
+		r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+		require.NoError(t, err)
+		return r
+	}
+	const dbName, name = "legacy", "items"
+	r := open()
+	defer func() { r.Close() }()
+	_, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name})
+	require.NoError(t, err)
+	c := mustCollectionGet(t, ctx, r, dbName, name)
+	index := IndexInfo{Name: "alias", Key: []IndexKeyPair{{Field: "alias"}}, Unique: true}
+	db := r.DatabaseGetExisting(ctx, dbName)
+	_, err = db.ExecContext(ctx, indexCreateSQL(c.TableName, index))
+	require.NoError(t, err)
+	c.Settings.Indexes = append(c.Settings.Indexes, index)
+	_, err = db.ExecContext(ctx, "UPDATE "+journalIdentifier(metadataTableName)+" SET settings=? WHERE name=?", c.Settings, name)
+	require.NoError(t, err)
+	insert := func(id string, alias bool) error {
+		doc, err := types.NewDocument("_id", id)
+		require.NoError(t, err)
+		if alias {
+			doc.Set("alias", "same")
+		}
+		raw, err := sjson.Marshal(doc)
+		require.NoError(t, err)
+		_, err = r.DatabaseGetExisting(ctx, dbName).ExecContext(ctx, "INSERT INTO "+journalIdentifier(c.TableName)+" ("+DefaultColumn+") VALUES(jsonb(?))", string(raw))
+		return err
+	}
+	require.NoError(t, insert("1", false))
+	require.NoError(t, insert("2", false))
+	require.NoError(t, insert("3", true))
+	err = r.upgradeIndexFormat(ctx, dbName, db, c, new(indexUpgradeProgress))
+	require.ErrorContains(t, err, "E11000")
+	require.False(t, c.Settings.Indexes[len(c.Settings.Indexes)-1].ConvertedUnique)
+	require.ErrorContains(t, insert("4", true), "UNIQUE")
+	_, err = db.ExecContext(ctx, "DELETE FROM "+journalIdentifier(c.TableName)+" WHERE "+DefaultColumn+"->>'_id'='2'")
+	require.NoError(t, err)
+	for range 2 {
+		r.Close()
+		r = open()
+		c = mustCollectionGet(t, ctx, r, dbName, name)
+		require.True(t, c.Settings.Indexes[len(c.Settings.Indexes)-1].ConvertedUnique)
+		require.ErrorContains(t, insert("4", false), "UNIQUE")
+	}
+}

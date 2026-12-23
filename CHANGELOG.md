@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Automatically migrate existing ordinary SQL-only secondary unique
+  indexes to BSON key enforcement on SQLite and native PostgreSQL.
+  A conflict returns E11000 and rolls back that collection's upgrade.
+  [Check for conflicts before upgrading](docs/reference/supported-commands.md#unique-b-tree-indexes-on-sqlite-and-native-postgresql).
+
 - Enforce new ordinary secondary unique indexes on SQLite and native
   PostgreSQL using BSON keys. Missing fields conflict with explicit nulls
   and overlapping array elements conflict across documents.

@@ -244,3 +244,51 @@ func TestLargeIDRollback(t *testing.T) {
 	require.NoError(t, p.QueryRow(ctx, q, idx).Scan(&exclusion))
 	require.False(t, exclusion)
 }
+
+func TestLegacySecondaryUniqueUpgrade(t *testing.T) {
+	ctx, open := registryFixture(t)
+	r := open()
+	const db, name = "legacy_secondary", "items"
+	_, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: db, Name: name})
+	require.NoError(t, err)
+	p, err := r.DatabaseGetOrCreate(ctx, db)
+	require.NoError(t, err)
+	c, err := r.CollectionGet(ctx, db, name)
+	require.NoError(t, err)
+	table := pgx.Identifier{db, c.TableName}.Sanitize()
+	idx := IndexInfo{Name: "alias", PgIndex: "legacy_alias", Key: []IndexKeyPair{{Field: "alias"}}, Unique: true}
+	_, err = p.Exec(ctx, r.indexCreateSQL(db, c.TableName, idx))
+	require.NoError(t, err)
+	c.Indexes = append(c.Indexes, idx)
+	require.NoError(t, writeCollectionIndexMetadata(ctx, p, db, c))
+	for _, id := range []string{"1", "2"} {
+		doc, err := types.NewDocument("_id", id)
+		require.NoError(t, err)
+		raw, err := sjson.Marshal(doc)
+		require.NoError(t, err)
+		_, err = p.Exec(ctx, "INSERT INTO "+table+" ("+DefaultColumn+") VALUES ($1)", raw)
+		require.NoError(t, err)
+	}
+	next := open()
+	_, err = next.CollectionGet(ctx, db, name)
+	require.ErrorContains(t, err, "E11000")
+	require.NoError(t, readCollectionMetadata(ctx, p, db, c))
+	require.False(t, c.Indexes[len(c.Indexes)-1].ConvertedUnique)
+	checkIndex := func(unique bool) {
+		var sql string
+		require.NoError(t, p.QueryRow(ctx, "SELECT indexdef FROM pg_indexes WHERE schemaname=$1 AND indexname=$2", db, idx.PgIndex).Scan(&sql))
+		require.Equal(t, unique, strings.Contains(sql, "CREATE UNIQUE INDEX"))
+	}
+	checkIndex(true)
+	_, err = p.Exec(ctx, "DELETE FROM "+table+" WHERE "+DefaultColumn+"->>'_id'='2'")
+	require.NoError(t, err)
+	for _, instance := range []*Registry{next, open()} {
+		c, err = instance.CollectionGet(ctx, db, name)
+		require.NoError(t, err)
+		require.True(t, c.Indexes[len(c.Indexes)-1].ConvertedUnique)
+		checkIndex(false)
+		var count int
+		require.NoError(t, p.QueryRow(ctx, "SELECT COUNT(*) FROM "+pgx.Identifier{db, uniqueSparseName(idx)}.Sanitize()).Scan(&count))
+		require.Equal(t, 1, count)
+	}
+}

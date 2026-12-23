@@ -69,8 +69,17 @@ func needsCollationUpgrade(index IndexInfo) bool {
 	return index.hasUniqueKeys() && index.Collation != nil && index.CollationKeyVersion != "" && index.CollationKeyVersion != indexcollation.CollationKeyVersion
 }
 
-func upgradeCollationKeys(ctx context.Context, tx pgx.Tx, schema string, c *Collection) error {
-	if !slices.ContainsFunc(c.Indexes, needsCollationUpgrade) {
+func legacySecondaryUnique(index IndexInfo) bool {
+	return index.Unique && !index.hasUniqueKeys() && index.Name != backends.DefaultIndexName &&
+		index.Collation == nil && index.PartialFilterExpression == nil && index.ordinaryBTree()
+}
+
+func needsKeyUpgrade(index IndexInfo) bool {
+	return legacySecondaryUnique(index) || needsCollationUpgrade(index)
+}
+
+func (r *Registry) upgradeIndexKeys(ctx context.Context, tx pgx.Tx, schema string, c *Collection) error {
+	if !slices.ContainsFunc(c.Indexes, needsKeyUpgrade) {
 		return nil
 	}
 	source := pgx.Identifier{schema, c.TableName}.Sanitize()
@@ -79,6 +88,21 @@ func upgradeCollationKeys(ctx context.Context, tx pgx.Tx, schema string, c *Coll
 	}
 	for i := range c.Indexes {
 		index := &c.Indexes[i]
+		if legacySecondaryUnique(*index) {
+			// Validate and populate the new constraint before replacing the
+			// SQL-only unique index with its ordinary read index.
+			index.ConvertedUnique = true
+			if err := createUniqueSparseKeys(ctx, tx, schema, c.TableName, *index); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "DROP INDEX "+pgx.Identifier{schema, index.PgIndex}.Sanitize()); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, r.indexCreateSQL(schema, c.TableName, *index)); err != nil {
+				return err
+			}
+			continue
+		}
 		if !needsCollationUpgrade(*index) {
 			continue
 		}

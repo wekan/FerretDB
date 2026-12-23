@@ -302,7 +302,7 @@ func (r *Registry) upgradeIndexFormats(ctx context.Context, dbs map[string]*fsql
 		}
 		for _, c := range colls {
 			for _, index := range c.Settings.Indexes {
-				if needsIndexRebuild(c.Settings.IndexFormat, index) {
+				if needsIndexRebuild(c.Settings.IndexFormat, index) || !c.TimeSeries() && legacySecondaryUnique(index) {
 					total++
 				}
 			}
@@ -343,7 +343,9 @@ func (r *Registry) upgradeIndexFormat(
 	c *Collection,
 	progress *indexUpgradeProgress,
 ) error {
-	if c.Settings.IndexFormat >= CurrentIndexFormat && !slices.ContainsFunc(c.Settings.Indexes, staleCollationKeys) {
+	if c.Settings.IndexFormat >= CurrentIndexFormat && !slices.ContainsFunc(c.Settings.Indexes, func(index IndexInfo) bool {
+		return staleCollationKeys(index) || !c.TimeSeries() && legacySecondaryUnique(index)
+	}) {
 		return nil
 	}
 
@@ -385,7 +387,8 @@ func (r *Registry) upgradeIndexFormat(
 					return err
 				}
 			}
-			if !needsIndexRebuild(c.Settings.IndexFormat, index) {
+			migrate := !updated.TimeSeries() && legacySecondaryUnique(index)
+			if !migrate && !needsIndexRebuild(c.Settings.IndexFormat, index) {
 				continue
 			}
 			progress.Database = dbName
@@ -393,6 +396,13 @@ func (r *Registry) upgradeIndexFormat(
 			progress.Index = index.Name
 			r.writeIndexUpgradeProgress(*progress)
 
+			if migrate {
+				index.ConvertedUnique = true
+				if err := prepareUniqueKeys(ctx, tx, c.TableName, index); err != nil {
+					return fmt.Errorf("upgrading unique index %q on %s.%s: %w", index.Name, dbName, c.Name, err)
+				}
+				updated.Settings.Indexes[i] = index
+			}
 			if staleCollationKeys(index) {
 				if index.PrepareUnique || index.ConvertedUnique {
 					if err := dropUniqueSparseKeys(ctx, tx, c.TableName, []IndexInfo{index}); err != nil {
@@ -435,6 +445,17 @@ func (r *Registry) upgradeIndexFormat(
 func staleCollationKeys(index IndexInfo) bool {
 	return len(index.Collation) != 0 && index.CollationKeyVersion != pool.CollationKeyVersion &&
 		(index.PrepareUnique || index.ConvertedUnique || !index.Unique && PartialBTreePredicate(index) != "")
+}
+
+func ordinarySecondary(index IndexInfo) bool {
+	return !index.Sparse && index.Name != backends.DefaultIndexName &&
+		!slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Text || k.Plane2D || k.Sphere2D || k.Hashed })
+}
+
+// Exclude indexes with existing key tables or specialized predicates.
+func legacySecondaryUnique(index IndexInfo) bool {
+	return index.Unique && !index.PrepareUnique && !index.ConvertedUnique &&
+		len(index.Collation) == 0 && len(index.PartialFilterExpression) == 0 && ordinarySecondary(index)
 }
 
 func needsIndexRebuild(format int, index IndexInfo) bool {
@@ -1474,8 +1495,7 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 			}
 			// Enforce ordinary secondary uniqueness on BSON keys so
 			// missing values and array elements participate in the constraint.
-			secondary := !index.Sparse && index.Name != backends.DefaultIndexName && !slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Text || k.Plane2D || k.Sphere2D || k.Hashed })
-			if index.Unique && (secondary || len(index.PartialFilterExpression) != 0 || len(index.Collation) != 0) && !c.TimeSeries() {
+			if index.Unique && (ordinarySecondary(index) || len(index.PartialFilterExpression) != 0 || len(index.Collation) != 0) && !c.TimeSeries() {
 				index.ConvertedUnique = true
 				if err := prepareUniqueKeys(ctx, tx, c.TableName, index); err != nil {
 					return err
