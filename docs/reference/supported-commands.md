@@ -1385,11 +1385,19 @@ db.runCommand({ collMod: "articles", index: { name: "body_text", hidden: false }
 ```
 
 On SAP HANA DocStore this edits the text definition associated with the
-collection UUID. Native hash indexes do not support visibility edits.
+collection UUID. For native hash indexes, FerretDB records hidden flags
+by collection UUID and [index object ID](https://help.sap.com/docs/hana-cloud-database/sap-hana-cloud-sap-hana-database-sql-reference-guide/index-columns-system-view).
+For example, use `db.runCommand({collMod: "items", index: {name: "sku_1", hidden: true}})`.
+FerretDB reports the flag in `listIndexes` and excludes the index from
+hint selection. HANA can still use the physical index internally.
+Dropping and recreating an index gives it a new identity. Physical DDL
+and flag updates are separate operations. If creating a hidden index
+fails after physical creation, check `listIndexes` and retry the flag
+with `collMod`.
 Send the visibility change alone. Combining it with TTL, validation or
 change stream image options returns an error. Live HANA verification is
 pending. With a dedicated `FERRETDB_HANA_URL`, run `./build.sh unit`
-to exercise the text index lifecycle across a collection rename.
+to exercise the text and hash index lifecycles.
 
 Text index versions are 1, 2, and 3, and field weights range from 1 to 99,999.
 Versions 2 and 3 require a recognized default language and adjacent text keys
@@ -3766,7 +3774,7 @@ table of BSON keys for the lifetime of the constraint.
 |                                   |                                | `keyPattern`              | ⚠️     |                                                           |
 |                                   |                                | `name`                    | ⚠️     |                                                           |
 |                                   |                                | `expireAfterSeconds`      | ⚠️     |                                                           |
-|                                   |                                | `hidden`                  | ⚠️     | SAP HANA DocStore supports text catalog edits only (live verification pending). Ordinary collections on SQLite, native PostgreSQL, MySQL (tested on MySQL 8.4.13 and MariaDB 13.1.2) and shared SQL (tested on Turso and DuckDB). For example, `db.runCommand({collMod: "items", index: {name: "sku_1", hidden: true}})`. Use `hidden: false` to restore visibility. A change returns `hidden_old` and `hidden_new` and resets that index’s `$indexStats` on SQLite, native PostgreSQL and instrumented MySQL. PostgreSQL uses the last published scan count as its baseline. MySQL uses Performance Schema fetch counts, which can increase more than once per query. Shared SQL does not expose usage counters. Repeating the same visibility alone preserves existing counters and omits both fields. The `_id` index cannot be hidden. |
+|                                   |                                | `hidden`                  | ⚠️     | SAP HANA DocStore supports logical text and hash index visibility (live verification pending). Ordinary collections on SQLite, native PostgreSQL, MySQL (tested on MySQL 8.4.13 and MariaDB 13.1.2) and shared SQL (tested on Turso and DuckDB). For example, `db.runCommand({collMod: "items", index: {name: "sku_1", hidden: true}})`. Use `hidden: false` to restore visibility. A change returns `hidden_old` and `hidden_new` and resets that index’s `$indexStats` on SQLite, native PostgreSQL and instrumented MySQL. PostgreSQL uses the last published scan count as its baseline. MySQL uses Performance Schema fetch counts, which can increase more than once per query. Shared SQL does not expose usage counters. Repeating the same visibility alone preserves existing counters and omits both fields. The `_id` index cannot be hidden. |
 |                                   |                                | `prepareUnique`           | ⚠️     | [Stage or cancel uniqueness on SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL](#convert-an-existing-index-to-unique). |
 |                                   |                                | `unique`                  | ⚠️     | Finalize a prepared SQLite, native PostgreSQL, MySQL, MariaDB or shared SQL index with `true`. |
 |                                   | `dryRun`                       |                           | ⚠️     | Check a prepared SQLite, native PostgreSQL, MySQL, MariaDB or shared SQL index for duplicates with `index.unique: true`. Also checks [legacy shared SQL unique indexes](#upgrading-shared-sql-scalar-unique-indexes). |

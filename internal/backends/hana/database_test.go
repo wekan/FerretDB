@@ -225,3 +225,59 @@ func TestHANATextIndexLifecycle(t *testing.T) {
 	require.NoError(t, db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: "renamed"}))
 	check("renamed", false)
 }
+
+func TestHANAHashVisibilityLifecycle(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	params := NewBackendParams{URI: testutil.TestHanaURI(t), L: testutil.Logger(t)}
+	b, err := NewBackend(&params)
+	require.NoError(t, err)
+	t.Cleanup(b.Close)
+
+	dbName := testutil.DatabaseName(t)
+	db, err := b.Database(dbName)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, b.DropDatabase(ctx, &backends.DropDatabaseParams{Name: dbName}))
+	})
+
+	c, err := db.Collection("items")
+	require.NoError(t, err)
+	index := backends.IndexInfo{Name: "sku_1", Key: []backends.IndexKeyPair{{Field: "sku"}}, Hidden: true}
+	create := func() {
+		_, err := c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
+		require.NoError(t, err)
+	}
+	check := func(hidden bool) {
+		res, err := c.ListIndexes(ctx, nil)
+		require.NoError(t, err)
+		for _, idx := range res.Indexes {
+			if idx.Name == index.Name {
+				require.Equal(t, hidden, idx.Hidden)
+				return
+			}
+		}
+		t.Fatal("missing hash index")
+	}
+	create()
+	check(true)
+	hidden := false
+	change := backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: index.Name}, Hidden: &hidden}
+	old, err := backends.ModifyIndex(ctx, c, change)
+	require.NoError(t, err)
+	require.True(t, *old.Hidden)
+	check(false)
+	old, err = backends.ModifyIndex(ctx, c, change)
+	require.NoError(t, err)
+	require.Nil(t, old.Hidden)
+	hidden = true
+	old, err = backends.ModifyIndex(ctx, c, change)
+	require.NoError(t, err)
+	require.False(t, *old.Hidden)
+	check(true)
+	_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{index.Name}})
+	require.NoError(t, err)
+	index.Hidden = false
+	create()
+	check(false)
+}

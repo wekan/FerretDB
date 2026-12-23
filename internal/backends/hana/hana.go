@@ -298,45 +298,17 @@ func listExistingIndexes(
 		}
 	}
 
-	sql := "SELECT idx.INDEX_NAME, idx.COLUMN_NAME, idx.ASCENDING_ORDER " +
-		"FROM INDEX_COLUMNS idx, M_TABLES tbl " +
-		"WHERE idx.SCHEMA_NAME = '%s' AND idx.TABLE_NAME = '%s' AND " +
-		"idx.SCHEMA_NAME = tbl.SCHEMA_NAME AND idx.TABLE_NAME = tbl.TABLE_NAME AND " +
-		"tbl.TABLE_TYPE = 'COLLECTION'"
-
-	sql = fmt.Sprintf(sql, database, collection)
-
-	rows, err := hdb.QueryContext(ctx, sql)
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	defer rows.Close()
-
-	var indexes []backends.IndexInfo
-
-	for rows.Next() {
-		var idxName, idxColName string
-		var ascending bool
-
-		err = rows.Scan(&idxName, &idxColName, &ascending)
-		if err != nil {
-			return nil, lazyerrors.Error(nil)
-		}
-
-		indexes = append(indexes, backends.IndexInfo{
-			Name:   removeIndexNamePrefix(idxName, collection),
-			Unique: true, // HANATODO: Is this possible to query from HANA?
-			Key:    []backends.IndexKeyPair{{Field: idxColName, Descending: !ascending}},
-		})
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
 	owner, err := textIndexOwner(ctx, hdb, database, collection)
 	if err != nil {
 		return nil, err
+	}
+	native, err := hashIndexes(ctx, hdb, database, collection, owner)
+	if err != nil {
+		return nil, err
+	}
+	var indexes []backends.IndexInfo
+	for _, idx := range native {
+		indexes = append(indexes, idx.info)
 	}
 	if owner != "" {
 		index, err := readTextIndex(ctx, hdb, database, owner)
@@ -401,6 +373,11 @@ func createIndexes(
 			continue
 		}
 		if !indexExists(existingIndexes.Indexes, index.Name) {
+			if index.Hidden {
+				if err := ensureHashCatalog(ctx, hdb, database); err != nil {
+					return nil, err
+				}
+			}
 			createStmt = fmt.Sprintf(
 				sql,
 				database,
@@ -413,6 +390,16 @@ func createIndexes(
 			_, err = hdb.ExecContext(ctx, createStmt)
 			if err != nil {
 				return nil, lazyerrors.Error(err)
+			}
+			if index.Hidden {
+				owner, err := textIndexOwner(ctx, hdb, database, collection)
+				if err != nil {
+					return nil, err
+				}
+				_, err = modifyHashVisibility(ctx, hdb, database, collection, owner, backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: index.Name}, Hidden: &index.Hidden})
+				if err != nil {
+					return nil, err
+				}
 			}
 		}
 	}

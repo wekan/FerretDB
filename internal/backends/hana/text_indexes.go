@@ -26,7 +26,6 @@ import (
 	"github.com/SAP/go-hdb/driver"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
-	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 )
 
@@ -99,8 +98,7 @@ func removeTextIndex(ctx context.Context, hdb *fsql.DB, schema, owner string) er
 	return err
 }
 
-// ModifyIndex changes the logical text index. Physical hash indexes are
-// managed by DocStore and cannot be hidden by editing the text catalog.
+// ModifyIndex changes logical index visibility for the current collection.
 func (c *collection) ModifyIndex(ctx context.Context, change backends.IndexModification) (*backends.PreviousIndexOptions, error) {
 	if change.SetExpiration {
 		return nil, backends.ErrIndexExpirationUnsupported
@@ -147,11 +145,10 @@ func (c *collection) ModifyIndex(ctx context.Context, change backends.IndexModif
 	})
 	if errors.Is(err, backends.ErrIndexVisibilityUnsupported) {
 		// A selector absent from the text catalog may name a native index.
-		listed, listErr := listExistingIndexes(ctx, c.hdb, c.database, c.name, false)
-		if listErr != nil {
-			return nil, listErr
+		if err := ensureHashCatalog(ctx, c.hdb, c.database); err != nil {
+			return nil, err
 		}
-		return nil, visibilitySelectorError(listed.Indexes, change)
+		return modifyHashVisibility(ctx, c.hdb, c.database, c.name, owner, change)
 	}
 	if err != nil {
 		return nil, err
@@ -174,16 +171,4 @@ func editTextVisibility(raw []byte, change backends.IndexModification) ([]byte, 
 	def.Hidden = *change.Hidden
 	updated, err := json.Marshal(def)
 	return updated, &backends.PreviousIndexOptions{Hidden: &previous}, err
-}
-
-func visibilitySelectorError(indexes []backends.IndexInfo, change backends.IndexModification) error {
-	for _, index := range indexes {
-		if change.Name != "" && index.Name == change.Name || change.Name == "" && slices.Equal(index.Key, change.Key) {
-			if index.Name == backends.DefaultIndexName {
-				return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "cannot hide the _id index")
-			}
-			return backends.ErrIndexVisibilityUnsupported
-		}
-	}
-	return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexNotFound, "cannot find index to modify")
 }

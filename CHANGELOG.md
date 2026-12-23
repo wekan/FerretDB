@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support logical visibility for SAP HANA DocStore hash indexes through
+  `createIndexes`, `collMod` and `listIndexes`. Scope hidden flags to the
+  collection and physical index identities. Live HANA verification is pending.
+
 - Automatically migrate existing ordinary SQL-only secondary unique
   indexes to BSON key enforcement on SQLite and native PostgreSQL.
   A conflict returns E11000 and rolls back that collection's upgrade.

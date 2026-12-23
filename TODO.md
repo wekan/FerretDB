@@ -303,8 +303,8 @@ newest push, and the platforms each test image publishes from its registry.
   Verify staged conversion and locale-aware index rebuilds on hosted
   shared SQL dialects.
 - **Index visibility:**
-  Extend index visibility edits to native HANA DocStore hash indexes.
-  Verify the text index visibility lifecycle on a live HANA DocStore server.
+  Verify text and hash index visibility on a live HANA DocStore server.
+  Check physical query plan behavior and recovery across interrupted hash index DDL.
   Verify visibility on other MySQL-compatible engines.
   Verify visibility changes on hosted shared SQL dialects.
 - **TTL indexes:** verify ordinary `collMod` TTL edits and atomic cleanup on

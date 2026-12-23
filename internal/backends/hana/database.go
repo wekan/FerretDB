@@ -185,6 +185,9 @@ func (db *database) DropCollection(ctx context.Context, params *backends.DropCol
 	}
 
 	if owner != "" {
+		if err := removeHashVisibility(ctx, db.hdb, db.name, owner, nil); err != nil {
+			db.l.WarnContext(ctx, "Failed to clean up dropped collection hash visibility", slog.Any("error", err))
+		}
 		if err := removeTextIndex(ctx, db.hdb, db.name, owner); err != nil {
 			db.l.WarnContext(ctx, "Failed to clean up dropped collection text index", slog.Any("error", err))
 		}

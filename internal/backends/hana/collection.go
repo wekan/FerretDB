@@ -512,6 +512,10 @@ func (c *collection) DropIndexes(ctx context.Context, params *backends.DropIndex
 
 	sql := "DROP INDEX %q.%q"
 
+	native, err := hashIndexes(ctx, c.hdb, c.database, c.name, owner)
+	if err != nil {
+		return nil, err
+	}
 	var droptStmt string
 
 	for _, index := range params.Indexes {
@@ -526,6 +530,13 @@ func (c *collection) DropIndexes(ctx context.Context, params *backends.DropIndex
 		_, err := c.hdb.ExecContext(ctx, droptStmt)
 		if err != nil {
 			return nil, lazyerrors.Error(err)
+		}
+		for _, idx := range native {
+			if idx.info.Name == index && idx.info.Hidden {
+				if err := removeHashVisibility(ctx, c.hdb, c.database, owner, &idx.oid); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 

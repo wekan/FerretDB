@@ -15,12 +15,16 @@
 package hana
 
 import (
+	"database/sql"
 	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	_ "modernc.org/sqlite"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/util/fsql"
+	"github.com/FerretDB/FerretDB/internal/util/testutil"
 )
 
 func TestHANATextIndexDefinition(t *testing.T) {
@@ -71,10 +75,6 @@ func TestHANATextIndexVisibility(t *testing.T) {
 	change.IndexExpiration = backends.IndexExpiration{Name: "physical"}
 	_, _, err = editTextVisibility(updated, change)
 	require.ErrorIs(t, err, backends.ErrIndexVisibilityUnsupported)
-	require.ErrorIs(t, visibilitySelectorError([]backends.IndexInfo{{Name: "physical"}}, change), backends.ErrIndexVisibilityUnsupported)
-	require.ErrorContains(t, visibilitySelectorError(nil, change), "cannot find index")
-	change.Name = backends.DefaultIndexName
-	require.ErrorContains(t, visibilitySelectorError([]backends.IndexInfo{{Name: backends.DefaultIndexName}}, change), "cannot hide")
 	_, _, err = editTextVisibility([]byte("{"), change)
 	require.Error(t, err)
 	c := new(collection)
@@ -89,4 +89,77 @@ func TestHANATextIndexVisibility(t *testing.T) {
 	change.Validation.Level = "strict"
 	_, err = c.ModifyIndex(t.Context(), change)
 	require.ErrorIs(t, err, backends.ErrValidationUnsupported)
+}
+
+func TestHANAHashVisibility(t *testing.T) {
+	key := []backends.IndexKeyPair{{Field: "sku"}}
+	idx := hashIndex{info: backends.IndexInfo{Name: "sku_1", Key: key, Hidden: true}, oid: 123}
+	change := backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: "sku_1"}}
+	indexes := []hashIndex{idx}
+	got, err := selectHashIndex(indexes, change)
+	require.NoError(t, err)
+	require.Equal(t, idx, got)
+	change.IndexExpiration = backends.IndexExpiration{Key: key}
+	got, err = selectHashIndex(indexes, change)
+	require.NoError(t, err)
+	require.True(t, got.info.Hidden)
+	_, err = selectHashIndex(append(indexes, idx), change)
+	require.ErrorContains(t, err, "ambiguous")
+	_, err = selectHashIndex(nil, change)
+	require.ErrorContains(t, err, "cannot find")
+	change.Name = backends.DefaultIndexName
+	_, err = selectHashIndex([]hashIndex{{info: backends.IndexInfo{Name: change.Name}}}, change)
+	require.ErrorContains(t, err, "cannot hide")
+}
+
+// Exercise the catalog queries independently of DocStore DDL and locking.
+func TestHANAHashVisibilityCatalog(t *testing.T) {
+	ctx := t.Context()
+	raw, err := sql.Open("sqlite", ":memory:")
+	require.NoError(t, err)
+	raw.SetMaxOpenConns(1)
+	db := fsql.WrapDB(raw, "sqlite", testutil.Logger(t))
+	defer db.Close()
+	exec := func(q string) {
+		_, err := db.ExecContext(ctx, q)
+		require.NoError(t, err)
+	}
+	exec(`CREATE TABLE "` + hiddenHashCatalog + `" ("owner" TEXT, "oid" INTEGER, PRIMARY KEY ("owner","oid"))`)
+	exec("CREATE TABLE INDEX_COLUMNS (SCHEMA_NAME TEXT,TABLE_NAME TEXT,INDEX_NAME TEXT,COLUMN_NAME TEXT,ASCENDING_ORDER INTEGER,INDEX_OID INTEGER)")
+	exec("CREATE TABLE M_TABLES (SCHEMA_NAME TEXT,TABLE_NAME TEXT,TABLE_TYPE TEXT)")
+	exec("INSERT INTO M_TABLES VALUES ('main','items','COLLECTION')")
+	exec("INSERT INTO INDEX_COLUMNS VALUES ('main','items','items__sku_1','sku',1,73)")
+	hidden := true
+	change := backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: "sku_1"}, Hidden: &hidden}
+	edit := func() *bool {
+		old := new(backends.PreviousIndexOptions)
+		require.NoError(t, db.InTransaction(ctx, func(tx *fsql.Tx) error {
+			return editHashVisibility(ctx, tx, "main", "items", "owner", change, old)
+		}))
+		return old.Hidden
+	}
+	check := func(owner string, want bool) {
+		indexes, err := hashIndexes(ctx, db, "main", "items", owner)
+		require.NoError(t, err)
+		require.Len(t, indexes, 1)
+		require.Equal(t, want, indexes[0].info.Hidden)
+	}
+	require.False(t, *edit())
+	require.Nil(t, edit())
+	check("owner", true)
+	check("other", false)
+	change.IndexExpiration = backends.IndexExpiration{Key: []backends.IndexKeyPair{{Field: "sku"}}}
+	hidden = false
+	require.True(t, *edit())
+	check("owner", false)
+	hidden = true
+	require.False(t, *edit())
+	exec("UPDATE INDEX_COLUMNS SET INDEX_OID=74")
+	check("owner", false)
+	require.False(t, *edit())
+	oid := int64(73)
+	require.NoError(t, removeHashVisibility(ctx, db, "main", "owner", &oid))
+	check("owner", true)
+	require.NoError(t, removeHashVisibility(ctx, db, "main", "owner", nil))
+	check("owner", false)
 }
