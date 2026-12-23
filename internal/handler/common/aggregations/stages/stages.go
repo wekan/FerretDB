@@ -55,7 +55,7 @@ var Stages = map[string]newStageFunc{
 	"$search":          simpleStage(newSearch),
 	"$searchMeta":      simpleStage(newSearch),
 	"$set":             simpleStage(newSet),
-	"$setWindowFields": simpleStage(newSetWindowFields),
+	"$setWindowFields": newSetWindowFields,
 	"$skip":            simpleStage(newSkip),
 	"$sort":            simpleStage(newSort),
 	"$sortByCount":     newSortByCount,

@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
@@ -74,10 +75,9 @@ type windowOutput struct {
 
 // shiftSpec holds parsed arguments of the $shift window operator.
 type shiftSpec struct {
-	output     any
-	by         int
-	hasDefault bool
-	def        any
+	output any
+	by     int64
+	def    any
 }
 
 // windowBound represents one edge of a documents window.
@@ -115,7 +115,7 @@ var accumulatorWindowOperators = map[string]struct{}{
 }
 
 // newSetWindowFields creates a new $setWindowFields stage.
-func newSetWindowFields(stage *types.Document) (aggregations.Stage, error) {
+func newSetWindowFields(ctx context.Context, stage *types.Document) (aggregations.Stage, error) {
 	fields, err := common.GetRequiredParam[*types.Document](stage, "$setWindowFields")
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -166,7 +166,7 @@ func newSetWindowFields(stage *types.Document) (aggregations.Stage, error) {
 			return nil, lazyerrors.Error(err)
 		}
 
-		out, err := parseWindowOutput(field, v)
+		out, err := parseWindowOutput(ctx, field, v)
 		if err != nil {
 			return nil, err
 		}
@@ -222,7 +222,7 @@ func newSetWindowFields(stage *types.Document) (aggregations.Stage, error) {
 }
 
 // parseWindowOutput parses a single output field specification.
-func parseWindowOutput(field string, v any) (*windowOutput, error) {
+func parseWindowOutput(ctx context.Context, field string, v any) (*windowOutput, error) {
 	spec, ok := v.(*types.Document)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -293,7 +293,10 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 	case opName == "$shift":
 		out.needsSort = true
 
-		shift, err := parseShift(opValue)
+		if windowDoc != nil {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "$shift does not accept a 'window' field")
+		}
+		shift, err := parseShift(ctx, opValue)
 		if err != nil {
 			return nil, err
 		}
@@ -451,54 +454,58 @@ func isAccumulatorWindowOperator(op string) bool {
 }
 
 // parseShift parses the $shift operator arguments.
-func parseShift(v any) (*shiftSpec, error) {
+func parseShift(ctx context.Context, v any) (*shiftSpec, error) {
+	fail := func(message string) (*shiftSpec, error) {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse, message, "$setWindowFields (stage)")
+	}
 	doc, ok := v.(*types.Document)
 	if !ok {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"$shift requires an object argument",
-			"$setWindowFields (stage)",
-		)
+		return fail("Argument to $shift must be an object")
 	}
-
-	shift := new(shiftSpec)
-
-	outputVal, err := doc.Get("output")
-	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"$shift requires an 'output' expression",
-			"$setWindowFields (stage)",
-		)
+	shift := &shiftSpec{def: types.Null}
+	for _, key := range doc.Keys() {
+		arg := must.NotFail(doc.Get(key))
+		switch key {
+		case "output":
+			shift.output = arg
+		case "by":
+			var by int64
+			var err error
+			if d, ok := arg.(types.Decimal128); ok {
+				number, e := operators.DecimalOperand(d)
+				if e != nil {
+					return nil, e
+				}
+				by, err = number.Int64()
+			} else {
+				by, err = handlerparams.GetWholeNumberParam(arg)
+			}
+			if err != nil || by < math.MinInt32 || by > math.MaxInt32 {
+				return fail("'$shift:by' field must be an integer")
+			}
+			shift.by = by
+		case "default":
+			folded, constant, err := operators.FoldConstantExpressionContext(ctx, arg)
+			if err != nil {
+				return nil, err
+			}
+			if !constant {
+				return fail("'$shift:default' expression must yield a constant value.")
+			}
+			shift.def, err = operators.EvaluateExpressionContext(ctx, folded, types.MakeDocument(0))
+			if err != nil {
+				return nil, err
+			}
+		default:
+			return fail("Unknown argument in $shift")
+		}
 	}
-
-	shift.output = outputVal
-
-	byVal, err := doc.Get("by")
-	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"$shift requires a 'by' integer",
-			"$setWindowFields (stage)",
-		)
+	if !doc.Has("output") {
+		return fail("$shift requires an 'output' expression.")
 	}
-
-	by, err := handlerparams.GetWholeNumberParam(byVal)
-	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"$shift 'by' must be an integer",
-			"$setWindowFields (stage)",
-		)
+	if !doc.Has("by") {
+		return fail("$shift requires 'by' as an integer value.")
 	}
-
-	shift.by = int(by)
-
-	if def, err := doc.Get("default"); err == nil {
-		shift.hasDefault = true
-		shift.def = def
-	}
-
 	return shift, nil
 }
 
@@ -933,38 +940,24 @@ func rankFieldValue(doc *types.Document, parts []string) any {
 func (s *setWindowFields) computeShift(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
 	spec := out.shift
 
-	for i, doc := range part {
+	for i := range part {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		target := i + spec.by
-
+		target := int64(i) + spec.by
 		var value any
-
-		if target >= 0 && target < len(part) {
+		if target >= 0 && target < int64(len(part)) {
 			v, found, err := evaluateOperand(ctx, spec.output, part[target])
 			if err != nil {
 				return err
 			}
 			if found {
 				value = v
-			} else {
-				value = types.Null
 			}
-		} else if spec.hasDefault {
-			v, found, err := evaluateOperand(ctx, spec.def, doc)
-			if err != nil {
-				return err
-			}
-			if found {
-				value = v
-			} else {
-				value = types.Null
-			}
-		} else {
-			value = types.Null
 		}
-
+		if value == nil {
+			value = types.CopyValue(spec.def)
+		}
 		outputs[i].Set(out.field, value)
 	}
 

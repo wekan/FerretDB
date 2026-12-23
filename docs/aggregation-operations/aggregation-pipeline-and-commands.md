@@ -486,6 +486,31 @@ an array is a valid key. For example, use `partitionBy: {tags: "$tags"}`
 to group by the complete ordered list of tags. Constant array keys fail
 even if an earlier stage filters out all input documents.
 
+### Shift values within a partition
+
+Use `$shift` to read another row in the same partition. The stage requires
+`sortBy`. A negative `by` looks backward, a positive value looks forward,
+and zero reads the current row. Supply an exact integer literal from
+−2147483648 through 2147483647. Integral Decimal128 values are accepted.
+The offset defines the window, so an explicit `window` is invalid.
+
+```javascript
+db.readings.aggregate([
+  { $setWindowFields: {
+    partitionBy: "$station",
+    sortBy: { time: 1, _id: 1 },
+    output: {
+      previous: { $shift: { output: "$temperature", by: -1, default: "unknown" } }
+    }
+  } }
+])
+```
+
+The first reading at each station gets `"unknown"`. The same fallback
+applies if the previous reading lacks `temperature`. An explicit null
+temperature stays null. The default must be a constant expression and
+defaults to null when omitted.
+
 ### Range windows
 
 Use `window: { range: [lower, upper] }` in `$setWindowFields` to select

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use the `$shift` default for missing output fields and out-of-partition
+  offsets while preserving explicit nulls. Validate constant defaults,
+  signed 32-bit offsets including Decimal128, and implicit window bounds.
+
 - Group missing and null window partition keys together, reject array
   keys, and order partitions by collated BSON values. Validate constant
   keys before reading input and replace repeated partition scans with

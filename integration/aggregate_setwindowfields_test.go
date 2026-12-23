@@ -2473,3 +2473,82 @@ func TestWindowPartitionKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestWindowShift(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.M{"_id": 1}, bson.M{"_id": 2, "x": nil}, bson.M{"_id": 3, "x": 42}})
+	require.NoError(t, err)
+	decimal, err := primitive.ParseDecimal128("1.0")
+	require.NoError(t, err)
+	fraction, err := primitive.ParseDecimal128("1.00000000000000000001")
+	require.NoError(t, err)
+	run := func(spec bson.M, window, empty bool) (bson.A, error) {
+		field := bson.M{"$shift": spec}
+		if window {
+			field["window"] = bson.M{"documents": bson.A{0, 0}}
+		}
+		w := bson.M{"sortBy": bson.D{{"_id", 1}}, "output": bson.M{"v": field}}
+		match := bson.M{}
+		if empty {
+			match["_id"] = 99
+		}
+		cur, err := c.Aggregate(ctx, mongo.Pipeline{bson.D{{"$match", match}}, bson.D{{"$setWindowFields", w}}})
+		if err != nil {
+			return nil, err
+		}
+		var rows []bson.M
+		if err = cur.All(ctx, &rows); err != nil {
+			return nil, err
+		}
+		var out bson.A
+		for _, row := range rows {
+			require.Contains(t, row, "v")
+			out = append(out, row["v"])
+		}
+		return out, nil
+	}
+	fallback := bson.M{"$add": bson.A{90, 9}}
+	n := int32(99)
+	for _, tc := range []struct {
+		name string
+		by   any
+		want bson.A
+	}{
+		{"Zero", 0, bson.A{n, nil, int32(42)}},
+		{"Previous", -1, bson.A{n, n, nil}},
+		{"Decimal", decimal, bson.A{nil, int32(42), n}},
+		{"Min", int64(math.MinInt32), bson.A{n, n, n}},
+		{"Max", int64(math.MaxInt32), bson.A{n, n, n}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := run(bson.M{"output": "$x", "by": tc.by, "default": fallback}, false, false)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, rows)
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		spec bson.M
+		code int32
+	}{
+		{"Extra", bson.M{"by": 1, "output": "$x", "extra": 1}, 9},
+		{"Window", bson.M{"by": 1, "output": "$x"}, 9},
+		{"Overflow", bson.M{"by": int64(math.MaxInt32) + 1, "output": "$x"}, 9},
+		{"Underflow", bson.M{"by": int64(math.MinInt32) - 1, "output": "$x"}, 9},
+		{"Fraction", bson.M{"by": fraction, "output": "$x"}, 9},
+		{"ComputedOffset", bson.M{"by": fallback, "output": "$x"}, 9},
+		{"FieldDefault", bson.M{"by": 0, "output": 1, "default": "$x"}, 9},
+		{"RandomDefault", bson.M{"by": 0, "output": 1, "default": bson.M{"$rand": bson.M{}}}, 9},
+		{"InvalidDefault", bson.M{"by": 0, "output": 1, "default": bson.M{"$divide": bson.A{1, 0}}}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, empty := range []bool{false, true} {
+				_, err := run(tc.spec, tc.name == "Window", empty)
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.Equal(t, tc.code, ce.Code)
+			}
+		})
+	}
+}
