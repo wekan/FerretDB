@@ -151,10 +151,26 @@ the Symbol `AbC`, `{ $toLower: "$label" }` returns the string `"abc"`.
 Substring expressions preserve the trailing zeros in Decimal128 text
 such as `1.2300`.
 
-`$toString` on a Symbol raises conversion error 241. Use `$convert`
+FerretDB follows MongoDB 8.0 for a scalar Symbol. `$toString` raises
+conversion error 241, while MongoDB 9.0 returns the text. Use `$convert`
 with `onError` to supply a fallback. A Symbol converts to Boolean true,
-even when empty. Operators that require strings, including `$concat`
-and `$strLenCP`, reject Symbols.
+even when empty. A numeric-looking Symbol such as `123` still fails
+numeric conversion. Date and ObjectId conversions also raise error 241.
+String-only operators such as `$concat`, `$strLenCP`, `$trim`, `$split`,
+`$indexOfCP` and `$regexMatch` reject Symbols.
+
+### Legacy BSON values inside arrays and documents
+
+Container conversion uses the newer string representation tested against
+MongoDB 9.0. For a field `label` containing the Symbol `AbC`,
+`{ $toString: { labels: ["$label"] } }` returns the text
+`{"labels":["AbC"]}`. This works for stored values and constant expressions.
+
+Nested JavaScript renders as quoted source text. Undefined becomes
+`null`, and MinKey and MaxKey become `"MinKey"` and `"MaxKey"`.
+DBPointer and Code with Scope become quoted `DBRef(...)` and
+`CodeWScope(...)` strings. The scope preserves BSON field order.
+These strings are for display and lose the original BSON type information.
 
 ## Conditional branches with `$switch`
 

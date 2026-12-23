@@ -73,7 +73,17 @@ func writeCompositeString(out *strings.Builder, value any, depth int) error {
 			}
 		}
 		out.WriteByte(']')
-	case types.NullType:
+		// Container conversions use the newer BSON rendering rules even
+	// where direct scalar conversion retains the older error behavior.
+	case types.Symbol:
+		writeCompositeQuoted(out, string(value))
+	case types.JavaScript:
+		writeCompositeQuoted(out, string(value))
+	case types.MinKeyType, types.MaxKeyType, types.DBPointer, types.CodeWithScope:
+		var text strings.Builder
+		writeScopeValue(&text, value)
+		writeCompositeQuoted(out, text.String())
+	case types.NullType, types.UndefinedType:
 		out.WriteString("null")
 	case float64:
 		switch {
@@ -113,6 +123,63 @@ func writeCompositeString(out *strings.Builder, value any, depth int) error {
 		return handlererrors.NewCommandErrorMsg(conversionFailure, "Resulting string exceeds maximum BSON size")
 	}
 	return nil
+}
+
+// CodeWScope embeds BSON display text. Quote the complete result only
+// once, after rendering the scope with its original field order.
+func writeScopeValue(out *strings.Builder, value any) {
+	switch v := value.(type) {
+	case *types.Document:
+		out.WriteByte('{')
+		for i, k := range v.Keys() {
+			if i > 0 {
+				out.WriteByte(',')
+			}
+			out.WriteByte(' ')
+			out.WriteString(k)
+			out.WriteString(": ")
+			writeScopeValue(out, must.NotFail(v.Get(k)))
+		}
+		if v.Len() > 0 {
+			out.WriteByte(' ')
+		}
+		out.WriteByte('}')
+	case *types.Array:
+		out.WriteByte('[')
+		for i := range v.Len() {
+			if i > 0 {
+				out.WriteByte(',')
+			}
+			out.WriteByte(' ')
+			writeScopeValue(out, must.NotFail(v.Get(i)))
+		}
+		if v.Len() > 0 {
+			out.WriteByte(' ')
+		}
+		out.WriteByte(']')
+	case types.CodeWithScope:
+		fmt.Fprintf(out, `CodeWScope("%s", `, v.Code)
+		writeScopeValue(out, v.Scope)
+		out.WriteByte(')')
+	case types.DBPointer:
+		fmt.Fprintf(out, `DBRef("%s", %x)`, v.Namespace, v.ID[:])
+	case string, types.Symbol:
+		fmt.Fprintf(out, `"%s"`, v)
+	case types.JavaScript:
+		out.WriteString(string(v))
+	case types.MinKeyType:
+		out.WriteString("MinKey")
+	case types.MaxKeyType:
+		out.WriteString("MaxKey")
+	case float64:
+		text := strconv.FormatFloat(v, 'g', 16, 64)
+		out.WriteString(text)
+		if !strings.ContainsAny(text, ".e") && !math.IsNaN(v) && !math.IsInf(v, 0) {
+			out.WriteString(".0")
+		}
+	default:
+		out.WriteString(types.FormatAnyValue(v))
+	}
 }
 
 func writeCompositeQuoted(out *strings.Builder, value string) {

@@ -556,12 +556,35 @@ func TestBSONSymbolConversion(t *testing.T) {
 	require.NoError(t, err)
 	_, err = coll.InsertOne(ctx, bson.D{{"s", symbol}})
 	require.NoError(t, err)
+	mongo9 := setup.IsMongoDB(t) && mongoVersionAtLeast(t, ctx, coll, 9, 0)
 	for _, tc := range []struct {
 		name string
 		expr bson.D
 		want any
 		code int32
 	}{
+		{"Int", bson.D{{"$toInt", "$s"}}, nil, 241},
+		{"Long", bson.D{{"$toLong", "$s"}}, nil, 241},
+		{"Double", bson.D{{"$toDouble", "$s"}}, nil, 241},
+		{"SymbolToDecimal", bson.D{{"$toDecimal", "$s"}}, nil, 241},
+		{"Date", bson.D{{"$toDate", "$s"}}, nil, 241},
+		{"ObjectID", bson.D{{"$toObjectId", "$s"}}, nil, 241},
+		{"DateFromString", bson.D{{"$dateFromString", bson.M{"dateString": "$s"}}}, nil, 241},
+		{"Trim", bson.D{{"$trim", bson.M{"input": "$s"}}}, nil, 50699},
+		{"IndexBytes", bson.D{{"$indexOfBytes", bson.A{"$s", "b"}}}, nil, 40091},
+		{"IndexCP", bson.D{{"$indexOfCP", bson.A{"$s", "b"}}}, nil, 40093},
+		{"Split", bson.D{{"$split", bson.A{"$s", "b"}}}, nil, 40085},
+		{"RegexMatch", bson.D{{"$regexMatch", bson.M{"input": "$s", "regex": "b"}}}, nil, 51104},
+		{"RegexFind", bson.D{{"$regexFind", bson.M{"input": "$s", "regex": "b"}}}, nil, 51104},
+		{"RegexFindAll", bson.D{{"$regexFindAll", bson.M{"input": "$s", "regex": "b"}}}, nil, 51104},
+		{"ReplaceOne", bson.D{{"$replaceOne", bson.M{"input": "$s", "find": "b", "replacement": "B"}}}, nil, 51746},
+		{"ReplaceAll", bson.D{{"$replaceAll", bson.M{"input": "$s", "find": "b", "replacement": "B"}}}, nil, 51746},
+		{"GetField", bson.D{{"$getField", bson.M{"field": "$s", "input": "$$ROOT"}}}, nil, 3041704},
+		{"SetField", bson.D{{"$setField", bson.M{"field": symbol, "input": "$$ROOT", "value": 2}}}, nil, 4161107},
+		{"NumericSymbol", bson.D{{"$toInt", primitive.Symbol("123")}}, nil, 241},
+		{"SymbolTarget", bson.D{{"$convert", bson.M{"input": "$s", "to": "symbol", "onError": "fallback"}}}, "fallback", 0},
+		{"SymbolType", bson.D{{"$type", "$s"}}, "symbol", 0},
+		{"SymbolNumber", bson.D{{"$isNumber", "$s"}}, false, 0},
 		{"Upper", bson.D{{"$toUpper", "$s"}}, "ABC", 0},
 		{"Lower", bson.D{{"$toLower", symbol}}, "abc", 0},
 		{"Compare", bson.D{{"$strcasecmp", bson.A{"$s", "ABC"}}}, int32(0), 0},
@@ -581,6 +604,14 @@ func TestBSONSymbolConversion(t *testing.T) {
 		{"Decimal", bson.D{{"$toUpper", primitive.NewDecimal128(0x3040000000000000, 123)}}, "123", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if mongo9 {
+				switch tc.name {
+				case "String", "Fallback":
+					tc.want, tc.code = "AbC", 0
+				case "ReplaceOne", "ReplaceAll":
+					tc.code = 10503904
+				}
+			}
 			cursor, err := coll.Aggregate(ctx, mongo.Pipeline{bson.D{{"$project", bson.D{{"_id", 0}, {"v", tc.expr}}}}})
 			var rows []bson.D
 			if err == nil {
@@ -752,4 +783,30 @@ func TestBSONUndefinedSeries(t *testing.T) {
 		require.Contains(t, rows[1], "idx")
 		require.Nil(t, rows[1]["idx"])
 	})
+}
+
+func TestBSONLegacyCompositeStrings(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, c, 8, 3) {
+		t.Skip("Composite string conversions require MongoDB 8.3 or later")
+	}
+	values := bson.A{
+		primitive.Symbol("x\"y"), primitive.JavaScript("a"), primitive.MinKey{}, primitive.MaxKey{}, primitive.Undefined{},
+		primitive.DBPointer{DB: "test.a", Pointer: primitive.ObjectID{1}},
+		primitive.CodeWithScope{Code: "abc", Scope: bson.D{{"v", 1}}},
+		primitive.CodeWithScope{Code: "empty", Scope: bson.D{}},
+		primitive.CodeWithScope{Code: "c", Scope: bson.D{{"x", "a\"b"}, {"y", bson.A{1, true}}, {"f", 1.23456789}, {"obj", bson.D{}}}},
+		bson.D{{"label", primitive.Symbol("abc")}, {"other", primitive.Undefined{}}},
+	}
+	const want = `["x\"y","a","MinKey","MaxKey",null,"DBRef(\"test.a\", 010000000000000000000000)","CodeWScope(\"abc\", { v: 1 })","CodeWScope(\"empty\", {})","CodeWScope(\"c\", { x: \"a\"b\", y: [ 1, true ], f: 1.23456789, obj: {} })",{"label":"abc","other":null}]`
+	_, err := c.InsertOne(ctx, bson.M{"v": values})
+	require.NoError(t, err)
+	cursor, err := c.Aggregate(ctx, mongo.Pipeline{
+		{{"$project", bson.M{"_id": 0, "stored": bson.M{"$toString": "$v"}, "constant": bson.M{"$convert": bson.M{"input": bson.M{"$literal": values}, "to": "string", "onError": "unexpected"}}}}},
+	})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Equal(t, []bson.M{{"stored": want, "constant": want}}, rows)
 }

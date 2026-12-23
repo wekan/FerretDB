@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Convert arrays and documents containing BSON Symbol, JavaScript,
+  Code with Scope, DBPointer, MinKey, MaxKey and undefined to strings.
+  Verify scalar Symbol conversions and string operator errors against
+  MongoDB 8.0 and 9.0.
 - Skip BSON undefined in group and window extrema, including `$minN`
   and `$maxN`. Treat it as a gap in `$fill`, `$locf` and `$linearFill`.
   Drop it in `$unwind` unless `preserveNullAndEmptyArrays` is enabled.
