@@ -1379,6 +1379,78 @@ func ProfileUnionFilters(filter *types.Document, indexes []backends.IndexInfo) [
 	return filters
 }
 
+// HashUnionKeyCounter counts the stored hash bucket before the final BSON
+// equality check. Hash indexes reject arrays, so overlapping alternatives
+// contribute at most one entry per document to this index.
+func HashUnionKeyCounter(filter *types.Document, index *backends.IndexInfo, decoded []string) func(context.Context, *types.Document) (int, error) {
+	var field string
+	for _, key := range index.Key {
+		root, _, _ := strings.Cut(key.Field, ".")
+		if len(decoded) > 0 && !slices.Contains(decoded, root) {
+			return nil
+		}
+		if key.Hashed {
+			field = key.Field
+			break
+		}
+	}
+	if field == "" {
+		return nil
+	}
+	path := strings.Split(field, ".")
+	buckets := make(map[int64][]*types.Document)
+	budget := profileExpansionLimit
+	alternatives := profileAlternatives(filter, &budget)
+	if len(alternatives) == 0 || budget < 0 {
+		return nil
+	}
+	for _, branch := range alternatives {
+		params := backends.QueryParams{Filter: branch}
+		prefix, ok := params.HashedLookupPrefix(*index)
+		if !ok {
+			return nil
+		}
+		hashes := backends.ScalarEqualityHashes(backends.HashedEqualityValues(branch, field))
+		if len(hashes) == 0 {
+			return nil
+		}
+		for _, raw := range hashes {
+			hash := raw.(int64)
+			// Repeated operands and numeric variants can probe one bucket.
+			prefixes := buckets[hash]
+			if len(prefixes) == 0 || prefixes[len(prefixes)-1] != prefix {
+				buckets[hash] = append(prefixes, prefix)
+			}
+		}
+	}
+	return func(ctx context.Context, doc *types.Document) (int, error) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		value, err := backends.HashedIndexPathValue(doc, path)
+		if err != nil {
+			return 0, err
+		}
+		hash, err := bson.HashedIndexKey(value)
+		if err != nil {
+			return 0, err
+		}
+		for _, prefix := range buckets[hash] {
+			if prefix == nil {
+				return 1, nil
+			}
+			match, err := FilterDocumentContext(ctx, doc, prefix)
+			if err != nil {
+				return 0, err
+			}
+			if match {
+				return 1, nil
+			}
+		}
+		return 0, nil
+	}
+}
+
 // FindKeyCounter measures ordinary index entries before the result filter,
 // projection and skip. Reject plans with predicates that could discard keys
 // inside storage before they reach the profiler.

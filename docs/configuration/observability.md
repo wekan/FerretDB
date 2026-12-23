@@ -698,6 +698,22 @@ examines three logical entries and returns two documents. MongoDB can
 count additional keys while moving between index intervals. FerretDB
 does not estimate those steps from SQL results.
 
+For a confirmed union of a hashed index on `v` and an ordinary index on
+`tag`, consider this query and three documents.
+
+```javascript
+// { v: 7.1, tag: "x" }, { v: 7.9, tag: "z" }, { v: 1, tag: "x" }
+db.items.find({ $or: [{ v: 7.1 }, { tag: "x" }] }).batchSize(1)
+```
+
+The hash scan examines two entries because 7.1 and 7.9 share a bucket.
+The tag scan examines two entries, including the first document again.
+The cursor returns two documents. Summing `keysExamined` over `find` and
+its `getMore` operations gives four. Repeated probes of the same bucket
+on one index count a document once. Compound hashed indexes require
+equality or membership bounds on every preceding field. FerretDB checks
+those fields against the same branch as the hash operand.
+
 FerretDB counts index hits before it applies `$expr`, `$jsonSchema`
 or `$where` conditions in the handler. For secondary index bounds and
 confirmed hash lookups, this includes conditions nested inside `$and`.

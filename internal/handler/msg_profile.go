@@ -224,7 +224,12 @@ func profilePlanCounter(p *common.FindParams, plan *backends.QueryPlanStats) fun
 		if !indexCollationsEqual(index.Collation, spec) && common.FilterUsesStringComparison(filter) {
 			return nil
 		}
-		count := profileKeyCounter(&scan, index, plan.DecodedFields)
+		var count func(context.Context, *types.Document) (int, error)
+		if slices.ContainsFunc(index.Key, func(k backends.IndexKeyPair) bool { return k.Hashed }) {
+			count = common.HashUnionKeyCounter(filter, index, plan.DecodedFields)
+		} else {
+			count = profileKeyCounter(&scan, index, plan.DecodedFields)
+		}
 		if count == nil {
 			return nil
 		}

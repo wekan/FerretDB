@@ -151,8 +151,12 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 				if !seen[branch.index.Name] {
 					params.PlanStats.IndexesUsed = append(params.PlanStats.IndexesUsed, branch.index.Name)
 					params.PlanStats.AddIndex(branch.index)
+					params.PlanStats.UnionIndexes = append(params.PlanStats.UnionIndexes, branch.index)
 					seen[branch.index.Name] = true
 				}
+			}
+			if len(params.PlanStats.UnionIndexes) < 2 {
+				params.PlanStats.UnionIndexes = nil
 			}
 		case byID:
 			params.PlanStats.KeyPerCandidate = params.SingleIDEquality() && bounds == nil && index.PartialFilterExpression == nil

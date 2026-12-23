@@ -426,3 +426,30 @@ func TestProfileFindKeysUnion(t *testing.T) {
 	extra := backends.IndexInfo{Name: "tags_rank", Key: []backends.IndexKeyPair{{Field: "tags"}, {Field: "rank"}}}
 	require.Nil(t, ProfileUnionFilters(filter, append(indexes, extra)))
 }
+
+func TestProfileFindKeysHashUnion(t *testing.T) {
+	doc := func(kv ...any) *types.Document { return must.NotFail(types.NewDocument(kv...)) }
+	arr := func(v ...any) *types.Array { return must.NotFail(types.NewArray(v...)) }
+	idx := &backends.IndexInfo{Name: "tenant_hash", Key: []backends.IndexKeyPair{{Field: "tenant"}, {Field: "meta.v", Hashed: true}}}
+	filter := doc("$or", arr(
+		doc("tenant", "west", "meta.v", doc("$in", arr(7.1, 7.1, 7.9))),
+		doc("tenant", "west", "meta.v", 7.2),
+		doc("tenant", "east", "meta.v", 9.1),
+	))
+	count := HashUnionKeyCounter(filter, idx, []string{"tenant", "meta"})
+	require.NotNil(t, count)
+	for _, tc := range []struct {
+		tenant string
+		v      float64
+		want   int
+	}{
+		{"west", 7.8, 1}, {"east", 7.8, 0}, {"east", 9.9, 1}, {"west", 9.9, 0},
+	} {
+		n, err := count(t.Context(), doc("tenant", tc.tenant, "meta", doc("v", tc.v)))
+		require.NoError(t, err)
+		require.Equal(t, tc.want, n)
+	}
+	require.Nil(t, HashUnionKeyCounter(filter, idx, []string{"meta"}))
+	require.Nil(t, HashUnionKeyCounter(doc("meta.v", 7.1), idx, nil))
+	require.Nil(t, HashUnionKeyCounter(doc("tenant", "west", "meta.v", doc("$gt", 7.1)), idx, nil))
+}

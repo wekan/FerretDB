@@ -3167,3 +3167,44 @@ func TestProfilerUnionKeys(t *testing.T) {
 		require.EqualValues(t, 4, row["keysExamined"], "%v", row)
 	}
 }
+
+// TestProfilerMixedUnionKeys includes a hash collision and a document visited
+// by both indexes. Neither can be counted from the returned rows alone.
+func TestProfilerMixedUnionKeys(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) {
+		t.Skip("requires hash union plans")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	docs := []any{bson.M{"v": 7.1, "tag": "x"}, bson.M{"v": 7.9, "tag": "z"}, bson.M{"v": 1, "tag": "x"}}
+	for i := 0; i < 1024; i++ {
+		docs = append(docs, bson.M{"v": i + 100, "tag": fmt.Sprint(i)})
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	for _, key := range []bson.D{{{"v", "hashed"}}, {{"tag", 1}}} {
+		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key})
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	filter := bson.M{"$or": bson.A{bson.M{"v": 7.1}, bson.M{"tag": "x"}}}
+	cur, err := c.Find(ctx, filter, options.Find().SetBatchSize(1))
+	require.NoError(t, err)
+	id := cur.ID()
+	require.NotZero(t, id)
+	var got []bson.M
+	require.NoError(t, cur.All(ctx, &got))
+	require.Len(t, got, 2)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	cur, err = db.Collection("system.profile").Find(ctx, bson.M{"cursorid": id})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 3)
+	var total int64
+	for _, row := range rows {
+		require.IsType(t, int64(0), row["keysExamined"], "%v", row)
+		total += row["keysExamined"].(int64)
+	}
+	require.EqualValues(t, 4, total, "%v", rows)
+}

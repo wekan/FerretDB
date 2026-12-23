@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Count mixed hashed and ordinary index unions in `keysExamined` across
+  cursor batches. Include hash collisions, check compound prefixes and
+  count repeated hits in one bucket once per document. Tested on SQLite,
+  PostgreSQL, MySQL, MariaDB, Turso and DuckDB.
+
 - Count logical keys across confirmed ordinary index unions for reads,
   aggregation sources and writes on SQLite, PostgreSQL, MySQL and MariaDB.
   MySQL and MariaDB can use indexed scalar `$or` branches even when the
