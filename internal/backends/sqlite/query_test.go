@@ -566,10 +566,10 @@ func TestPrepareWhereClause(t *testing.T) {
 			expectWhere: ` WHERE 0`,
 		},
 		"InUnsafeElementNotPushed": {
-			// an unsafe integer: dropping it would make IN a SUBSET, so nothing
+			// a nested array: dropping it would make IN a SUBSET, so nothing
 			// is pushed and the Go filter stays authoritative.
 			filter: must.NotFail(types.NewDocument("labelIds",
-				must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray("l1", int64(1<<53+1))))))),
+				must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray("l1", must.NotFail(types.NewArray(int32(5))))))))),
 		},
 		"InUnsafeStringNotPushed": {
 			filter: must.NotFail(types.NewDocument("labelIds",

@@ -536,10 +536,6 @@ func filterIn(k string, arr *types.Array) (string, []any, bool) {
 	for i := 0; i < arr.Len(); i++ {
 		e := must.NotFail(arr.Get(i))
 
-		switch e.(type) {
-		case int32, int64, float64:
-			hasNumber = true
-		}
 		switch e := e.(type) {
 		case types.NullType:
 			hasNull = true
@@ -548,7 +544,13 @@ func filterIn(k string, arr *types.Array) (string, []any, bool) {
 			values = append(values, jsonValue(e))
 			plain = append(plain, e)
 
-		case types.ObjectID, time.Time, float64, bool, int32, int64:
+		case int32, int64, float64, types.Decimal128:
+			hasNumber = true
+			allStrings = false
+			for _, form := range types.NumericEqualityAlternatives(e) {
+				values = append(values, jsonValue(form))
+			}
+		case types.ObjectID, time.Time, bool:
 			values = append(values, jsonValue(e))
 			allStrings = false
 
@@ -592,6 +594,10 @@ func filterIn(k string, arr *types.Array) (string, []any, bool) {
 	}
 
 	if hasNumber {
+		if k != "_id" {
+			arms = append(arms, fmt.Sprintf(`JSON_TYPE(JSON_EXTRACT(%s, ?)) = 'ARRAY'`, metadata.DefaultColumn))
+			args = append(args, jsonPath(k))
+		}
 		// JSON membership does not equate Decimal128's hexadecimal storage with numbers.
 		arms = append(arms, fmt.Sprintf(`(JSON_TYPE(JSON_EXTRACT(%[1]s, ?)) = 'STRING' AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?))) = 32)`, metadata.DefaultColumn))
 		args = append(args, jsonPath(k), jsonPath(k))

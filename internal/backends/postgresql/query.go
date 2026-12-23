@@ -608,33 +608,21 @@ func filterInIndexed(p *metadata.Placeholder, field string, arr *types.Array) (s
 	hasNull := false
 
 	for i := 0; i < arr.Len(); i++ {
-		switch must.NotFail(arr.Get(i)).(type) {
-		case int32, int64, float64:
-			hasNumber = true
-		}
 		switch e := must.NotFail(arr.Get(i)).(type) {
 		case types.NullType:
 			hasNull = true
 		case string, types.ObjectID, time.Time:
 			placeholders = append(placeholders, p.Next())
 			args = append(args, string(must.NotFail(sjson.MarshalJSONBValue(e))))
-		case bool, int32:
+		case bool:
 			placeholders = append(placeholders, p.Next())
 			args = append(args, e)
-		case float64:
-			if e > types.MaxSafeDouble || e < -types.MaxSafeDouble {
-				return "", nil, false
+		case int32, int64, float64, types.Decimal128:
+			hasNumber = true
+			for _, form := range types.NumericEqualityAlternatives(e) {
+				placeholders = append(placeholders, p.Next())
+				args = append(args, string(must.NotFail(sjson.MarshalJSONBValue(form))))
 			}
-
-			placeholders = append(placeholders, p.Next())
-			args = append(args, e)
-		case int64:
-			if e > int64(types.MaxSafeDouble) || e < -int64(types.MaxSafeDouble) {
-				return "", nil, false
-			}
-
-			placeholders = append(placeholders, p.Next())
-			args = append(args, e)
 		default:
 			return "", nil, false
 		}
@@ -657,6 +645,10 @@ func filterInIndexed(p *metadata.Placeholder, field string, arr *types.Array) (s
 	}
 
 	if hasNumber {
+		// An array may contain an encoded decimal at any position.
+		if field != "_id" {
+			arms = append(arms, fmt.Sprintf(`jsonb_typeof(%s) = 'array'`, expr))
+		}
 		// Decimal128 is encoded as a JSON string containing 32 hex digits.
 		arms = append(arms, fmt.Sprintf(`(jsonb_typeof(%[1]s) = 'string' AND length((%[1]s)::text) = 34)`, expr))
 	}

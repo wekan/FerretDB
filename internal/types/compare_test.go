@@ -15,9 +15,11 @@
 package types
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -114,4 +116,34 @@ func TestCompare(t *testing.T) {
 			require.Equal(t, tc.expected, res)
 		})
 	}
+}
+
+// TestNumericEqualityAlternatives checks storage candidates without rounding BSON keys.
+func TestNumericEqualityAlternatives(t *testing.T) {
+	t.Parallel()
+	decimal := func(s string) Decimal128 { return must.NotFail(primitive.ParseDecimal128(s)) }
+	for _, tc := range []struct {
+		value any
+		want  []any
+	}{
+		{int64(math.MinInt64), []any{int64(math.MinInt64), float64(math.MinInt64)}},
+		{int64(math.MaxInt64), []any{int64(math.MaxInt64)}},
+		{float64(math.MaxInt64), []any{float64(math.MaxInt64)}},
+		{decimal("9007199254740993"), []any{int64(9007199254740993)}},
+		{decimal("-0.000"), []any{int64(0)}},
+		{decimal("2.50"), []any{2.5}},
+		{decimal("0.1"), nil},
+		{decimal("1E+6000"), nil},
+		{decimal("1E-6000"), nil},
+		{decimal("-Infinity"), []any{math.Inf(-1)}},
+	} {
+		forms := NumericEqualityAlternatives(tc.value)
+		require.Equal(t, tc.want, forms, "%v", tc.value)
+		for _, form := range forms {
+			require.Equal(t, Equal, CompareForAggregation(tc.value, form))
+		}
+	}
+	forms := NumericEqualityAlternatives(decimal("NaN"))
+	require.Len(t, forms, 1)
+	require.True(t, math.IsNaN(forms[0].(float64)))
 }

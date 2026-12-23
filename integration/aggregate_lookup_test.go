@@ -1253,7 +1253,16 @@ func TestAggregateLookupNumberBatch(t *testing.T) {
 	t.Cleanup(func() { _ = foreign.Drop(ctx) })
 	decimal, err := primitive.ParseDecimal128("2.50")
 	require.NoError(t, err)
-	values := []any{int32(2), int64(2), 2.0, 2.5, decimal, bson.A{2, 2.5}, "2", 3, int64(1<<53 + 1), int64(1 << 53)}
+	tenth, err := primitive.ParseDecimal128("0.10")
+	require.NoError(t, err)
+	otherScale, err := primitive.ParseDecimal128("0.100")
+	require.NoError(t, err)
+	large, err := primitive.ParseDecimal128("9007199254740993")
+	require.NoError(t, err)
+	// The double serializes as 1000000000000000100 but represents this integer exactly.
+	const exact int64 = 1000000000000000128
+	values := []any{int32(2), int64(2), 2.0, 2.5, decimal, bson.A{2, 2.5}, "2", 3, int64(1<<53 + 1), int64(1 << 53),
+		tenth, bson.A{otherScale}, 0.1, large, exact, float64(exact), int64(1000000000000000100)}
 	for i, v := range values {
 		_, err = foreign.InsertOne(ctx, bson.D{{"_id", i}, {"v", v}})
 		require.NoError(t, err)
@@ -1265,9 +1274,14 @@ func TestAggregateLookupNumberBatch(t *testing.T) {
 		ids        []int32
 		candidates int
 	}{
-		{bson.A{int64(2), 2.0, decimal}, []int32{0, 1, 2, 3, 4, 5}, 6},
-		{2.5, []int32{3, 4, 5}, 3},
-		{int64(1<<53 + 1), []int32{8}, 0},
+		// The index also retains all three encoded decimals and both arrays.
+		{bson.A{int64(2), 2.0, decimal}, []int32{0, 1, 2, 3, 4, 5}, 9},
+		{2.5, []int32{3, 4, 5}, 6},
+		{int64(1<<53 + 1), []int32{8, 13}, 6},
+		{large, []int32{8, 13}, 6},
+		{otherScale, []int32{10, 11}, 5},
+		{exact, []int32{14, 15}, 8},
+		{float64(exact), []int32{14, 15}, 8},
 	} {
 		_, err = local.InsertOne(ctx, bson.D{{"_id", i}, {"key", tc.key}})
 		require.NoError(t, err)

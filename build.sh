@@ -560,7 +560,7 @@ SUMS
 act_test() {
   act_test_proxy || return 1
   test_unicode_upgrade || return 1
-  go test -count=1 -run '^Test(PreparedAggregationLookup|Regex)' ./internal/types || return 1
+  go test -count=1 -run '^Test(NumericEqualityAlternatives|PreparedAggregationLookup|Regex)' ./internal/types || return 1
   (cd "$ROOT/integration" && go test -count=1 -timeout=90s -target-tls -target-backend=ferretdb-sqlite \
     -sqlite-url="file:../tmp/?mode=memory" -run '^TestAggregateDeploymentChangeStream$' .) || return 1
   go test -count=1 -run '^Test(PrepareWhereClause|BatchRollback|SQLiteProfileAppendOrder|SQLiteProfileDecodeFields|CanceledInsertEncoding|UniqueConversionRestart|HANAHashVisibility|HANAHashVisibilityCatalog|HANATextIndexDefinition|HANATextIndexVisibility)$' ./internal/backends/sqlite ./internal/backends/postgresql ./internal/backends/mysql ./internal/backends/hana || return 1

@@ -17,8 +17,6 @@ package stages
 import (
 	"context"
 	"fmt"
-	"math"
-	"strconv"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -279,34 +277,8 @@ func isLookupScalarKey(value any) bool {
 	}
 }
 
-// lookupBatchKey canonicalizes exactly representable numeric keys. The
-// original BSON values still decide matches after the candidate read.
-func lookupBatchKey(value any) (any, bool) {
-	var n float64
-	switch v := value.(type) {
-	case int32:
-		n = float64(v)
-	case int64:
-		n = float64(v)
-	case float64:
-		n = v
-	case types.Decimal128:
-		var err error
-		n, err = strconv.ParseFloat(v.String(), 64)
-		if err != nil || types.CompareForAggregation(v, n) != types.Equal {
-			return nil, false
-		}
-	default:
-		return value, isLookupScalarKey(value)
-	}
-	if math.IsNaN(n) || math.Abs(n) > types.MaxSafeDouble {
-		return nil, false
-	}
-	if n == math.Trunc(n) {
-		return int64(n), true
-	}
-	return n, true
-}
+// Keep numeric deduplication keys distinct from literal strings.
+type lookupNumberKey string
 
 // lookupKeyFilter batches the same one-level keys that valuesMatch compares.
 func (l *Lookup) lookupKeyFilter(input []*types.Document) *types.Document {
@@ -318,17 +290,22 @@ func lookupKeyBatch(field string, count int, keyAt func(int) any) *types.Documen
 	ids := types.MakeArray(min(count, maxLookupKeys))
 	seen := make(map[any]struct{})
 	add := func(value any) bool {
-		value, ok := lookupBatchKey(value)
-		if !ok {
-			return false
+		key := value
+		switch value.(type) {
+		case int32, int64, float64, types.Decimal128:
+			key = lookupNumberKey(types.NumericEqualityKey(value))
+		default:
+			if !isLookupScalarKey(value) {
+				return false
+			}
 		}
-		if _, exists := seen[value]; exists {
+		if _, exists := seen[key]; exists {
 			return true
 		}
 		if len(seen) == maxLookupKeys {
 			return false
 		}
-		seen[value] = struct{}{}
+		seen[key] = struct{}{}
 		ids.Append(value)
 		return true
 	}

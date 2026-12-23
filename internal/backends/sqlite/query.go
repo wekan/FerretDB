@@ -993,7 +993,7 @@ func numericBound(v any) (any, bool) {
 // e.g. a Meteor 3 driver: boards then loaded lists but never cards).
 //
 // It still bails (leaving the whole condition to the in-Go filter) when an element is
-// something with no safe superset arm — an unsafe number or string, or a nested
+// something with no safe superset arm — an unsafe string or a nested
 // doc/array — since pushing only the other elements would make IN a SUBSET.
 func inCondition(expr, key string, arr *types.Array) (string, []any, bool) {
 	if arr.Len() == 0 {
@@ -1018,20 +1018,12 @@ func inCondition(expr, key string, arr *types.Array) (string, []any, bool) {
 			}
 			placeholders = append(placeholders, "?")
 			condArgs = append(condArgs, marshalPushdownValue(e))
-		case int32, int64, float64:
-			switch n := ev.(type) {
-			case int64:
-				if n > int64(types.MaxSafeDouble) || n < -int64(types.MaxSafeDouble) {
-					return "", nil, false
-				}
-			case float64:
-				if math.IsNaN(n) || math.Abs(n) > types.MaxSafeDouble {
-					return "", nil, false
-				}
-			}
+		case int32, int64, float64, types.Decimal128:
 			hasNumber = true
-			placeholders = append(placeholders, "?")
-			condArgs = append(condArgs, marshalPushdownValue(e))
+			for _, form := range types.NumericEqualityAlternatives(e) {
+				placeholders = append(placeholders, "?")
+				condArgs = append(condArgs, marshalPushdownValue(form))
+			}
 		case types.ObjectID, bool:
 			placeholders = append(placeholders, "?")
 			condArgs = append(condArgs, marshalPushdownValue(e))

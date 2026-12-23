@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Extend numeric `$lookup` batches to the full signed 64-bit range and
+  Decimal128 keys without exact double representations. Preserve alternate
+  JSON spellings of equal numbers and decimal values inside arrays.
+
 - Batch equivalent numeric `$lookup` keys across BSON integer, double and
   exactly representable Decimal128 values. Keep full reads for unsafe
   conversions. SQLite can use an index for numeric `$in` lists. SQLite,

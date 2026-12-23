@@ -349,6 +349,44 @@ func NumericEqualityKey(value any) string {
 	}
 }
 
+// NumericEqualityAlternatives returns the integer and double forms that
+// can equal a BSON number in storage. Large equal integers and doubles
+// can serialize differently. Callers must also retain encoded decimals.
+func NumericEqualityAlternatives(value any) []any {
+	switch v := value.(type) {
+	case int32:
+		return []any{v}
+	case int64:
+		if v >= -int64(MaxSafeDouble) && v <= int64(MaxSafeDouble) {
+			return []any{v}
+		}
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || math.Abs(v) <= MaxSafeDouble {
+			return []any{v}
+		}
+	case Decimal128:
+		if v.IsNaN() {
+			return []any{math.NaN()}
+		}
+		if sign := v.IsInf(); sign != 0 {
+			return []any{math.Inf(sign)}
+		}
+	}
+	n, _ := finiteNumber(value)
+	var forms []any
+	if n.IsInt() && n.Num().IsInt64() {
+		i := n.Num().Int64()
+		forms = append(forms, i)
+		if i >= -int64(MaxSafeDouble) && i <= int64(MaxSafeDouble) {
+			return forms
+		}
+	}
+	if f, exact := n.Float64(); exact {
+		forms = append(forms, f)
+	}
+	return forms
+}
+
 // NumericInt64Ceiling returns the least int64 greater than or equal to
 // a finite BSON numeric value, and whether that value was already integral.
 func NumericInt64Ceiling(value any) (result int64, integral, ok bool) {
