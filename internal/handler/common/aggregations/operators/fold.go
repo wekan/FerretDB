@@ -77,6 +77,15 @@ func FoldPipelineExpressionContext(ctx context.Context, value any) (any, error) 
 	return folded, err
 }
 
+// ParseConstantExpression checks operand syntax before folding an expression
+// supplied in a position that requires a constant.
+func ParseConstantExpression(ctx context.Context, expr any) (any, bool, error) {
+	if err := validateUnfoldedExpression(ctx, expr); err != nil {
+		return nil, false, err
+	}
+	return FoldConstantExpressionContext(ctx, expr)
+}
+
 // FoldConstantExpression reports whether the folded expression is deterministic
 // and independent of the current document.
 func FoldConstantExpression(expr any) (any, bool, error) {

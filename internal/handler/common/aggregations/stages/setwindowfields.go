@@ -188,6 +188,9 @@ func newSetWindowFields(ctx context.Context, stage *types.Document) (aggregation
 			}
 		}
 
+		if w := out.window; swf.sortBy == nil && w != nil && w.rangeFrame == nil && (!w.lower.unbounded || !w.upper.unbounded) {
+			return nil, handlererrors.NewCommandErrorMsg(5339901, "Document-based bounds require a sortBy")
+		}
 		if out.needsSort && swf.sortBy == nil {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrFailedToParse,
@@ -318,7 +321,7 @@ func parseWindowOutput(ctx context.Context, field string, v any) (*windowOutput,
 		if opName == "$expMovingAvg" && windowDoc != nil {
 			return nil, windowRangeError("$expMovingAvg uses an implicit window")
 		}
-		window, err := parseWindow(windowDoc)
+		window, err := parseWindow(ctx, windowDoc)
 		if err != nil {
 			return nil, err
 		}
@@ -326,7 +329,7 @@ func parseWindowOutput(ctx context.Context, field string, v any) (*windowOutput,
 		out.needsSort = opName == "$expMovingAvg"
 
 	case opName == "$minMaxScaler":
-		window, err := parseWindow(windowDoc)
+		window, err := parseWindow(ctx, windowDoc)
 		if err != nil {
 			return nil, err
 		}
@@ -346,7 +349,7 @@ func parseWindowOutput(ctx context.Context, field string, v any) (*windowOutput,
 		if err != nil {
 			return nil, err
 		}
-		window, err := parseWindow(windowDoc)
+		window, err := parseWindow(ctx, windowDoc)
 		if err != nil {
 			return nil, err
 		}
@@ -359,7 +362,7 @@ func parseWindowOutput(ctx context.Context, field string, v any) (*windowOutput,
 		out.input = opValue
 
 	case opName == "$addToSet" || opName == "$concatArrays" || opName == "$mergeObjects" || opName == "$setUnion":
-		window, err := parseWindow(windowDoc)
+		window, err := parseWindow(ctx, windowDoc)
 		if err != nil {
 			return nil, err
 		}
@@ -384,7 +387,7 @@ func parseWindowOutput(ctx context.Context, field string, v any) (*windowOutput,
 		}
 
 	case opName == "$median" || opName == "$percentile":
-		window, err := parseWindow(windowDoc)
+		window, err := parseWindow(ctx, windowDoc)
 		if err != nil {
 			return nil, err
 		}
@@ -403,7 +406,7 @@ func parseWindowOutput(ctx context.Context, field string, v any) (*windowOutput,
 		if err != nil {
 			return nil, err
 		}
-		window, err := parseWindow(windowDoc)
+		window, err := parseWindow(ctx, windowDoc)
 		if err != nil {
 			return nil, err
 		}
@@ -414,7 +417,7 @@ func parseWindowOutput(ctx context.Context, field string, v any) (*windowOutput,
 		if err != nil {
 			return nil, err
 		}
-		window, err := parseWindow(windowDoc)
+		window, err := parseWindow(ctx, windowDoc)
 		if err != nil {
 			return nil, err
 		}
@@ -423,7 +426,7 @@ func parseWindowOutput(ctx context.Context, field string, v any) (*windowOutput,
 	case isAccumulatorWindowOperator(opName):
 		out.input = opValue
 
-		window, err := parseWindow(windowDoc)
+		window, err := parseWindow(ctx, windowDoc)
 		if err != nil {
 			return nil, err
 		}
@@ -438,6 +441,15 @@ func parseWindowOutput(ctx context.Context, field string, v any) (*windowOutput,
 		)
 	}
 
+	// MongoDB sliding accumulators discard prior rows at the minimum
+	// int32 offset. Endpoint selectors still use the actual frame.
+	if w := out.window; w != nil && w.rangeFrame == nil && w.lower.offset == math.MinInt32 {
+		switch out.op {
+		case "$first", "$last", "$derivative":
+		default:
+			w.lower.offset = 0
+		}
+	}
 	return out, nil
 }
 
@@ -469,23 +481,13 @@ func parseShift(ctx context.Context, v any) (*shiftSpec, error) {
 		case "output":
 			shift.output = arg
 		case "by":
-			var by int64
-			var err error
-			if d, ok := arg.(types.Decimal128); ok {
-				number, e := operators.DecimalOperand(d)
-				if e != nil {
-					return nil, e
-				}
-				by, err = number.Int64()
-			} else {
-				by, err = handlerparams.GetWholeNumberParam(arg)
-			}
-			if err != nil || by < math.MinInt32 || by > math.MaxInt32 {
+			by, ok := windowOffset(arg)
+			if !ok {
 				return fail("'$shift:by' field must be an integer")
 			}
 			shift.by = by
 		case "default":
-			folded, constant, err := operators.FoldConstantExpressionContext(ctx, arg)
+			folded, constant, err := operators.ParseConstantExpression(ctx, arg)
 			if err != nil {
 				return nil, err
 			}
@@ -509,9 +511,25 @@ func parseShift(ctx context.Context, v any) (*shiftSpec, error) {
 	return shift, nil
 }
 
+// windowOffset accepts exact signed 32-bit offsets, including Decimal128.
+func windowOffset(v any) (int64, bool) {
+	var n int64
+	var err error
+	if d, ok := v.(types.Decimal128); ok {
+		number, e := operators.DecimalOperand(d)
+		if e != nil {
+			return 0, false
+		}
+		n, err = number.Int64()
+	} else {
+		n, err = handlerparams.GetWholeNumberParam(v)
+	}
+	return n, err == nil && n >= math.MinInt32 && n <= math.MaxInt32
+}
+
 // parseWindow parses a documents-based window specification. A nil windowDoc means the
 // default window covering the whole partition.
-func parseWindow(windowDoc *types.Document) (*windowSpec, error) {
+func parseWindow(ctx context.Context, windowDoc *types.Document) (*windowSpec, error) {
 	if windowDoc == nil {
 		return nil, nil
 	}
@@ -545,24 +563,24 @@ func parseWindow(windowDoc *types.Document) (*windowSpec, error) {
 		)
 	}
 
-	lower, err := parseWindowBound(must.NotFail(arr.Get(0)))
+	lower, err := parseWindowBound(ctx, must.NotFail(arr.Get(0)))
 	if err != nil {
 		return nil, err
 	}
 
-	upper, err := parseWindowBound(must.NotFail(arr.Get(1)))
+	upper, err := parseWindowBound(ctx, must.NotFail(arr.Get(1)))
 	if err != nil {
 		return nil, err
 	}
 
 	if !lower.unbounded && !upper.unbounded && lower.offset > upper.offset {
-		return nil, windowRangeError("window lower bound must not come after its upper bound")
+		return nil, handlererrors.NewCommandErrorMsg(5339900, fmt.Sprintf("Lower bound must not exceed upper bound: [%d, %d]", lower.offset, upper.offset))
 	}
 	return &windowSpec{lower: lower, upper: upper}, nil
 }
 
 // parseWindowBound parses one window boundary value.
-func parseWindowBound(v any) (windowBound, error) {
+func parseWindowBound(ctx context.Context, v any) (windowBound, error) {
 	if s, ok := v.(string); ok {
 		switch s {
 		case "unbounded":
@@ -578,15 +596,23 @@ func parseWindowBound(v any) (windowBound, error) {
 		}
 	}
 
-	n, err := handlerparams.GetWholeNumberParam(v)
-	if err != nil {
-		return windowBound{}, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"Numeric window bounds must be integers",
-			"$setWindowFields (stage)",
-		)
+	if _, ok := v.(*types.Document); ok {
+		folded, constant, err := operators.ParseConstantExpression(ctx, v)
+		if err != nil {
+			return windowBound{}, err
+		}
+		if !constant {
+			return windowBound{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "Window bounds expression must be a constant.")
+		}
+		v, err = operators.EvaluateExpressionContext(ctx, folded, types.MakeDocument(0))
+		if err != nil {
+			return windowBound{}, err
+		}
 	}
-
+	n, ok := windowOffset(v)
+	if !ok {
+		return windowBound{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "Numeric document-based bounds must be an integer")
+	}
 	return windowBound{offset: int(n)}, nil
 }
 
@@ -1075,12 +1101,12 @@ func windowRange(i, length int, spec *windowSpec) (int, int) {
 
 	lo := 0
 	if !spec.lower.unbounded {
-		lo = i + spec.lower.offset
+		lo = i + min(spec.lower.offset, length-i)
 	}
 
 	hi := length - 1
 	if !spec.upper.unbounded {
-		hi = i + spec.upper.offset
+		hi = i + min(spec.upper.offset, length-1-i)
 	}
 
 	if lo < 0 {

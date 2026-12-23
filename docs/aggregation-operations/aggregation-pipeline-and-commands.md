@@ -511,6 +511,26 @@ applies if the previous reading lacks `temperature`. An explicit null
 temperature stays null. The default must be a constant expression and
 defaults to null when omitted.
 
+### Document windows
+
+Use `window: {documents: [-2, "current"]}` to include the current row
+and up to two preceding rows. Both ends are inclusive. Supply a
+`sortBy` unless both bounds are `"unbounded"`. A reversed pair fails
+with error 5339900 and a missing required sort fails with 5339901.
+
+Offsets accept exact signed 32-bit integers, including integral
+Decimal128 values and constant expressions such as
+`{ $add: [1, 1] }`. Use the keywords `"current"` and `"unbounded"`
+directly. A window entirely outside the partition is empty, so
+`$sum` returns zero.
+
+Use `["unbounded", "current"]` for a running total. At the extreme
+lower offset `-2147483648`, MongoDB 8.0.40 and 9.0.9 discard preceding
+rows for sliding accumulators including `$sum`, `$integral`, covariance,
+median and percentile calculations. Endpoint operators such as `$first`
+and `$derivative` still see the start of the partition. FerretDB follows
+this behavior.
+
 ### Range windows
 
 Use `window: { range: [lower, upper] }` in `$setWindowFields` to select

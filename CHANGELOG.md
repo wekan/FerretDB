@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support constant expressions and exact Decimal128 offsets in document
+  windows. Validate signed 32-bit limits, reversed bounds and required
+  sorts. Match MongoDB at the minimum offset for sliding accumulators,
+  calculus, covariance, median and percentile windows.
+
 - Use the `$shift` default for missing output fields and out-of-partition
   offsets while preserving explicit nulls. Validate constant defaults,
   signed 32-bit offsets including Decimal128, and implicit window bounds.

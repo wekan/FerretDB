@@ -2552,3 +2552,112 @@ func TestWindowShift(t *testing.T) {
 		})
 	}
 }
+
+func TestWindowDocumentBounds(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.M{"_id": 1}, bson.M{"_id": 2}, bson.M{"_id": 3}})
+	require.NoError(t, err)
+	decimal, err := primitive.ParseDecimal128("-1.0")
+	require.NoError(t, err)
+	fraction, err := primitive.ParseDecimal128("-1.00000000000000000001")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name     string
+		bounds   bson.A
+		unsorted bool
+		want     []int32
+		code     int32
+	}{
+		{"Decimal", bson.A{decimal, 0}, false, []int32{1, 2, 2}, 0},
+		{"Expression", bson.A{"current", bson.M{"$add": bson.A{1, 1}}}, false, []int32{3, 2, 1}, 0},
+		{"UnsortedFull", bson.A{"unbounded", "unbounded"}, true, []int32{3, 3, 3}, 0},
+		{"EmptyTail", bson.A{1, 1}, false, []int32{1, 1, 0}, 0},
+		{"EmptyHead", bson.A{-1, -1}, false, []int32{0, 1, 1}, 0},
+		{"Maximum", bson.A{0, int64(math.MaxInt32)}, false, []int32{3, 2, 1}, 0},
+		{"Minimum", bson.A{int64(math.MinInt32), 0}, false, []int32{1, 1, 1}, 0},
+		{"AboveMinimum", bson.A{int64(math.MinInt32) + 1, 0}, false, []int32{1, 2, 3}, 0},
+		{"PastEnd", bson.A{math.MaxInt32, math.MaxInt32}, false, []int32{0, 0, 0}, 0},
+		{"Reversed", bson.A{1, -1}, false, nil, 5339900},
+		{"ReversedCurrent", bson.A{"current", -1}, true, nil, 5339900},
+		{"MissingSort", bson.A{0, 0}, true, nil, 5339901},
+		{"MissingSortUnbounded", bson.A{"unbounded", "current"}, true, nil, 5339901},
+		{"Fraction", bson.A{fraction, 0}, false, nil, 9},
+		{"Overflow", bson.A{0, int64(math.MaxInt32) + 1}, false, nil, 9},
+		{"Underflow", bson.A{int64(math.MinInt32) - 1, 0}, false, nil, 9},
+		{"Dynamic", bson.A{0, bson.M{"$add": bson.A{"$_id", 1}}}, false, nil, 9},
+		{"ComputedString", bson.A{0, bson.M{"$literal": "current"}}, false, nil, 9},
+		{"Divide", bson.A{bson.M{"$divide": bson.A{1, 0}}, 0}, false, nil, 2},
+		{"Unknown", bson.A{0, bson.M{"$unknown": 1}}, false, nil, 168},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := bson.M{"output": bson.M{"count": bson.M{"$sum": 1, "window": bson.M{"documents": tc.bounds}}}}
+			if tc.name == "Minimum" {
+				w["output"].(bson.M)["first"] = bson.M{"$first": "$_id", "window": bson.M{"documents": tc.bounds}}
+			}
+			if !tc.unsorted {
+				w["sortBy"] = bson.D{{"_id", 1}}
+			}
+			cur, err := c.Aggregate(ctx, mongo.Pipeline{bson.D{{"$setWindowFields", w}}})
+			var rows []struct{ Count, First int32 }
+			if err == nil {
+				err = cur.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.Equal(t, tc.code, ce.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, rows, len(tc.want))
+			for i, r := range rows {
+				require.Equal(t, tc.want[i], r.Count)
+				if tc.name == "Minimum" {
+					require.Equal(t, int32(1), r.First)
+				}
+			}
+		})
+	}
+}
+
+func TestWindowMinimumOffset(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.M{"_id": 1}, bson.M{"_id": 2}, bson.M{"_id": 3}})
+	require.NoError(t, err)
+	field := func(op string, arg any) bson.M {
+		return bson.M{op: arg, "window": bson.M{"documents": bson.A{math.MinInt32, 0}}}
+	}
+	w := bson.M{"sortBy": bson.D{{"_id", 1}}, "output": bson.M{
+		"area":   field("$integral", bson.M{"input": "$_id"}),
+		"rate":   field("$derivative", bson.M{"input": "$_id"}),
+		"cov":    field("$covariancePop", bson.A{"$_id", "$_id"}),
+		"sample": field("$covarianceSamp", bson.A{"$_id", "$_id"}),
+		"median": field("$median", bson.M{"input": "$_id", "method": "approximate"}),
+		"bounds": field("$percentile", bson.M{"input": "$_id", "method": "approximate", "p": bson.A{0, 1}}),
+		"first":  field("$firstN", bson.M{"input": "$_id", "n": 2}),
+		"top":    field("$topN", bson.M{"output": "$_id", "sortBy": bson.M{"_id": 1}, "n": 2}),
+	}}
+	cur, err := c.Aggregate(ctx, mongo.Pipeline{bson.D{{"$setWindowFields", w}}})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, 3)
+	for i, row := range rows {
+		id := int32(i + 1)
+		require.EqualValues(t, 0, row["area"])
+		require.EqualValues(t, 0, row["cov"])
+		require.Contains(t, row, "sample")
+		require.Nil(t, row["sample"])
+		if i == 0 {
+			require.Nil(t, row["rate"])
+		} else {
+			require.EqualValues(t, 1, row["rate"])
+		}
+		require.EqualValues(t, id, row["median"])
+		require.Equal(t, bson.A{float64(id), float64(id)}, row["bounds"])
+		require.Equal(t, bson.A{id}, row["first"])
+		require.Equal(t, bson.A{id}, row["top"])
+	}
+}
