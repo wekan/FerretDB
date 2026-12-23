@@ -454,13 +454,29 @@ batch even if it returns just one document.
 
 SQLite, PostgreSQL, MySQL and MariaDB can merge results from multiple
 ordinary indexes for a single `$or` query. When the storage plan confirms
-a union and each branch maps to exactly one index prefix, the profiler
+a union and the branch assignments are unique, the profiler
 counts distinct matching keys separately for each index. For example,
 if two documents match `{ a: "blue" }`, two match `{ b: "red" }` and one
 matches both, the union examines four keys and returns three documents.
 Overlapping alternatives on the same index count a matching entry once.
 SQLite can decode entire documents for this accounting even when the
 projection needs fewer fields.
+
+When two indexes start with the same field, FerretDB considers the
+whole plan. Suppose the plan reports both `{ tenant: 1 }` and
+`{ tenant: 1, color: 1 }` for this query.
+
+```javascript
+db.items.find({ $or: [
+  { tenant: "west", color: "blue" },
+  { tenant: "east" }
+] })
+```
+
+Only the compound index covers both west predicates. The east branch
+therefore accounts for the reported tenant-only scan. An east document
+with two colors contributes one key to that scan. If the optimizer uses
+only the compound index, that same document can contribute two keys.
 
 This also applies to indexed aggregation and write inputs. When the
 plan leaves a branch ambiguous or lacks usable bounds, the profiler

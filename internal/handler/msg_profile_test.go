@@ -15,7 +15,9 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite"
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/FerretDB/FerretDB/internal/util/state"
 	"github.com/FerretDB/FerretDB/internal/util/testutil"
@@ -106,4 +108,36 @@ func TestProfileRetentionWriters(t *testing.T) {
 		first.writeProfiles(ctx, "Batch", []*types.Document{record(0)})
 	}
 
+}
+
+// TestProfileSharedPrefixes supplies a confirmed union independently of
+// the SQL optimizer, which can choose a single scan on small collections.
+func TestProfileSharedPrefixes(t *testing.T) {
+	doc := func(kv ...any) *types.Document { return must.NotFail(types.NewDocument(kv...)) }
+	arr := func(v ...any) *types.Array { return must.NotFail(types.NewArray(v...)) }
+	indexes := []backends.IndexInfo{
+		{Name: "tenant_color", Key: []backends.IndexKeyPair{{Field: "tenant"}, {Field: "color"}}},
+		{Name: "tenant", Key: []backends.IndexKeyPair{{Field: "tenant"}}},
+	}
+	plan := &backends.QueryPlanStats{UnionIndexes: indexes}
+	for _, idx := range indexes {
+		plan.AddIndex(idx)
+		plan.IndexesUsed = append(plan.IndexesUsed, idx.Name)
+	}
+	qp := &backends.QueryParams{PlanStats: plan, Filter: doc("$or", arr(
+		doc("tenant", "west", "color", "blue"), doc("tenant", "east")))}
+	docs := []*types.Document{
+		doc("tenant", "west", "color", arr("blue", "blue", "red")),
+		doc("tenant", "east", "color", arr("blue", "red")),
+	}
+	stats := new(cursor.AggregateStats)
+	source := profileInput(t.Context(), iterator.Values(iterator.ForSlice(docs)), nil, stats, qp)
+	defer source.Close()
+	for i := range docs {
+		_, _, err := source.Next()
+		require.NoError(t, err)
+		require.False(t, stats.UnknownKeys)
+		require.EqualValues(t, i+1, stats.Keys)
+	}
+	require.Equal(t, plan.IndexesUsed, stats.Indexes)
 }

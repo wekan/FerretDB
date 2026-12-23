@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Resolve overlapping ordinary index prefixes in profiler key counts
+  when the complete union plan determines a unique assignment of
+  branches to scans. Leave genuinely ambiguous counts unknown.
+
 - Count keys for unions that share a leading field between ordinary and
   compound hashed indexes. Handle a single MySQL or MariaDB range scan
   serving both branches. Shared SQL uses the selected bounds for each

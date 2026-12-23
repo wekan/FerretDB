@@ -96,8 +96,9 @@ newest push, and the platforms each test image publishes from its registry.
   remaining command authorization including cross-database renames, and concurrent
   role changes across server processes.
 
-- Extend `profile` key counts to unions with multiple eligible ordinary index
-  prefixes and no reported branch assignments, and backend index intersections.
+- Extend `profile` key counts to backend index intersections. Obtain
+  branch assignments from storage when several ordinary index mappings
+  remain possible after considering every reported scan.
   Handle MySQL choosing only the ordinary prefix index for a mixed union
   when a separate hash predicate can discard rows inside storage.
   Resolve multikey bounds for union groups that share array paths.

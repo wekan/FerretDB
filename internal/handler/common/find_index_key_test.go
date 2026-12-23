@@ -469,3 +469,78 @@ func TestProfileFindKeysHashUnion(t *testing.T) {
 	require.Nil(t, HashUnionKeyCounter(doc("meta.v", 7.1), idx, nil))
 	require.Nil(t, HashUnionKeyCounter(doc("tenant", "west", "meta.v", doc("$gt", 7.1)), idx, nil))
 }
+
+func TestProfileFindKeysSharedPrefixes(t *testing.T) {
+	doc := func(kv ...any) *types.Document { return must.NotFail(types.NewDocument(kv...)) }
+	union := func(arms ...any) *types.Document { return doc("$or", must.NotFail(types.NewArray(arms...))) }
+	idx := func(fields ...string) backends.IndexInfo {
+		var index backends.IndexInfo
+		for _, field := range fields {
+			index.Key = append(index.Key, backends.IndexKeyPair{Field: field})
+		}
+		return index
+	}
+	a, ab, abc := idx("a"), idx("a", "b"), idx("a", "b", "c")
+	first := doc("a", "one")
+	second := doc("b", "two", "a", "one")
+	third := doc("a", "one", "c", "three", "b", "two")
+	filter := union(second, third, first)
+	row := doc("a", "one", "b", "two", "c", must.NotFail(types.NewArray("three", "four")))
+	for _, indexes := range [][]backends.IndexInfo{{abc, ab, a}, {a, abc, ab}, {ab, a, abc}} {
+		filters := ProfileUnionFilters(filter, indexes)
+		require.Len(t, filters, 3)
+		for i, index := range indexes {
+			group := must.NotFail(filters[i].Get("$or")).(*types.Array)
+			require.Equal(t, 1, group.Len())
+			require.Equal(t, len(index.Key), must.NotFail(group.Get(0)).(*types.Document).Len())
+			count := FindKeyCounter(&FindParams{Filter: filters[i]}, &index, nil)
+			require.NotNil(t, count)
+			got, err := count(t.Context(), row)
+			require.NoError(t, err)
+			require.Equal(t, 1, got)
+		}
+	}
+	// Repeated fully constrained branches may share an index.
+	require.Len(t, ProfileUnionFilters(union(first, second, second), []backends.IndexInfo{a, ab}), 2)
+	// Two possible placements, or two indexes needing the same sole branch.
+	require.Nil(t, ProfileUnionFilters(union(first, doc("a", "two"), second), []backends.IndexInfo{a, ab}))
+	require.Nil(t, ProfileUnionFilters(union(first, third, third), []backends.IndexInfo{a, ab, abc}))
+}
+
+// Compare the planner with exhaustive enumeration for every eligibility
+// matrix of four alternatives and three indexes, including empty rows.
+func TestProfileFindKeysAssignment(t *testing.T) {
+	const branches, indexes = 4, 3
+	for mask := 0; mask < 1<<(branches*indexes); mask++ {
+		choices := make([][]int, branches)
+		for b := range branches {
+			for i := range indexes {
+				if mask&(1<<(b*indexes+i)) != 0 {
+					choices[b] = append(choices[b], i)
+				}
+			}
+		}
+		var want []int
+		var path [branches]int
+		solutions := 0
+		var visit func(int, int)
+		visit = func(b, used int) {
+			if b == branches {
+				if used == (1<<indexes)-1 {
+					solutions++
+					want = append([]int(nil), path[:]...)
+				}
+				return
+			}
+			for _, i := range choices[b] {
+				path[b] = i
+				visit(b+1, used|1<<i)
+			}
+		}
+		visit(0, 0)
+		if solutions != 1 {
+			want = nil
+		}
+		require.Equal(t, want, assignUnionBranches(choices, indexes), "choices %v", choices)
+	}
+}

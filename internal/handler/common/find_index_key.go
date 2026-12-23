@@ -1335,13 +1335,13 @@ func ProfileUnionFilters(filter *types.Document, indexes []backends.IndexInfo) [
 	if len(indexes) < 2 || len(alternatives) < len(indexes) || budget < 0 || len(alternatives) > profileExpansionLimit {
 		return nil
 	}
-	groups := make([]*types.Array, len(indexes))
-	for _, branch := range alternatives {
+	choices := make([][]int, len(alternatives))
+	for pos, branch := range alternatives {
 		normalized := types.MakeDocument(branch.Len())
 		if !collectProfileBounds(branch, normalized) || normalized.Len() == 0 {
 			return nil
 		}
-		selected := -1
+		alternatives[pos] = normalized
 		for i, index := range indexes {
 			if normalized.Len() > len(index.Key) {
 				continue
@@ -1364,27 +1364,84 @@ func ProfileUnionFilters(filter *types.Document, indexes []backends.IndexInfo) [
 					continue
 				}
 			}
-			if selected != -1 {
-				return nil
-			}
-			selected = i
+			choices[pos] = append(choices[pos], i)
 		}
-		if selected < 0 {
-			return nil
-		}
+	}
+	assignment := assignUnionBranches(choices, len(indexes))
+	if assignment == nil {
+		return nil
+	}
+	groups := make([]*types.Array, len(indexes))
+	for pos, selected := range assignment {
 		if groups[selected] == nil {
 			groups[selected] = types.MakeArray(1)
 		}
-		groups[selected].Append(normalized)
+		groups[selected].Append(alternatives[pos])
 	}
 	filters := make([]*types.Document, len(groups))
 	for i, group := range groups {
-		if group == nil {
-			return nil
-		}
 		filters[i] = must.NotFail(types.NewDocument("$or", group))
 	}
 	return filters
+}
+
+// assignUnionBranches requires each reported index to serve at least one
+// alternative. An uncovered index with only one remaining candidate forces
+// that assignment. Removing that branch can force another index in turn.
+// If choices remain, guessing could count the wrong multikey tuples.
+func assignUnionBranches(choices [][]int, indexes int) []int {
+	assigned := make([]int, len(choices))
+	covered := make([]bool, indexes)
+	// Track the number and sum of unassigned branch positions per index
+	// so the last position is available without rescanning the branches.
+	type remaining struct{ count, sum int }
+	candidates := make([]remaining, indexes)
+	for pos, options := range choices {
+		switch len(options) {
+		case 0:
+			return nil
+		case 1:
+			assigned[pos] = options[0]
+			covered[options[0]] = true
+		default:
+			assigned[pos] = -1
+			for _, i := range options {
+				candidates[i].count++
+				candidates[i].sum += pos
+			}
+		}
+	}
+	var queue []int
+	for i, c := range candidates {
+		if !covered[i] && c.count == 1 {
+			queue = append(queue, i)
+		}
+	}
+	for len(queue) > 0 {
+		i := queue[0]
+		queue = queue[1:]
+		if candidates[i].count == 0 {
+			return nil
+		}
+		pos := candidates[i].sum
+		assigned[pos] = i
+		covered[i] = true
+		for _, other := range choices[pos] {
+			if covered[other] {
+				continue
+			}
+			c := &candidates[other]
+			c.count--
+			c.sum -= pos
+			if c.count == 1 {
+				queue = append(queue, other)
+			}
+		}
+	}
+	if slices.Contains(covered, false) || slices.Contains(assigned, -1) {
+		return nil
+	}
+	return assigned
 }
 
 // HashUnionKeyCounter counts the stored hash bucket before the final BSON
