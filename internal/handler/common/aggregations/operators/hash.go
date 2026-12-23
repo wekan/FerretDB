@@ -45,7 +45,7 @@ type hashExpression struct {
 	hexadecimal      bool
 }
 
-func newHashExpression(name string) newOperatorFunc {
+func newHashExpression(name string, validate func(any) error) newOperatorFunc {
 	return func(args ...any) (Operator, error) {
 		spec, ok := args[0].(*types.Document)
 		if !ok {
@@ -55,6 +55,15 @@ func newHashExpression(name string) newOperatorFunc {
 		for _, key := range spec.Keys() {
 			if key != "input" && key != "algorithm" {
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, name+" found an unknown argument: "+key)
+			}
+			if validate != nil {
+				arg, err := spec.Get(key)
+				if err != nil {
+					return nil, err
+				}
+				if err := validate(arg); err != nil {
+					return nil, err
+				}
 			}
 		}
 		input, err := spec.Get("input")

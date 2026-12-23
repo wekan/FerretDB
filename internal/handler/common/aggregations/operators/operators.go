@@ -169,6 +169,8 @@ func newOperatorContext(ctx context.Context, doc *types.Document) (Operator, err
 		return parseReduce(expr, validate)
 	case "$zip":
 		return parseZip(expr, validate)
+	case "$hash", "$hexHash":
+		return newHashExpression(operator, validate)(expr)
 	case "$serializeEJSON", "$deserializeEJSON":
 		return newEJSONExpression(operator, validate)(expr)
 	case "$regexMatch", "$regexFind", "$regexFindAll":
@@ -183,7 +185,7 @@ func newOperatorContext(ctx context.Context, doc *types.Document) (Operator, err
 		return parseSetField(operator, expr, validate)
 	case "$switch":
 		return parseSwitch(expr, validate)
-	case "$literal", "$const", "$rand", "$createObjectId", "$sigmoid", "$median", "$percentile", "$hash", "$hexHash", "$top", "$bottom", "$topN", "$bottomN", "$firstN", "$lastN", "$minN", "$maxN":
+	case "$literal", "$const", "$rand", "$createObjectId", "$sigmoid", "$median", "$percentile", "$top", "$bottom", "$topN", "$bottomN", "$firstN", "$lastN", "$minN", "$maxN":
 		return newOperator(expr)
 	}
 
@@ -295,8 +297,8 @@ var Operators = map[string]newOperatorFunc{
 	"$gt":               newGt,
 	"$gte":              newGte,
 	"$hour":             newHour,
-	"$hash":             newHashExpression("$hash"),
-	"$hexHash":          newHashExpression("$hexHash"),
+	"$hash":             newHashExpression("$hash", nil),
+	"$hexHash":          newHashExpression("$hexHash", nil),
 	"$ifNull":           newIfNull,
 	"$in":               newIn,
 	"$indexOfArray":     newIndexOfArray,

@@ -623,22 +623,7 @@ func TestAggregateExprEJSONFolding(t *testing.T) {
 		{"DeferredConversion", "$deserializeEJSON", bson.D{{"input", bson.D{{"$literal", bson.D{{"$oid", "bad"}}}}}}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cursor, err := c.Aggregate(ctx, mongo.Pipeline{
-				bson.D{{"$match", bson.D{{"absent", 1}}}},
-				bson.D{{"$project", bson.D{{"x", bson.D{{tc.op, tc.args}}}}}},
-			})
-			var rows []bson.D
-			if err == nil {
-				err = cursor.All(ctx, &rows)
-			}
-			if tc.code == 0 {
-				require.NoError(t, err)
-				require.Empty(t, rows)
-				return
-			}
-			var ce mongo.CommandError
-			require.ErrorAs(t, err, &ce)
-			require.Equal(t, tc.code, ce.Code)
+			checkEmptyExpression(t, ctx, c, tc.op, tc.args, tc.code)
 		})
 	}
 }

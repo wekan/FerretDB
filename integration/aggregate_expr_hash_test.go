@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"context"
 	"encoding/hex"
 	"testing"
 
@@ -108,4 +109,57 @@ func TestAggregateExprHash(t *testing.T) {
 	var stored bson.M
 	require.NoError(t, collection.FindOne(ctx, bson.D{{"_id", id}}).Decode(&stored))
 	require.Equal(t, "6334D20719245BC2", stored["digest"])
+}
+
+// checkEmptyExpression distinguishes parse and optimization failures from
+// errors deferred until the projection receives a document.
+func checkEmptyExpression(t *testing.T, ctx context.Context, c *mongo.Collection, op string, args bson.D, code int32) {
+	t.Helper()
+	cursor, err := c.Aggregate(ctx, mongo.Pipeline{
+		bson.D{{"$match", bson.D{{"absent", 1}}}},
+		bson.D{{"$project", bson.D{{"x", bson.D{{op, args}}}}}},
+	})
+	var rows []bson.D
+	if err == nil {
+		err = cursor.All(ctx, &rows)
+	}
+	if code == 0 {
+		require.NoError(t, err)
+		require.Empty(t, rows)
+		return
+	}
+	var ce mongo.CommandError
+	require.ErrorAs(t, err, &ce)
+	require.Equal(t, code, ce.Code)
+}
+
+func TestAggregateExprHashFolding(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, c, 8, 3) {
+		t.Skip("$hash and $hexHash require MongoDB 8.3")
+	}
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	divide := bson.D{{"$divide", bson.A{1, 0}}}
+	sqrt := bson.D{{"$sqrt", -1}}
+	unknown := bson.D{{"$unknownExpression", 1}}
+	for _, op := range []string{"$hash", "$hexHash"} {
+		for _, tc := range []struct {
+			name string
+			args bson.D
+			code int32
+		}{
+			{"InputFirst", bson.D{{"algorithm", sqrt}, {"input", divide}}, 2},
+			{"NullInput", bson.D{{"input", nil}, {"algorithm", divide}}, 2},
+			{"DynamicInput", bson.D{{"input", "$x"}, {"algorithm", divide}}, 2},
+			{"InvalidExpressionFirst", bson.D{{"input", unknown}, {"extra", 1}}, 168},
+			{"InvalidOptionFirst", bson.D{{"extra", 1}, {"input", unknown}}, 9},
+			{"InvalidAlgorithmBeforeMissingInput", bson.D{{"algorithm", unknown}}, 168},
+			{"DeferredInputType", bson.D{{"input", 1}, {"algorithm", "sha256"}}, 0},
+			{"DeferredAlgorithm", bson.D{{"input", "a"}, {"algorithm", "bad"}}, 0},
+		} {
+			t.Run(op+"/"+tc.name, func(t *testing.T) { checkEmptyExpression(t, ctx, c, op, tc.args, tc.code) })
+		}
+	}
 }

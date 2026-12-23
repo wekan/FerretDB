@@ -793,6 +793,13 @@ return the same digest as uppercase hexadecimal. Both accept UTF-8 strings
 or BSON binary payloads. Null or missing input returns null. The algorithm
 can be an expression that resolves to `md5`, `sha256`, or `xxh64`.
 
+FerretDB checks option names and expression syntax in BSON field order.
+It then folds constant expressions in `input` before `algorithm`, even
+when `algorithm` appears first. A constant division by zero in
+`algorithm` fails during optimization even with null input. Input type
+checks and algorithm selection happen when a document reaches the
+expression.
+
 ```javascript
 db.items.aggregate([
   { $project: { digest: { $hexHash: { input: "$payload", algorithm: "sha256" } } } }

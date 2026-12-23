@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$hash` and `$hexHash` options in BSON order and optimize
+  `input` before `algorithm`, matching MongoDB even when no documents match.
+
 - Match MongoDB's option validation and constant folding order for
   `$serializeEJSON` and `$deserializeEJSON`, including unused error
   fallbacks and pipelines that match no documents.
