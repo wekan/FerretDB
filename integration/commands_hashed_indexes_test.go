@@ -1028,3 +1028,74 @@ func TestMixedHashUnion(t *testing.T) {
 		}
 	}
 }
+
+func TestNonfiniteHashUnion(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires hashed indexes")
+	}
+	ctx, c := setup.Setup(t)
+	decimal := func(s string) primitive.Decimal128 {
+		v, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return v
+	}
+	nan, pos, neg := decimal("NaN"), decimal("Infinity"), decimal("-Infinity")
+	for i, v := range []any{math.NaN(), nan, math.Inf(1), pos, math.Inf(-1), neg, 0, "NaN", "Infinity", "-Infinity", "other"} {
+		_, err := c.InsertOne(ctx, bson.M{"_id": i + 1, "v": v, "score": v, "tenant": v, "k": 1})
+		require.NoError(t, err)
+	}
+	_, err := c.InsertOne(ctx, bson.M{"_id": 12, "v": "array", "score": bson.A{nan, neg}})
+	require.NoError(t, err)
+	for _, idx := range []mongo.IndexModel{
+		{Keys: bson.D{{"v", "hashed"}}, Options: options.Index().SetName("v_hash")},
+		{Keys: bson.D{{"score", 1}}, Options: options.Index().SetName("score_lookup")},
+		{Keys: bson.D{{"tenant", 1}, {"k", "hashed"}}, Options: options.Index().SetName("tenant_hash")},
+	} {
+		_, err := c.Indexes().CreateOne(ctx, idx)
+		require.NoError(t, err)
+	}
+	for _, tc := range []struct {
+		operand any
+		ids     []int32
+		array   bool
+	}{
+		{math.NaN(), []int32{1, 2}, true}, {nan, []int32{1, 2}, true}, {pos, []int32{3, 4}, false}, {math.Inf(-1), []int32{5, 6}, true},
+		{bson.M{"$in": bson.A{neg, math.Inf(1)}}, []int32{3, 4, 5, 6}, true},
+	} {
+		for _, field := range []string{"v", "tenant", "score"} {
+			filter := bson.M{field: tc.operand}
+			want := append([]int32{}, tc.ids...)
+			opts := options.Find().SetSort(bson.D{{"_id", 1}})
+			switch field {
+			case "v":
+				opts.SetHint("v_hash")
+			case "tenant":
+				filter["k"] = 1
+				opts.SetHint("tenant_hash")
+			case "score":
+				filter = bson.M{"$or": bson.A{filter, bson.M{"v": "other"}}}
+				want = append(want, 11)
+				if tc.array {
+					want = append(want, 12)
+				}
+			}
+			cur, err := c.Find(ctx, filter, opts)
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			var ids []int32
+			for _, row := range rows {
+				ids = append(ids, row["_id"].(int32))
+			}
+			require.Equal(t, want, ids, "%v", filter)
+			if field == "score" && (setup.IsSQLite(t) || setup.IsSQLStore(t)) {
+				var explain bson.Raw
+				require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", bson.D{{"find", c.Name()}, {"filter", filter}}}}).Decode(&explain))
+				plan := explain.Lookup("queryPlanner").Document().String()
+				require.Contains(t, plan, "v_hash")
+				require.Contains(t, plan, "score_lookup")
+			}
+		}
+	}
+}

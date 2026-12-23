@@ -183,8 +183,6 @@ func alternateHashOperand(value any) (any, bool) {
 	switch v := value.(type) {
 	case float64:
 		switch {
-		case math.IsNaN(v):
-			return nil, false
 		case v == 0x1p63:
 			alternate = int64(math.MaxInt64)
 		case v > -0x1p63 && v < 0x1p63 && math.RoundToEven(v) != math.Trunc(v) && hasExactDecimalFraction(v):
@@ -192,7 +190,7 @@ func alternateHashOperand(value any) (any, bool) {
 		}
 	case types.Decimal128:
 		if v.IsNaN() {
-			return nil, false
+			return nil, true
 		}
 		// A double equal to this decimal can hash differently. A rounded
 		// double that isn't equal only adds an extra candidate.
@@ -342,7 +340,7 @@ func HashedNumericTypeCondition(decimalOperand bool) string {
 	return " = 'decimal'"
 }
 
-// AppendNumericEqualityJSON appends all SJSON spellings for a finite BSON
+// AppendNumericEqualityJSON appends the matching integer and double SJSON spellings for a BSON
 // number. Equal integers and doubles can have different encodings, especially
 // near the int64 limits. Both signed zero spellings are included.
 func AppendNumericEqualityJSON(args []any, value any) ([]any, bool) {
@@ -354,10 +352,7 @@ func AppendNumericEqualityJSON(args []any, value any) ([]any, bool) {
 	case int64:
 		integer, floating = v, float64(v)
 	case float64:
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return args, false
-		}
-		if v < -0x1p63 || v >= 0x1p63 || math.Trunc(v) != v {
+		if math.IsNaN(v) || v < -0x1p63 || v >= 0x1p63 || math.Trunc(v) != v {
 			return append(args, string(must.NotFail(sjson.MarshalSingleValue(v)))), true
 		}
 		integer, floating = int64(v), v
@@ -425,13 +420,10 @@ func (p *QueryParams) hashPrefix(index IndexInfo, allowGaps bool) (*types.Docume
 		// Preserve multi-value membership for the BSON recheck. SQL can admit
 		// extra Decimal128 values, binary subtypes and empty binary payloads.
 		for _, value := range values {
-			switch v := value.(type) {
+			switch value.(type) {
 			case types.Symbol, types.JavaScript, types.MinKeyType, types.MaxKeyType, types.DBPointer, types.CodeWithScope:
 			case string, types.ObjectID, bool, time.Time, types.Timestamp, int32, int64, types.Decimal128, types.NullType, types.Binary:
 			case float64:
-				if math.IsNaN(v) || math.IsInf(v, 0) {
-					return nil, false
-				}
 			default:
 				return nil, false
 			}
@@ -490,6 +482,15 @@ func collectLookupEqualities(filter, out *types.Document, limit int) bool {
 // or numeric encodings inside scopes. The handler rechecks the BSON value.
 func HashPrefixJSON(value any) (any, string) {
 	switch v := value.(type) {
+	case types.Decimal128:
+		// Probe the matching double spelling and retain the decimal
+		// type fallback for all Decimal128 payloads of the same value.
+		if v.IsNaN() {
+			return math.NaN(), ""
+		}
+		if sign := v.IsInf(); sign != 0 {
+			return math.Inf(sign), ""
+		}
 	case types.JavaScript:
 		return string(v), ""
 	case types.Symbol:
@@ -639,12 +640,6 @@ func OrdinaryUnionValues(index IndexInfo, branch *types.Document) (string, []any
 		case int32, int64, float64, types.Decimal128:
 			// Document identity keys do not canonicalize numeric types.
 			if field == "_id" {
-				return "", nil
-			}
-			if n, ok := value.(float64); ok && (math.IsInf(n, 0) || math.IsNaN(n)) {
-				return "", nil
-			}
-			if d, ok := value.(types.Decimal128); ok && (d.IsInf() != 0 || d.IsNaN()) {
 				return "", nil
 			}
 		default:

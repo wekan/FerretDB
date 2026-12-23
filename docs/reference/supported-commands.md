@@ -3190,11 +3190,18 @@ The ordinary branch can use `_id` or the leading top-level field of a
 visible ordinary index without a sparse, partial or custom collation
 definition. It accepts strings and ObjectIDs in direct equality, `$eq`
 and `$in` when the backend can compare their stored representation safely.
-Ordinary secondary indexes also accept finite BSON integers, doubles and
+Ordinary secondary indexes also accept BSON integers, doubles and
 Decimal128 values. For example, `{ tags: { $in: ["staff", 42] } }` matches
 an array containing `NumberDecimal("42.00")`. The BSON recheck preserves
-integer precision. Numeric `_id` and nonfinite numeric operands fall back
-to the regular query path when no other branch index is available.
+integer precision. Numeric `_id` operands fall back to the regular query
+path when no other branch index is available.
+
+Double and Decimal128 NaN, positive infinity and negative infinity work
+as hashed values, compound prefixes and ordinary secondary values in
+mixed-index queries. For example, `{ score: { $in: [NaN, Infinity] } }`
+also matches Decimal128 NaN and positive infinity. NaN shares a hash
+bucket with zero. The BSON comparison excludes zero, negative infinity
+and the strings `"NaN"` and `"Infinity"` from this example.
 
 SQLite, PostgreSQL and MySQL can combine up to 32 branches within 512
 predicate parameters. Shared SQL allows up to 10 branches within
@@ -3228,7 +3235,7 @@ partial definitions, custom collation, and automatic expiration remain
 unsupported. PostgreSQL requires permission to create functions in the collection's
 schema. Both backends can use the indexes for eligible scalar equality and
 small scalar `$in` filters. Preceding compound keys support direct equality,
-`$eq`, and small `$in` filters on strings, ObjectIDs, booleans, finite numbers,
+`$eq`, and small `$in` filters on strings, ObjectIDs, booleans, numbers,
 dates, timestamps, binary values, or null. SQLite restricts string prefixes to values with matching JSON
 serialization. A null
 prefix also matches a missing field. Numeric prefixes retain candidates across BSON numeric types, including
@@ -3245,7 +3252,7 @@ MySQL supports creating, listing, maintaining, and dropping single-field
 and compound hashed indexes. Inserts and updates maintain hash keys in the
 document transaction. Eligible scalar equality and small `$in` filters use
 the hash column. Compound lookups can use preceding ObjectIDs, booleans, null,
-finite numbers, dates, timestamps, binary values, or strings with a stable
+numbers, dates, timestamps, binary values, or strings with a stable
 generated-column representation. Numeric prefixes retain candidates across
 BSON numeric types, including Decimal128. The BSON filter checks candidates
 before returning results. Decimal128 and BSON undefined regressions pass

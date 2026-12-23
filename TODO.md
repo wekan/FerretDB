@@ -286,13 +286,12 @@ newest push, and the platforms each test image publishes from its registry.
   The shared SQL catalog supports hash-key maintenance and direct scalar
   lookups. Verify correlated compound lookups and startup backfill on
   hosted dialects. PostgreSQL uses
-  hashed indexes for eligible scalar equality and membership, including finite
+  hashed indexes for eligible scalar equality and membership, including
   numeric, date, timestamp and binary compound prefixes. Nested `$and`
   clauses can supply index keys. Bounded `$or` filters work when every branch
   supplies the required keys. Verify hashed and mixed index unions and nested
   numeric document equality on hosted SQL engines. Extend mixed unions to
-  numeric `_id` lookups, nonfinite numbers, dotted ordinary keys and range
-  predicates.
+  numeric `_id` lookups, dotted ordinary keys and range predicates.
 - **Index statistics parity:** track index use on remaining backends and
   align native SQL counter lifetimes and operation counts with MongoDB, including
   externally reset PostgreSQL counters.

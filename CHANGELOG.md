@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Plan hashed lookups for double and Decimal128 NaN and infinities,
+  including compound prefixes and mixed-index `$or` branches. Recheck
+  BSON equality to distinguish NaN from zero and similarly spelled strings.
+
 - Support finite numeric equality and mixed `$in` lists on ordinary
   secondary indexes combined with hashed lookups in `$or` queries.
   Preserve matches across BSON numeric types and array elements.

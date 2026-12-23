@@ -866,7 +866,7 @@ func TestHashedDocumentCandidates(t *testing.T) {
 		}
 	}
 	require.Equal(t, original, filter)
-	for _, bad := range []any{doc("a", arr(7.5, 7.5, 7.5, 7.5, 7.5)), doc("a", math.NaN()), doc("a", types.Binary{B: make([]byte, 65536)}), arr(1.0)} {
+	for _, bad := range []any{doc("a", arr(7.5, 7.5, 7.5, 7.5, 7.5)), doc("a", types.Binary{B: make([]byte, 65536)}), arr(1.0)} {
 		require.Nil(t, backends.ScalarEqualityHashes([]any{literal, bad}))
 	}
 }
@@ -875,16 +875,27 @@ func TestHashUnion(t *testing.T) {
 	t.Parallel()
 	doc := func(k string, v any) *types.Document { return must.NotFail(types.NewDocument(k, v)) }
 	for _, tc := range []struct {
-		field string
-		value any
+		number  float64
+		decimal string
+		hash    int64
 	}{
-		{"_id", int64(42)},
-		{"x", math.Inf(1)},
-		{"x", math.NaN()},
-		{"x", doc("$in", must.NotFail(types.NewArray("x", math.Inf(-1))))},
+		{math.NaN(), "NaN", 4854801880128277513},
+		{math.Inf(1), "Infinity", 921523596458303250},
+		{math.Inf(-1), "-Infinity", 4532067210535695462},
 	} {
-		idx := backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: tc.field}}}
-		field, values := backends.OrdinaryUnionValues(idx, doc(tc.field, tc.value))
+		decimal := must.NotFail(primitive.ParseDecimal128(tc.decimal))
+		for _, value := range []any{tc.number, decimal} {
+			require.Equal(t, []any{tc.hash}, backends.ScalarEqualityHashes([]any{value}))
+			require.Equal(t, []any{must.NotFail(bson.HashedIndexKey(doc("a", tc.number)))}, backends.ScalarEqualityHashes([]any{doc("a", value)}))
+			operand, _ := backends.HashPrefixJSON(value)
+			args, ok := backends.AppendNumericEqualityJSON(nil, operand)
+			require.True(t, ok)
+			require.Equal(t, []any{`"` + tc.decimal + `"`}, args)
+		}
+	}
+	idx := backends.IndexInfo{Key: []backends.IndexKeyPair{{Field: "_id"}}}
+	for _, value := range []any{int64(42), math.NaN(), doc("$in", must.NotFail(types.NewArray("x", math.Inf(-1))))} {
+		field, values := backends.OrdinaryUnionValues(idx, doc("_id", value))
 		require.Empty(t, field)
 		require.Nil(t, values)
 	}
