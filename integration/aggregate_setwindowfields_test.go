@@ -3519,17 +3519,50 @@ func TestWindowExtrema(t *testing.T) {
 	a, b := int32(1), int64(1)
 	_, err = c.InsertMany(ctx, []any{bson.M{"_id": 1}, bson.M{"_id": 2, "x": nil}, bson.M{"_id": 3, "x": a}, bson.M{"_id": 4, "x": b}, bson.M{"_id": 5, "x": dec}, bson.M{"_id": 6}, bson.M{"_id": 7, "x": 3}, bson.M{"_id": 8, "x": 0}})
 	require.NoError(t, err)
+	t.Run("CollatedTies", func(t *testing.T) {
+		field := func(op string, start any) bson.M {
+			return bson.M{op: bson.M{"input": "$word", "n": 2}, "window": bson.M{"documents": bson.A{start, 0}}}
+		}
+		pipeline := bson.A{
+			bson.M{"$match": bson.M{"_id": bson.M{"$lte": 3}}},
+			bson.M{"$set": bson.M{"word": bson.M{"$arrayElemAt": bson.A{bson.A{"", "RED", "Red", "red"}, "$_id"}}}},
+			bson.M{"$setWindowFields": bson.M{"sortBy": bson.M{"_id": 1}, "output": bson.M{
+				"large": field("$maxN", -2), "small": field("$minN", -2), "growing": field("$maxN", "unbounded"),
+			}}},
+		}
+		cur, err := c.Aggregate(ctx, pipeline, options.Aggregate().SetCollation(&options.Collation{Locale: "en", Strength: 2}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Len(t, rows, 3)
+		require.Equal(t, bson.A{"red", "Red"}, rows[2]["large"])
+		require.Equal(t, bson.A{"RED", "Red"}, rows[2]["small"])
+		require.Equal(t, bson.A{"Red", "RED"}, rows[2]["growing"])
+	})
 	for _, kind := range []string{"documents", "range"} {
 		t.Run(kind, func(t *testing.T) {
 			field := func(op string, start, end any) bson.M {
 				return bson.M{op: "$x", "window": bson.M{kind: bson.A{start, end}}}
 			}
 			output := bson.M{"low": field("$min", -2, 0), "high": field("$max", -2, 0), "running": field("$max", "unbounded", 0), "ahead": field("$max", 1, 2)}
+			for _, tc := range []struct {
+				name, op string
+				start    any
+				n        int
+			}{
+				{"small", "$minN", -2, 2}, {"large", "$maxN", -2, 2}, {"growing", "$maxN", "unbounded", 2}, {"single", "$maxN", -2, 1},
+			} {
+				output[tc.name] = bson.M{tc.op: bson.M{"input": "$x", "n": tc.n}, "window": bson.M{kind: bson.A{tc.start, 0}}}
+			}
 			cur, err := c.Aggregate(ctx, bson.A{bson.M{"$setWindowFields": bson.M{"sortBy": bson.M{"_id": 1}, "output": output}}})
 			require.NoError(t, err)
 			var rows []bson.M
 			require.NoError(t, cur.All(ctx, &rows))
 			for key, want := range map[string]bson.A{
+				"small":   {bson.A{}, bson.A{}, bson.A{a}, bson.A{a, b}, bson.A{a, b}, bson.A{b, dec}, bson.A{dec, int32(3)}, bson.A{int32(0), int32(3)}},
+				"large":   {bson.A{}, bson.A{}, bson.A{a}, bson.A{b, a}, bson.A{dec, b}, bson.A{dec, b}, bson.A{int32(3), dec}, bson.A{int32(3), int32(0)}},
+				"growing": {bson.A{}, bson.A{}, bson.A{a}, bson.A{b, a}, bson.A{b, a}, bson.A{b, a}, bson.A{int32(3), b}, bson.A{int32(3), b}},
+				"single":  {bson.A{}, bson.A{}, bson.A{a}, bson.A{b}, bson.A{dec}, bson.A{dec}, bson.A{int32(3)}, bson.A{int32(3)}},
 				"low":     {nil, nil, a, a, a, b, dec, int32(0)},
 				"high":    {nil, nil, a, b, dec, dec, int32(3), int32(3)},
 				"running": {nil, nil, a, a, a, a, int32(3), int32(3)},

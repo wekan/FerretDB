@@ -231,6 +231,16 @@ func RankArrayValues(values []any, n int64, largest bool) *types.Array {
 
 // RankArrayValuesContext checks cancellation during selection and ordering.
 func RankArrayValuesContext(ctx context.Context, values []any, n int64, largest bool) (*types.Array, error) {
+	return rankArrayValues(ctx, values, n, largest, false)
+}
+
+// SlidingMaxN reads the last n entries from the frame's ordered multiset.
+// Equal keys are ordered by insertion, so later entries displace earlier ties.
+func SlidingMaxN(ctx context.Context, values []any, n int64) (*types.Array, error) {
+	return rankArrayValues(ctx, values, n, true, true)
+}
+
+func rankArrayValues(ctx context.Context, values []any, n int64, largest, replaceEqual bool) (*types.Array, error) {
 	count := BoundedArrayCount(n, len(values))
 	collation := aggregations.ReadCollation(ctx)
 	ranked := make(rankedArrayValues, 0, count)
@@ -243,7 +253,7 @@ func RankArrayValuesContext(ctx context.Context, values []any, n int64, largest 
 			heap.Push(&ranked, candidate)
 		} else if count > 0 {
 			order := types.CompareForAggregation(candidate.key, ranked[0].key)
-			if (!largest && order == types.Less) || (largest && order == types.Greater) {
+			if (!largest && order == types.Less) || (largest && order == types.Greater) || (replaceEqual && order == types.Equal) {
 				ranked[0] = candidate
 				heap.Fix(&ranked, 0)
 			}

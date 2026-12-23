@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Keep the latest tied values at the cutoff for sliding `$maxN` windows.
+  Preserve the selected BSON numeric types and original string spellings
+  under case-insensitive collation.
+
 - Preserve the BSON type of tied `$min` and `$max` results in document and
   range windows. Sliding maxima take the last equal value. Reuse candidates
   as windows advance to avoid repeatedly evaluating overlapping rows.

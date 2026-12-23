@@ -44,6 +44,7 @@ newest push, and the platforms each test image publishes from its registry.
   `$convert` fallback results and operand ordering.
   Verify additional accumulator merge and window edge cases beyond
   minimum and maximum ties across numeric types,
+  `$minN` and `$maxN` ties across numeric types and collated strings,
   percentile, set, array and object window input binding,
   derivative, integral, moving-average and covariance input binding,
   Decimal128 scaling and bound validation for `$minMaxScaler`,

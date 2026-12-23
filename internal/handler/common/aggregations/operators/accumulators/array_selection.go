@@ -28,6 +28,7 @@ type arraySelection struct {
 	name       string
 	input, n   any
 	groupCount bool
+	slidingMax bool
 }
 
 func newArraySelection(name string) newAccumulatorFunc {
@@ -41,7 +42,7 @@ func newArraySelection(name string) newAccumulatorFunc {
 }
 
 // NewWindowArraySelection binds the constant count once when parsing the window.
-func NewWindowArraySelection(name string, spec any) (Accumulator, error) {
+func NewWindowArraySelection(name string, spec any) (*arraySelection, error) {
 	input, expr, err := operators.ParseArraySelection(name, spec)
 	if err != nil {
 		return nil, err
@@ -55,6 +56,11 @@ func NewWindowArraySelection(name string, spec any) (Accumulator, error) {
 		return nil, err
 	}
 	return &arraySelection{name: name, input: input, n: n}, nil
+}
+
+// SetSliding selects the tie rule for windows that can evict rows.
+func (a *arraySelection) SetSliding(sliding bool) {
+	a.slidingMax = sliding && a.name == "$maxN"
 }
 
 // AccumulateGroup supplies the finalized group key for operators with a dynamic
@@ -98,6 +104,9 @@ func (a *arraySelection) accumulateContext(ctx context.Context, iter types.Docum
 		if _, null := value.(types.NullType); !ranked || !null {
 			values = append(values, value)
 		}
+	}
+	if a.slidingMax {
+		return operators.SlidingMaxN(ctx, values, n)
 	}
 	if ranked {
 		return operators.RankArrayValuesContext(ctx, values, n, a.name == "$maxN")

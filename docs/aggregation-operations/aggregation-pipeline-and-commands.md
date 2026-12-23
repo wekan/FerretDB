@@ -639,6 +639,13 @@ db.readings.aggregate([
 ])
 ```
 
+In a sliding document or range window, `$maxN` selects the latest
+ties at the cutoff and returns them newest first. For example, with
+case-insensitive English collation and the inputs `"RED"`, `"Red"`,
+`"red"` in that order, `n: 2` returns `["red", "Red"]`. With an
+unbounded lower limit, the first two ties fill the available slots
+and the result is `["Red", "RED"]`. In both cases `$minN` returns
+`["RED", "Red"]`.
 
 ### Rates and areas in windows
 
