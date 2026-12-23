@@ -1291,10 +1291,27 @@ The following operators are available in the `find` command `projection` argumen
 All four are implemented once, in the handler above the backends, so every
 backend answers them the same way.
 
-`$slice` and `$meta` are neither an inclusion nor an exclusion: on their own they
+Numeric `$slice` projections and `$meta` alone
 return the whole document, with the array limited or the value added beside it.
 `$elemMatch` names a field to keep, so it is an inclusion and cannot be mixed
 with an exclusion.
+
+A numeric `$slice` keeps the first N elements for a positive number or
+the last N for a negative number. In `[skip, limit]`, a negative skip
+counts from the end and the limit must be positive. Doubles truncate
+toward zero. Decimal128 rounds to the nearest integer with ties to even.
+Bounds are clamped to signed 32-bit integers and NaN becomes zero.
+
+```javascript
+db.orders.find({}, { "items.tags": { $slice: -2 } })
+db.orders.find({}, { recent: { $slice: ["$history", -2] } })
+```
+
+The first query keeps the rest of each order and slices `tags` on each
+direct document in `items`. An array nested directly inside `items` stays
+unchanged. The second uses aggregation expression syntax and returns
+`recent` and `_id`. When the numeric form does not match, FerretDB tries
+the two- or three-argument expression form.
 
 The table lists metadata availability by keyword.
 

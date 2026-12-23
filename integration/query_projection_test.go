@@ -1708,3 +1708,93 @@ func TestQueryProjectionArrayDestinations(t *testing.T) {
 		})
 	}
 }
+
+func TestQuerySliceProjection(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	all := bson.A{"a", "b", "c", "d"}
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1, "items": all, "keep": true})
+	require.NoError(t, err)
+	decimal := func(s string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return d
+	}
+	for _, tc := range []struct {
+		name     string
+		arg      any
+		want     bson.A
+		computed bool
+		code     int
+	}{
+		{"Double", 1.9, all[:1], false, 0},
+		{"Tail", -1.9, all[3:], false, 0},
+		{"DecimalEven", decimal("2.5"), all[:2], false, 0},
+		{"DecimalOdd", decimal("-1.5"), all[2:], false, 0},
+		{"DecimalExact", decimal("2.500000000000000000000000000000001"), all[:3], false, 0},
+		{"DecimalHuge", decimal("1E500"), all, false, 0},
+		{"NaN", math.NaN(), all[:0], false, 0},
+		{"Infinity", math.Inf(-1), all, false, 0},
+		{"Mixed", bson.A{1.8, decimal("1.9")}, all[1:3], false, 0},
+		{"Expression", bson.A{"$items", -2}, all[2:], true, 0},
+		{"Three", bson.A{"$items", 1, 2}, all[1:3], true, 0},
+		{"BadArity", bson.A{1}, nil, false, 28667},
+		{"ZeroLimit", bson.A{1, 0}, nil, false, 28724},
+		{"BadType", "bad", nil, false, 28667},
+		{"MinLong", int64(math.MinInt64), all, false, 0},
+		{"MaxLimit", bson.A{1, int64(math.MaxInt64)}, all[1:], false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got bson.M
+			err := c.FindOne(ctx, bson.M{}, options.FindOne().SetProjection(bson.M{"items": bson.M{"$slice": tc.arg}})).Decode(&got)
+			if tc.code != 0 {
+				var ce mongo.ServerError
+				require.ErrorAs(t, err, &ce)
+				require.True(t, ce.HasErrorCode(tc.code), "%v", err)
+				return
+			}
+			require.NoError(t, err)
+			want := bson.M{"_id": int32(1), "items": tc.want}
+			if !tc.computed {
+				want["keep"] = true
+			}
+			require.Equal(t, want, got)
+		})
+	}
+}
+
+func TestQuerySliceProjectionNested(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	nested := bson.A{bson.M{"b": bson.A{"c", "d"}}}
+	first := bson.M{"b": bson.A{"a"}, "c": true}
+	only := bson.M{"b": bson.A{"a"}}
+	scalar := bson.M{"b": "x"}
+	sibling := bson.M{"c": true}
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1, "keep": true, "a": bson.A{
+		bson.M{"b": bson.A{"a", "b"}, "c": true}, false, nil, nested, scalar, sibling,
+	}})
+	require.NoError(t, err)
+	slice := bson.M{"$slice": 1}
+	for _, tc := range []struct {
+		name   string
+		fields bson.D
+		rows   bson.A
+		keep   bool
+	}{
+		{"Alone", bson.D{{"a.b", slice}}, bson.A{first, false, nil, nested, scalar, sibling}, true},
+		{"Include", bson.D{{"a.b", slice}, {"keep", 1}}, bson.A{only, nested, scalar, bson.M{}}, true},
+		{"Sibling", bson.D{{"a.c", 1}, {"a.b", slice}}, bson.A{first, nested, scalar, sibling}, false},
+		{"Exclude", bson.D{{"a.b", slice}, {"a.c", 0}}, bson.A{only, false, nil, nested, scalar, bson.M{}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got bson.M
+			require.NoError(t, c.FindOne(ctx, bson.M{}, options.FindOne().SetProjection(tc.fields)).Decode(&got))
+			want := bson.M{"_id": int32(1), "a": tc.rows}
+			if tc.keep {
+				want["keep"] = true
+			}
+			require.Equal(t, want, got)
+		})
+	}
+}

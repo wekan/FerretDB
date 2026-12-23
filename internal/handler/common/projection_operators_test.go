@@ -187,7 +187,7 @@ func TestProjectionSlice(t *testing.T) {
 			projection: must.NotFail(types.NewDocument(
 				"tags", must.NotFail(types.NewDocument("$slice", "two")),
 			)),
-			err: "Invalid $slice value in projection; must be an integer or array of two integers",
+			err: "Invalid $slice syntax",
 		},
 		"an array of one is refused (negative)": {
 			projection: must.NotFail(types.NewDocument(
@@ -195,7 +195,7 @@ func TestProjectionSlice(t *testing.T) {
 					"$slice", must.NotFail(types.NewArray(int32(1))),
 				)),
 			)),
-			err: "Invalid $slice value in projection; must be an integer or array of two integers",
+			err: "Invalid $slice syntax",
 		},
 		"a non-positive count with a skip is refused (negative)": {
 			projection: must.NotFail(types.NewDocument(
@@ -203,7 +203,7 @@ func TestProjectionSlice(t *testing.T) {
 					"$slice", must.NotFail(types.NewArray(int32(1), int32(0))),
 				)),
 			)),
-			err: "Invalid $slice value in projection; must be positive",
+			err: "First argument to $slice must be an array",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

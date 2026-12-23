@@ -18,8 +18,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
+
+	"github.com/cockroachdb/apd/v3"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -69,7 +72,17 @@ func projectionOperator(value *types.Document) (string, any, error) {
 	key := value.Keys()[0]
 
 	switch key {
-	case projectionSlice, projectionElemMatch, projectionMeta:
+	case projectionSlice:
+		arg := must.NotFail(value.Get(key))
+		if bounds, ok := parseSliceProjection(arg); ok {
+			return key, bounds, nil
+		}
+		// A failed find-style parse can still be a valid aggregation expression.
+		if a, ok := arg.(*types.Array); ok && (a.Len() == 2 || a.Len() == 3) {
+			return projectionComputed, value, nil
+		}
+		return "", nil, handlererrors.NewCommandErrorMsg(28667, "Invalid $slice syntax. Expected a number, [skip, limit], or a two- or three-argument expression.")
+	case projectionElemMatch, projectionMeta:
 		return key, must.NotFail(value.Get(key)), nil
 	default:
 		if operators.IsOperator(value) {
@@ -266,9 +279,7 @@ func validateProjectionOperator(operator string, arg any, scope []string) error 
 	case projectionComputed:
 		return validateComputedProjection(arg, true, scope)
 	case projectionSlice:
-		_, _, err := sliceProjectionBounds(arg, 0)
-
-		return err
+		return nil
 
 	case projectionElemMatch:
 		condition, ok := arg.(*types.Document)
@@ -318,115 +329,108 @@ func validateProjectionOperator(operator string, arg any, scope []string) error 
 	}
 }
 
-// sliceProjectionBounds resolves the `$slice` argument against an array of
-// `length` elements and returns the half-open range [start, end) to keep.
-//
-// The argument is either a single number or an array of exactly two:
-//
-//	{$slice: n}           n >= 0: the first n elements; n < 0: the last -n
-//	{$slice: [skip, n]}   skip >= 0: from the front; skip < 0: from the back;
-//	                      n must be positive and is the count to keep
-//
-// It is also the validator: called with any length it returns the same error
-// for an argument MongoDB refuses, which is why ValidateProjection can use it
-// with a length of zero before any document has been read.
-func sliceProjectionBounds(arg any, length int64) (int64, int64, error) {
-	badValue := func(msg string) error {
-		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, msg, "projection")
-	}
+type sliceBounds struct{ skip, limit int64 }
 
-	whole := func(v any) (int64, error) {
-		n, err := handlerparams.GetWholeNumberParam(v)
+// Find clamps numeric arguments to signed 32-bit bounds before indexing.
+// Doubles truncate, while Decimal128 rounds ties to even at decimal precision.
+func sliceProjectionNumber(value any) (int64, bool) {
+	switch v := value.(type) {
+	case int32:
+		return int64(v), true
+	case int64:
+		return min(max(v, math.MinInt32), math.MaxInt32), true
+	case float64:
+		if math.IsNaN(v) {
+			return 0, true
+		}
+		return int64(min(max(v, math.MinInt32), math.MaxInt32)), true
+	case types.Decimal128:
+		if v.IsNaN() {
+			return 0, true
+		}
+		d, err := operators.DecimalOperand(v)
 		if err != nil {
-			if errors.Is(err, handlerparams.ErrNotWholeNumber) || errors.Is(err, handlerparams.ErrUnexpectedType) {
-				return 0, badValue(
-					"Invalid $slice value in projection; must be an integer or array of two integers",
-				)
-			}
-
-			return 0, badValue(err.Error())
+			return 0, false
 		}
-
-		return n, nil
-	}
-
-	var skip, limit int64
-
-	switch arg := arg.(type) {
-	case *types.Array:
-		if arg.Len() != 2 {
-			return 0, 0, badValue(
-				"Invalid $slice value in projection; must be an integer or array of two integers",
-			)
+		if d.Cmp(apd.New(math.MinInt32, 0)) <= 0 {
+			return math.MinInt32, true
 		}
-
-		var err error
-
-		if skip, err = whole(must.NotFail(arg.Get(0))); err != nil {
-			return 0, 0, err
+		if d.Cmp(apd.New(math.MaxInt32, 0)) >= 0 {
+			return math.MaxInt32, true
 		}
-
-		if limit, err = whole(must.NotFail(arg.Get(1))); err != nil {
-			return 0, 0, err
+		ctx := apd.BaseContext.WithPrecision(34)
+		ctx.Rounding = apd.RoundHalfEven
+		if _, err := ctx.RoundToIntegralValue(d, d); err != nil {
+			return 0, false
 		}
-
-		// Unlike the single-number form, where a negative number means "from
-		// the end", the count of a two-element $slice must be positive.
-		if limit <= 0 {
-			return 0, 0, badValue("Invalid $slice value in projection; must be positive")
-		}
-
+		n, err := d.Int64()
+		return n, err == nil
 	default:
-		n, err := whole(arg)
-		if err != nil {
-			return 0, 0, err
-		}
-
-		if n < 0 {
-			// The last -n elements.
-			skip, limit = n, -n
-			break
-		}
-
-		skip, limit = 0, n
+		return 0, false
 	}
-
-	start := skip
-	if start < 0 {
-		// Counted from the end, and an offset further back than the array is
-		// long starts at the front rather than before it.
-		start = length + skip
-		if start < 0 {
-			start = 0
-		}
-	}
-
-	if start > length {
-		start = length
-	}
-
-	end := start + limit
-	if end > length {
-		end = length
-	}
-
-	return start, end, nil
 }
 
-// sliceProjection returns the elements of arr that `$slice: arg` keeps.
-func sliceProjection(arr *types.Array, arg any) (*types.Array, error) {
-	start, end, err := sliceProjectionBounds(arg, int64(arr.Len()))
-	if err != nil {
-		return nil, err
+func parseSliceProjection(arg any) (sliceBounds, bool) {
+	if pair, ok := arg.(*types.Array); ok {
+		if pair.Len() != 2 {
+			return sliceBounds{}, false
+		}
+		skip, ok := sliceProjectionNumber(must.NotFail(pair.Get(0)))
+		if !ok {
+			return sliceBounds{}, false
+		}
+		limit, ok := sliceProjectionNumber(must.NotFail(pair.Get(1)))
+		return sliceBounds{skip, limit}, ok && limit > 0
 	}
+	n, ok := sliceProjectionNumber(arg)
+	if n < 0 {
+		return sliceBounds{n, -n}, ok
+	}
+	return sliceBounds{0, n}, ok
+}
 
+func sliceProjection(arr *types.Array, bounds sliceBounds) *types.Array {
+	length := int64(arr.Len())
+	start := min(bounds.skip, length)
+	if start < 0 {
+		start = max(length+start, 0)
+	}
+	end := start + min(bounds.limit, length-start)
 	res := types.MakeArray(int(end - start))
 
 	for i := start; i < end; i++ {
 		res.Append(must.NotFail(arr.Get(int(i))))
 	}
 
-	return res, nil
+	return res
+}
+
+// sliceProjectedPath visits direct document children of each array on a
+// dotted path. Nested arrays at the same path depth retain their contents.
+func sliceProjectedPath(ctx context.Context, doc *types.Document, path []string, bounds sliceBounds) error {
+	value, _ := doc.Get(path[0])
+	if len(path) == 1 {
+		if arr, ok := value.(*types.Array); ok {
+			doc.Set(path[0], sliceProjection(arr, bounds))
+		}
+		return nil
+	}
+	switch v := value.(type) {
+	case *types.Document:
+		return sliceProjectedPath(ctx, v, path[1:], bounds)
+	case *types.Array:
+		for i := range v.Len() {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if child, ok := must.NotFail(v.Get(i)).(*types.Document); ok {
+				if err := sliceProjectedPath(ctx, child, path[1:], bounds); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // applyProjectionOperator applies `$slice` or `$elemMatch` at path, reading the
@@ -454,6 +458,15 @@ func applyProjectionOperator(ctx context.Context, operator string, arg any, path
 		return projected.SetByPath(path, meta)
 	}
 
+	if operator == projectionSlice {
+		if inclusion {
+			if _, err := includeProjection(path, 0, source, projected, -1); err != nil {
+				return err
+			}
+		}
+		return sliceProjectedPath(ctx, projected, path.Slice(), arg.(sliceBounds))
+	}
+
 	value, err := source.GetByPath(path)
 	if err != nil {
 		// The field is not on this document. An exclusion projection has
@@ -465,24 +478,6 @@ func applyProjectionOperator(ctx context.Context, operator string, arg any, path
 	arr, isArray := value.(*types.Array)
 
 	switch operator {
-	case projectionSlice:
-		if !isArray {
-			// Not an array: $slice keeps the field as it is. It is already
-			// there in an exclusion projection; an inclusion one has to add it.
-			if inclusion {
-				return projected.SetByPath(path, value)
-			}
-
-			return nil
-		}
-
-		sliced, err := sliceProjection(arr, arg)
-		if err != nil {
-			return err
-		}
-
-		return projected.SetByPath(path, sliced)
-
 	case projectionElemMatch:
 		if !isArray {
 			// $elemMatch matches elements, and a field that is not an array has

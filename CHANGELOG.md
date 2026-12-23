@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support dotted `$slice` projections through arrays of documents. Clamp
+  numeric bounds before indexing, truncate doubles and round Decimal128
+  ties to even. Recognize computed two- and three-argument `$slice`
+  expressions in `find` projections.
+
 - Evaluate computed `find` projections separately for each destination
   in nested arrays. Empty arrays skip document-dependent expressions
   and keep their shape. Field references still read the entire input.
