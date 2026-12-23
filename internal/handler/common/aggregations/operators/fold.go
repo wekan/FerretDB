@@ -326,6 +326,11 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 		return foldArithmeticPrefix(ctx, name, value)
 	case "$concat", "$concatArrays":
 		return foldConcat(ctx, name, value)
+	case "$min", "$max", "$sum":
+		// Preserve unary syntax for field path validation and array traversal.
+		if multiOperandSummary(value) {
+			return foldCommutativeOperands(ctx, name, value)
+		}
 	case "$setUnion", "$setIntersection", "$bitAnd", "$bitOr", "$bitXor":
 		return foldCommutativeOperands(ctx, name, value)
 	case "$setEquals":
@@ -440,7 +445,7 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 		"$bitNot",
 		"$allElementsTrue", "$anyElementTrue", "$arrayElemAt", "$first", "$last", "$in", "$indexOfArray",
 		"$range", "$reverseArray", "$setDifference", "$setIsSubset", "$slice",
-		"$arrayToObject", "$mergeObjects", "$objectToArray", "$min", "$max",
+		"$arrayToObject", "$mergeObjects", "$objectToArray", "$min", "$max", "$sum",
 		"$convert", "$toBool", "$toDate", "$toDecimal", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString", "$toUUID",
 		"$indexOfBytes", "$indexOfCP", "$ltrim", "$rtrim", "$split", "$strcasecmp",
 		"$strLenBytes", "$strLenCP", "$substr", "$substrBytes", "$substrCP", "$toLower", "$toUpper", "$trim",
@@ -448,7 +453,7 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 		"$dateFromParts", "$dateFromString", "$dateToParts", "$dateToString",
 		"$dayOfMonth", "$dayOfWeek", "$dayOfYear", "$hour", "$isoDayOfWeek", "$isoWeek", "$isoWeekYear",
 		"$millisecond", "$minute", "$month", "$second", "$week", "$year",
-		"$sum", "$avg", "$stdDevPop", "$stdDevSamp", "$tsIncrement", "$tsSecond":
+		"$avg", "$stdDevPop", "$stdDevSamp", "$tsIncrement", "$tsSecond":
 		if constant {
 			result, err := EvaluateExpressionPreservingMissingContext(ctx, folded, types.MakeDocument(0))
 			if err != nil {
@@ -590,7 +595,12 @@ func foldConcat(ctx context.Context, name string, expr *types.Document) (any, bo
 	return expression(parts), false, nil
 }
 
-// foldCommutativeOperands flattens nested calls to the same set or bitwise operator.
+func multiOperandSummary(expr *types.Document) bool {
+	args, ok := must.NotFail(expr.Get(expr.Command())).(*types.Array)
+	return ok && args.Len() > 1
+}
+
+// foldCommutativeOperands flattens nested calls to the same operator.
 // Dynamic operands keep their relative order and precede the constant
 // group. A lone constant in a mixed expression is checked only at runtime.
 func foldCommutativeOperands(ctx context.Context, name string, expr *types.Document) (any, bool, error) {
@@ -603,6 +613,8 @@ func foldCommutativeOperands(ctx context.Context, name string, expr *types.Docum
 		}
 		var args []any
 		switch op := op.(type) {
+		case *numericSummary:
+			args = op.args
 		case *bitwise:
 			args = op.args
 		case *setUnion:
@@ -610,10 +622,13 @@ func foldCommutativeOperands(ctx context.Context, name string, expr *types.Docum
 		case *setIntersection:
 			args = op.args
 		}
+		// A unary child traverses one array level and must stay intact.
+		_, summary := op.(*numericSummary)
 		start := dynamic.Len()
 		var constants []any
 		for _, arg := range args {
-			if child, ok := arg.(*types.Document); ok && child.Len() == 1 && child.Command() == name {
+			if child, ok := arg.(*types.Document); ok && child.Len() == 1 && child.Command() == name &&
+				(!summary || multiOperandSummary(child)) {
 				group, err := collect(child)
 				if err != nil {
 					return nil, err
@@ -635,10 +650,14 @@ func foldCommutativeOperands(ctx context.Context, name string, expr *types.Docum
 			return constants, nil
 		}
 		var result any
-		if bits, ok := op.(*bitwise); ok {
-			bits.args = constants
-			result, err = bits.processWithContext(ctx, types.MakeDocument(0))
-		} else {
+		switch op := op.(type) {
+		case *bitwise:
+			op.args = constants
+			result, err = op.processWithContext(ctx, types.MakeDocument(0))
+		case *numericSummary:
+			op.args = constants
+			result, err = op.processWithContext(ctx, types.MakeDocument(0))
+		default:
 			result, err = evalSets(ctx, name, constants, types.MakeDocument(0))
 		}
 		if err != nil {

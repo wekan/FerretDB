@@ -93,7 +93,6 @@ func TestAggregateGroupErrors(t *testing.T) {
 
 		err        *mongo.CommandError // required, expected error from MongoDB
 		altMessage string              // optional, alternative error message for FerretDB, ignored if empty
-		skip       string              // optional, skip test with a specified reason
 	}{
 		"UnaryOperatorSum": {
 			pipeline: bson.A{
@@ -268,14 +267,9 @@ func TestAggregateGroupErrors(t *testing.T) {
 				Name:    "Location17276",
 				Message: "Use of undefined variable: s",
 			},
-			skip: "https://github.com/FerretDB/FerretDB/issues/2275",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if tc.skip != "" {
-				t.Skip(tc.skip)
-			}
-
 			require.NotNil(t, tc.pipeline, "pipeline must not be nil")
 			require.NotNil(t, tc.err, "err must not be nil")
 

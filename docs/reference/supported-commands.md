@@ -4057,13 +4057,13 @@ numeric readings.
 | `$lte`                    | ✅     | Supported |
 | `$ltrim`                  | ✅     | Trims the start using the same character and argument rules as `$trim`. |
 | `$map`                    | ✅     | Supports zero-based `$$IDX` and named `arrayIndexAs` bindings. The index name must differ from the element name, which defaults to `this`. Missing, null, and BSON undefined inputs return null. An undefined element inside an array remains undefined when returned directly. Checks unknown options and required operands first, then validates the input expression, aliases and body in that order. Non-string aliases raise parse error 9. Optimizes the input before the body. |
-| `$max`                    | ✅     | Supported |
+| `$max`                    | ✅     | Traverses a single array operand. With several operands, field references precede grouped constants and the first tied value wins. |
 | `$maxN`                   | ✅     | Returns the largest values in reverse BSON order and skips nulls. Emits retained ties in reverse input order. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |
 | `$median` | ✅ | Returns the middle observation using `method: "approximate"`. [Calculation and accuracy](../aggregation-operations/aggregation-pipeline-and-commands.md#percentiles-and-medians) |
 | `$mergeObjects`           | ✅     | Folds constant merges and evaluates document-dependent operands from left to right, including in `$expr` filters. Ignores null, missing, and BSON undefined operands and returns error 40400 for invalid inputs. The window form returns the same code in document and range frames, as in MongoDB 8.3. |
 | `$meta`                   | ⚠️     | Supports `vectorSearchScore`, `score`, and `scoreDetails` in aggregation. |
 | `$millisecond`            | ✅     | Supported |
-| `$min`                    | ✅     | Supported |
+| `$min`                    | ✅     | Traverses a single array operand. With several operands, field references precede grouped constants and the first tied value wins. |
 | `$minMaxScaler` | ✅ | Scales numeric inputs within a window containing the current row. Supports Decimal128 and constant bounds. Equal readings return the lower bound with its BSON type. [Examples](../aggregation-operations/aggregation-pipeline-and-commands.md#normalize-values-with-minmaxscaler) |
 | `$minN`                   | ✅     | Returns the smallest values in BSON order and skips nulls. Emits retained ties in input order. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |
 | `$minute`                 | ✅     | Supported |
@@ -4119,7 +4119,7 @@ numeric readings.
 | `$subtract` (arithmetic)  | ✅     | Subtracts the second number from the first, returning Decimal128 if either operand is Decimal128. Integer overflow promotes the result to double. |
 | `$subtract` (date)        | ✅     | Subtracts two dates to return an int64 millisecond difference, which wraps if out of range. Subtracting a rounded millisecond offset returns a date or raises an overflow error. Decimal128 offsets round ties to even. |
 | `$sum` (accumulator)      | ✅     | Sums numeric operands with compensation for double inputs. Nonnumeric operands, including arrays, are ignored. Returns Decimal128 when any numeric operand is Decimal128. |
-| `$sum` (operator)         | ✅     | Sums numeric operands with compensation for double inputs. A single operand that evaluates to an array contributes its numeric elements. Returns Decimal128 when any numeric operand is Decimal128. |
+| `$sum` (operator)         | ✅     | Groups constants after field references. Sums numeric operands with compensation for double inputs. A single operand that evaluates to an array contributes its numeric elements. Returns Decimal128 when any numeric operand is Decimal128. |
 | `$switch`                 | ✅     | Supported |
 | `$tan`                    | ✅     | Computes tangent in radians. Infinite arguments raise a domain error. Decimal128 inputs return Decimal128. See [Decimal128 angles](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-angles). |
 | `$tanh`                   | ✅     | Decimal128 inputs return Decimal128. See [hyperbolic rounding](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-hyperbolic-rounding). |

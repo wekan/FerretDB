@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Group constants after field references in multi-operand `$min`, `$max`
+  and `$sum` expressions. Flatten nested multi-operand calls to the same
+  operator while keeping single-operand array traversal. This fixes BSON
+  types on numeric ties and rounding in mixed floating-point sums.
+
 - Fold leading constants in `$add` and `$multiply` before reading documents.
   Keep later operands in order for floating-point arithmetic and date offsets.
 - Combine constants across nested calls to the same `$bitAnd`, `$bitOr` or

@@ -37,6 +37,22 @@ position and take the last value. Keys must be strings without embedded
 null bytes. Dots and leading dollar signs are literal parts of the key.
 An empty array produces `{}`. A null or missing input returns null.
 
+## Minimum, maximum and sum expressions
+
+In `$project`, multi-operand `$min`, `$max` and `$sum` expressions combine
+constants after field-dependent operands. Field references keep their
+relative order. When values compare equal, `$min` and `$max` keep the
+first value in that order. For example, if `score` is a BSON int equal
+to 3, `{ $min: [NumberLong("3"), "$score"] }` returns the BSON int.
+Grouping can also affect floating-point rounding in `$sum`.
+
+Nested multi-operand calls to the same operator are flattened. A call
+with one operand still traverses one array level. For a document with
+`scores: [5, 6]`, `{ $sum: [{ $sum: "$scores" }, 3] }` returns 14.
+Using `{ $sum: ["$scores", 3] }` returns 3 because a multi-operand
+sum ignores array values. These rules describe expressions. A `$group`
+accumulator processes its input across documents.
+
 ## Arithmetic and bitwise operands
 
 In a mixed expression, `$add` and `$multiply` combine two or more leading

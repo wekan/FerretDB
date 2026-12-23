@@ -2084,3 +2084,43 @@ func TestAggregateConcatFolding(t *testing.T) {
 		}
 	}
 }
+
+// TestAggregateSummaryFolding distinguishes multi-operand summaries from
+// single-operand expressions that traverse one level of an array.
+func TestAggregateSummaryFolding(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"v": 3, "l": int64(3), "a": bson.A{5, 6}, "b": bson.A{bson.A{5, 6}, bson.A{1, 2}}, "h": 1e20, "neg": -1e20, "one": 1})
+	require.NoError(t, err)
+	for _, op := range []string{"$min", "$max", "$sum"} {
+		nested := func(args ...any) bson.M { return bson.M{op: args} }
+		for _, tc := range []struct {
+			name                  string
+			args                  bson.A
+			minimum, maximum, sum any
+		}{
+			{"ConstantTie", bson.A{int64(3), "$v"}, int32(3), int32(3), int64(6)},
+			{"NestedTie", bson.A{nested(int64(3), "$v"), "$l"}, int32(3), int32(3), int64(9)},
+			{"DynamicTie", bson.A{"$l", "$v"}, int64(3), int64(3), int64(6)},
+			{"ArrayChild", bson.A{nested("$a"), "$v"}, int32(3), int32(6), int32(14)},
+			{"Shorthand", bson.A{bson.M{op: "$a"}, "$v"}, int32(3), int32(6), int32(14)},
+			{"ArrayParent", bson.A{nested("$a", nil)}, int32(5), int32(6), int32(0)},
+			{"TwoLevels", bson.A{nested("$b")}, int32(1), int32(6), int32(0)},
+			{"WholeArrays", bson.A{nested("$b"), nil}, bson.A{int32(1), int32(2)}, bson.A{int32(5), int32(6)}, int32(0)},
+			{"ArrayConstants", bson.A{"$v", bson.A{1, 2}, bson.A{3, 4}}, int32(3), bson.A{int32(3), int32(4)}, int32(3)},
+			{"GroupConstants", bson.A{"$h", 1, -1e20}, -1e20, 1e20, 0.0},
+			{"MoveConstant", bson.A{"$h", 1, "$neg"}, -1e20, 1e20, 1.0},
+			{"Flatten", bson.A{nested("$h", 1), "$neg"}, -1e20, 1e20, 1.0},
+			{"KeepFieldOrder", bson.A{"$h", "$one", "$neg"}, -1e20, 1e20, 0.0},
+		} {
+			t.Run(op+"/"+tc.name, func(t *testing.T) {
+				cur, err := c.Aggregate(ctx, bson.A{bson.M{"$project": bson.M{"_id": 0, "answer": bson.M{op: tc.args}}}})
+				require.NoError(t, err)
+				var rows []bson.M
+				require.NoError(t, cur.All(ctx, &rows))
+				want := map[string]any{"$min": tc.minimum, "$max": tc.maximum, "$sum": tc.sum}[op]
+				require.Equal(t, []bson.M{{"answer": want}}, rows)
+			})
+		}
+	}
+}
