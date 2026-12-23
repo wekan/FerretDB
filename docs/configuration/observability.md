@@ -462,9 +462,9 @@ Overlapping alternatives on the same index count a matching entry once.
 SQLite can decode entire documents for this accounting even when the
 projection needs fewer fields.
 
-This also applies to indexed aggregation and write inputs. If multiple
-indexes could serve the same branch or a branch lacks usable bounds,
-the profiler omits the union count. The optimizer can choose a collection
+This also applies to indexed aggregation and write inputs. When the
+plan leaves a branch ambiguous or lacks usable bounds, the profiler
+omits the union count. The optimizer can choose a collection
 scan instead, which reports zero keys.
 
 Supported scans include an unfiltered index traversal, explicit `min`
@@ -713,6 +713,18 @@ its `getMore` operations gives four. Repeated probes of the same bucket
 on one index count a document once. Compound hashed indexes require
 equality or membership bounds on every preceding field. FerretDB checks
 those fields against the same branch as the hash operand.
+
+An ordinary index on `tenant` and a compound index on
+`{ tenant: 1, v: "hashed" }` share a prefix. In a union of
+`{ tenant: "west", v: 7.1 }` and `{ tenant: "east" }`, only the west
+branch probes a hash bucket. MySQL and MariaDB can use a single range
+scan on the compound index for both branches. A matching entry on that
+index counts once even if the branches overlap.
+
+The shared SQL planner records the predicates used for each union scan.
+For example, adding `active: true` to both branches leaves the count
+unchanged when the handler checks `active` after reading the candidates.
+This behavior is covered on Turso and DuckDB.
 
 FerretDB counts index hits before it applies `$expr`, `$jsonSchema`
 or `$where` conditions in the handler. For secondary index bounds and

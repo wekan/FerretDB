@@ -153,6 +153,17 @@ func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...
 					paths = append(paths, info)
 				}
 				access, _ := row.Get("type")
+				// MySQL can serve the entire union with one compound hash
+				// index when an ordinary arm only needs its leading fields.
+				if rows.Len() == 1 && access == "range" && len(query.unionIndexes) > 1 && len(info.Key) > 1 {
+					for _, key := range info.Key {
+						if key.Hashed {
+							stats.UnionIndexes = []backends.IndexInfo{info}
+							stats.UnionFilters = []*types.Document{params.Filter}
+							break
+						}
+					}
+				}
 				equality := access == "const" || access == "ref" || access == "eq_ref" || query.hashEquality && (access == "range" || access == "ref_or_null" || access == "index")
 				matchingIndex := info.Name == backends.DefaultIndexName || query.hashEquality && query.hashedIndex.Index == physical
 				// Repeated predicates share one hash plan for the original filter.

@@ -449,6 +449,22 @@ func TestProfileFindKeysHashUnion(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, tc.want, n)
 	}
+	// A single compound path can also answer the leading key alone.
+	mixed := doc("$or", arr(doc("tenant", "west"), doc("tenant", "west", "meta.v", 7.1), doc("tenant", "east", "meta.v", 9.1)))
+	single := HashUnionKeyCounter(mixed, idx, nil)
+	require.NotNil(t, single)
+	for _, tc := range []struct {
+		tenant string
+		v      float64
+		want   int
+	}{
+		{"west", 7.8, 1}, {"west", 2.0, 1}, {"east", 7.8, 0}, {"east", 9.9, 1},
+	} {
+		n, err := single(t.Context(), doc("tenant", tc.tenant, "meta", doc("v", tc.v)))
+		require.NoError(t, err)
+		require.Equal(t, tc.want, n)
+	}
+	require.Nil(t, HashUnionKeyCounter(doc("tenant", doc("$eq", "west", "$ne", "east")), idx, nil))
 	require.Nil(t, HashUnionKeyCounter(filter, idx, []string{"meta"}))
 	require.Nil(t, HashUnionKeyCounter(doc("meta.v", 7.1), idx, nil))
 	require.Nil(t, HashUnionKeyCounter(doc("tenant", "west", "meta.v", doc("$gt", 7.1)), idx, nil))

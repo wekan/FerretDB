@@ -201,12 +201,12 @@ func indexHintMatches(hint any, index backends.IndexInfo) bool {
 // Project a necessary condition for each component independently. A
 // disjunction can admit extra combinations, so retain the original BSON
 // filter for branch correlation and collision checks in the handler.
-func hashCandidatePrefix(index backends.IndexInfo, filter *types.Document) (*types.Document, bool) {
+func hashCandidateFilter(index backends.IndexInfo, filter *types.Document) *types.Document {
 	projected := types.MakeDocument(len(index.Key))
 	for _, key := range index.Key {
 		values := backends.HashedEqualityValues(filter, key.Field)
 		if len(values) == 0 {
-			return nil, false
+			return nil
 		}
 		members := must.NotFail(types.NewArray(values...))
 		projected.Set(key.Field, must.NotFail(types.NewDocument("$in", members)))
@@ -214,6 +214,11 @@ func hashCandidatePrefix(index backends.IndexInfo, filter *types.Document) (*typ
 			break
 		}
 	}
+	return projected
+}
+
+func hashCandidatePrefix(index backends.IndexInfo, filter *types.Document) (*types.Document, bool) {
+	projected := hashCandidateFilter(index, filter)
 	lookup := backends.QueryParams{Filter: projected}
 	return lookup.HashedLookupPrefix(index)
 }
@@ -646,6 +651,33 @@ func planHashUnion(indexes []backends.IndexInfo, filter *types.Document) []hashB
 		return nil
 	}
 	return result
+}
+
+// describeHashUnion records the actual candidate predicates, excluding
+// residual conditions that only run after the union has produced rows.
+func describeHashUnion(stats *backends.QueryPlanStats, union []hashBranch) {
+	groups := map[string]*types.Array{}
+	for _, branch := range union {
+		name := branch.index.Name
+		if groups[name] == nil {
+			stats.IndexesUsed = append(stats.IndexesUsed, name)
+			stats.AddIndex(branch.index)
+			stats.UnionIndexes = append(stats.UnionIndexes, branch.index)
+			groups[name] = types.MakeArray(1)
+		}
+		bounds := branch.rangeFilter
+		switch {
+		case len(branch.ordinary) > 0:
+			terms := must.NotFail(types.NewArray(branch.ordinary...))
+			bounds = must.NotFail(types.NewDocument(branch.index.Key[0].Field, must.NotFail(types.NewDocument("$in", terms))))
+		case branch.filter != nil:
+			bounds = hashCandidateFilter(branch.index, branch.filter)
+		}
+		groups[name].Append(bounds)
+	}
+	for _, idx := range stats.UnionIndexes {
+		stats.UnionFilters = append(stats.UnionFilters, must.NotFail(types.NewDocument("$or", groups[idx.Name])))
+	}
 }
 
 // Reuse the catalog guards for every arm so concurrent index drops

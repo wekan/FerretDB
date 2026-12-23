@@ -1356,6 +1356,14 @@ func ProfileUnionFilters(filter *types.Document, indexes []backends.IndexInfo) [
 			if !matches {
 				continue
 			}
+			// An automatic hash lookup needs the hashed component as well
+			// as all leading fields. A shorter ordinary prefix cannot probe it.
+			if slices.ContainsFunc(index.Key, func(k backends.IndexKeyPair) bool { return k.Hashed }) {
+				params := backends.QueryParams{Filter: normalized}
+				if _, ok := params.HashedLookupPrefix(index); !ok {
+					continue
+				}
+			}
 			if selected != -1 {
 				return nil
 			}
@@ -1398,6 +1406,7 @@ func HashUnionKeyCounter(filter *types.Document, index *backends.IndexInfo, deco
 		return nil
 	}
 	path := strings.Split(field, ".")
+	var prefixOnly []*types.Document
 	buckets := make(map[int64][]*types.Document)
 	budget := profileExpansionLimit
 	alternatives := profileAlternatives(filter, &budget)
@@ -1408,7 +1417,23 @@ func HashUnionKeyCounter(filter *types.Document, index *backends.IndexInfo, deco
 		params := backends.QueryParams{Filter: branch}
 		prefix, ok := params.HashedLookupPrefix(*index)
 		if !ok {
-			return nil
+			// A single compound index may also serve an ordinary
+			// equality or membership scan on its leading fields.
+			leading := types.MakeDocument(branch.Len())
+			if !collectProfileBounds(branch, leading) || leading.Len() == 0 || leading.Len() >= len(index.Key) {
+				return nil
+			}
+			for _, key := range index.Key[:leading.Len()] {
+				operand, _ := leading.Get(key.Field)
+				if spec, ok := operand.(*types.Document); ok && (spec.Len() != 1 || !spec.Has("$eq") && !spec.Has("$in")) {
+					return nil
+				}
+				if key.Hashed || len(backends.HashedEqualityValues(leading, key.Field)) == 0 {
+					return nil
+				}
+			}
+			prefixOnly = append(prefixOnly, leading)
+			continue
 		}
 		hashes := backends.ScalarEqualityHashes(backends.HashedEqualityValues(branch, field))
 		if len(hashes) == 0 {
@@ -1426,6 +1451,15 @@ func HashUnionKeyCounter(filter *types.Document, index *backends.IndexInfo, deco
 	return func(ctx context.Context, doc *types.Document) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return 0, err
+		}
+		for _, prefix := range prefixOnly {
+			match, err := FilterDocumentContext(ctx, doc, prefix)
+			if err != nil {
+				return 0, err
+			}
+			if match {
+				return 1, nil
+			}
 		}
 		value, err := backends.HashedIndexPathValue(doc, path)
 		if err != nil {

@@ -3208,3 +3208,43 @@ func TestProfilerMixedUnionKeys(t *testing.T) {
 	}
 	require.EqualValues(t, 4, total, "%v", rows)
 }
+
+// TestProfilerUnionPrefix uses two indexes starting with the same field.
+// The hash scan visits both west rows before checking the collision.
+func TestProfilerUnionPrefix(t *testing.T) {
+	if !setup.IsSQLStore(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLite(t) {
+		t.Skip("requires hash union plans")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	docs := []any{bson.M{"tenant": "west", "v": 7.1}, bson.M{"tenant": "west", "v": 7.9}, bson.M{"tenant": "east", "v": 7.1}, bson.M{"tenant": "other", "v": 7.1}}
+	for i := 0; i < 1024; i++ {
+		docs = append(docs, bson.M{"tenant": "west", "v": i + 100})
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	for _, key := range []bson.D{{{"tenant", 1}, {"v", "hashed"}}, {{"tenant", 1}}} {
+		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key})
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	filter := bson.M{"$or": bson.A{bson.M{"tenant": "west", "v": 7.1}, bson.M{"tenant": "east"}}}
+	if setup.IsSQLStore(t) {
+		// Both arms have a residual condition. The shared SQL planner
+		// knows which predicates were used to read candidates.
+		filter = bson.M{"$or": bson.A{bson.M{"tenant": "west", "v": 7.1, "active": true}, bson.M{"tenant": "east", "active": true}}}
+	}
+	cur, err := c.Find(ctx, filter)
+	require.NoError(t, err)
+	var got []bson.M
+	require.NoError(t, cur.All(ctx, &got))
+	if setup.IsSQLStore(t) {
+		require.Empty(t, got)
+	} else {
+		require.Len(t, got, 2)
+	}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	var row bson.M
+	require.NoError(t, db.Collection("system.profile").FindOne(ctx, bson.M{"op": "query"}).Decode(&row))
+	require.EqualValues(t, 3, row["keysExamined"], "%v", row)
+}

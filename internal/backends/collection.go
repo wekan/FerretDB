@@ -142,6 +142,9 @@ type QueryPlanStats struct {
 	SingleIndex *IndexInfo
 	// UnionIndexes retains distinct access paths only for a confirmed index union.
 	UnionIndexes []IndexInfo
+	// UnionFilters gives the corresponding logical bounds when the planner
+	// knows which predicates each access path consumed.
+	UnionFilters []*types.Document
 	// LookupFilter excludes conditions proven to run after the index read.
 	LookupFilter *types.Document
 	// KeyPerCandidate marks a confirmed lookup where every logical key hit

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Count keys for unions that share a leading field between ordinary and
+  compound hashed indexes. Handle a single MySQL or MariaDB range scan
+  serving both branches. Shared SQL uses the selected bounds for each
+  branch before the handler applies remaining filters.
+
 - Count mixed hashed and ordinary index unions in `keysExamined` across
   cursor batches. Include hash collisions, check compound prefixes and
   count repeated hits in one bucket once per document. Tested on SQLite,

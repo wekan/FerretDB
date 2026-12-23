@@ -211,8 +211,11 @@ func profilePlanCounter(p *common.FindParams, plan *backends.QueryPlanStats) fun
 	if len(plan.UnionIndexes) == 0 {
 		return profileKeyCounter(p, plan.SingleIndex, plan.DecodedFields)
 	}
-	filters := common.ProfileUnionFilters(p.Filter, plan.UnionIndexes)
+	filters := plan.UnionFilters
 	if filters == nil {
+		filters = common.ProfileUnionFilters(p.Filter, plan.UnionIndexes)
+	}
+	if len(filters) != len(plan.UnionIndexes) {
 		return nil
 	}
 	var counts []func(context.Context, *types.Document) (int, error)
@@ -275,7 +278,7 @@ func (s *profiledSource) Next() (struct{}, *types.Document, error) {
 	key, doc, err := s.DocumentsIterator.Next()
 	if p := s.plan; p != nil {
 		s.plan = nil
-		if (p.SingleIndex != nil || len(p.UnionIndexes) > 1) && p.Summary != "" && !s.qp.OnlyRecordIDs && s.qp.DistinctField == "" {
+		if (p.SingleIndex != nil || len(p.UnionIndexes) > 0) && p.Summary != "" && !s.qp.OnlyRecordIDs && s.qp.DistinctField == "" {
 			params := &common.FindParams{Filter: s.qp.Filter, Min: s.qp.Min, Max: s.qp.Max}
 			if p.LookupFilter != nil {
 				params.Filter = p.LookupFilter
