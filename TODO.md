@@ -27,7 +27,8 @@ newest push, and the platforms each test image publishes from its registry.
   expressions, including Extended JSON and digest operand ordering.
   Constant string search and substring expressions fold before reading
   documents. Trim operators parse options in BSON order and fold input
-  before characters. Hashed index key expressions defer operand evaluation. Verify
+  before characters. Hashed index key and vector similarity expressions defer
+  operand evaluation until a document reaches the expression. Verify
   folding and error timing for remaining operators beyond the covered
   multi-input `$ifNull`, both forms of `$cond`, `$switch` branch validation and
   no-match errors, `$let` initializer and declaration validation,

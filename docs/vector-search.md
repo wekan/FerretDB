@@ -210,9 +210,18 @@ See the [pgvector index documentation](https://github.com/pgvector/pgvector#hnsw
 ### Comparing vector pairs in aggregation
 
 Use `$similarityCosine`, `$similarityDotProduct`, or `$similarityEuclidean`
-to compare two expressions directly. They accept equal-length numeric arrays
-and BSON vectors up to 4,096 dimensions. A missing or null operand returns
-`null`.
+to compare equal-length arrays or BSON vectors directly. Array elements
+can be numbers (including Decimal128) or booleans. For example,
+`{ $similarityDotProduct: [[true, false], [2, 3]] }` returns 2 because
+`true` contributes 1 and `false` contributes 0. Direct comparisons can
+exceed 4,096 dimensions. Search index and query limits still apply to
+`$vectorSearch`.
+
+FerretDB validates the expression syntax when parsing the pipeline. It
+evaluates both operands for each input document, then returns `null` if
+either operand is missing or null. Otherwise it checks the vector lengths
+before checking elements in the first and then the second vector. An empty
+input stream skips these runtime checks.
 
 ```javascript
 db.items.aggregate([

@@ -744,3 +744,74 @@ func TestVectorLocaleCollation(t *testing.T) {
 		require.Equal(t, expected[:1], run(search, project))
 	}
 }
+
+func TestAggregateVectorSimilarityOperands(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	decimal, err := primitive.ParseDecimal128("2.5")
+	require.NoError(t, err)
+	run := func(name string, arg any, empty bool) ([]bson.M, error) {
+		id := 1
+		if empty {
+			id = 2
+		}
+		cur, err := c.Aggregate(ctx, mongo.Pipeline{
+			bson.D{{"$match", bson.M{"_id": id}}},
+			bson.D{{"$project", bson.M{"_id": 0, "v": bson.M{name: arg}}}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		var rows []bson.M
+		err = cur.All(ctx, &rows)
+		return rows, err
+	}
+	long := bson.A{}
+	for range 4097 {
+		long = append(long, true)
+	}
+	for _, tc := range []struct {
+		name      string
+		arg, want any
+	}{
+		{"$similarityCosine", bson.A{bson.A{true, false}, bson.A{false, true}}, 0.0},
+		{"$similarityEuclidean", bson.A{bson.A{decimal, false}, bson.A{true, 0}}, 1.5},
+		{"$similarityDotProduct", bson.A{long, long}, 4097.0},
+		{"$similarityDotProduct", bson.M{"vectors": bson.A{bson.A{true}, bson.A{decimal}}, "score": true}, 1.75},
+		{"$similarityCosine", bson.A{bson.A{}, bson.A{}}, 0.0},
+		{"$similarityCosine", bson.A{1, nil}, nil},
+	} {
+		rows, err := run(tc.name, tc.arg, false)
+		require.NoError(t, err)
+		require.Equal(t, []bson.M{{"v": tc.want}}, rows)
+	}
+	for _, tc := range []struct {
+		arg     any
+		code    int32
+		runtime bool
+	}{
+		{bson.A{1, bson.A{1}}, 10413200, true},
+		{bson.A{bson.A{"bad"}, bson.A{1, 2}}, 10413202, true},
+		{bson.A{bson.A{nil}, bson.A{1}}, 10413203, true},
+		{bson.A{bson.A{1}, bson.A{"bad"}}, 10413204, true},
+		{bson.A{nil, bson.M{"$divide": bson.A{1, 0}}}, 2, true},
+		{bson.M{"vectors": 1}, 10413205, false},
+		{bson.M{"score": 1}, 10413206, false},
+		{bson.M{"other": 1}, 10413207, false},
+		{1, 10413208, false},
+		{bson.A{bson.A{1}}, 10413209, false},
+	} {
+		for _, empty := range []bool{false, true} {
+			_, err := run("$similarityDotProduct", tc.arg, empty)
+			if empty && tc.runtime {
+				require.NoError(t, err)
+				continue
+			}
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce)
+			require.Equal(t, tc.code, ce.Code)
+		}
+	}
+}

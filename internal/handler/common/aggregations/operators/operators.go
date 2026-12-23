@@ -187,7 +187,7 @@ func newOperatorContext(ctx context.Context, doc *types.Document) (Operator, err
 		return parseSetField(operator, expr, validate)
 	case "$switch":
 		return parseSwitch(expr, validate)
-	case "$literal", "$const", "$rand", "$createObjectId", "$sigmoid", "$median", "$percentile", "$top", "$bottom", "$topN", "$bottomN":
+	case "$similarityCosine", "$similarityDotProduct", "$similarityEuclidean", "$literal", "$const", "$rand", "$createObjectId", "$sigmoid", "$median", "$percentile", "$top", "$bottom", "$topN", "$bottomN":
 		return newOperator(expr)
 	}
 

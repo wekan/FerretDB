@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support booleans, Decimal128 components and more than 4,096 dimensions
+  in `$similarityCosine`, `$similarityDotProduct` and `$similarityEuclidean`.
+  Match MongoDB 9 argument validation and defer operand evaluation until
+  a document reaches the expression.
+
 - Support dotted `$fill` outputs through nested objects and arrays. Check
   conflicting paths separately for method and value outputs. Apply window
   partition ordering, collation and array key validation to fill methods.

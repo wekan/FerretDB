@@ -164,7 +164,7 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 		value = must.NotFail(types.NewDocument(name, ordered))
 	}
 	switch name {
-	case "$function", "$getField", "$setField", "$unsetField", "$toHashedIndexKey":
+	case "$similarityCosine", "$similarityDotProduct", "$similarityEuclidean", "$function", "$getField", "$setField", "$unsetField", "$toHashedIndexKey":
 		// MongoDB parses these operands without optimizing them, so an
 		// unused value or an expression on an empty input cannot fail at runtime.
 		return value, false, validateUnfoldedExpression(ctx, value)

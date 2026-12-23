@@ -23,6 +23,8 @@ package operators
 
 import (
 	"context"
+	"encoding/binary"
+
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -39,33 +41,35 @@ type similarity struct {
 func newSimilarity(name string, calculate func([]float64, []float64) float64, normalize func(float64) float64) newOperatorFunc {
 	return func(args ...any) (Operator, error) {
 		var score bool
-		if len(args) == 1 {
-			if spec, ok := args[0].(*types.Document); ok {
-				for _, key := range spec.Keys() {
-					if key != "vectors" && key != "score" {
-						return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
-							"Unknown similarity expression option: "+key, name)
+		var vectors *types.Array
+		switch spec := args[0].(type) {
+		case *types.Array:
+			vectors = spec
+		case *types.Document:
+			for _, key := range spec.Keys() {
+				value := must.NotFail(spec.Get(key))
+				switch key {
+				case "vectors":
+					var ok bool
+					if vectors, ok = value.(*types.Array); !ok {
+						return nil, handlererrors.NewCommandErrorMsgWithArgument(10413205, "vectors must be an array of expressions", name)
 					}
-				}
-				value, _ := spec.Get("vectors")
-				vectors, ok := value.(*types.Array)
-				if !ok || vectors.Len() != 2 {
-					return nil, newOperatorError(ErrArgsInvalidLen, name, name+" expects two vector expressions")
-				}
-				if spec.Has("score") {
-					value, _ := spec.Get("score")
-					score, ok = value.(bool)
-					if !ok {
-						return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch, "score must be a boolean", name)
+				case "score":
+					var ok bool
+					if score, ok = value.(bool); !ok {
+						return nil, handlererrors.NewCommandErrorMsgWithArgument(10413206, "score must be a boolean", name)
 					}
+				default:
+					return nil, handlererrors.NewCommandErrorMsgWithArgument(10413207, "Unknown similarity expression option: "+key, name)
 				}
-				args = []any{must.NotFail(vectors.Get(0)), must.NotFail(vectors.Get(1))}
 			}
+		default:
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(10413208, "Expected an object or array", name)
 		}
-		if len(args) != 2 {
-			return nil, newOperatorError(ErrArgsInvalidLen, name, name+" expects two vector expressions")
+		if vectors == nil || vectors.Len() != 2 {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(10413209, name+" requires exactly two vectors", name)
 		}
-		op := &similarity{name: name, first: args[0], second: args[1], calculate: calculate}
+		op := &similarity{name: name, first: must.NotFail(vectors.Get(0)), second: must.NotFail(vectors.Get(1)), calculate: calculate}
 		if score {
 			op.normalize = normalize
 		}
@@ -82,20 +86,31 @@ func (o *similarity) processWithContext(ctx context.Context, doc *types.Document
 	if err != nil {
 		return nil, err
 	}
-	if isNullValue(a) {
-		return types.Null, nil
-	}
 	b, err := EvaluateExpressionContext(ctx, o.second, doc)
 	if err != nil {
 		return nil, err
 	}
-	if isNullValue(b) {
+	if isNullValue(a) || isNullValue(b) {
 		return types.Null, nil
 	}
-	first, second := vector.Decode(a), vector.Decode(b)
-	if first == nil || second == nil || len(first) != len(second) {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
-			"Arguments must be equal-length finite numeric arrays or BSON vectors with at most 4096 dimensions", o.name)
+	left, err := o.sequence(a)
+	if err != nil {
+		return nil, err
+	}
+	right, err := o.sequence(b)
+	if err != nil {
+		return nil, err
+	}
+	if left.Len() != right.Len() {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(10413202, "Vectors must have the same size", o.name)
+	}
+	first, err := o.components(ctx, left, 10413203, "first")
+	if err != nil {
+		return nil, err
+	}
+	second, err := o.components(ctx, right, 10413204, "second")
+	if err != nil {
+		return nil, err
 	}
 	result := o.calculate(first, second)
 	if o.normalize != nil {
@@ -106,3 +121,51 @@ func (o *similarity) processWithContext(ctx context.Context, doc *types.Document
 
 func normalizedDotScore(value float64) float64          { return (1 + value) / 2 }
 func normalizedEuclideanScore(distance float64) float64 { return 1 / (1 + distance) }
+
+// Similarity expressions operate on BSON values without a search index's
+// dimension or component restrictions. Check sizes before decoding elements.
+type similaritySequence interface{ Len() int }
+
+func (o *similarity) sequence(value any) (similaritySequence, error) {
+	switch v := value.(type) {
+	case *types.Array:
+		return v, nil
+	case types.Binary:
+		if v.Subtype == types.BinaryVector {
+			view, err := vector.ParseBinary(v.B)
+			if err != nil {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(err.Code), err.Error(), o.name)
+			}
+			return view, nil
+		}
+	}
+	return nil, handlererrors.NewCommandErrorMsgWithArgument(10413200, "Expected an array or BSON vector", o.name)
+}
+
+func (o *similarity) components(ctx context.Context, seq similaritySequence, code handlererrors.ErrorCode, position string) ([]float64, error) {
+	result := make([]float64, seq.Len())
+	for i := range result {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var value any
+		switch v := seq.(type) {
+		case *types.Array:
+			value = must.NotFail(v.Get(i))
+		case vector.BinaryView:
+			value = v.At(i, binary.LittleEndian)
+		}
+		if flag, ok := value.(bool); ok {
+			if flag {
+				result[i] = 1
+			}
+			continue
+		}
+		n, ok := PercentileNumericValue(value)
+		if !ok {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(code, "All elements in the "+position+" argument must be numeric or boolean", o.name)
+		}
+		result[i] = n
+	}
+	return result, nil
+}
