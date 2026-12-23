@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support Decimal128 start and length arguments in `$substr`, `$substrBytes`
+  and `$substrCP`. Byte bounds round to the nearest integer with ties to
+  even. Code-point bounds require exact nonnegative 32-bit integers.
+
 - Accept exact whole Decimal128 start and end bounds in `$indexOfArray`,
   `$indexOfBytes` and `$indexOfCP`. Preserve fractional precision when
   rejecting invalid bounds and format nested validation errors like

@@ -61,19 +61,25 @@ func decimalArithmetic(op decimalOperation, first, second any) (types.Decimal128
 }
 
 func roundedDecimalMilliseconds(value types.Decimal128) (int64, error) {
-	operand, err := DecimalOperand(value)
-	if err != nil || operand.Form != apd.Finite {
-		return 0, handlererrors.NewCommandErrorMsg(15, "date overflow")
-	}
-	var rounded apd.Decimal
-	if _, err := decimalContext.RoundToIntegralValue(&rounded, operand); err != nil {
-		return 0, handlererrors.NewCommandErrorMsg(15, "date overflow")
-	}
-	n, err := rounded.Int64()
-	if err != nil {
+	n, ok := roundedDecimalInt64(value)
+	if !ok {
 		return 0, handlererrors.NewCommandErrorMsg(15, "date overflow")
 	}
 	return n, nil
+}
+
+// roundedDecimalInt64 rounds ties to even without an intermediate double.
+func roundedDecimalInt64(value types.Decimal128) (int64, bool) {
+	operand, err := DecimalOperand(value)
+	if err != nil || operand.Form != apd.Finite {
+		return 0, false
+	}
+	var rounded apd.Decimal
+	if _, err := decimalContext.RoundToIntegralValue(&rounded, operand); err != nil {
+		return 0, false
+	}
+	n, err := rounded.Int64()
+	return n, err == nil
 }
 
 // quantizeDecimal changes the decimal exponent while preserving the sign of

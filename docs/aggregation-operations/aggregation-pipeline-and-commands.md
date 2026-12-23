@@ -272,6 +272,25 @@ value. A computed field assigned that result is omitted. `$ifNull` skips
 missing and null inputs, and its final replacement expression can return
 a missing value of its own.
 
+## Decimal128 substring bounds
+
+`$substrBytes` and its alias `$substr` round Decimal128 start and length
+arguments to the nearest integer, choosing the even integer on a tie.
+They truncate doubles toward zero. For example, in mongosh,
+`{ $substrBytes: ["abcd", NumberDecimal("1.5"), 1] }` returns `"c"`,
+while a double start of `1.5` returns `"b"`. The resulting byte range
+must still respect UTF-8 boundaries.
+
+`$substrCP` counts Unicode code points and requires exact nonnegative
+32-bit integers. For example, `{ $substrCP: ["éa", NumberDecimal("1.00"), 1] }`
+returns `"a"`. Fractional or out-of-range values raise 34451 for the
+start and 34453 for the length.
+
+For nonfinite Decimal128 byte bounds or values that round outside the
+signed 64-bit range, FerretDB follows MongoDB 8.0. A start raises 50752
+and a length selects the rest of the string. MongoDB 9.0.9 raises 31109
+for either argument.
+
 ## Legacy Symbols in string expressions
 
 `$toUpper`, `$toLower`, `$strcasecmp`, `$substrBytes` and `$substrCP`

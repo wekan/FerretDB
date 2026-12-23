@@ -461,7 +461,12 @@ func TestAggregateCodePointMalformedUTF8(t *testing.T) {
 func TestAggregateSubstringArguments(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
-	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"start", 1}, {"text", "éa"}})
+	dec := func(text string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(text)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"start", 1}, {"text", "éa"}, {"offset", dec("1.00")}, {"size", dec("1.5")}})
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
@@ -470,6 +475,25 @@ func TestAggregateSubstringArguments(t *testing.T) {
 		want           any
 		code           int32
 	}{
+		{"decimalCPField", "$substrCP", bson.A{"$text", "$offset", dec("1.0")}, "a", 0},
+		{"decimalCPZero", "$substrCP", bson.A{"éa", dec("-0.00"), dec("1.00")}, "é", 0},
+		{"decimalCPFraction", "$substrCP", bson.A{"abc", dec("1.00000000000000000001"), 1}, nil, 34451},
+		{"decimalCPLength", "$substrCP", bson.A{"abc", 0, "$size"}, nil, 34453},
+		{"decimalCPWide", "$substrCP", bson.A{"abc", 0, dec("2147483648")}, nil, 34453},
+		{"decimalCPMax", "$substrCP", bson.A{"abc", 0, dec("2147483647")}, "abc", 0},
+		{"decimalCPNegative", "$substrCP", bson.A{"abc", dec("-1.0"), 1}, nil, 34455},
+		{"decimalCPNaN", "$substrCP", bson.A{"abc", dec("NaN"), 1}, nil, 34451},
+		{"decimalByteTieUp", "$substrBytes", bson.A{"abcd", "$size", "$size"}, "cd", 0},
+		{"decimalByteTieDown", "$substr", bson.A{"abcd", dec("2.5"), dec("0.5")}, "", 0},
+		{"decimalByteAboveTie", "$substrBytes", bson.A{"abcd", dec("2.50000000000000000001"), 1}, "d", 0},
+		{"decimalByteBelowTie", "$substrBytes", bson.A{"abcd", dec("1.49999999999999999999"), 1}, "b", 0},
+		{"decimalByteNegativeZero", "$substrBytes", bson.A{"abc", dec("-0.5"), dec("-0.8")}, "abc", 0},
+		{"decimalByteNegative", "$substrBytes", bson.A{"abc", dec("-0.8"), 1}, nil, 50752},
+		{"decimalByteMax", "$substrBytes", bson.A{"abc", dec("9223372036854775807"), 1}, "", 0},
+		{"decimalByteOverflow", "$substrBytes", bson.A{"abc", dec("9223372036854775808"), 1}, nil, 50752},
+		{"decimalByteInfinity", "$substrBytes", bson.A{"abc", 1, dec("Infinity")}, "bc", 0},
+		{"decimalByteNaN", "$substrBytes", bson.A{"abc", dec("NaN"), 1}, nil, 50752},
+		{"decimalByteContinuation", "$substr", bson.A{"$text", dec("0.9"), 1}, nil, 28656},
 		{"byteNumberInput", "$substrBytes", bson.A{12345, 1, 2}, "23", 0},
 		{"codePointNumberInput", "$substrCP", bson.A{12345, "$start", 2}, "23", 0},
 		{"negativeInfinityInput", "$substrBytes", bson.A{math.Inf(-1), 0, 4}, "-inf", 0},

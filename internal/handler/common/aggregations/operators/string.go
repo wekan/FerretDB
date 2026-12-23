@@ -445,11 +445,11 @@ func (o *substr) processWithContext(ctx context.Context, doc *types.Document) (a
 		name string
 		code handlererrors.ErrorCode
 	}{{"starting index", 16034}, {"length", 16035}} {
-		if !numberValue(values[i+1]) {
+		if _, decimal := values[i+1].(types.Decimal128); !decimal && !numberValue(values[i+1]) {
 			return nil, substrBoundTypeError("$substrBytes", field.name, field.code, values[i+1])
 		}
 	}
-	start, err := coerceNumericLong(values[1])
+	start, err := substrByteBound(values[1])
 	if err != nil {
 		return nil, err
 	}
@@ -457,7 +457,7 @@ func (o *substr) processWithContext(ctx context.Context, doc *types.Document) (a
 		return nil, handlererrors.NewCommandErrorMsg(50752,
 			fmt.Sprintf("$substrBytes:  starting index must be non-negative (got: %d)", start))
 	}
-	length, err := coerceNumericLong(values[2])
+	length, err := substrByteBound(values[2])
 	if err != nil {
 		return nil, err
 	}
@@ -473,16 +473,29 @@ func substrBoundTypeError(operator, name string, code handlererrors.ErrorCode, v
 		fmt.Sprintf("%s: %s must be a numeric type (is BSON type %s)", operator, name, alias))
 }
 
+// substrByteBound follows MongoDB 8 decimal-to-long coercion. An invalid
+// conversion yields the minimum signed integer, treated as a negative bound.
+func substrByteBound(value any) (int64, error) {
+	if d, ok := value.(types.Decimal128); ok {
+		n, valid := roundedDecimalInt64(d)
+		if !valid {
+			return math.MinInt64, nil
+		}
+		return n, nil
+	}
+	return coerceNumericLong(value)
+}
+
 func substrCodePointBound(value any, name string, typeCode, rangeCode handlererrors.ErrorCode) (int64, error) {
-	if !numberValue(value) {
+	if _, decimal := value.(types.Decimal128); !decimal && !numberValue(value) {
 		return 0, substrBoundTypeError("$substrCP", name, typeCode, value)
 	}
-	n, err := handlerparams.GetWholeNumberParam(value)
-	if err != nil || n < math.MinInt32 || n > math.MaxInt32 {
+	n, ok := exactConvertInt32(value)
+	if !ok {
 		return 0, handlererrors.NewCommandErrorMsg(rangeCode,
 			fmt.Sprintf("$substrCP: %s cannot be represented as a 32-bit integral value: %s", name, expressionDiagnostic(value)))
 	}
-	return n, nil
+	return int64(n), nil
 }
 
 func substrBytes(s string, start, length int64) (string, error) {
