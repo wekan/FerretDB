@@ -38,11 +38,16 @@ type PercentileSpec struct {
 
 // ParsePercentileSpec parses the common $percentile and $median argument document.
 func ParsePercentileSpec(name string, value any) (*PercentileSpec, error) {
+	return ParsePercentileSpecContext(context.Background(), name, value)
+}
+
+// ParsePercentileSpecContext resolves constant probabilities with cancellation.
+func ParsePercentileSpecContext(ctx context.Context, name string, value any) (*PercentileSpec, error) {
 	spec, err := parsePercentileSpec(name, value)
 	if err != nil {
 		return nil, err
 	}
-	if err := spec.bindProbabilities(context.Background()); err != nil {
+	if err := spec.bindProbabilities(ctx); err != nil {
 		return nil, err
 	}
 	return spec, nil

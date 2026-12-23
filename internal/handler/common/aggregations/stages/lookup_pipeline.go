@@ -582,7 +582,7 @@ func BindStageExpressions(ctx context.Context, stage, vars *types.Document) (*ty
 
 type expressionBinder func(any) (any, error)
 
-func bindStageExpressions(ctx context.Context, stage *types.Document, bind expressionBinder, validateShiftDefault, foldConstants bool) (*types.Document, error) {
+func bindStageExpressions(ctx context.Context, stage *types.Document, bind expressionBinder, lookupScope, foldConstants bool) (*types.Document, error) {
 	name := stage.Command()
 	spec := must.NotFail(stage.Get(name))
 	var bound any
@@ -661,7 +661,7 @@ func bindStageExpressions(ctx context.Context, stage *types.Document, bind expre
 		if !ok {
 			return stage, nil
 		}
-		bound, err = bindPartitionedStage(ctx, fields, bind, name == "$fill", validateShiftDefault, foldConstants)
+		bound, err = bindPartitionedStage(ctx, fields, bind, name == "$fill", lookupScope, foldConstants)
 
 	default:
 		return stage, nil
@@ -746,7 +746,7 @@ func bindAccumulatorOperand(value any, bind expressionBinder) (any, error) {
 
 // bindPartitionedStage binds partition keys and output expressions while
 // preserving sort directions, fill methods, shift offsets, and window bounds.
-func bindPartitionedStage(ctx context.Context, fields *types.Document, bind expressionBinder, fill, validateShiftDefault, foldConstants bool) (*types.Document, error) {
+func bindPartitionedStage(ctx context.Context, fields *types.Document, bind expressionBinder, fill, lookupScope, foldConstants bool) (*types.Document, error) {
 	result := fields.DeepCopy()
 	output, _ := result.Get("output")
 	outputs, _ := output.(*types.Document)
@@ -789,6 +789,26 @@ func bindPartitionedStage(ctx context.Context, fields *types.Document, bind expr
 					}
 				}
 
+			case (operator == "$median" || operator == "$percentile") && !foldConstants:
+				config, _ := spec.Get(operator)
+				if percentile, ok := config.(*types.Document); ok {
+					if _, duplicate := percentile.DuplicateKey(); duplicate {
+						continue
+					}
+					keys := []string{"input"}
+					// Command constants can supply probabilities. Correlated
+					// variables depend on the outer row and cannot.
+					if operator == "$percentile" && !lookupScope {
+						keys = append(keys, "p")
+					}
+					if err := bindExpressionFields(percentile, bind, keys...); err != nil {
+						return nil, err
+					}
+				}
+			case (operator == "$addToSet" || operator == "$concatArrays" || operator == "$mergeObjects" || operator == "$setUnion") && !foldConstants:
+				if err := bindExpressionFields(spec, bind, operator); err != nil {
+					return nil, err
+				}
 			case operator == "$minMaxScaler" && !foldConstants:
 				config, _ := spec.Get(operator)
 				if scaler, ok := config.(*types.Document); ok {
@@ -823,7 +843,7 @@ func bindPartitionedStage(ctx context.Context, fields *types.Document, bind expr
 			case operator == "$shift":
 				config := must.NotFail(spec.Get(operator))
 				if shift, ok := config.(*types.Document); ok {
-					bound, err := bindShift(ctx, shift, bind, validateShiftDefault, foldConstants)
+					bound, err := bindShift(ctx, shift, bind, lookupScope, foldConstants)
 					if err != nil {
 						return nil, err
 					}

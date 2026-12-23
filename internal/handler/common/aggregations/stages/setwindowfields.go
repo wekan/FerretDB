@@ -226,6 +226,19 @@ func newSetWindowFields(ctx context.Context, stage *types.Document) (aggregation
 	return swf, nil
 }
 
+// prepareWindowOperand validates syntax and optimizes constant subexpressions
+// even when no documents reach the window.
+func prepareWindowOperand(ctx context.Context, operand any) (any, error) {
+	if err := operators.ValidateExpressionSyntax(ctx, operand); err != nil {
+		return nil, err
+	}
+	input, err := operators.FoldPipelineExpressionContext(ctx, operand)
+	if err != nil {
+		return nil, pipelineOptimizationError(err)
+	}
+	return input, nil
+}
+
 // parseWindowOutput parses a single output field specification.
 func parseWindowOutput(ctx context.Context, field string, v any, sortFields int) (*windowOutput, error) {
 	spec, ok := v.(*types.Document)
@@ -380,12 +393,9 @@ func parseWindowOutput(ctx context.Context, field string, v any, sortFields int)
 		if opName == "$linearFill" && sortFields != 1 {
 			return nil, handlererrors.NewCommandErrorMsg(605001, "$linearFill requires exactly one sort field")
 		}
-		if err := operators.ValidateExpressionSyntax(ctx, opValue); err != nil {
-			return nil, err
-		}
-		input, err := operators.FoldPipelineExpressionContext(ctx, opValue)
+		input, err := prepareWindowOperand(ctx, opValue)
 		if err != nil {
-			return nil, pipelineOptimizationError(err)
+			return nil, err
 		}
 		out.input = input
 
@@ -395,9 +405,12 @@ func parseWindowOutput(ctx context.Context, field string, v any, sortFields int)
 			return nil, err
 		}
 		out.window = window
-		out.input = opValue
+		out.input, err = prepareWindowOperand(ctx, opValue)
+		if err != nil {
+			return nil, err
+		}
 		if opName != "$mergeObjects" {
-			out.selection, err = accumulators.NewAccumulator("$setWindowFields", field, must.NotFail(types.NewDocument(opName, opValue)))
+			out.selection, err = accumulators.NewAccumulatorContext(ctx, "$setWindowFields", field, must.NotFail(types.NewDocument(opName, out.input)))
 			if err != nil {
 				return nil, err
 			}
@@ -420,13 +433,18 @@ func parseWindowOutput(ctx context.Context, field string, v any, sortFields int)
 			return nil, err
 		}
 		out.window = window
-		if window.removesRows() {
-			out.percentile, err = operators.ParsePercentileSpec(opName, opValue)
-		} else {
-			out.selection, err = accumulators.NewAccumulator("$setWindowFields", field, must.NotFail(types.NewDocument(opName, opValue)))
-		}
+		spec, err := operators.ParsePercentileSpecContext(ctx, opName, opValue)
 		if err != nil {
 			return nil, err
+		}
+		spec.Input, err = prepareWindowOperand(ctx, spec.Input)
+		if err != nil {
+			return nil, err
+		}
+		if window.removesRows() {
+			out.percentile = spec
+		} else {
+			out.selection = accumulators.NewPercentileAccumulator(spec)
 		}
 
 	case isRankSelection(opName):

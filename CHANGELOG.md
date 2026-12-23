@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Bind command and correlated lookup variables in window inputs for
+  `$median`, `$percentile`, `$addToSet`, `$concatArrays`, `$setUnion` and
+  `$mergeObjects`. Validate constant expressions on empty pipelines and
+  accept command-level probability arrays for percentile windows.
+
 - Support Decimal128 inputs and bounds in `$minMaxScaler` windows.
   Preserve the lower bound's BSON type for equal readings. Bind command
   and lookup variables, validate window bounds and report invalid

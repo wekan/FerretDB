@@ -3284,3 +3284,94 @@ func TestWindowFillInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowAccumulatorInputs(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.M{"_id": 1}, bson.M{"_id": 2}, bson.M{"_id": 3}})
+	require.NoError(t, err)
+	recent := !setup.IsMongoDB(t) || mongoVersionAtLeast(t, ctx, c, 9, 0)
+	stage := func(output bson.M) bson.M {
+		return bson.M{"$setWindowFields": bson.M{"sortBy": bson.M{"_id": 1}, "output": output}}
+	}
+	run := func(pipeline bson.A) ([]bson.M, error) {
+		cur, err := c.Aggregate(ctx, pipeline, options.Aggregate().SetLet(bson.M{"levels": bson.A{0, 0.5, 1}, "factor": 4}))
+		if err != nil {
+			return nil, err
+		}
+		var rows []bson.M
+		err = cur.All(ctx, &rows)
+		return rows, err
+	}
+	input := bson.M{"$multiply": bson.A{"$_id", "$$factor"}}
+	percentile := func(input, p any) bson.M {
+		return bson.M{"$percentile": bson.M{"input": input, "method": "approximate", "p": p}}
+	}
+	output := func(p any) bson.M {
+		out := bson.M{"median": bson.M{"$median": bson.M{"input": input, "method": "approximate"}}, "levels": percentile(input, p), "unique": bson.M{"$addToSet": input}}
+		sliding := percentile(input, p)
+		sliding["window"] = bson.M{"documents": bson.A{-1, 0}}
+		out["sliding"] = sliding
+		if recent {
+			out["combined"] = bson.M{"$concatArrays": bson.A{input}}
+			out["union"] = bson.M{"$setUnion": bson.A{input}}
+			out["merged"] = bson.M{"$mergeObjects": bson.M{"v": input}}
+		}
+		return out
+	}
+	check := func(row bson.M, n int32) {
+		t.Helper()
+		require.Equal(t, float64(2*n), row["median"])
+		require.Equal(t, bson.A{float64(n), float64(2 * n), float64(3 * n)}, row["levels"])
+		require.Equal(t, bson.A{float64(2 * n), float64(2 * n), float64(3 * n)}, row["sliding"])
+		require.ElementsMatch(t, bson.A{n, 2 * n, 3 * n}, row["unique"])
+		if recent {
+			require.Equal(t, bson.A{n, 2 * n, 3 * n}, row["combined"])
+			require.ElementsMatch(t, bson.A{n, 2 * n, 3 * n}, row["union"])
+			require.Equal(t, bson.M{"v": 3 * n}, row["merged"])
+		}
+	}
+	rows, err := run(bson.A{stage(output("$$levels")), bson.M{"$match": bson.M{"_id": 3}}})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	check(rows[0], 4)
+	lookup := func(p any) bson.M {
+		return bson.M{"$lookup": bson.M{"from": c.Name(), "as": "joined", "let": bson.M{"factor": "$_id", "local": bson.A{0, 1}}, "pipeline": bson.A{stage(output(p)), bson.M{"$match": bson.M{"_id": 3}}}}}
+	}
+	rows, err = run(bson.A{lookup(bson.A{0, 0.5, 1})})
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	for _, row := range rows {
+		joined := row["joined"].(bson.A)
+		require.Len(t, joined, 1)
+		check(joined[0].(bson.M), row["_id"].(int32))
+	}
+	_, err = run(bson.A{lookup("$$local")})
+	var ce mongo.CommandError
+	require.ErrorAs(t, err, &ce)
+	require.Equal(t, int32(7750300), ce.Code)
+	for _, tc := range []struct {
+		expr any
+		code int32
+	}{
+		{bson.M{"$divide": bson.A{1, 0}}, 2}, {bson.M{"$unknown": 1}, 168},
+	} {
+		for _, op := range []string{"$median", "$percentile", "$addToSet", "$concatArrays", "$setUnion", "$mergeObjects"} {
+			var arg any = tc.expr
+			switch op {
+			case "$median":
+				arg = bson.M{"input": arg, "method": "approximate"}
+			case "$percentile":
+				arg = bson.M{"input": arg, "method": "approximate", "p": bson.A{0.5}}
+			case "$addToSet":
+			default:
+				if !recent {
+					continue
+				}
+			}
+			_, err := run(bson.A{bson.M{"$match": bson.M{"_id": 0}}, stage(bson.M{"v": bson.M{op: arg}})})
+			require.ErrorAs(t, err, &ce, "%s", op)
+			require.Equal(t, tc.code, ce.Code, "%s %v", op, err)
+		}
+	}
+}

@@ -761,6 +761,34 @@ db.stations.aggregate([
 ])
 ```
 
+In `$setWindowFields`, a command-level `let` variable can supply a constant
+array of probabilities. This example computes the median and 95th percentile
+of latency in seconds over the last 20 readings for each station.
+
+```javascript
+db.readings.aggregate([
+  { $setWindowFields: {
+    partitionBy: "$station",
+    sortBy: { timestamp: 1 },
+    output: {
+      latencySeconds: {
+        $percentile: {
+          input: { $divide: ["$latencyMs", 1000] },
+          p: "$$levels",
+          method: "approximate"
+        },
+        window: { documents: [-19, "current"] }
+      }
+    }
+  } }
+], { let: { levels: [0.5, 0.95] } })
+```
+
+A correlated `$lookup` variable can supply the reading in `input`.
+Using it for `p` raises error 7750300 because probabilities must be constant.
+The window accumulators `$addToSet`, `$concatArrays`, `$setUnion` and
+`$mergeObjects` also accept command and lookup variables in their inputs.
+
 ### Distinct values and merged objects
 
 Use `$addToSet` in `$group` or `$setWindowFields` to collect unique values.

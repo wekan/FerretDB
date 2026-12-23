@@ -2889,7 +2889,8 @@ Nonempty `$let` expressions optimize binding initializers before the body, and
 initializers read the enclosing variable scope. In projections, `$percentile.p`
 must fold to a nonempty array of numbers between 0 and 1 before documents are
 read, including when a surrounding operator defers evaluation or drops the branch.
-The `input` for `$median` and `$percentile` is evaluated per document.
+Projection expressions evaluate `$median` and `$percentile` inputs per document.
+Window accumulators optimize constant inputs before reading documents.
 In projections, `$group` and `$setWindowFields`, both operators require
 `input` and `method: "approximate"`. Only `$percentile` accepts and requires
 `p`. A null input is valid, while a null method counts as missing.
@@ -2969,7 +2970,7 @@ numeric readings.
 | `$acosh`                  | ✅     | Computes the inverse hyperbolic cosine for inputs of at least 1. Decimal128 inputs return Decimal128. |
 | `$add` (arithmetic)       | ✅     | Adds numeric operands in order, promoting the running total to double when it encounters a double or overflows int64. A Decimal128 operand promotes the running total to Decimal128. |
 | `$add` (date)             | ✅     | Adds numeric millisecond offsets to one date. Fractional offsets round in evaluation order. Decimal128 offsets round ties to even. Duplicate dates or a date overflow raise an error. |
-| `$addToSet`               | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1468) |
+| `$addToSet` | ✅ | Collects unique values in `$group` and `$setWindowFields`. Output order is unspecified. |
 | `$allElementsTrue`        | ✅     | Requires an array (error 17040). An undefined element counts as false. Nested arrays count as true. |
 | `$and`                    | ✅     | Constant false operands can determine the result after child expressions are optimized. Decimal128 zero is falsy. |
 | `$anyElementTrue`         | ✅     | Requires an array (error 17041). An undefined element counts as false. Nested arrays count as true. |
@@ -3060,6 +3061,7 @@ numeric readings.
 | `$map`                    | ✅     | Supports zero-based `$$IDX` and named `arrayIndexAs` bindings. The index name must differ from the element name, which defaults to `this`. Missing, null, and BSON undefined inputs return null. An undefined element inside an array remains undefined when returned directly. Checks unknown options and required operands first, then validates the input expression, aliases and body in that order. Non-string aliases raise parse error 9. Optimizes the input before the body. |
 | `$max`                    | ✅     | Supported |
 | `$maxN`                   | ✅     | Returns the largest values in reverse BSON order and skips nulls. Emits retained ties in reverse input order. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |
+| `$median` | ✅ | Returns the middle observation using `method: "approximate"`. [Calculation and accuracy](../aggregation-operations/aggregation-pipeline-and-commands.md#percentiles-and-medians) |
 | `$mergeObjects`           | ✅     | Folds constant merges and evaluates document-dependent operands from left to right, including in `$expr` filters. Ignores null, missing, and BSON undefined operands and returns error 40400 for invalid inputs. The window form returns the same code in document and range frames, as in MongoDB 8.3. |
 | `$meta`                   | ⚠️     | Supports `vectorSearchScore`, `score`, and `scoreDetails` in aggregation. |
 | `$millisecond`            | ✅     | Supported |
@@ -3074,6 +3076,7 @@ numeric readings.
 | `$not`                    | ✅     | Constant operands fold before reading documents. |
 | `$objectToArray`          | ✅     | Returns null for null, missing, or BSON undefined inputs. Preserves undefined values inside objects. Other non-object inputs raise error 40390. |
 | `$or`                     | ✅     | Constant true operands can determine the result after child expressions are optimized. |
+| `$percentile` | ✅ | Accepts a constant array of probabilities, including command variables in windows. [Examples and accuracy](../aggregation-operations/aggregation-pipeline-and-commands.md#percentiles-and-medians) |
 | `$pow`                    | ✅     | Raises a numeric base to a numeric exponent. Zero cannot have a negative exponent. Integer powers keep an exact integer result where representable, with double results for overflow. Preserves Decimal128 results when either operand is decimal. Rounds intermediate Decimal128 results for general fractional powers. Last-digit parity for bases near one and some subnormal results remains open. |
 | `$push`                   | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$radiansToDegrees`       | ✅     | Supports Decimal128 inputs and returns Decimal128 for them. |

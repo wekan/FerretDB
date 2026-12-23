@@ -36,8 +36,13 @@ func newPercentile(name string) newAccumulatorFunc {
 		if err != nil {
 			return nil, err
 		}
-		return &percentile{spec: spec}, nil
+		return NewPercentileAccumulator(spec), nil
 	}
+}
+
+// NewPercentileAccumulator uses a parsed specification for growing windows and groups.
+func NewPercentileAccumulator(spec *operators.PercentileSpec) Accumulator {
+	return &percentile{spec: spec}
 }
 
 func (p *percentile) accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error) {
