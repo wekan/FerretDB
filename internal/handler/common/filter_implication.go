@@ -183,7 +183,7 @@ func FilterSupportsGeoIndexPrefix(filter *types.Document, field string, collated
 						return true
 					}
 				case "$exists":
-					if exists, _ := doc.Get(op); exists == true {
+					if exists, _ := doc.Get(op); types.IsTruthy(exists) {
 						return true
 					}
 				}

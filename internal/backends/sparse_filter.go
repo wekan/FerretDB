@@ -82,7 +82,7 @@ func requiresSparseField(value any, dotted bool) bool {
 				return true
 			}
 		case "$exists":
-			if operand == true {
+			if types.IsTruthy(operand) {
 				return true
 			}
 		case "$eq":

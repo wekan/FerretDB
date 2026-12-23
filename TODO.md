@@ -138,7 +138,8 @@ newest push, and the platforms each test image publishes from its registry.
   String and ObjectID intervals use exact storage endpoints under bytewise
   collations and the JSONB string band under other collations. Dotted null comparisons, including explicit array positions
   and nested negation, distinguish missing document branches from empty intermediate
-  arrays. Dotted existence checks use canonical array positions and literal field
+  arrays. Verify non-Boolean existence query plans on hosted SQL services.
+  Dotted existence checks use canonical array positions and literal field
   names, including under negation. Dotted ranges, equality, and membership use
   the same traversal, including embedded-document operands for equality and
   membership. Dotted regex uses the same traversal, including negation and options.

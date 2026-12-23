@@ -1422,9 +1422,8 @@ func matchFieldExpression(ctx context.Context, doc *types.Document, filterKey, f
 
 		case "$exists":
 			// {field: {$exists: value}}
-			res, err := filterFieldExprExists(fieldValue != nil, exprValue)
-			if !res || err != nil {
-				return false, err
+			if (fieldValue != nil) != types.IsTruthy(exprValue) {
+				return false, nil
 			}
 
 		case "$type":
@@ -1956,24 +1955,6 @@ func matchesModulo(value any, divisor, remainder int64) bool {
 	}
 	field, err := handlerparams.GetWholeNumberParam(value)
 	return err == nil && field%divisor == remainder
-}
-
-// filterFieldExprExists handles {field: {$exists: value}} filter.
-func filterFieldExprExists(fieldExist bool, exprValue any) (bool, error) {
-	expr, ok := exprValue.(bool)
-	// return all documents if filter value is not bool type
-	if !ok {
-		return true, nil
-	}
-
-	switch {
-	case fieldExist && expr:
-		return true, nil
-	case !fieldExist && !expr:
-		return true, nil
-	default:
-		return false, nil
-	}
 }
 
 // parseQueryTypeCodes validates every member before matching a field value.

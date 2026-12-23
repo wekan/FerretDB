@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Fix non-Boolean `$exists` queries that could match every document.
+  Apply BSON truth values to simple fields, dotted paths, array positions,
+  negation and sparse index selection. Review update and delete filters
+  using non-Boolean operands, especially the string `"false"`, which
+  selects documents where the field exists.
+
 - Support truthy `$exists` operands in SQLite time-series partial TTL
   indexes. The physical index and cleanup monitor check field presence
   on dotted metadata paths while `listIndexes` retains the supplied value.

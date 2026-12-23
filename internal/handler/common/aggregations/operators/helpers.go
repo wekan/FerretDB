@@ -226,21 +226,5 @@ func evaluateExpressionValue(ctx context.Context, arg any, doc *types.Document, 
 // Falsy values are false, null (and missing, which is resolved to null) and a
 // numeric zero of any type; every other value is truthy.
 func IsTruthy(v any) bool {
-	switch v := v.(type) {
-	case bool:
-		return v
-	case nil, types.NullType, types.UndefinedType:
-		return false
-	case float64:
-		return v != 0
-	case int32:
-		return v != 0
-	case int64:
-		return v != 0
-	case types.Decimal128:
-		coefficient, _, err := v.BigInt()
-		return err != nil || coefficient.Sign() != 0
-	default:
-		return true
-	}
+	return types.IsTruthy(v)
 }

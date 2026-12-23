@@ -145,6 +145,21 @@ Use `{ v: { $type: "undefined" } }` to find legacy undefined values,
 including array elements. Use `{ v: { $exists: false } }` to find only
 documents where the field is absent.
 
+### Field existence and sparse indexes
+
+Use Boolean operands for `$exists`. A field containing `null`, `false` or
+an empty array still exists. On a dotted path such as `"items.tag"`,
+one array element with a `tag` field is enough. Use `"items.0.tag"`
+to check the first element in an array of documents.
+
+The matcher converts non-Boolean operands using BSON truth values.
+Numeric zero, including Decimal128 zero, `null` and BSON undefined
+select missing fields. Nonzero numbers, strings (including `""` and
+`"false"`), arrays and documents select present fields. For example,
+`{ "items.tag": { $exists: 1 } }` can use a sparse index on that path.
+A query for missing fields alone cannot use that index to find documents
+without entries.
+
 ### MinKey and MaxKey range predicates
 
 The query operators `$gt`, `$gte`, `$lt` and `$lte` compare across BSON

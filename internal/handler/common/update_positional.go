@@ -210,7 +210,7 @@ func positionalPredicates(filter *types.Document) []positionalPredicate {
 			if isFieldQueryExpression(expr) {
 				for _, op := range expr.Keys() {
 					rank := slices.Index(positionalPredicateOrder, op)
-					if rank < 0 || op == "$exists" && must.NotFail(expr.Get(op)) == false {
+					if rank < 0 || op == "$exists" && !types.IsTruthy(must.NotFail(expr.Get(op))) {
 						continue
 					}
 					single := must.NotFail(types.NewDocument(op, must.NotFail(expr.Get(op))))

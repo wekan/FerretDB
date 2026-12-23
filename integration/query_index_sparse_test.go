@@ -85,6 +85,9 @@ func TestFindSparseIndex(t *testing.T) {
 		sparse bool
 	}{
 		{"exists", bson.M{"b": bson.M{"$exists": true}}, []int32{4}, true},
+		{"numeric exists", bson.M{"b": bson.M{"$exists": -1}}, []int32{4}, true},
+		{"empty string exists", bson.M{"a.x": bson.M{"$exists": ""}}, []int32{2, 5}, true},
+		{"numeric missing", bson.M{"a.x": bson.M{"$exists": 0}}, []int32{1, 3, 4, 6}, false},
 		{"dotted exists", bson.M{"a.x": bson.M{"$exists": true}}, []int32{2, 5}, true},
 		{"dotted missing", bson.M{"a.x": bson.M{"$exists": false}}, []int32{1, 3, 4, 6}, false},
 		{"dotted range", bson.M{"a.x": bson.M{"$gte": "a"}}, []int32{2}, true},
@@ -761,4 +764,49 @@ func TestFindPostgreSQLSparseIndex(t *testing.T) {
 	})
 	require.NoError(t, err)
 	find("positional_sparse", bson.M{}, []int32{7})
+}
+
+func TestFindExistsOperands(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1}, bson.M{"_id": 2, "a": nil}, bson.M{"_id": 3, "a": bson.A{}},
+		bson.M{"_id": 4, "a": bson.A{bson.M{}, bson.M{"b": nil}}},
+		bson.M{"_id": 5, "a": bson.M{"b": false}},
+		bson.M{"_id": 6, "a": bson.A{bson.M{"b": 0}}},
+	})
+	require.NoError(t, err)
+	zero, err := primitive.ParseDecimal128("-0.00")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		path             string
+		present, missing []int32
+	}{
+		{"a", []int32{2, 3, 4, 5, 6}, []int32{1}},
+		{"a.b", []int32{4, 5, 6}, []int32{1, 2, 3}},
+		{"a.0.b", []int32{6}, []int32{1, 2, 3, 4, 5}},
+	} {
+		check := func(expr bson.M, want []int32) {
+			t.Helper()
+			cur, err := c.Find(ctx, bson.M{tc.path: expr}, options.Find().SetSort(bson.M{"_id": 1}))
+			require.NoError(t, err)
+			var rows []struct {
+				ID int32 `bson:"_id"`
+			}
+			require.NoError(t, cur.All(ctx, &rows))
+			var ids []int32
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.Equal(t, want, ids, "%s %#v", tc.path, expr)
+		}
+		for _, v := range []any{-1, int64(2), "", "false", bson.A{}, bson.M{}} {
+			check(bson.M{"$exists": v}, tc.present)
+		}
+		for _, v := range []any{0, int64(0), 0.0, zero, nil} {
+			check(bson.M{"$exists": v}, tc.missing)
+		}
+		check(bson.M{"$not": bson.M{"$exists": 0}}, tc.present)
+		check(bson.M{"$not": bson.M{"$exists": "yes"}}, tc.missing)
+	}
 }

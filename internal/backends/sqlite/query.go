@@ -743,13 +743,10 @@ func operatorCondition(expr, key string, doc *types.Document) (string, []any, bo
 	}
 
 	if existsAny, err := doc.Get("$exists"); err == nil {
-		if exists, ok := existsAny.(bool); ok {
-			if exists {
-				return expr + ` IS NOT NULL`, nil, true
-			}
-
-			return expr + ` IS NULL`, nil, true
+		if types.IsTruthy(existsAny) {
+			return expr + ` IS NOT NULL`, nil, true
 		}
+		return expr + ` IS NULL`, nil, true
 	}
 
 	if elemAny, err := doc.Get("$elemMatch"); err == nil {

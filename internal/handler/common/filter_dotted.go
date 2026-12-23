@@ -129,7 +129,7 @@ func filterDottedBranches(ctx context.Context, doc *types.Document, path types.P
 			ArrayIndexMode:     commonpath.ArrayIndexAndDocuments,
 			FindArrayDocuments: true,
 		})
-		if err != nil || (len(values) != 0) != operand.(bool) {
+		if err != nil || (len(values) != 0) != types.IsTruthy(operand) {
 			return false, err
 		}
 		branches.Remove("$exists")
@@ -278,10 +278,7 @@ func matchesPositionalPredicate(ctx context.Context, operator string, operand an
 
 func usesDottedTraversal(operator string, operand any) bool {
 	switch operator {
-	case "$exists":
-		_, ok := operand.(bool)
-		return ok
-	case "$regex", "$elemMatch", "$all", "$size", "$type", "$mod", "$bitsAllClear", "$bitsAllSet", "$bitsAnyClear", "$bitsAnySet":
+	case "$exists", "$regex", "$elemMatch", "$all", "$size", "$type", "$mod", "$bitsAllClear", "$bitsAllSet", "$bitsAnyClear", "$bitsAnySet":
 		return true
 	case "$not":
 		if _, regex := operand.(types.Regex); regex {
