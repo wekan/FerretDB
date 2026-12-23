@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$arrayToObject` pairs in input order. Reject mixed array and
+  object formats, malformed pairs, non-string keys and embedded null
+  bytes with MongoDB error codes. Duplicate keys keep their last value.
+
 - Match aggregation `$slice` operand order and null propagation. Validate
   exact signed 32-bit positions and counts, including Decimal128, and
   return MongoDB error codes for invalid types, ranges and argument counts.

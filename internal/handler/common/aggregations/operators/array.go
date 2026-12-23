@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -764,86 +765,78 @@ func (o *arrayToObject) processWithContext(ctx context.Context, doc *types.Docum
 	}
 
 	res := new(types.Document)
+	if arr.Len() == 0 {
+		return res, nil
+	}
 
-	iter := arr.Iterator()
-	defer iter.Close()
-
-	for {
+	// The first element selects a single representation for this input.
+	// Keep this choice local because the next document may use the other form.
+	first := must.NotFail(arr.Get(0))
+	var readPair func(any) (string, any, error)
+	var nulCode handlererrors.ErrorCode
+	switch first.(type) {
+	case *types.Array:
+		readPair, nulCode = arrayPair, 4940400
+	case *types.Document:
+		readPair, nulCode = objectPair, 4940401
+	default:
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(40398, "Unrecognised input type format for $arrayToObject: "+handlerparams.AliasFromType(first), "$arrayToObject")
+	}
+	for i := range arr.Len() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		_, elem, err := iter.Next()
-		if errors.Is(err, iterator.ErrIteratorDone) {
-			break
-		}
-
-		if err != nil {
-			return nil, lazyerrors.Error(err)
-		}
-
-		key, value, err := o.keyValue(elem)
+		key, value, err := readPair(must.NotFail(arr.Get(i)))
 		if err != nil {
 			return nil, err
 		}
-
+		if strings.IndexByte(key, 0) >= 0 {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(nulCode, "Key field cannot contain an embedded null byte", "$arrayToObject")
+		}
 		res.Set(key, value)
 	}
-
 	return res, nil
 }
 
-// keyValue extracts the key and value from a single `$arrayToObject` element,
-// which is either a `{k, v}` document or a two-element `[k, v]` array.
-func (o *arrayToObject) keyValue(elem any) (string, any, error) {
-	switch elem := elem.(type) {
-	case *types.Document:
-		if elem.Len() != 2 || !elem.Has("k") || !elem.Has("v") {
-			return "", nil, newOperatorError(
-				ErrArgsInvalidLen,
-				"$arrayToObject",
-				"$arrayToObject requires an object with keys 'k' and 'v'.",
-			)
-		}
+func pairError(code handlererrors.ErrorCode, msg string) (string, any, error) {
+	return "", nil, handlererrors.NewCommandErrorMsgWithArgument(code, "$arrayToObject requires "+msg, "$arrayToObject")
+}
 
-		key, ok := must.NotFail(elem.Get("k")).(string)
-		if !ok {
-			return "", nil, newOperatorError(
-				ErrArgsInvalidLen,
-				"$arrayToObject",
-				"$arrayToObject requires an object with keys 'k' and 'v', where the value of 'k' must be of type string.",
-			)
-		}
+const inconsistentPair = "a consistent input format. Elements must all be arrays or all be objects. "
 
-		return key, must.NotFail(elem.Get("v")), nil
-	case *types.Array:
-		if elem.Len() != 2 {
-			return "", nil, newOperatorError(
-				ErrArgsInvalidLen,
-				"$arrayToObject",
-				"$arrayToObject requires an array of size 2 arrays,found array of size: "+fmt.Sprintf("%d", elem.Len()),
-			)
-		}
-
-		key, ok := must.NotFail(elem.Get(0)).(string)
-		if !ok {
-			return "", nil, newOperatorError(
-				ErrArgsInvalidLen,
-				"$arrayToObject",
-				"$arrayToObject requires an array of key-value pairs, where the key must be of type string.",
-			)
-		}
-
-		return key, must.NotFail(elem.Get(1)), nil
-	default:
-		return "", nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$arrayToObject",
-			fmt.Sprintf(
-				"Unrecognised input type format for $arrayToObject: %s",
-				handlerparams.AliasFromType(elem),
-			),
-		)
+func arrayPair(elem any) (string, any, error) {
+	pair, ok := elem.(*types.Array)
+	if !ok {
+		return pairError(40396, inconsistentPair+"Array was detected, now found: "+handlerparams.AliasFromType(elem))
 	}
+	if pair.Len() != 2 {
+		return pairError(40397, fmt.Sprintf("an array of size 2 arrays,found array of size: %d", pair.Len()))
+	}
+	raw := must.NotFail(pair.Get(0))
+	key, ok := raw.(string)
+	if !ok {
+		return pairError(40395, "an array of key-value pairs, where the key must be of type string. Found key type: "+handlerparams.AliasFromType(raw))
+	}
+	return key, must.NotFail(pair.Get(1)), nil
+}
+
+func objectPair(elem any) (string, any, error) {
+	pair, ok := elem.(*types.Document)
+	if !ok {
+		return pairError(40391, inconsistentPair+"Object was detected, now found: "+handlerparams.AliasFromType(elem))
+	}
+	if pair.Len() != 2 {
+		return pairError(40392, fmt.Sprintf("an object with keys 'k' and 'v'. Found incorrect number of keys: %d", pair.Len()))
+	}
+	if !pair.Has("k") || !pair.Has("v") {
+		return pairError(40393, "an object with keys 'k' and 'v'. Missing either or both keys from: "+types.FormatAnyValue(pair))
+	}
+	raw := must.NotFail(pair.Get("k"))
+	key, ok := raw.(string)
+	if !ok {
+		return pairError(40394, "an object with keys 'k' and 'v', where the value of 'k' must be of type string. Found type: "+handlerparams.AliasFromType(raw))
+	}
+	return key, must.NotFail(pair.Get("v")), nil
 }
 
 // zip combines arrays by index, optionally padding shorter inputs.

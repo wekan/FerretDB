@@ -1833,3 +1833,69 @@ func TestAggregateSliceOperands(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateArrayToObjectPairs(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	pair := bson.A{"x", 1}
+	obj := bson.D{{"v", 2}, {"k", "y"}}
+	for _, tc := range []struct {
+		name  string
+		input any
+		want  any
+		code  int
+	}{
+		{"MixedArrays", bson.A{pair, obj}, nil, 40396},
+		{"MixedObjects", bson.A{obj, pair}, nil, 40391},
+		{"ArrayThenNull", bson.A{pair, nil}, nil, 40396},
+		{"ObjectThenScalar", bson.A{obj, 1}, nil, 40391},
+		{"BadFirst", bson.A{nil}, nil, 40398},
+		{"ObjectLength", bson.A{bson.M{"k": "x"}}, nil, 40392},
+		{"ExtraField", bson.A{bson.M{"k": "x", "v": 1, "extra": 2}}, nil, 40392},
+		{"WrongFields", bson.A{bson.M{"x": 1, "y": 2}}, nil, 40393},
+		{"ObjectKey", bson.A{bson.M{"k": nil, "v": 1}}, nil, 40394},
+		{"ArrayKey", bson.A{bson.A{1, 2}}, nil, 40395},
+		{"ArrayLength", bson.A{bson.A{"x"}}, nil, 40397},
+		{"ArrayNUL", bson.A{bson.A{"a\x00b", 1}}, nil, 4940400},
+		{"ObjectNUL", bson.A{bson.M{"k": "a\x00b", "v": 1}}, nil, 4940401},
+		{"NotArray", "s", nil, 40386},
+		{"Empty", bson.A{}, bson.D{}, 0},
+		{"Null", nil, nil, 0},
+		{"Duplicates", bson.A{pair, bson.A{"y", 2}, bson.A{"x", 3}}, bson.D{{"x", int32(3)}, {"y", int32(2)}}, 0},
+		{"ReversedFields", bson.A{obj, bson.M{"k": "y", "v": nil}}, bson.D{{"y", nil}}, 0},
+		{"LiteralKeys", bson.A{bson.A{"", 1}, bson.A{"a.b", 2}, bson.A{"$key", 3}}, bson.D{{"", int32(1)}, {"a.b", int32(2)}, {"$key", int32(3)}}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.M{"_id": tc.name}
+			run := func(input any, empty bool) {
+				t.Helper()
+				pipeline := bson.A{bson.M{"$match": filter}, bson.M{"$project": bson.M{"_id": 0, "result": bson.M{"$arrayToObject": input}}}}
+				cur, err := c.Aggregate(ctx, pipeline)
+				var rows []bson.D
+				if err == nil {
+					err = cur.All(ctx, &rows)
+				}
+				if tc.code != 0 {
+					var ce mongo.ServerError
+					require.ErrorAs(t, err, &ce)
+					require.True(t, ce.HasErrorCode(tc.code), "%v", err)
+					return
+				}
+				require.NoError(t, err)
+				if empty {
+					require.Empty(t, rows)
+					return
+				}
+				require.Equal(t, []bson.D{{{"result", tc.want}}}, rows)
+			}
+			literal := bson.M{"$literal": tc.input}
+			run(literal, true)
+			_, err := c.InsertOne(ctx, bson.M{"_id": tc.name, "pairs": tc.input})
+			require.NoError(t, err)
+			run("$pairs", false)
+			if tc.code == 0 {
+				run(literal, false)
+			}
+		})
+	}
+}

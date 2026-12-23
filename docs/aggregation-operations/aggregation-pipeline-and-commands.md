@@ -18,6 +18,25 @@ A projection of `{profile: {phone: 0}}` omits `phone` and keeps the
 remaining fields. If `profile` contains an array of embedded documents,
 the inclusion or exclusion applies to each embedded document.
 
+## Converting pairs to a document
+
+`$arrayToObject` accepts an array of two-element arrays or an array of
+documents with exactly the fields `k` and `v`. Each input array must use
+one format throughout. Different documents in the same pipeline can
+use different formats.
+
+```javascript
+db.readings.aggregate([
+  { $project: { measurements: { $arrayToObject: "$pairs" } } }
+])
+```
+
+For `pairs: [["temp", 18], ["unit", "C"], ["temp", 19]]`, the result is
+`measurements: { temp: 19, unit: "C" }`. Repeated keys keep their original
+position and take the last value. Keys must be strings without embedded
+null bytes. Dots and leading dollar signs are literal parts of the key.
+An empty array produces `{}`. A null or missing input returns null.
+
 ## Array slices
 
 ```javascript

@@ -3968,7 +3968,7 @@ numeric readings.
 | `$and`                    | ✅     | Constant false operands can determine the result after child expressions are optimized. Decimal128 zero is falsy. |
 | `$anyElementTrue`         | ✅     | Requires an array (error 17041). An undefined element counts as false. Nested arrays count as true. |
 | `$arrayElemAt`            | ✅     | Supported |
-| `$arrayToObject`          | ✅     | Supported |
+| `$arrayToObject`          | ✅     | [Key-value pairs](../aggregation-operations/aggregation-pipeline-and-commands.md#converting-pairs-to-a-document) must use a consistent format. Duplicate keys keep the last value. |
 | `$asin`                   | ✅     | Computes arcsine for inputs from -1 through 1. Decimal128 inputs return Decimal128. See [Decimal128 rounding](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-inverse-trigonometric-functions). |
 | `$asinh`                  | ✅     | Decimal128 inputs return Decimal128. See [tiny Decimal128 inputs](../aggregation-operations/aggregation-pipeline-and-commands.md#tiny-decimal128-inputs-to-asinh) for subnormal rounding and signed zero. |
 | `$atan`                   | ✅     | Decimal128 inputs return Decimal128. See [Decimal128 rounding](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-inverse-trigonometric-functions). |
