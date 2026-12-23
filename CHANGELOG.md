@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8 intermediate rounding for `$covariancePop` and
+  `$covarianceSamp` on integers and doubles in document and range windows.
+  The running calculation also removes the array of exact partial sums
+  previously stored for each partition.
+
 - Handle repeated BSON `$shift` options without closing the connection.
   Validate offsets, defaults and output syntax before folding the final
   output expression. Preserve literal defaults that begin with `$`.

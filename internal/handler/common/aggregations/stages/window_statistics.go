@@ -17,7 +17,7 @@ package stages
 import (
 	"context"
 	"math"
-	"math/big"
+
 	"strconv"
 
 	"github.com/cockroachdb/apd/v3"
@@ -152,21 +152,13 @@ func computeExpMovingAvg(ctx context.Context, part, outputs []*types.Document, o
 	return nil
 }
 
-// covariancePrefix holds exact moments for finite pairs and independent counts
-// for non-finite observations so they only affect frames that contain them.
-type covariancePrefix struct {
-	x, y, xy        big.Rat
-	count, positive int64
-	negative, nan   int64
-}
-
 func computeCovariance(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
 	sortValues, err := frameSortValues(ctx, part, out.window)
 	if err != nil {
 		return err
 	}
 	pairs := make([]*types.Array, len(part))
-	hasDecimal := false
+
 	for i, doc := range part {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -184,20 +176,6 @@ func computeCovariance(ctx context.Context, part, outputs []*types.Document, out
 			continue
 		}
 		pairs[i] = pair
-		_, xDecimal := x.(types.Decimal128)
-		_, yDecimal := y.(types.Decimal128)
-		hasDecimal = hasDecimal || xDecimal || yDecimal
-	}
-
-	var prefix []covariancePrefix
-	if !hasDecimal {
-		prefix = make([]covariancePrefix, len(part)+1)
-		for i, pair := range pairs {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			prefix[i+1].appendPair(&prefix[i], pair)
-		}
 	}
 	rolling := covarianceWindow{hi: -1}
 
@@ -212,15 +190,11 @@ func computeCovariance(ctx context.Context, part, outputs []*types.Document, out
 		}
 		var value any = types.Null
 		if lo <= hi {
-			if hasDecimal {
-				value, err = rolling.result(ctx, pairs, lo, hi, sample)
-			} else {
-				value, err = prefix[hi+1].difference(&prefix[lo], sample)
-			}
+			value, err = rolling.result(ctx, pairs, lo, hi, sample)
 			if err != nil {
 				return err
 			}
-		} else if hasDecimal {
+		} else {
 			rolling = covarianceWindow{hi: -1}
 		}
 		outputs[i].Set(out.field, value)
@@ -229,7 +203,7 @@ func computeCovariance(ctx context.Context, part, outputs []*types.Document, out
 }
 
 // covarianceWindow maintains the removable means and co-moment for a
-// partition with Decimal128 input. Each update uses BSON arithmetic so that
+// partition. Each update uses BSON arithmetic so that
 // the type and rounding of intermediate terms survive across frames.
 type covarianceWindow struct {
 	lo, hi      int
@@ -374,88 +348,4 @@ func nonFiniteCovariancePair(x, y any) any {
 		return must.NotFail(primitive.ParseDecimal128(strconv.FormatFloat(result, 'g', -1, 64)))
 	}
 	return result
-}
-
-func (p *covariancePrefix) appendPair(prior *covariancePrefix, pair *types.Array) {
-	p.x.Set(&prior.x)
-	p.y.Set(&prior.y)
-	p.xy.Set(&prior.xy)
-	p.count, p.positive, p.negative, p.nan = prior.count, prior.positive, prior.negative, prior.nan
-	if pair == nil || pair.Len() != 2 {
-		return
-	}
-	x, y := must.NotFail(pair.Get(0)), must.NotFail(pair.Get(1))
-	if !windowStatisticsNumeric(x) || !windowStatisticsNumeric(y) {
-		return
-	}
-	a, xSpecial := covarianceCoordinate(x)
-	b, ySpecial := covarianceCoordinate(y)
-	switch {
-	case math.IsNaN(xSpecial) || math.IsNaN(ySpecial) || xSpecial*ySpecial == -1:
-		p.nan++
-	case xSpecial == 1 || ySpecial == 1:
-		p.positive++
-	case xSpecial == -1 || ySpecial == -1:
-		p.negative++
-	default:
-		p.count++
-		var product big.Rat
-		p.x.Add(&p.x, a)
-		p.y.Add(&p.y, b)
-		p.xy.Add(&p.xy, product.Mul(a, b))
-	}
-}
-
-// covarianceCoordinate returns an exact finite coordinate or a marker for
-// positive infinity (1), negative infinity (-1), or NaN.
-func covarianceCoordinate(value any) (*big.Rat, float64) {
-	switch value := value.(type) {
-	case float64:
-		switch {
-		case math.IsNaN(value):
-			return nil, math.NaN()
-		case math.IsInf(value, 1):
-			return nil, 1
-		case math.IsInf(value, -1):
-			return nil, -1
-		}
-	}
-	return seriesCoordinate(value), 0
-}
-
-func (p *covariancePrefix) difference(prior *covariancePrefix, sample bool) (any, error) {
-	n := p.count - prior.count
-	if n == 0 || sample && n == 1 {
-		return types.Null, nil
-	}
-	if n == 1 {
-		return float64(0), nil
-	}
-	positive := p.positive > prior.positive
-	negative := p.negative > prior.negative
-	var special float64
-	switch {
-	case p.nan > prior.nan || positive && negative:
-		special = math.NaN()
-	case positive:
-		special = math.Inf(1)
-	case negative:
-		special = math.Inf(-1)
-	}
-	if math.IsNaN(special) || math.IsInf(special, 0) {
-		return special, nil
-	}
-	var x, y, xy, divisor big.Rat
-	x.Sub(&p.x, &prior.x)
-	y.Sub(&p.y, &prior.y)
-	xy.Sub(&p.xy, &prior.xy)
-	x.Mul(&x, &y)
-	x.Quo(&x, divisor.SetInt64(n))
-	xy.Sub(&xy, &x)
-	if sample {
-		n--
-	}
-	xy.Quo(&xy, divisor.SetInt64(n))
-	result, _ := xy.Float64()
-	return result, nil
 }

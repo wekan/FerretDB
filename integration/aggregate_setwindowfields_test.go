@@ -2882,3 +2882,49 @@ func TestWindowOutputPaths(t *testing.T) {
 		})
 	}
 }
+
+// TestWindowCovarianceRounding checks intermediate rounding as observations
+// enter and leave the frame. The final division alone cannot reproduce it.
+func TestWindowCovarianceRounding(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	for _, tc := range []struct {
+		name        string
+		values      bson.A
+		lower       any
+		pop, sample bson.A
+	}{
+		{"LargeGrowing", bson.A{1e16, 1e16 + 2, 1e16 + 4, 1e16 + 6}, "unbounded", bson.A{0., 2., 4., 5.}, bson.A{nil, 4., 6., 20. / 3}},
+		{"LargeSliding", bson.A{1e16, 1e16 + 2, 1e16 + 4, 1e16 + 6}, -1, bson.A{0., 2., 2., 2.}, bson.A{nil, 4., 4., 4.}},
+		{"IntegerPair", bson.A{int64(1e16), int64(1e16 + 2), int64(1e16 + 4), int64(1e16 + 6)}, -1, bson.A{0., 2., -6.666666666666665, -1.6666666666666652}, bson.A{nil, 4., -13.33333333333333, -3.3333333333333304}},
+		{"FractionSliding", bson.A{0.1, 0.2, 0.3, 0.4}, -1, bson.A{0., 0.0024999999999999996, 0.0025000000000000005, 0.0025000000000000074}, bson.A{nil, 0.004999999999999999, 0.005000000000000001, 0.005000000000000015}},
+		{"InfinityLeaves", bson.A{1, math.Inf(1), 3, 4, 5}, -1, bson.A{0., 0., 0., 0.25, 0.25}, bson.A{nil, nil, nil, 0.5, 0.5}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for i, x := range tc.values {
+				y := x
+				if tc.name == "IntegerPair" {
+					y = []int{3, 7, -2, 4}[i]
+				}
+				_, err := c.InsertOne(ctx, bson.M{"series": tc.name, "i": i, "x": x, "y": y})
+				require.NoError(t, err)
+			}
+			for _, kind := range []string{"documents", "range"} {
+				output := bson.M{}
+				for _, suffix := range []string{"Pop", "Samp"} {
+					output[suffix] = bson.M{"$covariance" + suffix: bson.A{"$x", "$y"}, "window": bson.M{kind: bson.A{tc.lower, 0}}}
+				}
+				cur, err := c.Aggregate(ctx, bson.A{bson.M{"$match": bson.M{"series": tc.name}}, bson.M{"$setWindowFields": bson.M{"sortBy": bson.M{"i": 1}, "output": output}}, bson.M{"$sort": bson.M{"i": 1}}})
+				require.NoError(t, err)
+				var rows []bson.M
+				require.NoError(t, cur.All(ctx, &rows))
+				require.Len(t, rows, len(tc.values))
+				for i, row := range rows {
+					require.Contains(t, row, "Samp")
+					require.Equal(t, tc.pop[i], row["Pop"], "%s row %d", kind, i)
+					require.Equal(t, tc.sample[i], row["Samp"], "%s row %d", kind, i)
+				}
+			}
+		})
+	}
+}
