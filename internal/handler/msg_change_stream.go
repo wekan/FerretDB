@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +32,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -365,10 +367,20 @@ func changeMetadataSource(path string, prefix []aggregations.Stage, redactSafe b
 // image-dependent operand prevents moving the enclosing expression, even
 // inside an array, a named argument or an unselected conditional branch.
 func changeMetadataValue(value any, prefix []aggregations.Stage) any {
+	return changeScopedMetadata(value, prefix, nil)
+}
+
+func changeScopedMetadata(value any, prefix []aggregations.Stage, scope map[string]bool) any {
 	switch v := value.(type) {
 	case string:
 		if !strings.HasPrefix(v, "$") {
 			return v
+		}
+		if variable, ok := strings.CutPrefix(v, "$$"); ok {
+			name, _, _ := strings.Cut(variable, ".")
+			if scope[name] {
+				return v
+			}
 		}
 		ref := strings.TrimPrefix(v, "$")
 		for _, root := range []string{"$$ROOT.", "$$CURRENT."} {
@@ -383,7 +395,7 @@ func changeMetadataValue(value any, prefix []aggregations.Stage) any {
 	case *types.Array:
 		out := types.MakeArray(v.Len())
 		for i := range v.Len() {
-			item := changeMetadataValue(must.NotFail(v.Get(i)), prefix)
+			item := changeScopedMetadata(must.NotFail(v.Get(i)), prefix, scope)
 			if item == nil {
 				return nil
 			}
@@ -394,11 +406,19 @@ func changeMetadataValue(value any, prefix []aggregations.Stage) any {
 		if v.Len() == 1 && (v.Has("$literal") || v.Has("$const")) {
 			return v
 		}
+		if v.Len() == 1 {
+			switch v.Command() {
+			case "$let", "$map", "$filter", "$reduce":
+				return changeMetadataBinding(v, prefix, scope)
+			}
+		}
 		out := types.MakeDocument(v.Len())
 		for _, key := range v.Keys() {
 			if strings.HasPrefix(key, "$") {
 				switch key {
-				case "$and", "$or", "$not", "$eq", "$ne", "$lt", "$lte", "$gt", "$gte", "$cmp", "$in",
+				case "$year", "$month", "$dayOfMonth", "$dayOfWeek", "$dayOfYear", "$hour", "$minute", "$second", "$millisecond",
+					"$week", "$isoWeek", "$isoWeekYear", "$isoDayOfWeek", "$dateToString", "$dateDiff", "$dateAdd", "$dateSubtract", "$dateTrunc", "$dateToParts",
+					"$and", "$or", "$not", "$eq", "$ne", "$lt", "$lte", "$gt", "$gte", "$cmp", "$in",
 					"$cond", "$ifNull", "$switch", "$type", "$isArray", "$isNumber", "$size", "$arrayElemAt",
 					"$concat", "$strLenBytes", "$strLenCP", "$toUpper", "$toLower", "$regexMatch", "$regexFind", "$regexFindAll",
 					"$abs", "$add", "$subtract", "$multiply", "$divide", "$mod", "$toString", "$toBool":
@@ -406,7 +426,7 @@ func changeMetadataValue(value any, prefix []aggregations.Stage) any {
 					return nil
 				}
 			}
-			item := changeMetadataValue(must.NotFail(v.Get(key)), prefix)
+			item := changeScopedMetadata(must.NotFail(v.Get(key)), prefix, scope)
 			if item == nil {
 				return nil
 			}
@@ -418,6 +438,51 @@ func changeMetadataValue(value any, prefix []aggregations.Stage) any {
 		return value
 	}
 	return nil
+}
+
+// Declarations, inputs and initial values are evaluated outside the body.
+// A rebound CURRENT would also change the meaning of ordinary field paths.
+func changeMetadataBinding(expr *types.Document, prefix []aggregations.Stage, outer map[string]bool) any {
+	name := expr.Command()
+	spec, ok := must.NotFail(expr.Get(name)).(*types.Document)
+	if !ok {
+		return nil
+	}
+	var local map[string]bool
+	if name == "$let" {
+		raw, _ := spec.Get("vars")
+		vars, ok := raw.(*types.Document)
+		if !ok {
+			return nil
+		}
+		local = make(map[string]bool, len(outer)+vars.Len())
+		maps.Copy(local, outer)
+		for _, k := range vars.Keys() {
+			local[k] = true
+		}
+	} else {
+		var err error
+		local, err = operators.ArrayExpressionScope(expr, outer)
+		if err != nil {
+			return nil
+		}
+	}
+	if local["CURRENT"] || local["ROOT"] {
+		return nil
+	}
+	out := types.MakeDocument(spec.Len())
+	for _, k := range spec.Keys() {
+		scope := outer
+		if k == "in" || k == "cond" {
+			scope = local
+		}
+		item := changeScopedMetadata(must.NotFail(spec.Get(k)), prefix, scope)
+		if item == nil {
+			return nil
+		}
+		out.Set(k, item)
+	}
+	return must.NotFail(types.NewDocument(name, out))
 }
 
 func changeMetadataBooleanExpr(value any, prefix []aggregations.Stage, partial bool) any {

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support change stream metadata filters using local variables in
+  `$let`, `$map`, `$filter` and `$reduce` and date expressions such as
+  `$year`, `$dateToString` and `$dateDiff`. Keep required image errors
+  when a variable depends on the missing image.
 - Filter change stream events before required image lookup errors using
   nested metadata expressions in `$expr`, including string, regex, type,
   conditional, array and arithmetic operators. Defer input-dependent

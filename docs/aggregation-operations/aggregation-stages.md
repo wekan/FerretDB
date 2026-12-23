@@ -983,6 +983,25 @@ A `$cond` that references an image in either branch stays after image lookup.
 Events that pass the early check still raise error 47 if a required image
 is missing.
 
+Local variables in `$let`, `$map`, `$filter` and `$reduce` can participate
+in the early check. For example, this stage keeps updates that removed
+a field named `status`.
+
+```js
+{ $match: { $expr: {
+  $let: {
+    vars: { removed: { $ifNull: ["$updateDescription.removedFields", []] } },
+    in: { $in: ["status", "$$removed"] }
+  }
+} } }
+```
+
+Variable declarations and array inputs use the enclosing scope. A binding
+that reads `$fullDocument` or `$fullDocumentBeforeChange` requires image
+lookup. Rebinding `CURRENT` also disables this optimization. Date expressions
+can use event metadata, for example `{ $year: "$wallTime" }` or
+`{ $dateToString: { date: "$wallTime", format: "%Y-%m-%d" } }`.
+
 After `$redact`, metadata filters can still exclude an event using positive
 scalar comparisons, `$type`, `$regex` with options, or `$in` with scalar
 values and regular expressions. A membership list containing null stays

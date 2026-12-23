@@ -405,29 +405,12 @@ func constantLiteral(value any) *types.Document {
 // bindScopedArrayOperator preserves variables introduced by the array operator
 // while resolving inherited references in both the input and the body.
 func bindScopedArrayOperator(ctx context.Context, expression, vars, input *types.Document, deferred map[string]bool, constant bool) (*types.Document, error) {
-	op, err := NewOperator(expression)
+	scoped, err := ArrayExpressionScope(expression, deferred)
 	if err != nil {
 		return nil, err
 	}
-	var bindings arrayBindings
-	switch op := op.(type) {
-	case *mapOp:
-		bindings = op.bindings
-	case *filter:
-		bindings = op.bindings
-	case *reduce:
-		bindings = op.bindings
-	}
 	operator := expression.Command()
 	spec := must.NotFail(expression.Get(operator)).(*types.Document)
-	scoped := make(map[string]bool, len(deferred)+3)
-	maps.Copy(scoped, deferred)
-	scoped[bindings.element] = true
-	scoped[bindings.index] = true
-	if bindings.accumulator != "" {
-		scoped[bindings.accumulator] = true
-	}
-
 	result := types.MakeDocument(spec.Len())
 	for _, key := range spec.Keys() {
 		value := must.NotFail(spec.Get(key))
@@ -445,4 +428,32 @@ func bindScopedArrayOperator(ctx context.Context, expression, vars, input *types
 		result.Set(key, value)
 	}
 	return types.NewDocument(operator, result)
+}
+
+// ArrayExpressionScope returns the variables visible in the body of
+// a $map, $filter or $reduce expression. Input operands use the outer scope.
+func ArrayExpressionScope(expression *types.Document, deferred map[string]bool) (map[string]bool, error) {
+	op, err := NewOperator(expression)
+	if err != nil {
+		return nil, err
+	}
+	var bindings arrayBindings
+	switch op := op.(type) {
+	case *mapOp:
+		bindings = op.bindings
+	case *filter:
+		bindings = op.bindings
+	case *reduce:
+		bindings = op.bindings
+	}
+
+	scoped := make(map[string]bool, len(deferred)+3)
+	maps.Copy(scoped, deferred)
+	scoped[bindings.element] = true
+	scoped[bindings.index] = true
+	if bindings.accumulator != "" {
+		scoped[bindings.accumulator] = true
+	}
+
+	return scoped, nil
 }
