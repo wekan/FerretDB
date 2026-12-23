@@ -43,6 +43,7 @@ func (c *collection) ModifyIndex(ctx context.Context, expiration backends.IndexM
 	if expiration.Images != nil {
 		return nil, backends.ErrChangeJournalUnsupported
 	}
+	var modified string
 	var found bool
 	old := new(backends.PreviousIndexOptions)
 	err := c.writeDocuments(ctx, false, func(tx *sql.Tx, id int64) error {
@@ -120,6 +121,7 @@ func (c *collection) ModifyIndex(ctx context.Context, expiration backends.IndexM
 		if !expiration.SetExpiration && old.Hidden == nil && old.PrepareUnique == nil && !old.Unique && wasConverted == target.ConvertedUnique {
 			return nil
 		}
+		modified = target.Name
 		definition, err := marshalIndex(*target)
 		if err != nil {
 			return err
@@ -134,6 +136,9 @@ func (c *collection) ModifyIndex(ctx context.Context, expiration backends.IndexM
 	}
 	if !found {
 		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+	}
+	if modified != "" {
+		c.resetUsage([]string{modified}, false)
 	}
 	return old, nil
 }

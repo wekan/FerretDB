@@ -529,7 +529,7 @@ func positivePredicates(filter *types.Document) []equalityPredicate {
 // filterCandidates keeps any document if there is no suitable index for a
 // predicate. Looking up index metadata and entries in the same statement also
 // keeps the fallback valid if an index is concurrently dropped and recreated.
-func (c *collection) filterCandidates(query string, args []any, filter *types.Document) (string, []any, error) {
+func (c *collection) filterCandidates(query string, args []any, filter *types.Document, plan *readPlan) (string, []any, error) {
 	for _, predicate := range positivePredicates(filter) {
 		keys := make([][]byte, len(predicate.terms))
 		var needsSymbols, needsNumeric, needsAllNumeric, needsDates bool
@@ -563,20 +563,22 @@ func (c *collection) filterCandidates(query string, args []any, filter *types.Do
 		if needsDates {
 			coverageKeys = append(coverageKeys, dateEqualityCoverageKey[:])
 		}
+		plan.field(predicate.field)
 		query, args = c.equalityCandidateSQLForIndex(query, args, predicate.field, keys, nil, coverageKeys)
 		if len(args) >= 32 {
 			break // Leave large conjunctions to the residual matcher.
 		}
 	}
-	query, args = c.rangeCandidates(query, args, filter)
+	query, args = c.rangeCandidates(query, args, filter, plan)
 	query, args = c.hashedFilterCandidates(query, args, filter)
 	return query, args, nil
 }
 
 // rangeCandidates treats each comparison as a separate necessary
 // condition because different array elements can satisfy the two endpoints.
-func (c *collection) rangeCandidates(query string, args []any, filter *types.Document) (string, []any) {
+func (c *collection) rangeCandidates(query string, args []any, filter *types.Document, plan *readPlan) (string, []any) {
 	if r, ok := backends.IntegerExpressionRange(filter); ok && isEqualityField(r.Field) && len(args)+4 <= 32 {
+		plan.field(r.Field)
 		low, high := expressionRangeBounds(r)
 		return c.indexRangeCandidates(query, args, r.Field, expressionRangeCoverageKey[:], low, high, ">=", "<=")
 	}
@@ -617,6 +619,7 @@ func (c *collection) rangeCandidates(query string, args []any, filter *types.Doc
 			default:
 				continue
 			}
+			plan.field(field)
 			query, args = c.indexRangeCandidates(query, args, field, coverage, lower, upper, lowOp, highOp)
 		}
 	}

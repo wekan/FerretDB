@@ -150,6 +150,38 @@ An `$expr` filter uses aggregation comparisons. For example,
 documents where `v` is absent. A missing operand compares equal to BSON
 undefined and sorts before null in these comparisons.
 
+### Shared SQL index statistics
+
+On shared SQL backends, including Turso and DuckDB, use the following
+pipeline to inspect a collection’s logical index access counts.
+
+```javascript
+db.items.aggregate([
+  { $indexStats: {} },
+  { $project: { name: 1, accesses: 1 } },
+  { $sort: { "accesses.ops": -1 } }
+])
+```
+
+Each backend instance tracks its own queries. `accesses.ops` counts a
+logical index at most once per query, even for repeated range bounds or
+multiple branches of a hash union. Indexed write selectors count too.
+Explain and internal TTL cleanup reads are excluded. SQL engines share
+physical tables across collections, so these counts describe the paths
+selected by FerretDB and can differ from physical SQL scan counts.
+
+Direct string and ObjectId lookups count toward `_id_`. Numeric identity
+comparisons can require a collection scan across BSON numeric types.
+Ordinary equality and range probes sharing a leading field count toward
+the shortest eligible visible index, breaking ties by name. Explicit hints,
+sparse and partial membership scans, and hash lookups use the selected index.
+
+`accesses.since` starts at backend startup for existing indexes or local
+creation for new ones. Local renames preserve counts. Recreating an index,
+setting its TTL or changing its visibility resets its counter. A visibility
+no-op preserves it. Restarting the instance resets all counts. Other
+instances’ reads and catalog changes are outside this local history.
+
 ### Expression validation in read filters
 
 The `find`, `count` and `distinct` commands and the aggregation stage
@@ -644,7 +676,7 @@ decisions at each document level.
 A command collation also applies to stages following `$collStats`,
 `$indexStats`, `$listSearchIndexes`, `$currentOp`, `$listLocalSessions`
 and `$listSessions`. Each source still requires backend support. For example,
-`$indexStats` returns error 238 without native index usage counters.
+`$indexStats` returns error 238 when the backend cannot track index usage.
 
 Source options keep their exact meaning. For example,
 `{ $listSearchIndexes: { name: "ecole" } }` selects that exact index name.
@@ -3511,7 +3543,7 @@ starts a new batch, processing stops with the missing match error
 | `$geoNear`           | 🟡     | [Orders documents by distance](../aggregation-operations/aggregation-stages.md#geo-near) and supports distance bounds, output fields, and eligible `2d` and `2dsphere` indexes. Supports locale-aware query predicates and partial index selection. The query handler computes distances from backend records. Native spatial index execution is pending. |
 | `$graphLookup`       | ✅     | Traverses a collection in the same database, with a disk-backed index when needed. Supports whole Decimal128 depth limits and mixed BSON numeric keys. |
 | `$group`             | ⚠️    | Supported; accumulators limited to `$sum` and `$count` |
-| `$indexStats`        | ⚠️     | PostgreSQL reports native scans with `track_counts` enabled. After a TTL or visibility change, it reports scans relative to the published count at the edit and sets `accesses.since`. A later database-wide `pg_stat_reset()` starts a new reporting period at `pg_stat_database.stats_reset`. A selective reset can advance that same timestamp. When `last_idx_scan` predates the reset, FerretDB retains the baseline for that index across subsequent reads. Reuse the same [state directory](../configuration/flags.md) to retain observations across restarts. Check `$indexStats` before scanning again. If the timestamp is unavailable or already overwritten, several resets go unobserved, or a restart loses the local history, unrelated indexes may report their full native counts. Native scan reporting can lag behind query completion. SQLite reports process-local document query-plan counts from collection registration, including queries before the first `$indexStats` call. Indexes created in the current process report their creation time as `accesses.since`. Hinted document counts and indexed write selectors contribute to these counters. Multikey side-table lookups are attributed to the first eligible registered index on the leading field. The internal fetch of the matching document does not count as an `_id_` access. An explicit `_id` index selector still contributes to the `_id_` counter. Explain, TTL cleanup, and unhinted whole-collection fast counts leave them unchanged. MySQL reports Performance Schema `COUNT_FETCH` when table I/O instrumentation is enabled and the backend user can read its statistics. After a TTL edit with statistics available, it reports fetches relative to the count at the edit and returns `accesses.since`. |
+| `$indexStats`        | ⚠️     | [Shared SQL](#shared-sql-index-statistics) counts logical accesses per backend instance. PostgreSQL reports native scans with `track_counts` enabled. After a TTL or visibility change, it reports scans relative to the published count at the edit and sets `accesses.since`. A later database-wide `pg_stat_reset()` starts a new reporting period at `pg_stat_database.stats_reset`. A selective reset can advance that same timestamp. When `last_idx_scan` predates the reset, FerretDB retains the baseline for that index across subsequent reads. Reuse the same [state directory](../configuration/flags.md) to retain observations across restarts. Check `$indexStats` before scanning again. If the timestamp is unavailable or already overwritten, several resets go unobserved, or a restart loses the local history, unrelated indexes may report their full native counts. Native scan reporting can lag behind query completion. SQLite reports process-local document query-plan counts from collection registration, including queries before the first `$indexStats` call. Indexes created in the current process report their creation time as `accesses.since`. Hinted document counts and indexed write selectors contribute to these counters. Multikey side-table lookups are attributed to the first eligible registered index on the leading field. The internal fetch of the matching document does not count as an `_id_` access. An explicit `_id` index selector still contributes to the `_id_` counter. Explain, TTL cleanup, and unhinted whole-collection fast counts leave them unchanged. MySQL reports Performance Schema `COUNT_FETCH` when table I/O instrumentation is enabled and the backend user can read its statistics. After a TTL edit with statistics available, it reports fetches relative to the count at the edit and returns `accesses.since`. |
 | `$limit`             | ✅    | Supported |
 | `$listLocalSessions` | ⚠️     | First stage of a database-level pipeline. Lists active in-memory sessions for the current identity. See [session listing privileges](#session-listing-privileges) for cross-user access. |
 | `$listSearchIndexes` | ⚠️ | Lists local [text definitions with field mappings, language analyzers and custom analyzers](../text-search.md) and [vector](../vector-search.md) definitions. |

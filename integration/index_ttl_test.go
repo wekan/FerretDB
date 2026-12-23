@@ -841,8 +841,8 @@ func TestGeoWithinStrictWinding(t *testing.T) {
 
 func TestCollModIndexExpiration(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("requires SQLite, native PostgreSQL, MySQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite, native PostgreSQL, MySQL, shared SQL, or MongoDB")
 	}
 	s := setup.SetupWithOpts(t, &setup.SetupOpts{
 		BackendOptions: &setup.BackendOpts{TTLCleanupInterval: 100 * time.Millisecond},
@@ -968,7 +968,7 @@ func TestCollModIndexExpiration(t *testing.T) {
 			require.EqualValues(t, 0, spec["expireAfterSeconds"])
 		}
 	}
-	if setup.IsSQLite(t) || setup.IsPostgreSQL(t) || setup.IsMySQL(t) {
+	if setup.IsSQLite(t) || setup.IsPostgreSQL(t) || setup.IsMySQL(t) || setup.IsSQLStore(t) {
 		require.Eventually(t, func() bool {
 			n, err := coll.EstimatedDocumentCount(ctx)
 			return err == nil && n == live

@@ -303,8 +303,10 @@ newest push, and the platforms each test image publishes from its registry.
   clauses can supply index keys. Bounded `$or` filters work when every branch
   supplies the required keys. Verify hashed and mixed index unions and nested
   numeric document equality on hosted SQL engines.
-- **Index statistics parity:** track index use on remaining backends and
-  align native SQL counter lifetimes and operation counts with MongoDB, including
+- **Index statistics parity:** track index use on HANA DocStore. Verify
+  shared SQL counters on hosted dialects, account for catalog changes by
+  other processes, and extend tracking beyond logical query paths.
+  Align native SQL counter lifetimes and operation counts with MongoDB, including
   selective PostgreSQL resets when the index has already been scanned
   again before the first observation, when multiple resets occur between
   observations, or when `last_idx_scan` is unavailable.

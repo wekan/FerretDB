@@ -198,7 +198,7 @@ func membershipMarker(index backends.IndexInfo) []byte {
 
 // Prefer membership scans, then fully constrained hash lookups. Choose
 // the shortest eligible index and break ties by name within each class.
-func (c *collection) preferredReadIndex(ctx context.Context, union *[]hashBranch, filter, hashFilter *types.Document) (backends.IndexInfo, error) {
+func (c *collection) preferredReadIndex(ctx context.Context, plan *readPlan, filter, hashFilter *types.Document) (backends.IndexInfo, error) {
 	var best, hash backends.IndexInfo
 	var candidates []backends.IndexInfo
 	if filter.Len() == 0 || len(exactDocumentIDs(filter)) != 0 {
@@ -256,8 +256,9 @@ func (c *collection) preferredReadIndex(ctx context.Context, union *[]hashBranch
 	if best.Name == "" {
 		best = hash
 	}
-	if best.Name == "" && union != nil {
-		*union = planHashUnion(candidates, hashFilter)
+	if best.Name == "" && plan != nil {
+		plan.candidates = candidates
+		plan.union = planHashUnion(candidates, hashFilter)
 	}
 	return best, rows.Err()
 }

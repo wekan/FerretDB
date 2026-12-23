@@ -122,13 +122,13 @@ func collectHashedFields(filter *types.Document, seen map[string]bool, fields *[
 }
 
 // readIndex resolves explicit hints or selects a membership or hash index.
-func (c *collection) readIndex(ctx context.Context, union *[]hashBranch, hint any, filter, sparseFilter, min, max *types.Document, ordered bool) (backends.IndexInfo, *indexbounds.Bounds, error) {
+func (c *collection) readIndex(ctx context.Context, plan *readPlan, hint any, filter, sparseFilter, min, max *types.Document, ordered bool) (backends.IndexInfo, *indexbounds.Bounds, error) {
 	bounded := min.Len() != 0 || max.Len() != 0
 	if hint == nil {
 		if bounded {
 			return backends.IndexInfo{}, nil, backends.ErrIndexBoundsHintRequired
 		}
-		index, err := c.preferredReadIndex(ctx, union, cmp.Or(sparseFilter, filter), filter)
+		index, err := c.preferredReadIndex(ctx, plan, cmp.Or(sparseFilter, filter), filter)
 		return index, nil, err
 	}
 	result, err := c.ListIndexes(ctx, nil)
@@ -687,7 +687,7 @@ func (c *collection) hashUnionSQL(query string, args []any, union []hashBranch) 
 	bindings := args
 	for _, branch := range union {
 		if branch.rangeFilter != nil {
-			cond, next := c.rangeCandidates("", bindings, branch.rangeFilter)
+			cond, next := c.rangeCandidates("", bindings, branch.rangeFilter, nil)
 			if cond == "" {
 				return query, args
 			}

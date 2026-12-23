@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Add `$indexStats` to shared SQL storage, tested on Turso and DuckDB.
+  Count logical index accesses per backend instance, including write
+  selectors and mixed hash unions. Preserve counts across collection
+  renames and reset affected indexes on TTL and visibility edits.
+
 - PostgreSQL `$indexStats` now counts scans after a database-wide
   `pg_stat_reset()` without subtracting an obsolete `collMod` baseline.
   Use the server clock for TTL and visibility edits and preserve

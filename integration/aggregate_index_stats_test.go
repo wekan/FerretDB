@@ -60,7 +60,7 @@ func TestAggregateIndexStats(t *testing.T) {
 	}
 
 	source := bson.M{"$indexStats": bson.M{}}
-	if !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsMySQL(t) {
+	if !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) {
 		_, err := collection.Aggregate(ctx, bson.A{source})
 		require.ErrorContains(t, err, "native index usage counters")
 		return
@@ -90,7 +90,7 @@ func TestAggregateIndexStats(t *testing.T) {
 		return records, err
 	}
 
-	if setup.IsSQLite(t) || setup.IsMongoDB(t) {
+	if setup.IsSQLite(t) || setup.IsSQLStore(t) || setup.IsMongoDB(t) {
 		require.NoError(t, collection.FindOne(ctx, bson.M{"value": "v500"}, options.FindOne().SetHint("value_index")).Err())
 	}
 
@@ -109,7 +109,7 @@ func TestAggregateIndexStats(t *testing.T) {
 	require.NotEmpty(t, initial[0].Host)
 	require.GreaterOrEqual(t, initial[0].Accesses.Ops, int64(0))
 
-	if setup.IsSQLite(t) || setup.IsMongoDB(t) {
+	if setup.IsSQLite(t) || setup.IsSQLStore(t) || setup.IsMongoDB(t) {
 		require.Equal(t, int64(1), initial[0].Accesses.Ops)
 		require.False(t, initial[0].Accesses.Since.IsZero())
 	}
@@ -123,7 +123,7 @@ func TestAggregateIndexStats(t *testing.T) {
 		return err == nil && len(records) == 1 && records[0].Accesses.Ops > initial[0].Accesses.Ops
 	}, 5*time.Second, 80*time.Millisecond)
 
-	if setup.IsSQLite(t) {
+	if setup.IsSQLite(t) || setup.IsSQLStore(t) {
 		before, err := list()
 		require.NoError(t, err)
 		require.Len(t, before, 1)
@@ -141,7 +141,7 @@ func TestAggregateIndexStats(t *testing.T) {
 		require.Equal(t, after[0].Accesses.Ops, scan[0].Accesses.Ops)
 	}
 
-	if setup.IsSQLite(t) || setup.IsMongoDB(t) {
+	if setup.IsSQLite(t) || setup.IsSQLStore(t) || setup.IsMongoDB(t) {
 		before, err := list()
 		require.NoError(t, err)
 		filter := bson.M{"value": "v500"}
@@ -175,7 +175,7 @@ func TestAggregateIndexStats(t *testing.T) {
 		require.Equal(t, before[0].Accesses.Ops+1, after[0].Accesses.Ops)
 	}
 
-	if setup.IsSQLite(t) || setup.IsMongoDB(t) {
+	if setup.IsSQLite(t) || setup.IsSQLStore(t) || setup.IsMongoDB(t) {
 		before, err := list()
 		require.NoError(t, err)
 		require.Len(t, before, 1)
@@ -256,7 +256,7 @@ func TestAggregateIndexStats(t *testing.T) {
 	result, err := list()
 	require.NoError(t, err)
 	require.Empty(t, result)
-	if setup.IsSQLite(t) {
+	if setup.IsSQLite(t) || setup.IsSQLStore(t) {
 		_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
 			Keys: bson.D{{"value", 1}}, Options: options.Index().SetName("value_index"),
 		})
@@ -295,23 +295,6 @@ func TestCollModIndexVisibility(t *testing.T) {
 	}
 	indexStats := func(name string, hidden bool, ops int64) int64 {
 		t.Helper()
-		if setup.IsSQLStore(t) {
-			// Shared SQL has no native index usage counters.
-			rows, err := c.Indexes().List(ctx)
-			require.NoError(t, err)
-			var specs []struct {
-				Name   string
-				Hidden bool
-			}
-			require.NoError(t, rows.All(ctx, &specs))
-			for _, spec := range specs {
-				if spec.Name == name {
-					require.Equal(t, hidden, spec.Hidden)
-					return ops
-				}
-			}
-			t.Fatal("index missing")
-		}
 		read := func() int64 {
 			rows, err := c.Aggregate(ctx, bson.A{bson.M{"$indexStats": bson.M{}}, bson.M{"$match": bson.M{"name": name}}})
 			require.NoError(t, err)
@@ -1363,4 +1346,76 @@ func TestUniqueSecondaryKeys(t *testing.T) {
 	require.NoError(t, err)
 	_, err = c.InsertOne(ctx, bson.M{"_id": 4, "tags": "x"})
 	require.NoError(t, err)
+}
+
+// TestSQLStoreIndexStats checks logical probes across shared SQL key tables.
+func TestSQLStoreIndexStats(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLStore(t) {
+		t.Skip("requires shared SQL storage")
+	}
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1, "k": 7, "n": 3, "tag": "x"})
+	require.NoError(t, err)
+	create := func(field string, kind any) {
+		t.Helper()
+		_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{field, kind}}, Options: options.Index().SetName(field)})
+		require.NoError(t, err)
+	}
+	create("k", "hashed")
+	create("n", 1)
+	create("tag", 1)
+	check := func(id, k, n, tag int64) {
+		t.Helper()
+		cur, err := c.Aggregate(ctx, bson.A{bson.M{"$indexStats": bson.M{}}})
+		require.NoError(t, err)
+		var rows []struct {
+			Name     string
+			Accesses struct {
+				Ops   int64
+				Since time.Time
+			}
+		}
+		require.NoError(t, cur.All(ctx, &rows))
+		got := map[string]int64{}
+		for _, row := range rows {
+			require.False(t, row.Accesses.Since.IsZero())
+			got[row.Name] = row.Accesses.Ops
+		}
+		require.Equal(t, map[string]int64{"_id_": id, "k": k, "n": n, "tag": tag}, got)
+	}
+	check(0, 0, 0, 0)
+	// Numeric identity comparisons require a residual scan across BSON
+	// numeric types. A string selector uses the stored document key.
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": 1}).Err())
+	check(0, 0, 0, 0)
+	_, err = c.InsertOne(ctx, bson.M{"_id": "direct"})
+	require.NoError(t, err)
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": "direct"}).Err())
+	check(1, 0, 0, 0)
+	require.NoError(t, c.FindOne(ctx, bson.M{"n": bson.M{"$gte": 1, "$lt": 4}}).Err())
+	check(1, 0, 1, 0)
+	require.NoError(t, c.FindOne(ctx, bson.M{"k": 7}).Err())
+	check(1, 1, 1, 0)
+	require.NoError(t, c.FindOne(ctx, bson.M{"$or": bson.A{bson.M{"k": 7}, bson.M{"tag": "x"}, bson.M{"tag": "y"}}}).Err())
+	check(1, 2, 1, 1)
+	create("tag", 1)
+	check(1, 2, 1, 1)
+	db := c.Database()
+	original := c.Name()
+	rename := func(next string) {
+		t.Helper()
+		require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{{"renameCollection", db.Name() + "." + c.Name()}, {"to", db.Name() + "." + next}}).Err())
+		c = db.Collection(next)
+	}
+	rename(original + "_renamed")
+	check(1, 2, 1, 1)
+	rename(original)
+	require.NoError(t, c.Drop(ctx))
+	_, err = c.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	create("k", "hashed")
+	create("n", 1)
+	create("tag", 1)
+	check(0, 0, 0, 0)
 }

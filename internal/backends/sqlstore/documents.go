@@ -33,6 +33,7 @@ import (
 )
 
 type collection struct {
+	usage          *indexUsage
 	db             *sql.DB
 	dialect        Dialect
 	database, name string
@@ -41,8 +42,10 @@ type collection struct {
 const documentsByDatabase = " FROM ferret_documents d JOIN ferret_collections c ON d.collection_id = c.collection_id WHERE c.database_name = "
 
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
-	var union []hashBranch
-	index, bounds, err := c.readIndex(ctx, &union, params.IndexHint, params.Filter, params.SparseFilter, params.Min, params.Max, params.OrderByIndex || params.IndexKeyFilter != nil)
+	generation := c.usageGeneration()
+	var planInfo readPlan
+	index, bounds, err := c.readIndex(ctx, &planInfo, params.IndexHint, params.Filter, params.SparseFilter, params.Min, params.Max, params.OrderByIndex || params.IndexKeyFilter != nil)
+	union := planInfo.union
 	if err != nil {
 		return nil, queryError(ctx, err)
 	}
@@ -100,7 +103,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}
 		query, args, ordinaryRange = c.hintedOrdinaryRange(query, args, index, bounds)
 		if !unionLookup {
-			query, args, err = c.filterCandidates(query, args, params.Filter)
+			query, args, err = c.filterCandidates(query, args, params.Filter, &planInfo)
 			if err != nil {
 				return nil, err
 			}
@@ -126,6 +129,19 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	rows, err := c.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, queryError(ctx, err)
+	}
+	if backends.IndexAccessTracking(ctx) {
+		switch {
+		case unionLookup:
+			for _, branch := range union {
+				planInfo.add(branch.index.Name)
+			}
+		case byID:
+			planInfo.add(backends.DefaultIndexName)
+		case params.IndexHint != nil || storedMembership(index) || ordinaryRange || hashLookup || hashRange:
+			planInfo.add(index.Name)
+		}
+		c.recordUsage(generation, planInfo.used)
 	}
 	// Shared hash entries store the hashed component. Restrict its bucket
 	// to the requested compound prefix before counting candidates, retaining
@@ -162,7 +178,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 					}
 					// Automatic membership scans still run filterCandidates. Starting
 					// with no bindings gives every condition room to be pushed down.
-					sql, _, err := c.filterCandidates("", nil, extra)
+					sql, _, err := c.filterCandidates("", nil, extra, nil)
 					return err == nil && sql == ""
 				})
 			}
@@ -632,7 +648,8 @@ func (c *collection) writeDocumentsWithUUID(ctx context.Context, create bool, pr
 
 	catalog := catalog{db: tx, dialect: c.dialect}
 	id, err := catalog.lockCollection(ctx, c.database, c.name)
-	if errors.Is(err, sql.ErrNoRows) {
+	created := errors.Is(err, sql.ErrNoRows)
+	if created {
 		if !create {
 			return nil
 		}
@@ -662,7 +679,13 @@ func (c *collection) writeDocumentsWithUUID(ctx context.Context, create bool, pr
 	if err = write(tx, id); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if created {
+		c.resetUsage([]string{backends.DefaultIndexName}, false)
+	}
+	return nil
 }
 
 func duplicateDocumentError(err error) error {

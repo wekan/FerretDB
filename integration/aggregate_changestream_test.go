@@ -3471,7 +3471,7 @@ func TestSourceLocaleCollation(t *testing.T) {
 	}
 	indexCur, err := c.Aggregate(ctx, bson.A{bson.M{"$indexStats": bson.M{}}, bson.M{"$match": bson.M{"name": bson.M{"$in": bson.A{"ecole2", "ecole10"}}}}, bson.M{"$sort": bson.M{"name": 1}}}, opts)
 	var rows []bson.M
-	if err != nil && (setup.IsSQLStore(t) || setup.IsMySQL(t)) {
+	if err != nil && setup.IsMySQL(t) {
 		var ce mongo.CommandError
 		require.ErrorAs(t, err, &ce)
 		require.EqualValues(t, 238, ce.Code)

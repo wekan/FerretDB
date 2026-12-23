@@ -18,6 +18,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -26,6 +27,7 @@ import (
 )
 
 type backend struct {
+	usage   indexUsage
 	db      *sql.DB
 	dialect Dialect
 	metrics prometheus.Collector
@@ -38,7 +40,7 @@ func NewBackend(ctx context.Context, dialect Dialect, uri string) (backends.Back
 		return nil, err
 	}
 	return backends.BackendContract(&backend{
-		db: db, dialect: dialect, metrics: collectors.NewDBStatsCollector(db, "ferretdb"),
+		usage: indexUsage{started: time.Now().UTC()}, db: db, dialect: dialect, metrics: collectors.NewDBStatsCollector(db, "ferretdb"),
 	}), nil
 }
 
@@ -97,7 +99,17 @@ func (b *backend) ListDatabases(ctx context.Context, params *backends.ListDataba
 }
 
 func (b *backend) DropDatabase(ctx context.Context, params *backends.DropDatabaseParams) error {
-	return b.updateCatalog(ctx, func(c catalog) error { return c.dropDatabase(ctx, params.Name) })
+	err := b.updateCatalog(ctx, func(c catalog) error { return c.dropDatabase(ctx, params.Name) })
+	if err == nil {
+		b.usage.Lock()
+		defer b.usage.Unlock()
+		for k := range b.usage.counters {
+			if k.database == params.Name {
+				delete(b.usage.counters, k)
+			}
+		}
+	}
+	return err
 }
 
 func (b *backend) updateCatalog(ctx context.Context, update func(catalog) error) error {
@@ -123,7 +135,7 @@ type database struct {
 
 func (d *database) Collection(name string) (backends.Collection, error) {
 	return backends.CollectionContract(&collection{
-		db: d.b.db, dialect: d.b.dialect, database: d.name, name: name,
+		usage: &d.b.usage, db: d.b.db, dialect: d.b.dialect, database: d.name, name: name,
 	}), nil
 }
 
@@ -151,11 +163,22 @@ func (d *database) CreateCollection(ctx context.Context, params *backends.Create
 	if err = c.createCollection(ctx, d.name, params); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	cUsage := collection{usage: &d.b.usage, database: d.name, name: params.Name}
+	cUsage.resetUsage([]string{backends.DefaultIndexName}, false)
+	return nil
 }
 
 func (d *database) DropCollection(ctx context.Context, params *backends.DropCollectionParams) error {
-	return d.b.updateCatalog(ctx, func(c catalog) error { return c.dropCollection(ctx, d.name, params.Name) })
+	err := d.b.updateCatalog(ctx, func(c catalog) error { return c.dropCollection(ctx, d.name, params.Name) })
+	if err == nil {
+		d.b.usage.Lock()
+		delete(d.b.usage.counters, namespace{d.name, params.Name})
+		d.b.usage.Unlock()
+	}
+	return err
 }
 
 // SupportsRenameDropTarget reports that logical collections can be replaced transactionally.
@@ -165,13 +188,27 @@ func (d *database) SupportsRenameDropTarget() bool { return true }
 func (d *database) SupportsCheckedRename() bool { return true }
 
 func (d *database) RenameCollection(ctx context.Context, params *backends.RenameCollectionParams) error {
+	rename := func(c catalog) error { return c.renameCollection(ctx, d.name, params) }
+	var err error
 	if params.DropTarget {
-		return d.b.updateCatalog(ctx, func(c catalog) error {
-			return c.renameCollection(ctx, d.name, params)
-		})
+		err = d.b.updateCatalog(ctx, rename)
+	} else {
+		err = rename(catalog{db: d.b.db, dialect: d.b.dialect})
 	}
-	c := catalog{db: d.b.db, dialect: d.b.dialect}
-	return c.renameCollection(ctx, d.name, params)
+	if err == nil {
+		u := &d.b.usage
+		u.Lock()
+		defer u.Unlock()
+		old, next := namespace{d.name, params.OldName}, namespace{d.name, params.NewName}
+		delete(u.counters, next)
+		if counts := u.counters[old]; counts != nil {
+			u.sequence++
+			counts.generation = u.sequence
+			u.counters[next] = counts
+		}
+		delete(u.counters, old)
+	}
+	return err
 }
 
 func (d *database) Stats(ctx context.Context, _ *backends.DatabaseStatsParams) (*backends.DatabaseStatsResult, error) {
@@ -182,7 +219,7 @@ func (d *database) Stats(ctx context.Context, _ *backends.DatabaseStatsParams) (
 	}
 	result := new(backends.DatabaseStatsResult)
 	for _, info := range collections {
-		collection := collection{db: d.b.db, dialect: d.b.dialect, database: d.name, name: info.Name}
+		collection := collection{usage: &d.b.usage, db: d.b.db, dialect: d.b.dialect, database: d.name, name: info.Name}
 		stats, err := collection.Stats(ctx, nil)
 		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
 			continue // The collection was dropped after listing.
@@ -199,8 +236,9 @@ func (d *database) Stats(ctx context.Context, _ *backends.DatabaseStatsParams) (
 }
 
 func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams) (*backends.ExplainResult, error) {
-	var union []hashBranch
-	index, bounds, err := c.readIndex(ctx, &union, params.IndexHint, params.Filter, params.SparseFilter, params.Min, params.Max, false)
+	var planInfo readPlan
+	index, bounds, err := c.readIndex(ctx, &planInfo, params.IndexHint, params.Filter, params.SparseFilter, params.Min, params.Max, false)
+	union := planInfo.union
 	if err != nil {
 		return nil, err
 	}

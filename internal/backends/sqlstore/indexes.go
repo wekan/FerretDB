@@ -152,7 +152,9 @@ func (c catalog) indexDefinitions(ctx context.Context, id int64) ([]backends.Ind
 }
 
 func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateIndexesParams) (*backends.CreateIndexesResult, error) {
+	var created []string
 	create := func(tx *sql.Tx, id int64) error {
+		created = nil
 		p := c.dialect.bind
 		query := "INSERT INTO ferret_indexes (collection_id, index_key, equality_field, definition) VALUES (" +
 			p(1) + ", " + p(2) + ", " + p(3) + ", " + p(4) + ")"
@@ -224,6 +226,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			}
 			last++
 			index.CatalogOrder = last
+			created = append(created, index.Name)
 			raw, err = marshalIndex(index)
 			if err != nil {
 				return err
@@ -261,6 +264,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 	if err != nil {
 		return nil, err
 	}
+	c.resetUsage(created, false)
 	return new(backends.CreateIndexesResult), nil
 }
 
@@ -286,6 +290,7 @@ func (c *collection) DropIndexes(ctx context.Context, params *backends.DropIndex
 	if err != nil {
 		return nil, err
 	}
+	c.resetUsage(params.Indexes, true)
 	return new(backends.DropIndexesResult), nil
 }
 
