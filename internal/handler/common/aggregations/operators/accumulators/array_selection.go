@@ -122,6 +122,46 @@ func (a *arraySelection) accumulateContext(ctx context.Context, iter types.Docum
 	return result, nil
 }
 
+// ValidateBucketCount checks selection initializers independently of the
+// input documents. Automatic buckets require a constant but check its
+// numeric value only when a bucket is populated.
+func ValidateBucketCount(ctx context.Context, acc Accumulator, automatic bool) error {
+	var name string
+	var n any
+	switch a := acc.(type) {
+	case *arraySelection:
+		name, n = a.name, a.n
+	case *rankSelection:
+		if !a.multiple {
+			return nil
+		}
+		name, n = a.name, a.n
+	default:
+		return nil
+	}
+	folded, constant, err := operators.FoldConstantExpressionContext(ctx, n)
+	if err != nil {
+		return err
+	}
+	if automatic {
+		if !constant {
+			return handlererrors.NewCommandErrorMsg(4544714, "Can't refer to the group key in $bucketAuto")
+		}
+		return nil
+	}
+	if !constant {
+		return nil
+	}
+	raw, err := operators.EvaluateExpressionContext(ctx, folded, types.MakeDocument(0))
+	if err != nil {
+		return err
+	}
+	if _, err = operators.GroupSelectionCount(name, raw); err != nil {
+		return handlererrors.NewCommandErrorMsg(7548606, "parameter 'n' must be coercible to a positive 64-bit integer")
+	}
+	return nil
+}
+
 func selectionCount(name string, raw any, group bool) (int64, error) {
 	if !group {
 		return operators.ArraySelectionCount(name, raw)

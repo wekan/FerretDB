@@ -586,3 +586,63 @@ func TestAggregateBucketAutoInputOrder(t *testing.T) {
 		require.Equal(t, []bson.M{row(1, 4, 3, 1, 2), row(4, 6, 6, 4, 5)}, rows)
 	}
 }
+
+func TestAggregateBucketSelectionCounts(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	check := func(stage, op string, n any, code int32, rows int) {
+		t.Helper()
+		spec := bson.M{"input": "$v", "n": n}
+		if op == "$topN" || op == "$bottomN" {
+			spec = bson.M{"sortBy": bson.M{"v": 1}, "output": "$v", "n": n}
+		}
+		arg := bson.M{"groupBy": "$v", "output": bson.M{"result": bson.M{op: spec}}}
+		if stage == "$bucket" {
+			arg["boundaries"] = bson.A{1, 4}
+		} else {
+			arg["buckets"] = 1
+		}
+		cur, err := c.Aggregate(ctx, mongo.Pipeline{{{stage, arg}}})
+		var got []bson.M
+		if err == nil {
+			err = cur.All(ctx, &got)
+		}
+		if code != 0 {
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce, "%s %s %v", stage, op, n)
+			require.Equal(t, code, ce.Code, "%s %s %v", stage, op, n)
+			return
+		}
+		require.NoError(t, err)
+		require.Len(t, got, rows)
+		if rows > 0 {
+			require.Len(t, got[0]["result"], 2)
+		}
+	}
+	ops := []string{"$firstN", "$lastN", "$minN", "$maxN", "$topN", "$bottomN"}
+	for _, op := range ops {
+		check("$bucketAuto", op, "$min", 4544714, 0)
+		check("$bucketAuto", op, bson.M{"$add": bson.A{"$max", 1}}, 4544714, 0)
+		check("$bucketAuto", op, 0, 0, 0)
+		check("$bucket", op, 0, 0, 0)
+		check("$bucket", op, "$min", 0, 0)
+	}
+	require.NoError(t, c.Database().CreateCollection(ctx, c.Name()))
+	for _, op := range ops {
+		check("$bucket", op, 0, 7548606, 0)
+		check("$bucket", op, "$min", 0, 0)
+		check("$bucketAuto", op, 0, 0, 0)
+	}
+	_, err := c.InsertMany(ctx, []any{bson.M{"v": 1}, bson.M{"v": 2}, bson.M{"v": 3}})
+	require.NoError(t, err)
+	for _, op := range ops {
+		check("$bucketAuto", op, "$min", 4544714, 0)
+		check("$bucketAuto", op, 0, 5787908, 0)
+		check("$bucketAuto", op, 1.5, 5787903, 0)
+		check("$bucketAuto", op, "bad", 5787902, 0)
+		check("$bucketAuto", op, bson.M{"$cond": bson.A{true, 2, "$max"}}, 0, 1)
+		check("$bucket", op, 0, 7548606, 0)
+		check("$bucket", op, "$min", 7548607, 0)
+		check("$bucket", op, bson.M{"$add": bson.A{1, 1}}, 0, 1)
+	}
+}

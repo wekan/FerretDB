@@ -101,9 +101,9 @@ func NewAccumulatorContext(ctx context.Context, stage, key string, value any) (A
 		}
 		switch a := acc.(type) {
 		case *arraySelection:
-			a.groupCount = stage == "$group"
+			a.groupCount = stage == "$group" || stage == "$bucket"
 		case *rankSelection:
-			a.groupCount = stage == "$group"
+			a.groupCount = stage == "$group" || stage == "$bucket"
 		}
 		return acc, nil
 	case "$addToSet", "$concatArrays", "$setUnion":

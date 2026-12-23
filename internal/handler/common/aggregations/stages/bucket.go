@@ -180,6 +180,14 @@ func bucketConstant(ctx context.Context, value any, code handlererrors.ErrorCode
 	return operators.EvaluateConstantContext(ctx, expr, nil)
 }
 
+type missingBucketSource struct{}
+
+// WithMissingBucketSource marks an absent collection, which skips fixed
+// bucket count validation when the pipeline produces no documents.
+func WithMissingBucketSource(ctx context.Context) context.Context {
+	return context.WithValue(ctx, missingBucketSource{}, true)
+}
+
 // Process implements Stage interface.
 func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	docs, err := iterator.ConsumeValues(iter)
@@ -187,6 +195,13 @@ func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, clos
 		return nil, lazyerrors.Error(err)
 	}
 
+	if len(docs) > 0 || ctx.Value(missingBucketSource{}) != true {
+		for _, out := range b.output {
+			if err := accumulators.ValidateBucketCount(ctx, out.accumulator, false); err != nil {
+				return nil, err
+			}
+		}
+	}
 	locale := aggregations.ReadCollation(ctx)
 	buckets := make([][]*types.Document, len(b.boundaries)-1)
 
@@ -514,6 +529,11 @@ func parseBucketOutput(ctx context.Context, stage string, output *types.Document
 			return nil, processGroupStageError(err)
 		}
 
+		if stage == "$bucketAuto" {
+			if err := accumulators.ValidateBucketCount(ctx, accumulator, true); err != nil {
+				return nil, err
+			}
+		}
 		res = append(res, groupBy{
 			outputField: field,
 			accumulator: accumulator,

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Reject nonconstant selection counts in `$bucketAuto` even with no
+  input. Validate fixed `$bucket` counts using group error codes and
+  distinguish absent collections from existing empty collections.
+
 - Preserve pipeline order within each `$bucketAuto` bucket for `$first`,
   `$last`, `$firstN`, `$lastN`, `$push`, `$concatArrays` and `$mergeObjects`.
   Bucket boundaries still follow the grouping key.

@@ -153,6 +153,33 @@ uses `expr` for that expression. A missing field path behaves the same way.
 
 Explicit nulls remain in the output. Arrays keep their element positions.
 
+## Selection counts in buckets
+
+For `$firstN`, `$lastN`, `$minN`, `$maxN`, `$topN` and `$bottomN`,
+use a positive integer for `n`. The two stages check it at different times.
+
+| Stage | Count expression | Behavior |
+| --- | --- | --- |
+| `$bucketAuto` | `"$min"` or another field reference | Error 4544714 before the first document |
+| `$bucketAuto` | Constant string, fractional number or zero | Error 5787902, 5787903 or 5787908 respectively when a bucket forms |
+| `$bucket` | Invalid constant such as zero | Error 7548606 even on an existing empty collection. An absent collection returns no rows |
+| `$bucket` | Expression using the bucket key | Error 7548607 if the evaluated count is invalid for a populated bucket |
+
+For example, this stage keeps up to two readings per automatic bucket.
+The count folds to a constant while the input varies by document.
+
+```javascript
+{ $bucketAuto: {
+  groupBy: "$value",
+  buckets: 4,
+  output: { samples: { $firstN: { input: "$value", n: { $add: [1, 1] } } } }
+} }
+```
+
+FerretDB follows MongoDB 8 for fractional `$bucket` counts. MongoDB 9.0.9
+accepted `1.2` as one for `$firstN`, `$lastN`, `$topN` and `$bottomN`
+in reference tests. Both versions rejected it for `$minN` and `$maxN`.
+
 ## Input order in `$bucketAuto`
 
 The `groupBy` sort determines bucket membership and boundaries.

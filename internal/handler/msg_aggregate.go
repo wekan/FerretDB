@@ -752,6 +752,8 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 		if len(cList.Collections) > 0 {
 			cInfo = cList.Collections[0]
+		} else {
+			ctx = stages.WithMissingBucketSource(ctx)
 		}
 
 		switch {
