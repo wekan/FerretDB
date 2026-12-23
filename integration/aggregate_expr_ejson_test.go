@@ -967,3 +967,82 @@ func TestMissingComputedFields(t *testing.T) {
 		})
 	}
 }
+
+// TestBSONMissingComparisons separates a missing operand from a missing
+// array element, which becomes BSON null during array construction.
+func TestBSONMissingComparisons(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	u := primitive.Undefined{}
+	values := bson.A{nil, u, "text", u}
+	_, err := c.InsertOne(ctx, bson.M{"u": u, "n": nil, "values": values})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name  string
+		value any
+		null  bool
+	}{
+		{"Missing", "$absent", false},
+		{"Remove", "$$REMOVE", false},
+		{"OutOfBounds", bson.M{"$arrayElemAt": bson.A{"$values", 9}}, false},
+		{"Undefined", "$u", false},
+		{"Null", "$n", true},
+		{"LiteralNull", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			op := func(name string, args ...any) bson.M { return bson.M{name: bson.A(args)} }
+			x := tc.value
+			fields := bson.M{
+				"_id": 0, "eq": op("$eq", x, "$u"), "ne": op("$ne", nil, x),
+				"lt": op("$lt", x, nil), "lte": op("$lte", x, "$u"),
+				"gt": op("$gt", x, "$u"), "gte": op("$gte", x, nil),
+				"cmp":    op("$cmp", x, nil),
+				"inNull": op("$in", x, bson.A{nil}), "inMissing": op("$in", x, bson.A{"$absent"}),
+				"inUndefined": op("$in", x, bson.A{"$u"}), "inStored": op("$in", x, "$values"),
+				"position": op("$indexOfArray", "$values", x),
+				"constant": op("$indexOfArray", values, x),
+				"bounded":  op("$indexOfArray", "$values", x, 2, 4),
+				"excluded": op("$indexOfArray", "$values", x, 2, 3),
+			}
+			cur, err := c.Aggregate(ctx, bson.A{bson.M{"$project": fields}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			pos, bounded, cmp := int32(1), int32(3), int32(-1)
+			if tc.null {
+				pos, bounded, cmp = 0, -1, 0
+			}
+			require.Equal(t, []bson.M{{
+				"eq": !tc.null, "ne": !tc.null, "lt": !tc.null, "lte": !tc.null, "gt": tc.null, "gte": tc.null, "cmp": cmp,
+				"inNull": tc.null, "inMissing": tc.null, "inUndefined": !tc.null, "inStored": true,
+				"position": pos, "constant": pos, "bounded": bounded, "excluded": int32(-1),
+			}}, rows)
+		})
+	}
+	t.Run("Find", func(t *testing.T) {
+		for _, tc := range []struct {
+			filter bson.M
+			match  bool
+		}{
+			{bson.M{"absent": nil}, true},
+			{bson.M{"absent": bson.M{"$in": bson.A{nil}}}, true},
+			{bson.M{"$expr": bson.M{"$eq": bson.A{"$absent", nil}}}, false},
+			{bson.M{"$expr": bson.M{"$in": bson.A{"$absent", bson.A{nil}}}}, false},
+			{bson.M{"$expr": bson.M{"$eq": bson.A{"$absent", "$u"}}}, true},
+			{bson.M{"$expr": bson.M{"$in": bson.A{"$absent", "$values"}}}, true},
+		} {
+			err := c.FindOne(ctx, tc.filter).Err()
+			if tc.match {
+				require.NoError(t, err, "%v", tc.filter)
+			} else {
+				require.ErrorIs(t, err, mongo.ErrNoDocuments, "%v", tc.filter)
+			}
+		}
+	})
+	for _, bad := range []any{nil, "$absent", 1} {
+		_, err := c.Aggregate(ctx, bson.A{bson.M{"$project": bson.M{"bad": bson.M{"$in": bson.A{"$absent", bad}}}}})
+		var ce mongo.ServerError
+		require.ErrorAs(t, err, &ce)
+		require.True(t, ce.HasErrorCode(40081), "%v", err)
+	}
+}

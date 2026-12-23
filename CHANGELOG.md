@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Compare missing aggregation operands as BSON undefined, distinct from
+  null, in equality, ordering, `$cmp`, `$in` and `$indexOfArray`. This
+  also applies to `$expr` filters. Ordinary query predicates retain
+  their existing null matching rules.
+
 - Validate `$arrayToObject` pairs in input order. Reject mixed array and
   object formats, malformed pairs, non-string keys and embedded null
   bytes with MongoDB error codes. Duplicate keys keep their last value.

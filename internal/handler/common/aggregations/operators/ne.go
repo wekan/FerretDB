@@ -45,12 +45,12 @@ func (o *ne) Process(doc *types.Document) (any, error) {
 }
 
 func (o *ne) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
-	first, err := evaluateExpressionValue(ctx, o.args[0], doc, false)
+	first, err := comparisonOperand(ctx, o.args[0], doc)
 	if err != nil {
 		return nil, err
 	}
 
-	second, err := evaluateExpressionValue(ctx, o.args[1], doc, false)
+	second, err := comparisonOperand(ctx, o.args[1], doc)
 	if err != nil {
 		return nil, err
 	}

@@ -303,7 +303,7 @@ func (o *inArray) Process(doc *types.Document) (any, error) {
 }
 
 func (o *inArray) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
-	value, err := EvaluateExpressionContext(ctx, o.args[0], doc)
+	value, err := comparisonOperand(ctx, o.args[0], doc)
 	if err != nil {
 		return nil, err
 	}
@@ -684,12 +684,9 @@ func (o *indexOfArray) processWithContext(ctx context.Context, doc *types.Docume
 		end = min(end, arr.Len())
 	}
 
-	search, err := EvaluateExpressionPreservingMissingContext(ctx, o.args[1], doc)
+	search, err := comparisonOperand(ctx, o.args[1], doc)
 	if err != nil {
 		return nil, err
-	}
-	if search == nil {
-		return int32(-1), nil
 	}
 
 	index, err := findArrayValue(ctx, arr, search, start, end)

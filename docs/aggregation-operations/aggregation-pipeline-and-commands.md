@@ -355,6 +355,23 @@ Bounds must be nonnegative integral 32-bit values. The search compares whole
 array elements, so a scalar matches a scalar element and a nested array
 matches an equal array.
 
+A missing search value matches legacy BSON undefined in `$in` and
+`$indexOfArray`. It differs from null. This includes a value produced by
+`$$REMOVE` or an out-of-bounds `$arrayElemAt`. A missing field inside
+an array expression becomes a null element.
+
+```javascript
+db.items.aggregate([
+  { $project: {
+    matchesNull: { $in: ["$code", [null]] },
+    position: { $indexOfArray: [[null], "$code"] }
+  } }
+])
+```
+
+With no `code` field, the results are `false` and `-1`. With
+`code: null`, they are `true` and `0`.
+
 `$zip` validates its options before processing documents. Supply an array of
 expressions in `inputs`. Each expression should produce an array. A null or
 missing input returns null. By default the output stops at the shortest input.

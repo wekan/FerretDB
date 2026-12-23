@@ -145,6 +145,11 @@ Use `{ v: { $type: "undefined" } }` to find legacy undefined values,
 including array elements. Use `{ v: { $exists: false } }` to find only
 documents where the field is absent.
 
+An `$expr` filter uses aggregation comparisons. For example,
+`{ $expr: { $in: ["$v", [null]] } }` matches an explicit null and skips
+documents where `v` is absent. A missing operand compares equal to BSON
+undefined and sorts before null in these comparisons.
+
 ### Field existence and sparse indexes
 
 Use Boolean operands for `$exists`. A field containing `null`, `false` or

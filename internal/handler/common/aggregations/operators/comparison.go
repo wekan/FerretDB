@@ -75,12 +75,12 @@ func (o *comparison) Process(doc *types.Document) (any, error) {
 }
 
 func (o *comparison) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
-	first, err := evaluateExpressionValue(ctx, o.args[0], doc, false)
+	first, err := comparisonOperand(ctx, o.args[0], doc)
 	if err != nil {
 		return nil, err
 	}
 
-	second, err := evaluateExpressionValue(ctx, o.args[1], doc, false)
+	second, err := comparisonOperand(ctx, o.args[1], doc)
 	if err != nil {
 		return nil, err
 	}
@@ -94,6 +94,19 @@ func (o *comparison) processWithContext(ctx context.Context, doc *types.Document
 var (
 	_ Operator = (*comparison)(nil)
 )
+
+// comparisonOperand maps missing to its BSON comparison equivalent only
+// after evaluation. Missing elements inside array expressions remain null.
+func comparisonOperand(ctx context.Context, expr any, doc *types.Document) (any, error) {
+	value, err := EvaluateExpressionPreservingMissingContext(ctx, expr, doc)
+	if err != nil {
+		return nil, err
+	}
+	if value == nil {
+		return types.UndefinedType{}, nil
+	}
+	return value, nil
+}
 
 // compareOperands compares evaluated expressions without changing the source document.
 func compareOperands(ctx context.Context, first, second any) types.CompareResult {
