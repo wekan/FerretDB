@@ -186,19 +186,13 @@ func validateGroupKey(ctx context.Context, groupKey any) error {
 	}
 
 	if operators.IsOperator(doc) {
-		op, err := operators.NewOperator(doc)
-		if err != nil {
+		// Pipeline optimization already folds constants. Evaluating a dynamic
+		// key against a nil document can select an unreachable fallback.
+		if _, err := operators.NewOperator(doc); err != nil {
 			return processGroupStageError(err)
 		}
-
 		if doc.Has("$literal") || doc.Has("$const") {
 			return nil
-		}
-		if !operators.ContainsJavaScriptFunction(doc) {
-			if _, err := op.Process(nil); err != nil {
-				// TODO https://github.com/FerretDB/FerretDB/issues/3129
-				return processGroupStageError(err)
-			}
 		}
 	}
 

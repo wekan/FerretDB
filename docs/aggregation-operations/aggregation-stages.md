@@ -120,6 +120,23 @@ db.items.aggregate([
 
 Wrap the entire array in `$literal` to keep all its elements unchanged.
 
+FerretDB checks group key syntax before reading documents. A constant
+such as `{ $size: 1 }` fails even on an empty collection. Expressions
+that depend on a field run when a document reaches the group.
+
+```javascript
+db.orders.aggregate([
+  { $group: {
+    _id: { $size: { $ifNull: ["$items", "$backupItems"] } },
+    orders: { $sum: 1 }
+  } }
+])
+```
+
+If `items` is an array, its length determines the group even if
+`backupItems` is missing. If both fields are missing, `$size` raises
+error 17124 when it processes that order.
+
 ## Fill
 
 Use `$fill` to populate null or missing fields in aggregation results. For

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Defer field-dependent `$group` keys until an input document arrives.
+  This prevents errors from unused `$ifNull` and `$cond` branches while
+  preserving syntax checks and constant folding on empty collections.
 - Evaluate expressions in array-valued `$group` keys, preserve literal
   arrays and accept Decimal128 and legacy BSON constants without a panic.
   Keep BSON undefined distinct from null and missing fields.

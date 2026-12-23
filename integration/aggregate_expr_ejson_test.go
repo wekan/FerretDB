@@ -886,3 +886,48 @@ func TestBSONGroupKeys(t *testing.T) {
 		group(t, bson.M{"$literal": literal}, row(literal, 4))
 	})
 }
+
+func TestGroupKeyEvaluation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	aggregate := func(key any) ([]bson.M, error) {
+		cursor, err := c.Aggregate(ctx, mongo.Pipeline{{{"$group", bson.M{"_id": key}}}})
+		if err != nil {
+			return nil, err
+		}
+		var rows []bson.M
+		err = cursor.All(ctx, &rows)
+		return rows, err
+	}
+	size := bson.M{"$size": "$items"}
+	keys := []any{
+		size,
+		bson.M{"n": size},
+		bson.A{size},
+		bson.M{"$size": bson.M{"$ifNull": bson.A{"$items", 1}}},
+		bson.M{"$cond": bson.A{"$ok", size, bson.M{"$size": "$other"}}},
+	}
+	for _, key := range keys {
+		rows, err := aggregate(key)
+		require.NoError(t, err, "%v", key)
+		require.Empty(t, rows)
+	}
+	for _, key := range []any{bson.M{"$size": 1}, bson.A{bson.M{"$size": 1}}, bson.M{"n": bson.M{"$size": 1}}} {
+		_, err := aggregate(key)
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce, "%v", key)
+		require.EqualValues(t, 17124, ce.Code)
+	}
+	_, err := c.InsertOne(ctx, bson.M{"ok": true, "items": bson.A{1, 2}})
+	require.NoError(t, err)
+	for i, key := range keys {
+		rows, err := aggregate(key)
+		require.NoError(t, err)
+		want := []any{int32(2), bson.M{"n": int32(2)}, bson.A{int32(2)}, int32(2), int32(2)}
+		require.Equal(t, []bson.M{{"_id": want[i]}}, rows)
+	}
+	_, err = aggregate(bson.M{"$size": "$other"})
+	var ce mongo.CommandError
+	require.ErrorAs(t, err, &ce)
+	require.EqualValues(t, 17124, ce.Code)
+}
