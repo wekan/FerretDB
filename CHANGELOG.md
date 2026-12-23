@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Reject second 60 in formatted `$dateFromString` input and honor
+  `onError`. Report invalid ISO clock fields, mismatched format literals
+  and truncated input. Preserve the order of combined time and date
+  errors in collection validator diagnostics.
+
 - Preserve calendar parsing diagnostics through `$toDate`, `$convert` and
   nested expressions. Report invalid ISO calendar days, out-of-range
   month and day digits, and trailing data in formatted calendar dates

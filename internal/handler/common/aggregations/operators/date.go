@@ -796,24 +796,95 @@ func parseDateString(s string, loc *time.Location) (time.Time, error) {
 			return parsedWallTime(wall, loc), nil
 		}
 	}
-	if m := automaticISO.FindStringSubmatch(original); m != nil && m[2] == "" {
-		year, _ := strconv.Atoi(m[1])
-		month, _ := strconv.Atoi(m[4] + m[6])
-		day, _ := strconv.Atoi(m[5] + m[7])
-		// The automatic parser consumes the longest valid month and day
-		// tokens. A second digit outside either range is left over.
-		if m[4] != "" && month > 12 {
-			return time.Time{}, fmt.Errorf("Error parsing date string '%s'; 6: Unexpected character '%c'", original, m[4][1])
+	if m := automaticISO.FindStringSubmatch(original); m != nil {
+		var issues dateParseIssues
+		badDay := false
+		if m[2] == "" {
+			year, _ := strconv.Atoi(m[1])
+			month, _ := strconv.Atoi(m[4] + m[6])
+			day, _ := strconv.Atoi(m[5] + m[7])
+			// The automatic parser leaves the last digit of an oversized
+			// calendar token for the next scan.
+			if month > 12 && m[4] != "" {
+				issues.add(6, "Unexpected character", m[4][1])
+				month /= 10
+			}
+			if day > 31 && m[5] != "" {
+				issues.add(7+len(m[4]), "Unexpected character", m[5][1])
+				day /= 10
+			}
+			badDay = !validCalendarDay(year, time.Month(month), day)
 		}
-		if m[5] != "" && day > 31 {
-			pos := 7 + len(m[4])
-			return time.Time{}, fmt.Errorf("Error parsing date string '%s'; %d: Unexpected character '%c'", original, pos, m[5][1])
-		}
-		if !validCalendarDay(year, time.Month(month), day) {
-			return time.Time{}, fmt.Errorf("Error parsing date string '%s'; %d: The parsed date was invalid '\x00'", original, len(original)+1)
+		clock := m[8]
+		start := len(original) - len(m[9]) - len(clock)
+		badTime := issues.automaticClock(clock, start)
+		if err := issues.finish(original, len(original)+1, badTime, badDay); err != nil {
+			return time.Time{}, err
 		}
 	}
 	return time.Time{}, fmt.Errorf("Error parsing date string %s; unsupported format", quoteDiagnostic(original))
+}
+
+// Collect scanner errors before reporting time and calendar validation.
+// Automatic parsing advances past the terminator. Explicit formats stop
+// at the first unconsumed byte.
+type dateParseIssues struct{ strings.Builder }
+
+func (d *dateParseIssues) add(pos int, reason string, ch byte) {
+	// A long sequence of mismatched literals can generate one diagnostic
+	// per byte. Bound the expansion to the validation details budget.
+	if d.Len() >= 64*1024 {
+		return
+	}
+	fmt.Fprintf(&d.Builder, "; %d: %s '%c'", pos, reason, ch)
+}
+
+func (d *dateParseIssues) finish(input string, pos int, badTime, badDay bool) error {
+	var ch byte
+	if pos < len(input) {
+		ch = input[pos]
+		d.add(pos, "Trailing data", ch)
+	}
+	if badTime {
+		d.add(pos, "The parsed time was invalid", ch)
+	}
+	if badDay {
+		d.add(pos, "The parsed date was invalid", ch)
+	}
+	if d.Len() == 0 {
+		return nil
+	}
+	return fmt.Errorf("Error parsing date string '%s'%s", input, d.String())
+}
+
+// automaticISO guarantees two digits per component. When a token
+// overflows, the scanner can read its final digit as a new clock.
+func (d *dateParseIssues) automaticClock(clock string, start int) bool {
+	if len(clock) < 5 || clock[2] != ':' {
+		return false
+	}
+	h, _ := strconv.Atoi(clock[:2])
+	m, _ := strconv.Atoi(clock[3:5])
+	if h > 24 {
+		d.add(start+1, "Double time specification", clock[1])
+	}
+	if m > 59 {
+		reason := "Unexpected character"
+		if len(clock) >= 8 {
+			reason = "Double time specification"
+		}
+		d.add(start+4, reason, clock[4])
+	}
+	bad := h == 24
+	if len(clock) >= 8 {
+		sec, _ := strconv.Atoi(clock[6:8])
+		if sec > 60 || sec == 60 && m > 59 {
+			d.add(start+7, "Unexpected character", clock[7])
+		} else if sec == 60 && h <= 24 {
+			bad = true
+		}
+	}
+	return bad
 }
 
 func validCalendarDay(year int, month time.Month, day int) bool {
@@ -860,10 +931,15 @@ func parseFormattedDate(s, format string, loc *time.Location) (time.Time, error)
 	parts := make(map[byte]int)
 	zoneSeen := false
 	explicitZone := loc != time.UTC
+	var issues dateParseIssues
 	for i := 0; i < len(format); i++ {
+		if len(s) == 0 {
+			issues.add(len(original), "Not enough data available to satisfy format", 0)
+			break
+		}
 		if format[i] != '%' {
-			if len(s) == 0 || s[0] != format[i] {
-				return time.Time{}, invalid
+			if s[0] != format[i] {
+				issues.add(len(original)-len(s), "Format literal not found", s[0])
 			}
 			s = s[1:]
 			continue
@@ -970,16 +1046,16 @@ func parseFormattedDate(s, format string, loc *time.Location) (time.Time, error)
 		}
 	}
 	h, m, sec, ms := parts['H'], parts['M'], parts['S'], parts['L']
-	if h > 23 || m > 59 || sec > 60 {
-		return time.Time{}, invalid
-	}
 	year, calendar := parts['Y']
 	isoYear, iso := parts['G']
 	ordinal, hasOrdinal := parts['j']
 	week, hasWeek := parts['V']
 	day, hasDay := parts['u']
-	if s != "" && (iso || hasOrdinal) {
-		return time.Time{}, invalid
+	month, hasMonth := parts['m']
+	dom, hasDOM := parts['d']
+	badDay := calendar && hasMonth && hasDOM && !validCalendarDay(year, time.Month(month), dom)
+	if err := issues.finish(original, len(original)-len(s), h > 23 || m > 59 || sec > 59, badDay); err != nil {
+		return time.Time{}, err
 	}
 	if iso {
 		if !hasWeek {
@@ -1002,25 +1078,8 @@ func parseFormattedDate(s, format string, loc *time.Location) (time.Time, error)
 		}
 		return parsedWallTime(time.Date(year, 1, 1+ordinal, h, m, sec, ms*1e6, time.UTC), loc), nil
 	}
-	month, d := time.Month(parts['m']), parts['d']
-	if s != "" || !validCalendarDay(year, month, d) {
-		if _, ok := parts['m']; !ok {
-			return time.Time{}, invalid
-		}
-		if _, ok := parts['d']; !ok {
-			return time.Time{}, invalid
-		}
-		pos := len(original) - len(s)
-		message := fmt.Sprintf("Error parsing date string '%s'", original)
-		var ch byte
-		if s != "" {
-			ch = s[0]
-			message += fmt.Sprintf("; %d: Trailing data '%c'", pos, ch)
-		}
-		if !validCalendarDay(year, month, d) {
-			message += fmt.Sprintf("; %d: The parsed date was invalid '%c'", pos, ch)
-		}
-		return time.Time{}, fmt.Errorf("%s", message)
+	if !hasMonth || !hasDOM {
+		return time.Time{}, invalid
 	}
-	return parsedWallTime(time.Date(year, month, d, h, m, sec, ms*1e6, time.UTC), loc), nil
+	return parsedWallTime(time.Date(year, time.Month(month), dom, h, m, sec, ms*1e6, time.UTC), loc), nil
 }

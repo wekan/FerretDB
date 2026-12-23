@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"slices"
@@ -1098,11 +1099,32 @@ func TestSchemaLocaleCollation(t *testing.T) {
 	require.EqualValues(t, 2, res.ModifiedCount)
 }
 
+func calendarValidator(t *testing.T, ctx context.Context, c *mongo.Collection) func(bson.M, string, string) {
+	t.Helper()
+	_, err := c.InsertOne(ctx, bson.M{"_id": 0})
+	require.NoError(t, err)
+	return func(expr bson.M, input, message string) {
+		t.Helper()
+		filter := bson.M{"$expr": expr}
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", filter}}).Err())
+		_, err := c.InsertOne(ctx, bson.M{"s": input})
+		var write mongo.WriteException
+		require.ErrorAs(t, err, &write)
+		require.Len(t, write.WriteErrors, 1)
+		failure := write.WriteErrors[0]
+		require.Equal(t, 121, failure.Code)
+		d := failure.Details.Lookup("details", "details")
+		require.Equal(t, bson.TypeEmbeddedDocument, d.Type, failure.Details.String())
+		require.EqualValues(t, 241, d.Document().Lookup("code").Int32())
+		require.Equal(t, "ConversionFailure", d.Document().Lookup("codeName").StringValue())
+		require.Equal(t, "Error parsing date string '"+input+"'; "+message, d.Document().Lookup("errmsg").StringValue())
+	}
+}
+
 func TestExpressionCalendarFailures(t *testing.T) {
 	t.Parallel()
 	ctx, c := setup.Setup(t)
-	_, err := c.InsertOne(ctx, bson.M{"_id": 0})
-	require.NoError(t, err)
+	checkFailure := calendarValidator(t, ctx, c)
 	for _, tc := range []struct {
 		expr           bson.M
 		input, message string
@@ -1118,20 +1140,8 @@ func TestExpressionCalendarFailures(t *testing.T) {
 		{bson.M{"$dateFromString": bson.M{"dateString": "$s", "format": "%Y-%m-%d"}}, "2024-02-29X", "10: Trailing data 'X'"},
 		{bson.M{"$dateFromString": bson.M{"dateString": "$s", "format": "%Y-%m-%d"}}, "2024-02-30T12:34:56Z", "10: Trailing data 'T'; 10: The parsed date was invalid 'T'"},
 	} {
-		filter := bson.M{"$expr": tc.expr}
-		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", filter}}).Err())
-		_, err := c.InsertOne(ctx, bson.M{"s": tc.input})
-		var write mongo.WriteException
-		require.ErrorAs(t, err, &write)
-		require.Len(t, write.WriteErrors, 1)
-		failure := write.WriteErrors[0]
-		require.Equal(t, 121, failure.Code)
-		d := failure.Details.Lookup("details", "details")
-		require.Equal(t, bson.TypeEmbeddedDocument, d.Type, failure.Details.String())
-		require.EqualValues(t, 241, d.Document().Lookup("code").Int32())
-		require.Equal(t, "ConversionFailure", d.Document().Lookup("codeName").StringValue())
-		require.Equal(t, "Error parsing date string '"+tc.input+"'; "+tc.message, d.Document().Lookup("errmsg").StringValue())
-		_, err = c.InsertOne(ctx, bson.M{"s": "2024-02-29"})
+		checkFailure(tc.expr, tc.input, tc.message)
+		_, err := c.InsertOne(ctx, bson.M{"s": "2024-02-29"})
 		require.NoError(t, err)
 	}
 	for _, expr := range []bson.M{
@@ -1139,7 +1149,35 @@ func TestExpressionCalendarFailures(t *testing.T) {
 		{"$dateFromString": bson.M{"dateString": "$s", "format": "%Y-%m-%d", "onError": true}},
 	} {
 		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", bson.M{"$expr": expr}}}).Err())
-		_, err = c.InsertOne(ctx, bson.M{"s": "1900-02-29"})
+		_, err := c.InsertOne(ctx, bson.M{"s": "1900-02-29"})
 		require.NoError(t, err)
 	}
+}
+
+func TestExpressionClockFailures(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	check := calendarValidator(t, ctx, c)
+	auto := bson.M{"$toDate": "$s"}
+	formatted := bson.M{"$dateFromString": bson.M{"dateString": "$s", "format": "%Y-%m-%dT%H:%M:%SZ"}}
+	for _, tc := range []struct {
+		input, automatic, explicit string
+	}{
+		{"2024-02-29T23:59:60Z", "21: The parsed time was invalid '\x00'", "20: The parsed time was invalid '\x00'"},
+		{"2024-02-29T25:22:00Z", "12: Double time specification '5'", "20: The parsed time was invalid '\x00'"},
+		{"2024-02-29T12:61:00Z", "15: Double time specification '1'", "20: The parsed time was invalid '\x00'"},
+		{"2024-02-29T12:34:62Z", "18: Unexpected character '2'", "20: The parsed time was invalid '\x00'"},
+		{"2024-02-30T24:00:00Z", "21: The parsed time was invalid '\x00'; 21: The parsed date was invalid '\x00'", "20: The parsed time was invalid '\x00'; 20: The parsed date was invalid '\x00'"},
+		{"2024-02-29T24:00", "17: The parsed time was invalid '\x00'", "16: Not enough data available to satisfy format '\x00'; 16: The parsed time was invalid '\x00'"},
+	} {
+		check(auto, tc.input, tc.automatic)
+		check(formatted, tc.input, tc.explicit)
+	}
+	check(formatted, "2024/02/30T24:00:00ZX", "4: Format literal not found '/'; 7: Format literal not found '/'; 20: Trailing data 'X'; 20: The parsed time was invalid 'X'; 20: The parsed date was invalid 'X'")
+	_, err := c.InsertOne(ctx, bson.M{"s": "2024-02-29T23:59:59Z"})
+	require.NoError(t, err)
+	expr := bson.M{"$dateFromString": bson.M{"dateString": "$s", "format": "%Y-%m-%dT%H:%M:%SZ", "onError": "fallback"}}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", bson.M{"$expr": bson.M{"$eq": bson.A{expr, "fallback"}}}}}).Err())
+	_, err = c.InsertOne(ctx, bson.M{"s": "2024-02-29T23:59:60Z"})
+	require.NoError(t, err)
 }

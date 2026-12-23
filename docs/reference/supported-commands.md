@@ -2752,6 +2752,24 @@ January 5, 2021 at 09:34:05.321 UTC. Offsets such as `+05`, `+530` and
 weeks and offset minutes cause conversion error 241 unless handled by
 `onError` in `$dateFromString` or `$convert`.
 
+For a clock in `%H:%M:%S` format, the hour must be 00 through 23 and
+minutes and seconds must be 00 through 59. For example, the following
+expression returns `"invalid timestamp"` because the seconds field is 60.
+
+```javascript
+{ $dateFromString: {
+    dateString: "2024-02-29T23:59:60Z",
+    format: "%Y-%m-%dT%H:%M:%SZ",
+    onError: "invalid timestamp"
+} }
+```
+
+Without a fallback, the parser reports mismatched literal separators,
+missing input or trailing data before invalid clock and calendar values.
+For example, parsing `2024/02/30T24:00:00Z` with the format above reports
+both slashes, the invalid hour and then the invalid day. The parser limits
+the accumulated diagnostics to about 64 KiB.
+
 For an impossible calendar day such as `2023-02-29`, automatic parsing
 reports position 11 and explicit `format: "%Y-%m-%d"` reports position 10.
 With an explicit calendar format, any trailing data is reported at the
