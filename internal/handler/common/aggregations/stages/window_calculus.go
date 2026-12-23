@@ -32,20 +32,9 @@ type windowCalculus struct {
 	unitMillis int64
 }
 
-type calculusValue struct {
-	original any
-}
-
-func newCalculusValue(value any) (calculusValue, bool) {
-	_, date := value.(time.Time)
-	return calculusValue{original: value}, date || windowStatisticsNumeric(value)
-}
-
 type integralPoint struct {
-	segment      any
-	invalidIndex int
-	invalidInput error
-	nanCount     int
+	position, value, segment any
+	nanCount                 int
 }
 
 type integralTotal struct {
@@ -94,11 +83,12 @@ func parseWindowCalculus(ctx context.Context, name string, value any) (*windowCa
 	return result, nil
 }
 
-func (s *windowCalculus) position(op string, value any) (calculusValue, error) {
-	position, ok := newCalculusValue(value)
+func (s *windowCalculus) position(op string, doc *types.Document, path types.Path) (any, error) {
+	value, _ := doc.GetByPath(path)
 	_, date := value.(time.Time)
-	fail := func(code handlererrors.ErrorCode, msg string) (calculusValue, error) {
-		return calculusValue{}, handlererrors.NewCommandErrorMsg(code, op+msg)
+	ok := date || windowStatisticsNumeric(value)
+	fail := func(code handlererrors.ErrorCode, msg string) (any, error) {
+		return nil, handlererrors.NewCommandErrorMsg(code, op+msg)
 	}
 	if op == "$integral" {
 		switch {
@@ -119,7 +109,7 @@ func (s *windowCalculus) position(op string, value any) (calculusValue, error) {
 			return fail(5624902, " without 'unit' expects the sortBy field to be numeric")
 		}
 	}
-	return position, nil
+	return value, nil
 }
 
 func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
@@ -128,26 +118,10 @@ func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*
 		return err
 	}
 	spec := out.calculus
-	positions := make([]calculusValue, len(part))
-	for i, doc := range part {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		value, _ := doc.GetByPath(path)
-		position, err := spec.position(out.op, value)
-		if err != nil {
-			return err
-		}
-		positions[i] = position
-	}
-
 	var integral []integralPoint
 	total := integralTotal{hi: -1}
 	if out.op == "$integral" {
-		integral, err = spec.integralPoints(ctx, part, positions)
-		if err != nil {
-			return err
-		}
+		integral = make([]integralPoint, len(part))
 	}
 	sortValues, err := frameSortValues(ctx, part, out.window)
 	if err != nil {
@@ -164,15 +138,15 @@ func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*
 		var value any = types.Null
 		if lo <= hi {
 			if integral != nil {
-				if integral[hi].invalidIndex >= lo {
-					return integral[hi].invalidInput
+				if err := spec.integralPoints(ctx, part, path, integral, lo, hi, total.hi); err != nil {
+					return err
 				}
 				value, err = total.result(ctx, integral, lo, hi, spec.unitMillis)
 				if err != nil {
 					return err
 				}
 			} else {
-				value, err = spec.derivative(ctx, part, positions, lo, hi)
+				value, err = spec.derivative(ctx, part, path, lo, hi)
 				if err != nil {
 					return err
 				}
@@ -183,45 +157,44 @@ func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*
 	return nil
 }
 
-// integralPoints evaluates each input and computes each trapezoid once, using
-// BSON arithmetic at each step. An input error is reported if it enters a frame.
-func (s *windowCalculus) integralPoints(ctx context.Context, part []*types.Document, positions []calculusValue) ([]integralPoint, error) {
-	points := make([]integralPoint, len(part))
-	var previous any
-	invalidIndex := -1
-	var invalidInput error
-	nanCount := 0
-	previousNaN := false
-	for i, doc := range part {
+// integralPoints evaluates only new observations. A disjoint frame starts
+// a fresh sequence of trapezoids without bridging the gap between frames.
+func (s *windowCalculus) integralPoints(ctx context.Context, part []*types.Document, path types.Path, points []integralPoint, lo, hi, previousHi int) error {
+	for i := max(lo, previousHi+1); i <= hi; i++ {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
-		value, err := operators.EvaluateExpressionContext(ctx, s.input, doc)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if err == nil && !windowStatisticsNumeric(value) {
-			err = handlererrors.NewCommandErrorMsg(5423900, "$integral input must evaluate to a number")
-		}
+		position, err := s.position("$integral", part[i], path)
 		if err != nil {
-			invalidIndex, invalidInput = i, err
-			value = nil
+			return err
 		}
-		currentNaN := integralInputNaN(value) || integralInputNaN(positions[i].original)
-		if currentNaN {
-			nanCount++
+		value, err := operators.EvaluateExpressionContext(ctx, s.input, part[i])
+		if err != nil {
+			return err
+		}
+		if !windowStatisticsNumeric(value) {
+			return handlererrors.NewCommandErrorMsg(5423900, "$integral input must evaluate to a number")
 		}
 		point := &points[i]
-		point.invalidIndex, point.invalidInput, point.nanCount = invalidIndex, invalidInput, nanCount
-		if previous != nil && value != nil && !previousNaN && !currentNaN {
-			point.segment, err = integralSegment(positions[i-1].original, positions[i].original, previous, value)
-			if err != nil {
-				return nil, err
+		point.position, point.value = position, value
+		if i > 0 {
+			point.nanCount = points[i-1].nanCount
+		}
+		if integralInputNaN(value) || integralInputNaN(position) {
+			point.nanCount++
+			continue
+		}
+		if i > lo {
+			prev := points[i-1]
+			if !integralInputNaN(prev.value) && !integralInputNaN(prev.position) {
+				point.segment, err = integralSegment(prev.position, position, prev.value, value)
+				if err != nil {
+					return err
+				}
 			}
 		}
-		previous, previousNaN = value, currentNaN
 	}
-	return points, nil
+	return nil
 }
 
 func integralInputNaN(value any) bool {
@@ -286,8 +259,15 @@ func (t *integralTotal) result(ctx context.Context, points []integralPoint, lo, 
 	return windowArithmetic("$divide", value, unit)
 }
 
-func (s *windowCalculus) derivative(ctx context.Context, part []*types.Document, positions []calculusValue, lo, hi int) (any, error) {
-	start, end := positions[lo].original, positions[hi].original
+func (s *windowCalculus) derivative(ctx context.Context, part []*types.Document, path types.Path, lo, hi int) (any, error) {
+	start, err := s.position("$derivative", part[lo], path)
+	if err != nil {
+		return nil, err
+	}
+	end, err := s.position("$derivative", part[hi], path)
+	if err != nil {
+		return nil, err
+	}
 	left, err := operators.EvaluateExpressionContext(ctx, s.input, part[lo])
 	if err != nil {
 		return nil, err

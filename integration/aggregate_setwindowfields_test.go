@@ -3948,3 +3948,52 @@ func TestWindowCovarianceFrames(t *testing.T) {
 		}
 	}
 }
+
+// TestWindowCalculusFrames checks sort key validation at document frame boundaries.
+func TestWindowCalculusFrames(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.M{"tail": 1, "head": 1}, bson.M{"tail": 2, "head": 2}, bson.M{"tail": "bad", "head": nil}})
+	require.NoError(t, err)
+	for _, op := range []string{"$integral", "$derivative"} {
+		var single any = 0.0
+		two, code := 1.0, 5423900
+		if op == "$derivative" {
+			single = nil
+			two, code = 0, 5624902
+		}
+		for _, tc := range []struct {
+			name, key string
+			bounds    bson.A
+			want      bson.A
+		}{
+			{"previous", "tail", bson.A{"unbounded", -1}, bson.A{nil, single, two}},
+			{"following", "head", bson.A{1, 2}, bson.A{two, single, nil}},
+			{"empty", "tail", bson.A{4, 5}, bson.A{nil, nil, nil}},
+			{"includedTail", "tail", bson.A{1, 2}, nil},
+			{"includedHead", "head", bson.A{"unbounded", -1}, nil},
+		} {
+			t.Run(op+"/"+tc.name, func(t *testing.T) {
+				v := bson.M{op: bson.M{"input": 1}, "window": bson.M{"documents": tc.bounds}}
+				stage := bson.M{"sortBy": bson.M{tc.key: 1}, "output": bson.M{"v": v}}
+				cur, err := c.Aggregate(ctx, bson.A{bson.M{"$setWindowFields": stage}})
+				var rows []bson.M
+				if err == nil {
+					err = cur.All(ctx, &rows)
+				}
+				if tc.want == nil {
+					var ce mongo.CommandError
+					require.ErrorAs(t, err, &ce)
+					require.EqualValues(t, code, ce.Code)
+					return
+				}
+				require.NoError(t, err)
+				require.Len(t, rows, len(tc.want))
+				for i, value := range tc.want {
+					require.Contains(t, rows[i], "v")
+					require.EqualValues(t, value, rows[i]["v"])
+				}
+			})
+		}
+	}
+}

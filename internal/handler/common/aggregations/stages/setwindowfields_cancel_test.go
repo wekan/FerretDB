@@ -118,8 +118,7 @@ func TestWindowCancellationNestedInput(t *testing.T) {
 	seq := must.NotFail(types.NewDocument("$range", must.NotFail(types.NewArray(int32(0), "$end"))))
 	input := must.NotFail(types.NewDocument("$size", seq))
 	calc := windowCalculus{input: input}
-	zero, _ := newCalculusValue(int32(0))
-	one, _ := newCalculusValue(int32(1))
+	path := must.NotFail(types.NewPathFromString("end"))
 	stage := setWindowFields{partitionBy: input}
 	for _, name := range []string{"partition", "shift", "integral", "derivative", "scaler", "covariance", "movingAverage", "$first", "$last", "$push", "$sum", "$percentile"} {
 		t.Run(name, func(t *testing.T) {
@@ -138,10 +137,10 @@ func TestWindowCancellationNestedInput(t *testing.T) {
 					out.shift = &shiftSpec{output: input}
 					return stage.computeShift(ctx, docs, outputs, out)
 				case "integral":
-					_, err := calc.integralPoints(ctx, docs, []calculusValue{zero})
+					err := calc.integralPoints(ctx, docs, path, make([]integralPoint, 1), 0, 0, -1)
 					return err
 				case "derivative":
-					_, err := calc.derivative(ctx, []*types.Document{docs[0], docs[0]}, []calculusValue{zero, one}, 0, 1)
+					_, err := calc.derivative(ctx, []*types.Document{docs[0], docs[0]}, path, 0, 1)
 					return err
 				case "scaler":
 					out.scaler = &windowScaler{input: input, min: int32(0), max: int32(1)}

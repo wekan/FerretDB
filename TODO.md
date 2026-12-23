@@ -62,7 +62,6 @@ newest push, and the platforms each test image publishes from its registry.
   and `$fill`. Document and range bounds cover constant
   expressions with command variables in top-level and nested pipelines,
   Decimal128 inputs and sort requirements.
-  Verify sort key validation for excluded rows in `$derivative` and `$integral`.
   Verify collated compound multikey
   sorts on remote SQL services beyond the six local backends.
   Verify Decimal128 behavior in accumulators beyond the tested

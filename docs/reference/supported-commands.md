@@ -3861,7 +3861,11 @@ with `documents: [1, 2]`, the first row never contributes an input.
 The window still returns a result for that row. At the end of the
 partition an empty frame produces an empty array for `$push`.
 
-Both covariance operators evaluate each pair when its row first enters
+For document frames, `$derivative` validates the first and last sort
+values in the frame and `$integral` validates each contributing sort
+value. Both return null for an empty frame.
+
+Following MongoDB 8.0.40, both covariance operators evaluate each pair when its row first enters
 a frame and reuse it until the row leaves. Empty frames return null.
 
 Moving averages, covariance, derivatives and integrals accept input expressions that use command

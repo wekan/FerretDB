@@ -882,7 +882,13 @@ Both operators accept NaN and infinity as readings or numeric sort values.
 An integral can return a finite result again after the non-finite segments
 leave a sliding frame.
 
-Both take a finite numeric `input` expression and use one sort field. With
+In a document frame, `$derivative` checks the two endpoint sort keys.
+`$integral` checks each observation when it enters the frame. For example,
+with `documents: ["unbounded", -1]`, the first result is null and neither
+operator checks the last row’s sort key. Range frames still need sort
+values to locate their boundaries.
+
+Both use one sort field. With
 a date sort field, specify a fixed-duration `unit` in the operator
 (`millisecond`, `second`, `minute`, `hour`, `day`, or `week`).
 A date range frame has its own `unit` for the frame bounds.
@@ -920,7 +926,9 @@ together. The input expression should produce a two-element numeric array.
 Rows with missing, null, or nonnumeric components are skipped.
 Only rows that enter a frame evaluate the pair. For example, with
 `documents: [1, 2]`, the first row never contributes, so a division by
-zero in its input expression does not raise an error.
+zero in its input expression does not raise an error. This matches
+MongoDB 8.0.40. MongoDB 9.0.9 raised a division error for the same
+excluded first row in both document and range frames.
 
 To calculate sample covariance over the current row and up to four previous rows:
 

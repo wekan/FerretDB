@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Check `$derivative` sort keys at frame endpoints and evaluate `$integral`
+  observations as they enter the frame. Invalid sort keys outside all
+  document frames no longer fail the pipeline. Empty frames return null.
+
 - Evaluate `$covariancePop` and `$covarianceSamp` pairs as they enter a
   document or range frame. Expressions on rows outside every frame can
   no longer cause the aggregation to fail.
