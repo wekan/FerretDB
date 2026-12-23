@@ -2409,6 +2409,41 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 		})
 	}
 
+	redactStage := bson.D{{"$redact", "$$KEEP"}}
+	kindStage := bson.D{{"$project", bson.M{"kind": "$$ROOT.operationType"}}}
+	repeatedRedaction := mongo.Pipeline{redactStage, kindStage, redactStage}
+	check("redacted root alias", bson.D{{"kind", "insert"}}, true, repeatedRedaction, false)
+	check("redacted matching alias", bson.D{{"kind", "update"}}, false, repeatedRedaction, false)
+	check("redacted nested conjunctions", bson.D{{"$or", bson.A{
+		bson.M{"kind": "insert", "x": nil}, bson.M{"kind": "delete", "y": nil},
+	}}}, true, repeatedRedaction, false)
+	check("redacted unsafe disjunct", bson.D{{"$or", bson.A{
+		bson.M{"kind": "insert"}, bson.M{"kind": bson.M{"$ne": "update"}},
+	}}}, false, repeatedRedaction, false)
+	check("redacted alias chain", bson.D{{"alias", "insert"}}, true, mongo.Pipeline{
+		redactStage, kindStage, redactStage, {{"$set", bson.M{"alias": "$$CURRENT.kind"}}},
+	}, false)
+	check("redacted current alias", bson.D{{"kind", "insert"}}, true, mongo.Pipeline{
+		redactStage, {{"$addFields", bson.M{"kind": "$$CURRENT.operationType"}}}, redactStage,
+	}, false)
+	check("redacted image alias", bson.D{{"kind", "insert"}}, false, mongo.Pipeline{
+		redactStage, {{"$project", bson.M{"kind": "$$ROOT.fullDocument.v"}}}, redactStage,
+	}, false)
+	for _, stage := range []string{"$project", "$set", "$addFields"} {
+		check(stage+" dotted output", bson.D{{"sub.kind", "insert"}}, true, mongo.Pipeline{
+			{{stage, bson.M{"sub.kind": "$operationType"}}},
+		}, false)
+		check(stage+" embedded output", bson.D{{"sub.kind", "insert"}}, true, mongo.Pipeline{
+			{{stage, bson.M{"sub": bson.M{"kind": "$operationType"}}}},
+		}, false)
+	}
+	check("nested namespace alias", bson.D{{"sub.namespace.db", "different"}}, true, mongo.Pipeline{
+		{{"$set", bson.M{"sub.namespace": "$ns"}}},
+	}, false)
+	check("whole root alias", bson.D{{"event.operationType", "insert"}}, false, mongo.Pipeline{
+		{{"$set", bson.M{"event": "$$ROOT"}}},
+	}, false)
+
 	for _, tc := range []struct {
 		name   string
 		filter bson.D

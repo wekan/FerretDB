@@ -963,6 +963,33 @@ preserve the matched field or copy it to a direct alias. Direct predicates
 can also match fields within an embedded `documentKey._id`. A predicate on
 a nested field reached through a projection alias of the key still needs
 the required image.
+
+A direct alias can use `$operationType`, `$$ROOT.operationType` or
+`$$CURRENT.operationType`. The output can be nested, as in
+`{ $set: { "summary.kind": "$operationType" } }`. Copying the entire
+event with `{ $set: { event: "$$ROOT" } }` does not enable early filtering
+on `event.operationType`.
+
+For example, these stages after `$changeStream` can exclude an update
+before checking required images. FerretDB follows both aliases back to
+`operationType` and checks that the predicate can cross each redaction.
+
+```js
+[
+  { $redact: "$$KEEP" },
+  { $project: { kind: "$$ROOT.operationType" } },
+  { $redact: "$$KEEP" },
+  { $set: { alias: "$$CURRENT.kind" } },
+  { $match: { alias: "insert" } }
+]
+```
+
+Every branch of an `$or` needs a condition that can cross the redactions.
+For example, adding `{ alias: { $ne: "update" } }` as an alternative
+prevents the early check. MongoDB 8 and 9 differ on some combinations
+of dotted paths, redaction and computed projections. Test these pipelines
+against the target version when missing images affect application behavior.
+
 Metadata-only `$expr` filters support standalone predicates, direct
 comparisons, membership, and negation. Metadata-only `$cmp` also works as a comparison
 operand. Comparisons and membership accept binary values such

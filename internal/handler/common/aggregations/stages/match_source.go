@@ -24,7 +24,7 @@ import (
 
 // MatchSourcePath returns the original path for a predicate that may move
 // before a stage. Computed fields and paths overlapping modified children
-// cannot move. Direct aliases to top-level output fields can be rewritten.
+// cannot move. Direct aliases can be rewritten at any output depth.
 func MatchSourcePath(stage aggregations.Stage, path string, redactSafe bool) (string, bool) {
 	switch stage := stage.(type) {
 	case *match:
@@ -67,8 +67,18 @@ func matchSourceProjection(fields *types.Document, path string, preserveOthers, 
 		if selected, ok := value.(bool); selectors && ok {
 			return path, selected
 		}
-		if alias, ok := value.(string); ok && !strings.Contains(field, ".") {
+		// Projection validation flattens subdocuments. Assignment stages
+		// retain them, and a missing child cannot inherit the original path.
+		if nested, ok := value.(*types.Document); ok && ancestor && !selectors && nested.Len() > 0 && !strings.HasPrefix(nested.Command(), "$") {
+			return matchSourceProjection(nested, suffix, false, false)
+		}
+		if alias, ok := value.(string); ok {
 			source, reference := strings.CutPrefix(alias, "$")
+			if root, ok := strings.CutPrefix(alias, "$$ROOT."); ok {
+				source = root
+			} else if current, ok := strings.CutPrefix(alias, "$$CURRENT."); ok {
+				source = current
+			}
 			if reference && source != "" && !strings.HasPrefix(source, "$") {
 				if ancestor {
 					source += "." + suffix

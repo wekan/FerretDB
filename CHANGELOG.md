@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Follow nested output fields and explicit `$$ROOT` and `$$CURRENT`
+  field aliases when filtering change streams before required image
+  lookup. Cover repeated redaction, chained aliases and nested logical
+  predicates on SQLite and PostgreSQL.
 - Compare MinKey and MaxKey range bounds across BSON types in query
   filters, including missing fields, arrays and their direct elements.
   Allow change stream filters after `$redact` to reject events early
