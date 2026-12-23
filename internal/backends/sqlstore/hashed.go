@@ -575,13 +575,14 @@ func (c *collection) backfillHashIndex(ctx context.Context, tx *sql.Tx, id int64
 }
 
 type hashBranch struct {
-	index  backends.IndexInfo
-	filter *types.Document
+	ordinary []any
+	index    backends.IndexInfo
+	filter   *types.Document
 }
 
-// Every arm needs at least three bindings within the 32-parameter budget.
+// Keep branch expansion bounded independently of the SQL binding budget.
 func planHashUnion(indexes []backends.IndexInfo, filter *types.Document) []hashBranch {
-	if len(indexes) < 2 || filter.Len() == 0 || (!filter.Has("$and") && !filter.Has("$or")) {
+	if len(indexes) == 0 || filter.Len() == 0 || (!filter.Has("$and") && !filter.Has("$or")) {
 		return nil
 	}
 	branches := backends.HashBranches(filter, 10)
@@ -589,6 +590,7 @@ func planHashUnion(indexes []backends.IndexInfo, filter *types.Document) []hashB
 		return nil
 	}
 	var result []hashBranch
+	usedHash := false
 	for _, branch := range branches {
 		var best backends.IndexInfo
 		for _, index := range indexes {
@@ -596,10 +598,29 @@ func planHashUnion(indexes []backends.IndexInfo, filter *types.Document) []hashB
 				best = index
 			}
 		}
+		if best.Name != "" {
+			usedHash = true
+			result = append(result, hashBranch{index: best, filter: branch})
+			continue
+		}
+		id := backends.IndexInfo{Name: backends.DefaultIndexName, Key: []backends.IndexKeyPair{{Field: "_id"}}}
+		_, values := backends.OrdinaryUnionValues(id, branch)
+		if len(values) > 0 {
+			best = id
+		} else {
+			for _, idx := range indexes {
+				if _, terms := backends.OrdinaryUnionValues(idx, branch); len(terms) > 0 && (best.Name == "" || idx.Name < best.Name) {
+					best, values = idx, terms
+				}
+			}
+		}
 		if best.Name == "" {
 			return nil
 		}
-		result = append(result, hashBranch{best, branch})
+		result = append(result, hashBranch{index: best, ordinary: values})
+	}
+	if !usedHash {
+		return nil
 	}
 	return result
 }
@@ -610,6 +631,34 @@ func (c *collection) hashUnionSQL(query string, args []any, union []hashBranch) 
 	var predicates []string
 	bindings := args
 	for _, branch := range union {
+		if len(branch.ordinary) > 0 {
+			keys := make([][]byte, len(branch.ordinary))
+			for i, value := range branch.ordinary {
+				key, err := documentKey(value)
+				if err != nil {
+					return query, args
+				}
+				keys[i] = key
+			}
+			field := branch.index.Key[0].Field
+			if field == "_id" {
+				var markers []string
+				for _, key := range keys {
+					markers = append(markers, c.dialect.bind(len(bindings)+1))
+					bindings = append(bindings, key)
+				}
+				predicates = append(predicates, "d.document_key IN ("+strings.Join(markers, ",")+")")
+			} else {
+				indexKey := sha256.Sum256([]byte(branch.index.Name))
+				cond, next := c.equalityCandidateSQLForIndex("", bindings, field, keys, indexKey[:], [][]byte{equalityCoverageKey[:]})
+				predicates = append(predicates, strings.TrimPrefix(cond, " AND "))
+				bindings = next
+			}
+			if len(bindings) > 32 {
+				return query, args
+			}
+			continue
+		}
 		cond, next := c.hashLookupCandidates("", bindings, branch.index, branch.filter)
 		if len(next) == len(bindings) {
 			return query, args

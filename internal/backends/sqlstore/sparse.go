@@ -224,7 +224,7 @@ func (c *collection) preferredReadIndex(ctx context.Context, union *[]hashBranch
 			continue
 		}
 		if !storedMembership(index) {
-			if _, ok := hashedEqualityIndex(nil, index); ok {
+			if _, ok := hashedEqualityIndex(nil, index); ok || equalityField(index) != "" {
 				candidates = append(candidates, index)
 			}
 			if best.Name == "" && (hash.Name == "" || len(index.Key) < len(hash.Key) ||

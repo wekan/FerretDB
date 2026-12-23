@@ -21,6 +21,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // hashedCandidates selects a superset for scalar equality. MongoDB equality
@@ -30,10 +31,31 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document, require
 	if condition != "" || requiredIndex != "" || len(meta.Settings.Indexes) < 2 || filter.Len() == 0 {
 		return condition, args, index, fields
 	}
+	usedHash := false
 	condition, args, fields = backends.HashUnion(filter, func(branch *types.Document) (string, []any, []string) {
 		cond, values, _, keys := singleHashCandidates(meta, branch, "")
-		return cond, values, keys
+		if cond != "" {
+			usedHash = true
+			return cond, values, keys
+		}
+		for _, idx := range meta.Settings.Indexes {
+			info, err := idx.BackendInfo()
+			if err != nil || idx.TimeSeriesTTL {
+				continue
+			}
+			field, terms := backends.OrdinaryUnionValues(info, branch)
+			if field == "" {
+				continue
+			}
+			if sql, args, ok := inCondition(jsonPathExpr(field), field, must.NotFail(types.NewArray(terms...))); ok {
+				return sql, args, []string{field}
+			}
+		}
+		return "", nil, nil
 	})
+	if !usedHash {
+		return "", nil, "", nil
+	}
 	// Leave INDEXED BY unset so SQLite can use MULTI-INDEX OR.
 	return condition, args, "", fields
 }

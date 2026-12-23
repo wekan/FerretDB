@@ -106,7 +106,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		if query.hashedIndex.Index != "" {
 			planned = metadata.Indexes{query.hashedIndex}
 		}
-		available := current.HashedIndexes()
+		available := current.Indexes
 		for _, expected := range planned {
 			if !slices.ContainsFunc(available, func(index metadata.IndexInfo) bool {
 				return index.Index == expected.Index && !index.Hidden && slices.Equal(index.Key, expected.Key)
@@ -207,12 +207,32 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 		}
 		var fields []string
 		hashes, hashArgs, fields, hashIndex = hashedNarrowing(filter, indexes, hintedHash)
-		if hashes == "" && !hintedHash && len(indexes) > 1 && filter.Len() > 0 {
+		if hashes == "" && !hintedHash && len(indexes) > 0 && filter.Len() > 0 {
+			usedHash := false
 			hashes, hashArgs, fields = backends.HashUnion(filter, func(branch *types.Document) (string, []any, []string) {
 				cond, args, keys, index := hashedNarrowing(branch, indexes, false)
-				union = append(union, index)
-				return cond, args, keys
+				if cond != "" {
+					usedHash = true
+					union = append(union, index)
+					return cond, args, keys
+				}
+				for _, idx := range meta.Indexes {
+					field, terms := backends.OrdinaryUnionValues(idx.BackendInfo(), branch)
+					if field == "" {
+						continue
+					}
+					in := must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray(terms...))))
+					projected := must.NotFail(types.NewDocument(field, in))
+					if sql, params := indexedNarrowing(projected, map[string]struct{}{field: {}}); sql != "" {
+						union = append(union, idx)
+						return sql, params, []string{field}
+					}
+				}
+				return "", nil, nil
 			})
+			if !usedHash {
+				hashes, hashArgs, fields = "", nil, nil
+			}
 			if hashes == "" {
 				union = nil
 			}

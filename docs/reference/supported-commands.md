@@ -3176,10 +3176,25 @@ db.users.find({
 })
 ```
 
+A hashed branch can also share the query with an ordinary index.
+For example, with `{ email: "hashed" }` and `{ tags: 1 }`, this query
+matches both a scalar tag and an array containing a matching tag.
+
+```javascript
+db.users.find({
+  $or: [{ email: "alex@example.org" }, { tags: { $in: ["staff", "editor"] } }]
+})
+```
+
+The ordinary branch can use `_id` or the leading top-level field of a
+visible ordinary index without a sparse, partial or custom collation
+definition. It accepts strings and ObjectIDs in direct equality, `$eq`
+and `$in` when the backend can compare their stored representation safely.
+
 SQLite, PostgreSQL and MySQL can combine up to 32 branches within 512
-hash predicate parameters. Shared SQL allows up to 10 branches within
+predicate parameters. Shared SQL allows up to 10 branches within
 its 32-parameter budget. The planner also bounds expansion of nested
-logical expressions. If any branch lacks a usable hash lookup or the
+logical expressions. If any branch lacks a usable index lookup or the
 query exceeds these limits, the planner skips the union. An explicit
 hint restricts planning to the selected index. A document matching both
 branches appears once. The original filter checks every candidate.

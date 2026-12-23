@@ -92,6 +92,25 @@ func TestMySQLHashedIndexKeys(t *testing.T) {
 		}
 		_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{"other_hash"}})
 		require.NoError(t, err)
+		// The same predicate must fall back while the ordinary index is absent.
+		selectMixed := func() selectStatement {
+			current, err := r.CollectionGet(ctx, dbName, name)
+			require.NoError(t, err)
+			q, _, err := (&collection{r: r, dbName: dbName, name: name}).selectQuery(current, params)
+			require.NoError(t, err)
+			return q
+		}
+		require.Empty(t, selectMixed().unionIndexes)
+		_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{
+			Name: "other_lookup", Key: []backends.IndexKeyPair{{Field: "other"}},
+		}}})
+		require.NoError(t, err)
+		mixed := selectMixed()
+		require.Len(t, mixed.unionIndexes, 2)
+		require.Contains(t, mixed.sql, hashed[0].HashedColumn())
+		require.Contains(t, mixed.sql, metadata.SafeColumnName("other"))
+		_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{"other_lookup"}})
+		require.NoError(t, err)
 	})
 	verify("backfill", `"backfill"`, int32(7))
 	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc("new", int64(9))}})

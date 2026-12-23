@@ -34,9 +34,35 @@ func hashedWhere(p *metadata.Placeholder, schema string, indexes metadata.Indexe
 		return condition, args, fields
 	}
 	next := *p
+	usedHash := false
 	condition, args, fields = backends.HashUnion(filter, func(branch *types.Document) (string, []any, []string) {
-		return singleHashWhere(&next, schema, indexes, branch, false)
+		cond, values, keys := singleHashWhere(&next, schema, indexes, branch, false)
+		if cond != "" {
+			usedHash = true
+			return cond, values, keys
+		}
+		for _, idx := range indexes {
+			field, terms := backends.OrdinaryUnionValues(idx.BackendInfo(), branch)
+			if field == "" {
+				continue
+			}
+			var predicates []string
+			var args []any
+			for _, term := range terms {
+				sql, parameters, ok := filterEqualIndexed(&next, field, term)
+				if !ok {
+					return "", nil, nil
+				}
+				predicates = append(predicates, sql)
+				args = append(args, parameters...)
+			}
+			return "(" + strings.Join(predicates, " OR ") + ")", args, []string{field}
+		}
+		return "", nil, nil
 	})
+	if !usedHash {
+		return "", nil, nil
+	}
 	if condition != "" {
 		*p = next
 	}

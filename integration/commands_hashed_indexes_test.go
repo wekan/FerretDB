@@ -960,3 +960,60 @@ func TestHashedIndexUnion(t *testing.T) {
 		}
 	}
 }
+
+func TestMixedHashUnion(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires hashed indexes")
+	}
+	ctx, c := setup.Setup(t)
+	oid := primitive.ObjectID{1, 2, 3}
+	for _, row := range []bson.M{
+		{"_id": "a", "v": 7.1, "tag": "x"},
+		{"_id": "b", "v": 7.9, "tag": bson.A{"x", "y"}},
+		{"_id": "c", "v": 7.9, "tag": "z"},
+		{"_id": "d", "v": 1, "tag": oid},
+		{"_id": "e", "v": 7.1, "tag": "z"},
+	} {
+		_, err := c.InsertOne(ctx, row)
+		require.NoError(t, err)
+	}
+	for _, idx := range []mongo.IndexModel{
+		{Keys: bson.D{{"v", "hashed"}}, Options: options.Index().SetName("v_hash")},
+		{Keys: bson.D{{"tag", 1}}, Options: options.Index().SetName("tag_lookup")},
+	} {
+		_, err := c.Indexes().CreateOne(ctx, idx)
+		require.NoError(t, err)
+	}
+	for _, tc := range []struct {
+		field, index string
+		value        any
+		want         []string
+	}{
+		{"tag", "tag_lookup", bson.M{"$in": bson.A{"x", oid}}, []string{"a", "b", "d", "e"}},
+		{"_id", "_id_", bson.M{"$eq": "c"}, []string{"a", "c", "e"}},
+	} {
+		filter := bson.M{"$or": bson.A{bson.M{tc.field: tc.value}, bson.M{"v": 7.1}}}
+		cur, err := c.Find(ctx, filter, options.Find().SetSort(bson.D{{"_id", 1}}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, row["_id"].(string))
+		}
+		require.Equal(t, tc.want, ids)
+		if setup.IsSQLite(t) || setup.IsSQLStore(t) || setup.IsPostgreSQL(t) {
+			var explain bson.Raw
+			require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", bson.D{{"find", c.Name()}, {"filter", filter}}}}).Decode(&explain))
+			plan := explain.Lookup("queryPlanner").Document().String()
+			if setup.IsPostgreSQL(t) {
+				require.Contains(t, plan, "_ferretdb_hashed_key")
+				require.Contains(t, plan, tc.field)
+			} else {
+				require.Contains(t, plan, "v_hash")
+				require.Contains(t, plan, tc.index)
+			}
+		}
+	}
+}

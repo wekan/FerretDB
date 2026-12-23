@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Combine hashed lookups with ordinary indexes or `_id` in bounded `$or`
+  queries on SQLite, PostgreSQL, MySQL and shared SQL backends. Support
+  string and ObjectID equality and membership, including array elements.
+
 - Combine different hashed indexes for bounded `$or` queries on SQLite,
   PostgreSQL, MySQL and shared SQL backends. Preserve common predicates
   across branches and return overlapping matches once. Include automatic

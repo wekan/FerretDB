@@ -609,3 +609,36 @@ func HashUnion(filter *types.Document, plan func(*types.Document) (string, []any
 	}
 	return "(" + strings.Join(predicates, " OR ") + ")", args, fields
 }
+
+// OrdinaryUnionValues selects top-level equality operands with stable
+// representations on ordinary indexes. Non-ID fields can also be arrays.
+func OrdinaryUnionValues(index IndexInfo, branch *types.Document) (string, []any) {
+	if len(index.Key) == 0 || index.Hidden || index.Sparse || index.Collation != nil || index.PartialFilterExpression != nil || index.TextOptions != nil {
+		return "", nil
+	}
+	for _, key := range index.Key {
+		if key.Hashed || key.Plane2D || key.Sphere2D || key.Text {
+			return "", nil
+		}
+	}
+	field := index.Key[0].Field
+	if field == "" || strings.ContainsAny(field, ".\x00") {
+		return "", nil
+	}
+	values := HashedEqualityValues(branch, field)
+	if len(values) == 0 {
+		return "", nil
+	}
+	for _, value := range values {
+		switch v := value.(type) {
+		case string:
+			if strings.ContainsRune(v, 0) {
+				return "", nil
+			}
+		case types.ObjectID:
+		default:
+			return "", nil
+		}
+	}
+	return field, values
+}

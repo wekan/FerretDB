@@ -289,9 +289,9 @@ newest push, and the platforms each test image publishes from its registry.
   hashed indexes for eligible scalar equality and membership, including finite
   numeric, date, timestamp and binary compound prefixes. Nested `$and`
   clauses can supply index keys. Bounded `$or` filters work when every branch
-  supplies the required keys. Verify unions of hashed indexes and nested
-  numeric document equality on hosted SQL engines. Extend unions to mixed
-  hashed and ordinary indexes.
+  supplies the required keys. Verify hashed and mixed index unions and nested
+  numeric document equality on hosted SQL engines. Extend mixed unions to
+  numeric equality, dotted ordinary keys and range predicates.
 - **Index statistics parity:** track index use on remaining backends and
   align native SQL counter lifetimes and operation counts with MongoDB, including
   externally reset PostgreSQL counters.
