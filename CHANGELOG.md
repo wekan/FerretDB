@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Extend local SCRAM privileges for existing roles. `dbAdmin` and
+  `dbAdminAnyDatabase` can run `$collStats` and `$listSearchIndexes`
+  within their database scope. `clusterMonitor` and `clusterAdmin` can
+  inspect database, collection and index statistics across application
+  databases. Review these grants before upgrading.
+
 - Limit query validator diagnostics to the first ten considered values
   per predicate. Mark truncated lists, derive type and geometry details
   from the sample and report expected types for empty arrays. Matching

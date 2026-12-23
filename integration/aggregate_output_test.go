@@ -3011,3 +3011,92 @@ func TestProfileLocaleCollation(t *testing.T) {
 		})
 	}
 }
+
+// TestCatalogRolePrivileges verifies that metadata access stays separate
+// from document reads and is checked again on cursor continuation.
+func TestCatalogRolePrivileges(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local SCRAM")
+	}
+	s := setup.SetupWithOpts(t, nil)
+	ctx, db := s.Ctx, s.Collection.Database()
+	user := "catalog_" + primitive.NewObjectID().Hex()
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"createUser", user}, {"pwd", "test-pass"}, {"roles", bson.A{"dbAdmin"}}}).Err())
+	defer db.RunCommand(ctx, bson.D{{"dropUser", user}})
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(s.MongoDBURI).SetAuth(options.Credential{AuthSource: db.Name(), Username: user, Password: "test-pass", AuthMechanism: "SCRAM-SHA-256"}))
+	require.NoError(t, err)
+	defer client.Disconnect(ctx)
+	other := db.Client().Database("other_" + primitive.NewObjectID().Hex())
+	defer other.Drop(ctx)
+	for _, database := range []*mongo.Database{db, other} {
+		_, err := database.Collection("orders").InsertOne(ctx, bson.M{"private": true})
+		require.NoError(t, err)
+	}
+	local := client.Database(db.Name())
+	remote := client.Database(other.Name())
+	set := func(roles ...any) {
+		t.Helper()
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"updateUser", user}, {"roles", bson.A(roles)}}).Err())
+	}
+	denied := func(err error) {
+		t.Helper()
+		var ce mongo.ServerError
+		require.ErrorAs(t, err, &ce)
+		require.True(t, ce.HasErrorCode(13), "%v", err)
+	}
+	agg := func(stage string, tail ...any) bson.D {
+		pipeline := append(bson.A{bson.M{stage: bson.M{}}}, tail...)
+		return bson.D{{"aggregate", "orders"}, {"pipeline", pipeline}, {"cursor", bson.M{}}}
+	}
+	var info bson.M
+	require.NoError(t, local.RunCommand(ctx, bson.D{{"rolesInfo", "dbAdmin"}, {"showPrivileges", true}}).Decode(&info))
+	require.Contains(t, info["roles"].(bson.A)[0].(bson.M)["privileges"].(bson.A)[0].(bson.M)["actions"], "listSearchIndexes")
+	for _, role := range []string{"dbAdmin", "dbAdminAnyDatabase", "clusterMonitor", "clusterAdmin"} {
+		if role != "dbAdmin" {
+			set(bson.M{"role": role, "db": "admin"})
+		}
+		monitor := role == "clusterMonitor" || role == "clusterAdmin"
+		commands := []bson.D{{{"dbStats", 1}}, {{"collStats", "orders"}}, agg("$collStats", bson.M{"$limit": 1})}
+		allowed, forbidden := "$listSearchIndexes", "$indexStats"
+		if monitor {
+			allowed, forbidden = forbidden, allowed
+		}
+		commands = append(commands, agg(allowed))
+		for _, cmd := range commands {
+			require.NoError(t, local.RunCommand(ctx, cmd).Err(), role)
+			err := remote.RunCommand(ctx, cmd).Err()
+			if role == "dbAdmin" {
+				denied(err)
+			} else {
+				require.NoError(t, err, role)
+			}
+		}
+		denied(local.RunCommand(ctx, agg(forbidden)).Err())
+		denied(local.Collection("orders").FindOne(ctx, bson.M{}).Err())
+		_, err := local.Collection("orders").InsertOne(ctx, bson.M{"private": false})
+		denied(err)
+		for _, stage := range []string{allowed, "$collStats"} {
+			for _, tail := range []bson.M{{"$unionWith": "orders"}, {"$out": "copy"}, {"$facet": bson.M{"branch": bson.A{bson.M{"$unionWith": "orders"}}}}} {
+				denied(local.RunCommand(ctx, agg(stage, tail)).Err())
+			}
+		}
+		cmd := agg("$collStats")
+		cmd[2].Value = bson.M{"batchSize": 0}
+		var result struct {
+			Cursor struct {
+				ID        int64
+				NextBatch []bson.M
+			}
+		}
+		require.NoError(t, local.RunCommand(ctx, cmd).Decode(&result))
+		require.NotZero(t, result.Cursor.ID)
+		more := bson.D{{"getMore", result.Cursor.ID}, {"collection", "orders"}}
+		set(bson.M{"role": "clusterManager", "db": "admin"})
+		denied(local.RunCommand(ctx, more).Err())
+		denied(local.RunCommand(ctx, agg("$collStats")).Err())
+		set("dbAdmin")
+		require.NoError(t, local.RunCommand(ctx, more).Decode(&result))
+		require.Len(t, result.Cursor.NextBatch, 1)
+		require.NotContains(t, result.Cursor.NextBatch[0], "private")
+	}
+}

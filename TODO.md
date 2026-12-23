@@ -92,7 +92,7 @@ newest push, and the platforms each test image publishes from its registry.
   backend-specific write paths outside local insert/update transactions.
   Extend local database grants to remaining built-ins and internal namespace privileges for backup and restore,
   remaining `dbAdmin` privileges such as plan cache management, `dbAdminAnyDatabase` support for `applyOps`,
-  remaining `clusterAdmin` actions,
+  remaining `clusterAdmin` actions beyond application database and index statistics,
   remaining command authorization including cross-database renames, and concurrent
   role changes across server processes.
 

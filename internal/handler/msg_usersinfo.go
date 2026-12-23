@@ -628,7 +628,7 @@ func appendDatabasePrivileges(result *types.Array, db string, read, write, admin
 		names = nil
 	}
 	if admin {
-		names = append(names, "bypassDocumentValidation", "collMod", "collStats", "compact", "createCollection", "createIndex", "createSearchIndexes", "dbStats", "dropCollection", "dropDatabase", "dropIndex", "dropSearchIndex", "enableProfiler", "listCollections", "listIndexes", "renameCollectionSameDB", "updateSearchIndex", "validate")
+		names = append(names, "bypassDocumentValidation", "collMod", "collStats", "compact", "createCollection", "createIndex", "createSearchIndexes", "dbStats", "dropCollection", "dropDatabase", "dropIndex", "dropSearchIndex", "enableProfiler", "listCollections", "listIndexes", "listSearchIndexes", "renameCollectionSameDB", "updateSearchIndex", "validate")
 		slices.Sort(names)
 		names = slices.Compact(names)
 	}

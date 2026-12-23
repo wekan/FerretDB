@@ -1893,8 +1893,22 @@ On an application database these roles can configure the profiler, read
 `system.profile` with `find`, `getMore`, `count`, `distinct` and
 [read-only aggregation](../configuration/observability.md#summarizing-profiler-records), inspect its
 statistics and indexes, and drop it after disabling profiling. Plan cache
-management and `applyOps` are outside the supported subset. The `$listSearchIndexes`
-aggregation stage requires read access or the `listSearchIndexes` action.
+management and `applyOps` are outside the supported subset. Both database
+administrator roles can start pipelines with `$collStats` or
+`$listSearchIndexes` in their authorized application databases.
+For example, to inspect search index names without reading orders, run
+
+```javascript
+db.getSiblingDB("reports").orders.aggregate([
+  { $listSearchIndexes: {} },
+  { $project: { _id: 0, name: 1 } }
+])
+```
+
+These grants allow transformations of the metadata. They do not authorize
+a second document source or a write, including inside a facet.
+`getMore` checks the current grant again. Use a monitoring role for
+`$indexStats`.
 
 #### Scoped maintenance
 
@@ -4895,17 +4909,20 @@ and interrupt them with `killOp`. For the legacy command, use
 
 <a id="diagnostic-role-actions"></a>
 
-FerretDB supports these parts of MongoDB's built-in roles on `admin`.
+FerretDB supports these parts of [MongoDB’s built-in roles](https://www.mongodb.com/docs/manual/reference/built-in-roles/) on `admin`.
 
 | Role | Supported actions | Cross-user access |
 | --- | --- | --- |
 | `clusterManager` | `getDefaultRWConcern`, `listSessions`, `replSetGetConfig`, `replSetGetStatus` | Inspect sessions, default concerns and replica set state. |
-| `clusterMonitor` | All supported `clusterManager` actions plus `getCmdLineOpts`, `getLog`, `getParameter`, `hostInfo`, `inprog`, `listDatabases`, `serverStatus` | Inspect operations, server diagnostics and database names. |
+| `clusterMonitor` | All supported `clusterManager` actions plus `getCmdLineOpts`, `getLog`, `getParameter`, `hostInfo`, `inprog`, `listDatabases`, `serverStatus`, `collStats`, `dbStats`, `indexStats` | Inspect operations, server diagnostics, database names and application database statistics. |
 | `hostManager` | `killAnyCursor`, `killAnySession`, `killop` | Close cursors, end sessions and interrupt operations. |
 | `clusterAdmin` | All supported `clusterMonitor` and `hostManager` actions | Inspect and interrupt operations, close cursors and end sessions. |
 
-**Upgrade note** — Existing `clusterMonitor` and `clusterAdmin` grants now
-allow more server diagnostics, including filtered logs. Existing `hostManager` and `clusterAdmin`
+**Upgrade note** — Existing `clusterMonitor` and `clusterAdmin` grants
+allow `dbStats`, `collStats`, `$collStats` and `$indexStats` across
+application databases, in addition to server diagnostics and filtered logs.
+These grants can reveal collection names, sizes and index usage.
+They do not grant ordinary document reads or `$listSearchIndexes` access. Existing `hostManager` and `clusterAdmin`
 grants now allow closing other users' cursors and ending their sessions.
 Review assignments before upgrading.
 Use `connectionStatus` with `showPrivileges: true` to check the combined

@@ -61,7 +61,11 @@ func LookupDatabaseRole(db, name string) (DatabaseRole, bool) {
 		return grant, db == "admin"
 	}
 	if actions, ok := clusterActions[name]; ok {
-		return DatabaseRole{ClusterActions: actions}, db == "admin"
+		grant := DatabaseRole{ClusterActions: actions}
+		if name == "clusterMonitor" || name == "clusterAdmin" {
+			grant.NamespaceActions = []string{"collStats", "dbStats", "indexStats"}
+		}
+		return grant, db == "admin"
 	}
 	switch name {
 	case "dbOwner":
@@ -334,6 +338,13 @@ func hasNamespaceGrant(ctx context.Context, db, collection, action string) bool 
 		ref := must.NotFail(roles.Get(i)).(*types.Document)
 		key := RoleReference{DB: must.NotFail(ref.Get("db")).(string), Name: must.NotFail(ref.Get("role")).(string)}
 		grant, builtin := LookupDatabaseRole(key.DB, key.Name)
+		// Metadata pipelines and their cursors use namespace actions.
+		// Database-local maintenance grants must retain their own scope.
+		if builtin && grant.Admin && (grant.Global || key.DB == db) &&
+			db != "" && db != "admin" && (CollectionResource{}).matches(db, collection) &&
+			(action == "collStats" || action == "listSearchIndexes") {
+			return true
+		}
 		if builtin && len(grant.NamespaceActions) > 0 && db != "local" && db != "config" &&
 			(collection == "" || (CollectionResource{}).matches(db, collection)) &&
 			(action == "" || slices.Contains(grant.NamespaceActions, action)) {
