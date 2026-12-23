@@ -70,7 +70,8 @@ newest push, and the platforms each test image publishes from its registry.
   Verify MinKey and MaxKey storage on remote SQL backends.
   Endpoint selection, object/array conversions, and minimum and maximum
   folds follow the verified cases. Verify collated set comparisons on
-  remote SQL engines, including nested array and document operands.
+  remote SQL engines, including nested array and document operands and
+  constant exclusion lists for `$setDifference`.
   `$sortArray` parses its literal sort pattern before
   reading documents, validates options in query order, and compares complete
   array values. `$zip` validates operand syntax in query order and optimizes

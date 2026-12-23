@@ -96,3 +96,31 @@ func TestCollatedSetLookup(t *testing.T) {
 		})
 	}
 }
+
+func TestPreparedSetDifference(t *testing.T) {
+	t.Parallel()
+	obj := func(args ...any) *types.Document { return must.NotFail(types.NewDocument(args...)) }
+	arr := func(args ...any) *types.Array { return must.NotFail(types.NewArray(args...)) }
+	calls := 0
+	ctx := aggregations.WithCollation(t.Context(), func(v any) any {
+		calls++
+		return strings.ToLower(v.(string))
+	})
+	expr := obj("$setDifference", arr("$items", arr("X", "x", "y")))
+	folded, constant, err := FoldConstantExpressionContext(ctx, expr)
+	require.NoError(t, err)
+	require.False(t, constant)
+	check := func(scope context.Context, input, want *types.Array) {
+		t.Helper()
+		calls = 0
+		got, err := EvaluateExpressionContext(scope, folded, obj("items", input))
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	input := arr("Z", "Y", "b", "z", "X", "x", "B")
+	check(ctx, input, arr("Z", "b"))
+	require.Equal(t, input.Len(), calls)
+	check(t.Context(), input, arr("Z", "Y", "b", "z", "B"))
+	check(ctx, arr("x", "Y"), arr())
+	require.Equal(t, 2, calls)
+}

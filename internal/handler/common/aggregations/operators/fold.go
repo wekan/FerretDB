@@ -393,12 +393,12 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 			}
 		}
 	}
-	if !constant && name == "$setIsSubset" {
-		op, err := newOperatorContext(ctx, folded)
+	if !constant && (name == "$setIsSubset" || name == "$setDifference") {
+		_, err := newOperatorContext(ctx, folded)
 		if err != nil {
 			return nil, false, err
 		}
-		return folded, false, prepareSetIsSubset(ctx, op.(*setIsSubset), operand.(*types.Array))
+		return folded, false, prepareRightSet(ctx, name, operand.(*types.Array))
 	}
 	if !constant && (name == "$indexOfArray" || name == "$in") {
 		_, err := newOperatorContext(ctx, folded)
@@ -879,11 +879,12 @@ func foldSetEquals(ctx context.Context, op *setEquals) (any, bool, error) {
 	return must.NotFail(types.NewDocument("$setEquals", operands)), false, nil
 }
 
-func prepareSetIsSubset(ctx context.Context, op *setIsSubset, operands *types.Array) error {
-	if op.cachedRight.Keys(ctx) != nil {
+func prepareRightSet(ctx context.Context, name string, operands *types.Array) error {
+	arg := must.NotFail(operands.Get(1))
+	if literal, ok := arg.(*types.Document); ok && literal.AggregationSet().Keys(ctx) != nil {
 		return nil
 	}
-	right, constant, err := foldConstantValue(ctx, op.right)
+	right, constant, err := foldConstantValue(ctx, arg)
 	if err != nil || !constant {
 		return err
 	}
@@ -893,6 +894,10 @@ func prepareSetIsSubset(ctx context.Context, op *setIsSubset, operands *types.Ar
 	}
 	array, ok := value.(*types.Array)
 	if !ok {
+		// $setDifference propagates null and checks the left operand first.
+		if name == "$setDifference" {
+			return nil
+		}
 		return setIsSubsetOperandError(17311, "Second", value)
 	}
 	literal, err := preparedSetLiteral(ctx, array)

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Prepare constant `$setDifference` exclusion keys once per collation.
+  Preserve the order and original BSON values of the first surviving
+  occurrences. Thanks to xet7.
 - Reuse comparison keys for constant `$setEquals` and `$setIsSubset`
   operands only under the original collation. Rebuild from the complete
   array when a different collation distinguishes earlier duplicates.

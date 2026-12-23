@@ -151,6 +151,19 @@ With `items: ["Z", "B", "A", "Z"]` and `removed: ["B"]`, FerretDB returns
 order, including its original spelling when the collation treats two
 strings as equal. Use `$sortArray` if the application requires sorted output.
 
+For a fixed exclusion list, use a literal array in the second position.
+
+```javascript
+db.orders.aggregate([
+  { $project: { remaining: { $setDifference: ["$items", ["B", "C"]] } } }
+], { collation: { locale: "en", strength: 2 } })
+```
+
+FerretDB prepares the exclusion keys once for this collation. An order
+with `items: ["Z", "b", "A", "z", "C"]` returns `["Z", "A"]`. A
+document-dependent exclusion list such as `"$removed"` is evaluated for
+each order.
+
 Both expressions run before type checks. A null, missing or undefined
 operand makes the result null. An error evaluating the second expression
 still reaches the caller when the first operand is null.

@@ -1915,6 +1915,13 @@ func TestAggregateSetDifferenceOperands(t *testing.T) {
 		code              int
 		locale            bool
 	}{
+		{"Prepared", "$left", right, want, 0, false},
+		{"PreparedCollated", "$left", right, bson.A{"Z", int64(3), "b"}, 0, true},
+		{"PreparedEmpty", "$left", bson.A{}, bson.A{"Z", int64(3), "z", int32(1), bson.A{"A"}, "b"}, 0, false},
+		{"PreparedNullLeft", "$n", right, nil, 0, false},
+		{"PreparedBadLeft", "$scalar", right, nil, 17048, false},
+		{"InvalidConstantAfterNull", "$n", 1, nil, 0, false},
+		{"InvalidConstantAfterError", bad, 1, nil, 2, false},
 		{"Dynamic", "$left", "$right", want, 0, false},
 		{"Constant", left, right, want, 0, false},
 		{"Collated", "$left", "$right", bson.A{"Z", int64(3), "b"}, 0, true},

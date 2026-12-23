@@ -113,22 +113,36 @@ func (o *setDifference) processWithContext(ctx context.Context, doc *types.Docum
 		return types.MakeArray(0), nil
 	}
 
-	// Sort right-hand keys first on ties. The first entry in each equal
-	// group then identifies either an exclusion or the earliest left index.
+	// Only dynamic exclusions need to participate in the sort. They precede
+	// left-hand values on ties, so a group starting at -1 is excluded.
+	var excluded *types.Array
+	if literal, ok := o.args[1].(*types.Document); ok {
+		excluded = literal.AggregationSet().Keys(ctx)
+	}
+	if excluded != nil {
+		right = nil
+	}
 	type entry struct {
 		key   any
 		index int
 	}
 	locale := aggregations.ReadCollation(ctx)
 	entries := make([]entry, 0, right.Len()+left.Len())
-	for _, array := range []*types.Array{right, left} {
-		for i := range array.Len() {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			key := locale.Key(must.NotFail(array.Get(i)))
-			entries = append(entries, entry{key, len(entries) - right.Len()})
+	for i := range right.Len() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
+		entries = append(entries, entry{locale.Key(must.NotFail(right.Get(i))), -1})
+	}
+	for i := range left.Len() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		key := locale.Key(must.NotFail(left.Get(i)))
+		if excluded != nil && setContainsKey(excluded, key) {
+			continue
+		}
+		entries = append(entries, entry{key, i})
 	}
 	ordered, err := sortutil.StableSortContext(ctx, entries, func(a, b entry) int { return int(types.CompareForAggregation(a.key, b.key)) })
 	if err != nil {
@@ -347,14 +361,19 @@ func (o *setIsSubset) processWithContext(ctx context.Context, doc *types.Documen
 			return nil, err
 		}
 		value := locale.Key(must.NotFail(leftArray.Get(i)))
-		pos := sort.Search(rightSet.Len(), func(j int) bool {
-			return types.CompareForAggregation(must.NotFail(rightSet.Get(j)), value) != types.Less
-		})
-		if pos == rightSet.Len() || types.CompareForAggregation(must.NotFail(rightSet.Get(pos)), value) != types.Equal {
+		if !setContainsKey(rightSet, value) {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+// setContainsKey searches sorted keys already transformed by the caller.
+func setContainsKey(set *types.Array, key any) bool {
+	pos := sort.Search(set.Len(), func(i int) bool {
+		return types.CompareForAggregation(must.NotFail(set.Get(i)), key) != types.Less
+	})
+	return pos < set.Len() && types.CompareForAggregation(must.NotFail(set.Get(pos)), key) == types.Equal
 }
 
 func setIsSubsetOperandError(code handlererrors.ErrorCode, position string, value any) error {
