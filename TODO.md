@@ -14,10 +14,8 @@ newest push, and the platforms each test image publishes from its registry.
   Verify Symbol indexing on remote shared SQL engines and conversions beyond
   the covered Boolean, string, case, substring, comparison, length and
   concatenation cases. Preserve embedded NUL characters in PostgreSQL BSON strings and
-  composite values stored in JSONB. Verify legacy BSON undefined
-  behavior beyond the covered string, regex, timestamp, BSON size, object merge,
-  `$binarySize`, `$objectToArray`, `$allElementsTrue`, `$anyElementTrue`,
-  `$ifNull`, `$map`, `$filter`, `$reduce`, `$zip`, and `$sortArray` cases. Verify undefined in backend index paths beyond the
+  composite values stored in JSONB. Verify remaining legacy BSON undefined
+  behavior in aggregation expressions and backend index paths beyond the
   covered SQLite B-tree bounds, sparse unique constraints, compound sorts,
   and hashed index maintenance.
 

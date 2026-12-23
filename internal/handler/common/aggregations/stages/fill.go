@@ -406,7 +406,7 @@ func (o *fillOutput) applyValue(ctx context.Context, doc, result *types.Document
 	if err != nil {
 		return err
 	}
-	if value == types.Null {
+	if operators.IsNullish(value) {
 		value, err = operators.EvaluateExpressionPreservingMissingContext(ctx, o.value, doc)
 		if err != nil {
 			return err
@@ -424,7 +424,7 @@ func (o *fillOutput) apply(ctx context.Context, partition, results []*types.Docu
 		if err != nil {
 			return err
 		}
-		if o.method == "linear" && value != types.Null && !windowStatisticsNumeric(value) {
+		if o.method == "linear" && !operators.IsNullish(value) && !windowStatisticsNumeric(value) {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "Value to be filled must be numeric or nullish")
 		}
 		values[i] = value

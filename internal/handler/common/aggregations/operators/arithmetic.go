@@ -38,6 +38,11 @@ func numberValue(v any) bool {
 	}
 }
 
+// IsNullish reports whether an aggregation input is missing, null or BSON undefined.
+func IsNullish(v any) bool {
+	return v == nil || isNullValue(v)
+}
+
 // isNullValue reports whether v is nullish, including a missing value resolved to Null.
 func isNullValue(v any) bool {
 	switch v.(type) {

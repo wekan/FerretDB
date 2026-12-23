@@ -20,6 +20,7 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
@@ -88,7 +89,7 @@ func fillSeries(ctx context.Context, values []any, positions []any) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if _, null := value.(types.NullType); null || value == nil {
+		if operators.IsNullish(value) {
 			values[i] = types.Null
 			if positions == nil {
 				values[i] = previous

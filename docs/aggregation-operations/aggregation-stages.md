@@ -79,6 +79,28 @@ documents per stage. Include a final `$sort` when result order matters.
 
 [MongoDB `$densify` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/densify/)
 
+## Legacy BSON undefined values
+
+The following examples use three rows ordered by `_id` with values
+`2`, BSON `undefined`, and `6`. The middle row contains the deprecated
+BSON type 6. Some drivers convert JavaScript `undefined` to null or omit
+the field, so use a driver that can write the BSON type explicitly.
+
+| Operation | Result |
+| --- | --- |
+| `$min` and `$max` over the group or full window | `2` and `6` |
+| `$minN` and `$maxN` with `n: 4` | `[2, 6]` and `[6, 2]` |
+| `$firstN` and `$lastN` with `n: 4`, or `$push` | `[2, undefined, 6]` |
+| `$fill` with `method: "locf"`, or window `$locf` | `[2, 2, 6]` |
+| Linear fill at equally spaced positions | `[2, 4, 6]` |
+| `$fill` with `value: 7` | `[2, 7, 6]` |
+| Default `$unwind` | Two rows with values `2` and `6` |
+
+For a window containing only the middle row, `$min` and `$max` return
+null and the ranked array operators return empty arrays. With
+`preserveNullAndEmptyArrays: true`, `$unwind` keeps the undefined field
+and sets the requested array index to null.
+
 ## Fill
 
 Use `$fill` to populate null or missing fields in aggregation results. For

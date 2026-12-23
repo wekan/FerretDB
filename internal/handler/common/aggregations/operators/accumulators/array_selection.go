@@ -101,7 +101,7 @@ func (a *arraySelection) accumulateContext(ctx context.Context, iter types.Docum
 		if value == nil {
 			value = types.Null
 		}
-		if _, null := value.(types.NullType); !ranked || !null {
+		if !ranked || !operators.IsNullish(value) {
 			values = append(values, value)
 		}
 	}

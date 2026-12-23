@@ -199,7 +199,7 @@ func (u *unwind) Process(ctx context.Context, iter types.DocumentsIterator, clos
 				}
 				doc = doc.DeepCopy()
 				doc.RemoveByPath(u.path)
-			case nil, types.NullType:
+			case nil, types.NullType, types.UndefinedType:
 				if !u.preserve {
 					continue
 				}

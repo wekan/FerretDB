@@ -666,3 +666,90 @@ func TestBSONSentinelRanges(t *testing.T) {
 		})
 	}
 }
+
+func TestBSONUndefinedSeries(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	u := primitive.Undefined{}
+	_, err := c.InsertMany(ctx, []any{bson.M{"_id": 1, "v": 2}, bson.M{"_id": 2, "v": u}, bson.M{"_id": 3, "v": 6}})
+	require.NoError(t, err)
+	order := bson.M{"_id": 1}
+	run := func(t *testing.T, stage string, spec any) []bson.M {
+		t.Helper()
+		cursor, err := c.Aggregate(ctx, mongo.Pipeline{{{"$sort", order}}, {{stage, spec}}})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		return rows
+	}
+	ordered := bson.A{int32(2), u, int32(6)}
+	for _, tc := range []struct {
+		name string
+		want any
+	}{
+		{"$min", int32(2)}, {"$max", int32(6)}, {"$minN", bson.A{int32(2), int32(6)}}, {"$maxN", bson.A{int32(6), int32(2)}},
+		{"$firstN", ordered}, {"$lastN", ordered}, {"$push", ordered},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var input any = "$v"
+			switch tc.name {
+			case "$minN", "$maxN", "$firstN", "$lastN":
+				input = bson.M{"input": "$v", "n": 4}
+			}
+			expr := bson.M{tc.name: input}
+			group := run(t, "$group", bson.M{"_id": nil, "r": expr})
+			require.Len(t, group, 1)
+			require.Equal(t, tc.want, group[0]["r"])
+			window := run(t, "$setWindowFields", bson.M{"sortBy": order, "output": bson.M{"r": expr}})
+			require.Len(t, window, 3)
+			for _, row := range window {
+				require.Equal(t, tc.want, row["r"])
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name, op string
+		spec     bson.M
+		want     any
+	}{
+		{"locf", "$locf", bson.M{"method": "locf"}, int32(2)},
+		{"linear", "$linearFill", bson.M{"method": "linear"}, float64(4)},
+		{"constant", "", bson.M{"value": 7}, int32(7)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := run(t, "$fill", bson.M{"sortBy": order, "output": bson.M{"v": tc.spec}})
+			require.Len(t, rows, 3)
+			require.Equal(t, tc.want, rows[1]["v"])
+			if tc.op != "" {
+				rows = run(t, "$setWindowFields", bson.M{"sortBy": order, "output": bson.M{"r": bson.M{tc.op: "$v"}}})
+				require.Len(t, rows, 3)
+				require.Equal(t, tc.want, rows[1]["r"])
+			}
+		})
+	}
+	t.Run("sliding extrema", func(t *testing.T) {
+		for _, op := range []string{"$min", "$max", "$minN", "$maxN"} {
+			var input any = "$v"
+			var want any
+			if op == "$minN" || op == "$maxN" {
+				input = bson.M{"input": "$v", "n": 2}
+				want = bson.A{}
+			}
+			expr := bson.M{op: input, "window": bson.M{"documents": bson.A{"current", "current"}}}
+			rows := run(t, "$setWindowFields", bson.M{"sortBy": order, "output": bson.M{"r": expr}})
+			require.Len(t, rows, 3)
+			require.Contains(t, rows[1], "r", op)
+			require.Equal(t, want, rows[1]["r"], op)
+		}
+	})
+	t.Run("unwind", func(t *testing.T) {
+		rows := run(t, "$unwind", "$v")
+		require.Len(t, rows, 2)
+		require.Equal(t, int32(6), rows[1]["v"])
+		rows = run(t, "$unwind", bson.M{"path": "$v", "preserveNullAndEmptyArrays": true, "includeArrayIndex": "idx"})
+		require.Len(t, rows, 3)
+		require.Equal(t, u, rows[1]["v"])
+		require.Contains(t, rows[1], "idx")
+		require.Nil(t, rows[1]["idx"])
+	})
+}

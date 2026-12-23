@@ -129,8 +129,8 @@ func (m *minMax) accumulateContext(ctx context.Context, iter types.DocumentsIter
 			value = m.value
 		}
 
-		// Missing and null are both skipped, as in MongoDB.
-		if value == nil || value == types.Null {
+		// Skip missing, null and legacy BSON undefined inputs.
+		if operators.IsNullish(value) {
 			continue
 		}
 

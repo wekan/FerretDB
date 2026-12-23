@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Skip BSON undefined in group and window extrema, including `$minN`
+  and `$maxN`. Treat it as a gap in `$fill`, `$locf` and `$linearFill`.
+  Drop it in `$unwind` unless `preserveNullAndEmptyArrays` is enabled.
+  Verify that `$firstN`, `$lastN` and `$push` retain undefined values.
 - Match MongoDB 8.0 required-image behavior for dotted projection inputs
   and predicates on children of whole-object aliases. Document the
   differences with MongoDB 9.0 and compare both versions with

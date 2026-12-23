@@ -1372,7 +1372,7 @@ func computeWindowExtremum(ctx context.Context, part, outputs []*types.Document,
 			if err != nil {
 				return err
 			}
-			if _, null := v.(types.NullType); !found || null {
+			if !found || operators.IsNullish(v) {
 				continue
 			}
 			key := locale.Key(v)
