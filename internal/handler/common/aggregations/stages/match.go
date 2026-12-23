@@ -21,7 +21,6 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
-	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -34,12 +33,12 @@ type match struct {
 }
 
 // newMatch creates a new $match stage.
-func newMatch(stage *types.Document) (aggregations.Stage, error) {
+func newMatch(ctx context.Context, stage *types.Document) (aggregations.Stage, error) {
 	filter, err := parseMatchFilter(stage)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateMatch(filter); err != nil {
+	if err := common.ValidateMatchPredicates(ctx, filter); err != nil {
 		return nil, err
 	}
 
@@ -109,18 +108,6 @@ func (m *match) Process(ctx context.Context, iter types.DocumentsIterator, close
 	ctx = common.WithTextIndex(ctx, m.textIndex)
 	iter = common.FilterIterator(ctx, iter, closer, m.filter)
 	return common.WithTextScores(ctx, iter, closer, m.filter), nil
-}
-
-// validateMatch validates $expr field if any.
-func validateMatch(filter *types.Document) error {
-	if filter.Has("$expr") {
-		_, err := operators.NewExpr(filter, "$match (stage)")
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
 }
 
 // check interfaces

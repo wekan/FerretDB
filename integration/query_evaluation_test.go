@@ -252,6 +252,7 @@ func TestReadExpressionValidation(t *testing.T) {
 					filter = bson.M{shape: bson.A{bson.M{"label": "$a..b"}, filter}}
 				}
 				for _, cmd := range []bson.D{
+					{{"aggregate", c.Name()}, {"pipeline", bson.A{bson.M{"$match": filter}}}, {"cursor", bson.M{}}},
 					{{"find", c.Name()}, {"filter", filter}},
 					{{"count", c.Name()}, {"query", filter}},
 					{{"distinct", c.Name()}, {"key", "k"}, {"query", filter}},

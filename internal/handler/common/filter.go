@@ -565,6 +565,16 @@ func evaluateFilterExpression(ctx context.Context, doc, filter *types.Document) 
 // before scanning, including logical branches that may never run. Ordinary
 // selector values are data, even when they start with a dollar sign.
 func ValidateQueryPredicates(ctx context.Context, filter *types.Document, checkWhere bool) error {
+	return validatePredicates(ctx, filter, checkWhere, map[string]bool{})
+}
+
+// ValidateMatchPredicates checks $match after the pipeline has validated
+// variable references in their own scope, including correlated lookups.
+func ValidateMatchPredicates(ctx context.Context, filter *types.Document) error {
+	return validatePredicates(ctx, filter, false, nil)
+}
+
+func validatePredicates(ctx context.Context, filter *types.Document, checkWhere bool, scope map[string]bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -580,14 +590,16 @@ func ValidateQueryPredicates(ctx context.Context, filter *types.Document, checkW
 			}
 			for i := range branches.Len() {
 				branch, _ := must.NotFail(branches.Get(i)).(*types.Document)
-				if err := ValidateQueryPredicates(ctx, branch, checkWhere); err != nil {
+				if err := validatePredicates(ctx, branch, checkWhere, scope); err != nil {
 					return err
 				}
 			}
 		case "$expr":
 			value := must.NotFail(filter.Get(key))
-			if err := operators.ValidateExpressionVariables(value, map[string]bool{}); err != nil {
-				return err
+			if scope != nil {
+				if err := operators.ValidateExpressionVariables(value, scope); err != nil {
+					return err
+				}
 			}
 			if _, _, err := operators.ParseConstantExpression(ctx, value); err != nil {
 				return err

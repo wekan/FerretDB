@@ -152,7 +152,8 @@ undefined and sorts before null in these comparisons.
 
 ### Expression validation in read filters
 
-The `find`, `count` and `distinct` commands check `$expr` before scanning,
+The `find`, `count` and `distinct` commands and the aggregation stage
+`$match` check `$expr` before scanning,
 including inside `$and`, `$or` and `$nor`. The same checks apply to
 `explain` with `queryPlanner` verbosity. An empty collection or a matching
 earlier branch cannot hide an unknown variable, a malformed field path,

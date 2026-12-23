@@ -168,7 +168,7 @@ func validateStage(ctx context.Context, stage *types.Document, scope map[string]
 			_, err = parseGroup(ctx, stage, false)
 			return err
 		case "$match":
-			_, err = parseMatchFilter(stage)
+			_, err = newMatch(ctx, stage)
 			return err
 		case "$project":
 			fields, err := projectFields(stage)

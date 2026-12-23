@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$expr` in aggregation `$match` and its `$and`, `$or` and `$nor`
+  branches before scanning and during explain. Report malformed operators
+  and constant errors even on empty input. Defer field-dependent evaluation
+  until a document reaches the expression.
+
 - Validate `$expr` in bound filters for `update`, `delete`, `findAndModify`
   and their explain plans before scanning. Report invalid update and delete
   filters at their original batch indexes and continue unordered batches.
