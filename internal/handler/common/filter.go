@@ -561,10 +561,10 @@ func evaluateFilterExpression(ctx context.Context, doc, filter *types.Document) 
 	return v, nil
 }
 
-// ValidateReadPredicates checks expression syntax and constant failures
+// ValidateQueryPredicates checks expression syntax and constant failures
 // before scanning, including logical branches that may never run. Ordinary
 // selector values are data, even when they start with a dollar sign.
-func ValidateReadPredicates(ctx context.Context, filter *types.Document, checkWhere bool) error {
+func ValidateQueryPredicates(ctx context.Context, filter *types.Document, checkWhere bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -580,7 +580,7 @@ func ValidateReadPredicates(ctx context.Context, filter *types.Document, checkWh
 			}
 			for i := range branches.Len() {
 				branch, _ := must.NotFail(branches.Get(i)).(*types.Document)
-				if err := ValidateReadPredicates(ctx, branch, checkWhere); err != nil {
+				if err := ValidateQueryPredicates(ctx, branch, checkWhere); err != nil {
 					return err
 				}
 			}

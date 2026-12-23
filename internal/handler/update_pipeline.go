@@ -40,26 +40,31 @@ func (h *Handler) writeCommandBindings(ctx context.Context, command, bindings *t
 	return vars, nil
 }
 
-// bindUpdateVariables resolves per-operation declarations and binds only the
-// expression slots in the query. Literal selector values remain unchanged.
-func bindUpdateVariables(ctx context.Context, command string, spec *types.Array, inherited, local, filter *types.Document) (*types.Document, *types.Document, error) {
-	vars := inherited
-	if local != nil {
-		if spec == nil {
-			return nil, nil, common.NewUpdateError(handlererrors.ErrInvalidOptions,
-				"Constant values may only be specified for pipeline updates", command)
-		}
+// updateBindings resolves per-operation declarations before filter validation.
+func updateBindings(spec *types.Array, inherited, local *types.Document) (*types.Document, error) {
+	if local == nil {
+		return inherited, nil
+	}
+	if spec == nil {
+		return nil, common.NewUpdateError(handlererrors.ErrInvalidOptions, "Constant values may only be specified for pipeline updates", "update")
+	}
+	return operators.UpdateConstants(local, inherited)
+}
+
+// prepareWriteFilter checks the bound selector before index selection can
+// discard every candidate. Execution and explain share this validation.
+func prepareWriteFilter(ctx context.Context, filter, vars *types.Document) (*types.Document, error) {
+	if vars.Len() != 0 {
 		var err error
-		vars, err = operators.UpdateConstants(local, inherited)
+		filter, err = stages.BindQueryExpressionsContext(ctx, filter, vars)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
-	if vars.Len() == 0 {
-		return vars, filter, nil
+	if err := common.ValidateQueryPredicates(ctx, filter, false); err != nil {
+		return nil, err
 	}
-	bound, err := stages.BindQueryExpressionsContext(ctx, filter, vars)
-	return vars, bound, err
+	return filter, nil
 }
 
 func compileUpdatePipeline(ctx context.Context, command string, spec *types.Array, vars *types.Document) ([]aggregations.Stage, error) {

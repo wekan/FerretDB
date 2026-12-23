@@ -128,7 +128,7 @@ func validateLegacyReadPredicates(ctx context.Context, filter *types.Document) e
 			return err
 		}
 	}
-	return common.ValidateReadPredicates(ctx, filter, false)
+	return common.ValidateQueryPredicates(ctx, filter, false)
 }
 
 // localOperationClock orders completed mutations in one handler. Unlike

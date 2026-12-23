@@ -25,7 +25,6 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/decorators/oplog"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
-	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -94,8 +93,8 @@ func (h *Handler) MsgDelete(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		if !p.Limited && oplog.IsRetryableWrite(connCtx) {
 			err = handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Cannot use retryable writes with limit=0")
 		}
-		if err == nil && vars.Len() != 0 {
-			p.Filter, err = stages.BindQueryExpressionsContext(statementCtx, p.Filter, vars)
+		if err == nil {
+			p.Filter, err = prepareWriteFilter(statementCtx, p.Filter, vars)
 		}
 		if err == nil {
 			d, err = h.execDelete(oplog.WithStatements(statementCtx, i), c, &p)

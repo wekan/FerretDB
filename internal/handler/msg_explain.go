@@ -234,11 +234,9 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if err != nil {
 			return nil, err
 		}
-		if vars.Len() != 0 {
-			deleteOp.Filter, err = stages.BindQueryExpressionsContext(connCtx, deleteOp.Filter, vars)
-			if err != nil {
-				return nil, err
-			}
+		deleteOp.Filter, err = prepareWriteFilter(connCtx, deleteOp.Filter, vars)
+		if err != nil {
+			return nil, err
 		}
 		if err := common.ValidateMatchFilter(deleteOp.Filter); err != nil {
 			return nil, err

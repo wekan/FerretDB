@@ -164,6 +164,21 @@ For example, `{ $expr: { $gt: ["$qty"] } }` fails with 16020 because
 the expression runs on a document. Ordinary selector values and strings
 inside `$literal` remain data.
 
+### Expression validation in write filters
+
+`update`, `delete` and both the update and remove forms of `findAndModify`
+check `$expr` after binding command variables and before scanning. For
+example, with `let: { divisor: 0 }`, a selector containing
+`{ $expr: { $divide: [1, "$$divisor"] } }` fails with code 2 even if
+an index rules out every document. A division that depends on a document
+field runs only when the expression is evaluated.
+
+For update and delete batches, inspect `writeErrors[].index` for the
+zero-based statement position. Ordered batches stop at the first failure.
+With `ordered: false`, valid statements can still run after a filter
+error. `findAndModify` and single-statement `explain` report the error
+directly on the command. Explain performs no writes.
+
 ### Field existence and sparse indexes
 
 Use Boolean operands for `$exists`. A field containing `null`, `false` or

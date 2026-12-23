@@ -273,3 +273,106 @@ func TestReadExpressionValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteExpressionValidation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1, "k": 1})
+	require.NoError(t, err)
+	u := bson.M{"$set": bson.M{"changed": true}}
+	for _, tc := range []struct {
+		name string
+		expr any
+		code int
+	}{
+		{"Path", "$a..b", 15998},
+		{"Undefined", "$$unknown", 17276},
+		{"Arity", bson.M{"$gt": bson.A{1}}, 16020},
+		{"Unknown", bson.M{"$unknown": 1}, 168},
+		{"Constant", bson.M{"$divide": bson.A{1, 0}}, 2},
+		{"Dynamic", bson.M{"$divide": bson.A{"$k", 0}}, 0},
+		{"BoundZero", bson.M{"$divide": bson.A{1, "$$zero"}}, 2},
+		{"Bound", bson.M{"$eq": bson.A{"$$zero", 0}}, 0},
+		{"Literal", bson.M{"$literal": "$a."}, 0},
+	} {
+		q := bson.D{{"_id", 99}, {"$or", bson.A{bson.M{"k": 1}, bson.M{"$expr": tc.expr}}}}
+		for _, cmd := range []bson.D{
+			{{"update", c.Name()}, {"updates", bson.A{bson.M{"q": q, "u": u}}}},
+			{{"delete", c.Name()}, {"deletes", bson.A{bson.M{"q": q, "limit": 1}}}},
+			{{"findAndModify", c.Name()}, {"query", q}, {"update", u}},
+			{{"findAndModify", c.Name()}, {"query", q}, {"remove", true}},
+		} {
+			mode := cmd[len(cmd)-1].Key
+			if tc.name == "BoundZero" || tc.name == "Bound" {
+				cmd = append(cmd, bson.E{Key: "let", Value: bson.M{"zero": 0}})
+			}
+			t.Run(tc.name+"/"+cmd[0].Key+"/"+mode, func(t *testing.T) {
+				for _, explain := range []bool{false, true} {
+					request := cmd
+					if explain {
+						request = bson.D{{"explain", cmd}, {"verbosity", "queryPlanner"}}
+					}
+					err := c.Database().RunCommand(ctx, request).Err()
+					if tc.code == 0 {
+						require.NoError(t, err)
+						continue
+					}
+					if explain || cmd[0].Key == "findAndModify" {
+						var ce mongo.CommandError
+						require.ErrorAs(t, err, &ce)
+						require.Equal(t, int32(tc.code), ce.Code, ce.Message)
+					} else {
+						var we mongo.WriteException
+						require.ErrorAs(t, err, &we)
+						require.Len(t, we.WriteErrors, 1)
+						require.Equal(t, tc.code, we.WriteErrors[0].Code)
+						require.Equal(t, 0, we.WriteErrors[0].Index)
+					}
+				}
+			})
+		}
+	}
+	var doc bson.M
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": 1}).Decode(&doc))
+	require.NotContains(t, doc, "changed")
+}
+
+func TestWriteExpressionBatch(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"update", "delete"} {
+		for _, order := range []string{"ordered", "unordered"} {
+			t.Run(op+"/"+order, func(t *testing.T) {
+				ctx, c := setup.Setup(t)
+				_, err := c.InsertMany(ctx, []any{bson.M{"_id": 1}, bson.M{"_id": 2}})
+				require.NoError(t, err)
+				var models []mongo.WriteModel
+				for _, filter := range []bson.M{{"_id": 1}, {"_id": 99, "$expr": "$a..b"}, {"_id": 2}, {"_id": 100, "$expr": "$$unknown"}} {
+					if op == "update" {
+						models = append(models, mongo.NewUpdateOneModel().SetFilter(filter).SetUpdate(bson.M{"$set": bson.M{"changed": true}}))
+					} else {
+						models = append(models, mongo.NewDeleteOneModel().SetFilter(filter))
+					}
+				}
+				ordered := order == "ordered"
+				result, err := c.BulkWrite(ctx, models, options.BulkWrite().SetOrdered(ordered))
+				var we mongo.BulkWriteException
+				require.ErrorAs(t, err, &we)
+				n := 1
+				if !ordered {
+					n = 2
+				}
+				require.Len(t, we.WriteErrors, n)
+				require.Equal(t, 1, we.WriteErrors[0].Index)
+				require.Equal(t, 15998, we.WriteErrors[0].Code)
+				if !ordered {
+					require.Equal(t, 3, we.WriteErrors[1].Index)
+					require.Equal(t, 17276, we.WriteErrors[1].Code)
+				}
+				require.Equal(t, int64(n), result.ModifiedCount+result.DeletedCount)
+				remaining, err := c.CountDocuments(ctx, bson.M{"changed": bson.M{"$exists": false}})
+				require.NoError(t, err)
+				require.Equal(t, int64(2-n), remaining)
+			})
+		}
+	}
+}

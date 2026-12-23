@@ -435,7 +435,7 @@ func (h *Handler) parseFindParams(ctx context.Context, document *types.Document)
 		}
 	}
 
-	if err := common.ValidateReadPredicates(params.WithFindCollation(ctx), params.Filter, true); err != nil {
+	if err := common.ValidateQueryPredicates(params.WithFindCollation(ctx), params.Filter, true); err != nil {
 		return nil, err
 	}
 	return params, nil

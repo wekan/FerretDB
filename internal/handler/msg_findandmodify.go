@@ -139,7 +139,7 @@ func (h *Handler) prepareFindAndModify(connCtx context.Context, document *types.
 	if err != nil {
 		return nil, err
 	}
-	_, params.Query, err = bindUpdateVariables(connCtx, "findAndModify", params.Aggregation, vars, nil, params.Query)
+	params.Query, err = prepareWriteFilter(connCtx, params.Query, vars)
 	if err != nil {
 		return nil, err
 	}

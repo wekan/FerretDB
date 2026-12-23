@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$expr` in bound filters for `update`, `delete`, `findAndModify`
+  and their explain plans before scanning. Report invalid update and delete
+  filters at their original batch indexes and continue unordered batches.
+
 - Check `$expr` references, operator syntax and constant errors before
   scanning for `find`, `count`, `distinct` and their explain plans.
   Include branches of `$and`, `$or` and `$nor` even on empty collections.

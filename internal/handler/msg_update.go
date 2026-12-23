@@ -88,7 +88,7 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	)
 }
 
-// Keep collation errors per statement so unordered batches can continue.
+// Keep collation and filter errors per statement so unordered batches can continue.
 type preparedUpdate struct {
 	ctx            context.Context
 	originalFilter *types.Document
@@ -140,9 +140,14 @@ func (h *Handler) prepareUpdates(connCtx context.Context, document *types.Docume
 		}
 
 		spec, _ := update.UpdateValue.(*types.Array)
-		bindings, query, err := bindUpdateVariables(ctx, "update", spec, vars, update.C, update.Filter)
+		bindings, err := updateBindings(spec, vars, update.C)
 		if err != nil {
 			return nil, err
+		}
+		query, err := prepareWriteFilter(ctx, update.Filter, bindings)
+		if err != nil {
+			prepared[i].err = err
+			continue
 		}
 		update.Filter = query
 		update.Pipeline, err = compileUpdatePipeline(ctx, "update", spec, bindings)
