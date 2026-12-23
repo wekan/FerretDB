@@ -152,9 +152,13 @@ func validateStage(ctx context.Context, stage *types.Document, scope map[string]
 		}
 		_, err := bindPipelineStage(ctx, stage, validate, pipelineBindOptions{windowBound: validate})
 		var cmdErr *handlererrors.CommandError
-		if name == "$project" && errors.As(err, &cmdErr) && (cmdErr.Code() == handlererrors.ErrFailedToParse || cmdErr.Code() == handlererrors.ErrGroupInvalidFieldPath) {
-			return handlererrors.NewCommandErrorMsgWithArgument(cmdErr.Code(),
-				"Invalid $project :: caused by :: "+cmdErr.Err().Error(), "$project (stage)")
+		if (name == "$project" || name == "$set" || name == "$addFields") && errors.As(err, &cmdErr) {
+			switch cmdErr.Code() {
+			case handlererrors.ErrFailedToParse, handlererrors.ErrGroupInvalidFieldPath, handlererrors.ErrGroupUndefinedVariable,
+				handlererrors.ErrInvalidFieldPath, handlererrors.ErrPathContainsEmptyElement, handlererrors.ErrFieldPathInvalidName,
+				handlererrors.ErrFieldPathEmbeddedNull, handlererrors.ErrOverflow:
+				return handlererrors.NewCommandErrorMsgWithArgument(cmdErr.Code(), "Invalid "+name+" :: caused by :: "+cmdErr.Err().Error(), name+" (stage)")
+			}
 		}
 		if err != nil || !explain {
 			return err

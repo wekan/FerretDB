@@ -21,8 +21,24 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 )
 
+// ValidateReferencePath checks a field reference after removing its root.
+// Both an implicit CURRENT and an explicit variable consume one component.
+func ValidateReferencePath(path string) error {
+	if path == "" {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidFieldPath, "FieldPath must not end with a '.'.")
+	}
+	if code, message := fieldPathError(path, 1); code != 0 {
+		return handlererrors.NewCommandErrorMsg(code, message)
+	}
+	return nil
+}
+
 // FieldPathError describes an invalid aggregation output field path.
 func FieldPathError(path string) (handlererrors.ErrorCode, string) {
+	return fieldPathError(path, 0)
+}
+
+func fieldPathError(path string, rootDepth int) (handlererrors.ErrorCode, string) {
 	const hint = "Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: "
 	const maxPathDepth = 200
 	switch {
@@ -30,7 +46,7 @@ func FieldPathError(path string) (handlererrors.ErrorCode, string) {
 		return handlererrors.ErrEmptyFieldPath, "FieldPath cannot be constructed with empty string"
 	case strings.HasSuffix(path, "."):
 		return handlererrors.ErrInvalidFieldPath, "FieldPath must not end with a '.'."
-	case strings.Count(path, ".") >= maxPathDepth:
+	case rootDepth+strings.Count(path, ".") >= maxPathDepth:
 		return handlererrors.ErrOverflow, "FieldPath is too long"
 	}
 

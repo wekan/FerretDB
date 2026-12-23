@@ -24,6 +24,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 	"github.com/FerretDB/FerretDB/integration/shareddata"
@@ -1709,5 +1710,71 @@ func TestAggregateProjectInput(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestExpressionReferencePaths checks references in unselected branches
+// before optimization, including the root component of the path.
+func TestExpressionReferencePaths(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	for _, tc := range []struct {
+		name, path string
+		code       int
+	}{
+		{"EmptyPart", "$a..b", 15998},
+		{"FirstEmpty", "$.a", 15998},
+		{"Trailing", "$a.", 40353},
+		{"Dollar", "$a.$bad", 16410},
+		{"NullByte", "$a.x\x00y", 16411},
+		{"Root", "$$ROOT.", 40353},
+		{"Current", "$$CURRENT.a.$bad", 16410},
+		{"Remove", "$$REMOVE..a", 15998},
+		{"UnknownFirst", "$$unknown.a.", 17276},
+		{"Depth", "$" + strings.Repeat("x.", 199) + "v", 15},
+		{"RootDepth", "$$ROOT." + strings.Repeat("x.", 199) + "v", 15},
+	} {
+		expr := bson.M{"$cond": bson.A{true, 1, tc.path}}
+		for _, stage := range []string{"$project", "$set", "$addFields", "$group", "$match", "find"} {
+			t.Run(tc.name+"/"+stage, func(t *testing.T) {
+				fields := bson.M{"v": expr}
+				var cur *mongo.Cursor
+				var err error
+				if stage == "find" {
+					cur, err = c.Find(ctx, bson.M{}, options.Find().SetProjection(fields))
+				} else {
+					if stage == "$group" {
+						fields = bson.M{"_id": expr}
+					}
+					if stage == "$match" {
+						fields = bson.M{"$expr": expr}
+					}
+					cur, err = c.Aggregate(ctx, bson.A{bson.M{stage: fields}})
+				}
+				if cur != nil {
+					cur.Close(ctx)
+				}
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.Equal(t, int32(tc.code), ce.Code, ce.Message)
+				if stage == "$project" || stage == "$set" || stage == "$addFields" {
+					require.Contains(t, ce.Message, "Invalid "+stage+" :: caused by :: ")
+				}
+			})
+		}
+	}
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	for _, path := range []string{"$a.$ref", "$$ROOT.a.$id", "$a.$db", "$a.$recordId", "$a.$searchScore", "$" + strings.Repeat("x.", 198) + "v"} {
+		expr := bson.M{"$cond": bson.A{true, bson.M{"$literal": "$a..b"}, path}}
+		fields := bson.M{"_id": 0, "v": expr}
+		cur, err := c.Aggregate(ctx, bson.A{bson.M{"$project": fields}})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Equal(t, []bson.M{{"v": "$a..b"}}, rows)
+		var row bson.M
+		require.NoError(t, c.FindOne(ctx, bson.M{}, options.FindOne().SetProjection(fields)).Decode(&row))
+		require.Equal(t, bson.M{"v": "$a..b"}, row)
 	}
 }

@@ -37,6 +37,20 @@ position and take the last value. Keys must be strings without embedded
 null bytes. Dots and leading dollar signs are literal parts of the key.
 An empty array produces `{}`. A null or missing input returns null.
 
+## Field references in expressions
+
+Aggregation expressions and computed find projections validate field paths
+before evaluating a conditional branch. For example,
+`{ $cond: [true, 1, "$user..name"] }` fails with 15998 even on empty input.
+Use `{ $literal: "$user..name" }` to return the string itself.
+
+A reference can contain up to 199 field components. The implicit
+`CURRENT` in `$user.name` or the explicit variable in `$$ROOT.user.name`
+occupies one of the 200 path components. A trailing dot raises 40353
+and an embedded NUL raises 16411. A component starting with `$` raises
+16410 unless MongoDB permits that name, as in `$link.$ref`.
+An undefined variable raises 17276 before its suffix is checked.
+
 ## When aggregation projections evaluate expressions
 
 `$project` checks expression syntax before reading documents. Field-dependent

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Validate expression field paths and variable suffixes before folding,
+  including references in unselected branches. Count the root toward the
+  path depth limit in aggregation and computed find projections. Include
+  the stage name in path errors from `$project`, `$set` and `$addFields`.
+
 - Validate `$project` syntax without executing expressions against a
   sample document. This prevents spurious type errors for fields named
   `key`, unused conditional branches and empty input. Reject a bare

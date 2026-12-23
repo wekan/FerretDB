@@ -21,6 +21,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -229,7 +230,13 @@ func replaceConstantReferences(ctx context.Context, expr any, variables, input *
 		}
 		reference, variable := strings.CutPrefix(value, "$$")
 		if !variable {
-			if path, field := strings.CutPrefix(value, "$"); field && !deferred["CURRENT"] {
+			if path, field := strings.CutPrefix(value, "$"); field {
+				if err := aggregations.ValidateReferencePath(path); err != nil {
+					return nil, err
+				}
+				if deferred["CURRENT"] {
+					return expr, nil
+				}
 				if current, err := variables.Get("CURRENT"); err == nil {
 					return constantReference(resolveBoundPath(current, path)), nil
 				}
@@ -250,6 +257,11 @@ func replaceConstantReferences(ctx context.Context, expr any, variables, input *
 			return nil, handlererrors.NewCommandErrorMsg(6347902, "Can't access $$SEARCH_META without a preceding $search in scope")
 		}
 		if name == "REMOVE" || deferred[name] || name == "SEARCH_META" && !constant {
+			if nested {
+				if err := aggregations.ValidateReferencePath(path); err != nil {
+					return nil, err
+				}
+			}
 			return expr, nil
 		}
 		resolved, err := variables.Get(name)
@@ -267,6 +279,9 @@ func replaceConstantReferences(ctx context.Context, expr any, variables, input *
 			}
 		}
 		if nested {
+			if err := aggregations.ValidateReferencePath(path); err != nil {
+				return nil, err
+			}
 			resolved = resolveBoundPath(resolved, path)
 		}
 		return constantReference(resolved), nil

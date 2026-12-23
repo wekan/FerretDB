@@ -24,6 +24,7 @@ import (
 
 	"github.com/cockroachdb/apd/v3"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -197,26 +198,7 @@ func validateProjectionReference(value string, scope []string) error {
 		}
 		path = rest
 	}
-	if path == "" || strings.HasSuffix(path, ".") {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidFieldPath, "FieldPath must not end with a '.'.")
-	}
-	const hint = "Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: "
-	for _, part := range strings.Split(path, ".") {
-		switch part {
-		case "":
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrPathContainsEmptyElement, hint+"FieldPath field names may not be empty strings.")
-		case "$ref", "$id", "$db", "$sortKey", "$recordId", "$searchSortValues", "$searchScore":
-			continue
-		}
-		if strings.HasPrefix(part, "$") {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrFieldPathInvalidName,
-				hint+fmt.Sprintf("FieldPath field names may not start with '$', given '%s'.", part))
-		}
-		if strings.ContainsRune(part, 0) {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(16411), hint+`FieldPath field names may not contain '\0'.`)
-		}
-	}
-	return nil
+	return aggregations.ValidateReferencePath(path)
 }
 
 // validateScopedProjection applies local names only to the operator body.
