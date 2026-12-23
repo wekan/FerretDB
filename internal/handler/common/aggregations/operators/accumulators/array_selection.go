@@ -74,11 +74,8 @@ func (a *arraySelection) accumulateContext(ctx context.Context, iter types.Docum
 	if err != nil {
 		return nil, err
 	}
-	n, err := operators.ArraySelectionCount(a.name, rawN)
+	n, err := selectionCount(a.name, rawN, a.groupCount)
 	if err != nil {
-		if a.groupCount {
-			return nil, invalidGroupCount()
-		}
 		return nil, err
 	}
 	ranked := a.name == "$minN" || a.name == "$maxN"
@@ -116,6 +113,13 @@ func (a *arraySelection) accumulateContext(ctx context.Context, iter types.Docum
 	return result, nil
 }
 
-func invalidGroupCount() error {
-	return handlererrors.NewCommandErrorMsg(7548607, "parameter 'n' must be coercible to a positive 64-bit integer")
+func selectionCount(name string, raw any, group bool) (int64, error) {
+	if !group {
+		return operators.ArraySelectionCount(name, raw)
+	}
+	n, err := operators.GroupSelectionCount(name, raw)
+	if err != nil {
+		return 0, handlererrors.NewCommandErrorMsg(7548607, "parameter 'n' must be coercible to a positive 64-bit integer")
+	}
+	return n, nil
 }

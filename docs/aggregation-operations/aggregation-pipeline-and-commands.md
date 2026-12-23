@@ -455,6 +455,22 @@ FerretDB follows MongoDB 8.0.40 for fractional group counts. For example,
 `n: 1.2` fails for all four operators on an empty input. MongoDB 9.0.9
 returned an empty result for `$firstN` and `$lastN` in that case.
 
+#### Decimal128 group counts
+
+For `$firstN`, `$lastN`, `$minN`, `$maxN`, `$topN` and `$bottomN`,
+FerretDB follows MongoDB 8.0.40 slot-based execution. Constant counts
+and counts read from a group key must be exact positive integers through
+`9223372036854775807`. For example, Decimal128 `2.00` is valid and
+`1.00000000000000000001` fails even though both the latter value and
+`1` convert to the same double.
+
+In local comparisons, MongoDB 8.0.40 classic execution accepted that
+near-integer fraction and rejected the maximum Decimal128 count.
+MongoDB 9.0.9 accepted constant Decimal128 `1.49` as one but rejected
+`1.5` for the first, last, top and bottom operators on both engines.
+The slot-based engine rejected both fractions for `$minN`, `$maxN` and
+all six operators with counts read from a group key.
+
 ### Range windows
 
 Use `window: { range: [lower, upper] }` in `$setWindowFields` to select

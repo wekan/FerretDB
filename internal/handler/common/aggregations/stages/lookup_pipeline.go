@@ -711,7 +711,7 @@ func foldGroupSelection(ctx context.Context, doc *types.Document) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		count, err := operators.ArraySelectionCount(name, raw)
+		count, err := operators.GroupSelectionCount(name, raw)
 		if err != nil {
 			return nil, handlererrors.NewCommandErrorMsg(7548606, "parameter 'n' must be coercible to a positive 64-bit integer")
 		}

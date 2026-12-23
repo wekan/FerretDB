@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate Decimal128 group counts exactly for `$firstN`, `$lastN`,
+  `$minN`, `$maxN`, `$topN` and `$bottomN`. Accept the full positive
+  int64 range and reject fractions lost in double conversion.
+
 - Match group and window operand ordering for `$topN` and `$bottomN`.
   Preserve literal sort patterns, distinguish constant and dynamic count
   errors, and report missing and unknown options for all four top and

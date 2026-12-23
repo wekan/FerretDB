@@ -1574,3 +1574,67 @@ func TestAggregateTopBottomAccumulatorParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateArraySelectionDecimalGroupCount(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.D{{"_id", 1}}, bson.D{{"_id", 2}}, bson.D{{"_id", 3}}})
+	require.NoError(t, err)
+	mongo9 := setup.IsMongoDB(t) && mongoVersionAtLeast(t, ctx, c, 9, 0)
+	for _, op := range []string{"$firstN", "$lastN", "$minN", "$maxN", "$topN", "$bottomN"} {
+		for _, tc := range []struct {
+			name, value string
+			size        int
+		}{
+			{"Integral", "2.00", 2},
+			{"MaxInt64", "9223372036854775807", 3},
+			{"HiddenFraction", "1.00000000000000000001", 0},
+			{"BelowHalf", "1.49", 0},
+			{"Half", "1.5", 0},
+			{"Fraction", "1.9", 0},
+			{"Overflow", "9223372036854775808", 0},
+			{"Negative", "-1", 0},
+		} {
+			for _, dynamic := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/dynamic=%v", op, tc.name, dynamic), func(t *testing.T) {
+					d, err := primitive.ParseDecimal128(tc.value)
+					require.NoError(t, err)
+					var key any
+					var n any = d
+					code := int32(7548606)
+					want := tc.size
+					if dynamic {
+						key = bson.D{{"count", bson.D{{"$literal", d}}}}
+						n = "$count"
+						code = 7548607
+					} else if mongo9 && op != "$minN" && op != "$maxN" {
+						switch tc.name {
+						case "HiddenFraction", "BelowHalf":
+							want = 1
+						case "Overflow":
+							code = 31109
+						}
+					}
+					spec := bson.D{{"input", "$_id"}, {"n", n}}
+					if op == "$topN" || op == "$bottomN" {
+						spec = bson.D{{"output", "$_id"}, {"sortBy", bson.D{{"_id", 1}}}, {"n", n}}
+					}
+					cursor, err := c.Aggregate(ctx, mongo.Pipeline{bson.D{{"$group", bson.D{{"_id", key}, {"values", bson.D{{op, spec}}}}}}})
+					var rows []bson.M
+					if err == nil {
+						err = cursor.All(ctx, &rows)
+					}
+					if want > 0 {
+						require.NoError(t, err)
+						require.Len(t, rows, 1)
+						require.Len(t, rows[0]["values"], want)
+						return
+					}
+					var ce mongo.CommandError
+					require.ErrorAs(t, err, &ce)
+					require.Equal(t, code, ce.Code)
+				})
+			}
+		}
+	}
+}

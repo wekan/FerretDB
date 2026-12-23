@@ -86,6 +86,23 @@ func parseArraySelection(validate func(any) error, name string, args ...any) (in
 	return input, n, nil
 }
 
+// GroupSelectionCount checks Decimal128 group bounds without losing precision
+// at the signed int64 limit or rounding away a fractional part.
+func GroupSelectionCount(name string, raw any) (int64, error) {
+	if d, ok := raw.(types.Decimal128); ok {
+		number, err := DecimalOperand(d)
+		if err != nil {
+			return 0, err
+		}
+		n, err := number.Int64()
+		if err != nil {
+			return 0, err
+		}
+		raw = n
+	}
+	return ArraySelectionCount(name, raw)
+}
+
 // ArraySelectionCount validates the evaluated size without narrowing int64 counts.
 func ArraySelectionCount(name string, rawN any) (int64, error) {
 	var n int64

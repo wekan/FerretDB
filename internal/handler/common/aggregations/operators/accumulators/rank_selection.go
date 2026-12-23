@@ -122,11 +122,8 @@ func (r *rankSelection) accumulateContext(ctx context.Context, iter types.Docume
 		if err != nil {
 			return nil, err
 		}
-		n, err = operators.ArraySelectionCount(r.name, raw)
+		n, err = selectionCount(r.name, raw, r.groupCount)
 		if err != nil {
-			if r.groupCount {
-				return nil, invalidGroupCount()
-			}
 			return nil, err
 		}
 	}
