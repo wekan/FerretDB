@@ -1164,6 +1164,66 @@ func TestExpressionCalendarFailures(t *testing.T) {
 	}
 }
 
+func TestExpressionAutomaticClocks(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	check := calendarValidator(t, ctx, c)
+	const unknown = "passing a time zone identifier as part of the string is not allowed"
+	const day = "2024-01-02"
+	for _, tc := range []struct{ clock, message string }{
+		{"Txx:12:34Z", "10: " + unknown + " 'T'; 13: Unexpected character ':'; 19: Double timezone specification 'Z'"},
+		{"Txx:34:56", "10: " + unknown + " 'T'; 13: Unexpected character ':'; 14: Unexpected character '3'"},
+		{"T12:xx:56Z", "13: Unexpected character ':'; 14: " + unknown + " 'x'; 16: Unexpected character ':'; 17: Unexpected character '5'; 18: Unexpected character '6'; 19: Double timezone specification 'Z'"},
+		{"T12:34:xxZ", "16: Unexpected character ':'; 17: " + unknown + " 'x'"},
+		{" 12:34:SS", "16: Unexpected character ':'; 17: " + unknown + " 'S'"},
+		{"T12:34:xx+02:00", "16: Unexpected character ':'; 17: " + unknown + " 'x'; 19: Double timezone specification '+'"},
+		{"T12:34:56.abc", "20: " + unknown + " 'a'"},
+		{"T12:34:56.123bad", "23: " + unknown + " 'b'"},
+		{"T12:34:56 XYZ", "20: " + unknown + " 'X'"},
+		{"T12:34:x5", "16: Unexpected character ':'; 18: Unexpected character '5'"},
+		{"T12:x3:45", "13: Unexpected character ':'; 15: Double time specification '3'"},
+		{"T12::56", "13: Unexpected character ':'; 14: Unexpected character ':'; 15: Unexpected character '5'; 16: Unexpected character '6'"},
+		{"T12:34:", "16: Unexpected character ':'"},
+		{"T1:2:3.4", "17: Unexpected character '4'"},
+		{"T12:34:56,123", "20: Unexpected character '1'; 21: Unexpected character '2'; 22: Unexpected character '3'"},
+		{"T1:2:60", "18: The parsed time was invalid '\x00'"},
+		{"T24:0:0", "18: The parsed time was invalid '\x00'"},
+		{"T1:61:01", "14: Double time specification '1'"},
+		{"T1:2:62", "16: Unexpected character '2'"},
+	} {
+		check(bson.M{"$toDate": "$s"}, day+tc.clock, tc.message)
+	}
+	for _, tc := range []struct{ clock, utc string }{
+		{"T1:2", "01:02:00"},
+		{" 1:2:3", "01:02:03"},
+		{"T12:3:4Z", "12:03:04"},
+		{"T1:2:3x", "12:02:03"},
+		{"T12:34:5x", "23:34:05"},
+		{"T12:34:56.Z", "12:34:56"},
+		{"T1:2:3.", "01:02:03"},
+		{"T12:34:56.1234", "12:34:56.123"},
+		{"T12:34:xx", ""},
+	} {
+		var want any = "fallback"
+		if tc.utc != "" {
+			parsed, err := time.Parse(time.RFC3339, day+"T"+tc.utc+"Z")
+			require.NoError(t, err)
+			want = primitive.NewDateTimeFromTime(parsed)
+		}
+		var checks bson.A
+		for _, expr := range []bson.M{
+			{"$convert": bson.M{"input": "$s", "to": "date", "onError": "fallback"}},
+			{"$dateFromString": bson.M{"dateString": "$s", "onError": "fallback"}},
+		} {
+			checks = append(checks, bson.M{"$eq": bson.A{expr, want}})
+		}
+		filter := bson.M{"$expr": bson.M{"$and": checks}}
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", filter}}).Err())
+		_, err := c.InsertOne(ctx, bson.M{"s": day + tc.clock})
+		require.NoError(t, err, tc.clock)
+	}
+}
+
 func TestExpressionClockFailures(t *testing.T) {
 	t.Parallel()
 	ctx, c := setup.Setup(t)

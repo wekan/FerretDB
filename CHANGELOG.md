@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Accept single-digit hours, minutes and seconds in automatic date
+  conversions. Report malformed clock fields and unexpected time zone
+  identifiers at their original byte offsets in validation errors.
+  Check conversions and `onError` results against MongoDB 8 and 9.
+
 - Report incomplete compact dates, unexpected digits outside the
   seven-digit calendar range and repeated calendar tokens in automatic
   date conversions. Verify 24 nested conversion errors in collection

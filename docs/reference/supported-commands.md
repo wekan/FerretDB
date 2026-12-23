@@ -3378,6 +3378,17 @@ January 5, 2021 at 09:34:05.321 UTC. Offsets such as `+05`, `+530` and
 weeks and offset minutes cause conversion error 241 unless handled by
 `onError` in `$dateFromString` or `$convert`.
 
+Automatic colon-separated clocks accept one or two digits per field.
+For example, `2024-01-02T1:2:3` means 01:02:03 UTC. Use two digits
+per field and a period for fractional seconds. MongoDB 8 and 9 reject
+`T1:2:3.4` while `T01:02:03.4` supplies 400 milliseconds.
+
+Letters can be time zone abbreviations. For example, `2024-01-02T1:2:3x`
+uses UTC−11 and resolves to 12:02:03 UTC. In `2024-01-02T12:34:xx`,
+the parser reports an unexpected colon at byte 16 and an unknown zone
+at byte 17. Use `onError` with `$dateFromString` or `$convert` to return
+a fallback. Explicit `format` directives have separate field-width rules.
+
 Automatic compact clocks have some surprising results in MongoDB 8 and 9.
 For predictable minute precision, use `T12:34` or `T123400`. The table
 shows how the shared parser interprets these inputs in UTC.

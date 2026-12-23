@@ -677,7 +677,7 @@ func (o *dateFromString) errorResult(ctx context.Context, doc *types.Document, e
 // local offset cannot move them into the previous day.
 var automaticISO = regexp.MustCompile(
 	`^([0-9]{4})(?:-?W([0-9]{2})(?:-?([0-7]))?|-([0-9]{1,2})-([0-9]{1,2})|([0-9]{2})([0-9]{1,2}))` +
-		`(?:[Tt ]([0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.,][0-9]+)?)?|[0-9]+(?:[. ][0-9]+)?))?` +
+		`(?:[Tt ]([0-9]{1,2}:[0-9]{1,2}(?::[0-9]{1,2}(?:[.,][0-9]*)?)?|[0-9]+(?:[. ][0-9]+)?))?` +
 		`([Zz]|[+-][0-9]{1,2}(?::?[0-9]{2})?| UTC| GMT)?$`)
 var automaticMonth = regexp.MustCompile(`^([0-9]{4})-([0-9]{1,2})([Zz]?)$`)
 
@@ -787,10 +787,16 @@ func normalizeAutomaticISO(s, original string) (string, error) {
 		date = m[1] + "-" + m[6] + "-" + m[7]
 	}
 	clock, zone := m[8], m[9]
-	if strings.Contains(clock, ",") {
-		return "", fmt.Errorf("invalid fractional seconds in %q", s)
-	}
-	if clock != "" && !strings.Contains(clock, ":") {
+	if strings.Contains(clock, ":") {
+		var issues dateParseIssues
+		start := len(s) - len(zone) - len(clock)
+		var badTime bool
+		clock, badTime = issues.automaticClock(clock, start, &date)
+		if badTime || issues.Len() != 0 {
+			_, dayErr := time.Parse("2006-01-02", date)
+			return "", issues.finish(original, len(original)+1, badTime, dayErr != nil)
+		}
+	} else if clock != "" {
 		start := len(s) - len(zone) - len(clock)
 		hasT := s[start-1] != ' '
 		if joined {
@@ -916,12 +922,12 @@ func parseDateString(s string, loc *time.Location) (time.Time, error) {
 			}
 			badDay = !validCalendarDay(year, time.Month(month), day)
 		}
-		clock := m[8]
-		start := len(original) - len(m[9]) - len(clock)
-		badTime := issues.automaticClock(clock, start)
-		if err := issues.finish(original, len(original)+1, badTime, badDay); err != nil {
+		if err := issues.finish(original, len(original)+1, false, badDay); err != nil {
 			return time.Time{}, err
 		}
+	}
+	if err := malformedClock(original); err != nil {
+		return time.Time{}, err
 	}
 	return time.Time{}, fmt.Errorf("Error parsing date string %s; unsupported format", quoteDiagnostic(original))
 }
@@ -1053,34 +1059,125 @@ func (d *dateParseIssues) compactClock(clock string, start int, hasT bool, date 
 	return normalized, badTime
 }
 
-// automaticISO guarantees two digits per component. When a token
-// overflows, the scanner can read its final digit as a new clock.
-func (d *dateParseIssues) automaticClock(clock string, start int) bool {
-	if len(clock) < 5 || clock[2] != ':' {
-		return false
+// Normalize a colon clock only after recording positions in the original text.
+func (d *dateParseIssues) automaticClock(clock string, start int, date *string) (string, bool) {
+	whole, fraction, _ := strings.Cut(clock, ".")
+	if i := strings.IndexByte(clock, ','); i >= 0 {
+		whole, fraction = clock[:i], clock[i+1:]
 	}
-	h, _ := strconv.Atoi(clock[:2])
-	m, _ := strconv.Atoi(clock[3:5])
+	fields := strings.Split(whole, ":")
+	h, _ := strconv.Atoi(fields[0])
+	m, _ := strconv.Atoi(fields[1])
 	if h > 24 {
-		d.add(start+1, "Double time specification", clock[1])
+		d.add(start+1, "Double time specification", fields[0][1])
 	}
+	minute := start + len(fields[0]) + 1
 	if m > 59 {
 		reason := "Unexpected character"
-		if len(clock) >= 8 {
+		if len(fields) == 3 {
 			reason = "Double time specification"
 		}
-		d.add(start+4, reason, clock[4])
+		d.add(minute+1, reason, fields[1][1])
 	}
 	bad := h == 24
-	if len(clock) >= 8 {
-		sec, _ := strconv.Atoi(clock[6:8])
+	if len(fields) == 3 {
+		sec, _ := strconv.Atoi(fields[2])
 		if sec > 60 || sec == 60 && m > 59 {
-			d.add(start+7, "Unexpected character", clock[7])
+			d.add(start+len(whole)-1, "Unexpected character", fields[2][1])
 		} else if sec == 60 && h <= 24 {
 			bad = true
 		}
 	}
-	return bad
+	for i, f := range fields {
+		if len(f) == 1 {
+			fields[i] = "0" + f
+		}
+	}
+	normalized := strings.Join(fields, ":")
+	if fraction != "" {
+		if len(whole) == 8 && clock[8] == '.' {
+			normalized += "." + fraction
+		} else if len(fraction) == 4 {
+			*date = fraction + (*date)[4:]
+		} else {
+			for i := 0; i < len(fraction) && d.Len() < maxDateDiagnosticBytes; i++ {
+				d.add(start+len(whole)+1+i, "Unexpected character", fraction[i])
+			}
+		}
+	}
+	return normalized, bad
+}
+
+var (
+	calendarPrefix = regexp.MustCompile(`^([0-9]{4})-?([0-9]{2})-?([0-9]{2})([Tt ])`)
+	clockToken     = regexp.MustCompile(`^[0-9]{1,2}:[0-9]{1,2}(?::[0-9]{1,2}(?:[.][0-9]*)?)?`)
+	zoneToken      = regexp.MustCompile(`^[a-zA-Z]+`)
+)
+
+// On a malformed clock the automatic parser still recognizes complete
+// clock prefixes and timezone abbreviations. Keep the unconsumed bytes
+// in input order, including a second zone after an unknown identifier.
+func malformedClock(input string) error {
+	prefix := calendarPrefix.FindStringSubmatch(input)
+	if prefix == nil || !strings.Contains(input[len(prefix[0]):], ":") {
+		return nil
+	}
+	var d dateParseIssues
+	pos := len(prefix[0])
+	hasTime, hasZone := false, false
+	if prefix[4] != " " {
+		if pos < len(input) && input[pos] >= '0' && input[pos] <= '9' {
+			if clockToken.FindString(input[pos:]) == "" {
+				hasTime = true
+				pos++
+				if pos < len(input) && input[pos] >= '0' && input[pos] <= '9' {
+					pos++
+				}
+			}
+		} else {
+			pos--
+		}
+	}
+	for pos < len(input) && d.Len() < maxDateDiagnosticBytes {
+		rest := input[pos:]
+		if token := clockToken.FindString(rest); token != "" {
+			hour, _, _ := strings.Cut(token, ":")
+			if len(hour) == 1 || hour <= "24" {
+				if hasTime {
+					d.add(pos, "Double time specification", rest[0])
+				}
+				hasTime = true
+				pos += len(token)
+				continue
+			}
+		}
+		if zone := zoneToken.FindString(rest); zone != "" {
+			if hasZone {
+				d.add(pos, "Double timezone specification", rest[0])
+			} else if _, ok := dateZoneSeconds[strings.ToUpper(zone)]; !ok {
+				d.add(pos, "passing a time zone identifier as part of the string is not allowed", rest[0])
+			}
+			hasZone = true
+			pos += len(zone)
+			continue
+		}
+		switch rest[0] {
+		case '+', '-':
+			if hasZone {
+				d.add(pos, "Double timezone specification", rest[0])
+			}
+			pos = len(input)
+			continue
+		case ' ', '.', ',':
+		default:
+			d.add(pos, "Unexpected character", rest[0])
+		}
+		pos++
+	}
+	y, _ := strconv.Atoi(prefix[1])
+	m, _ := strconv.Atoi(prefix[2])
+	day, _ := strconv.Atoi(prefix[3])
+	return d.finish(input, len(input)+1, false, !validCalendarDay(y, time.Month(m), day))
 }
 
 func validCalendarDay(year int, month time.Month, day int) bool {

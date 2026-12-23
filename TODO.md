@@ -81,10 +81,10 @@ newest push, and the platforms each test image publishes from its registry.
   Implement locale-specific collection defaults and index comparison semantics.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
-  Extend error 121 exception coverage to
-  automatic parsing of nonnumeric clock fields, other conversion errors
+  Extend error 121 exception coverage to other conversion errors
   and nested operands beyond TestExpressionCalendarFailures,
-  TestExpressionClockFailures and TestExpressionDateDigits.
+  TestExpressionAutomaticClocks, TestExpressionClockFailures and
+  TestExpressionDateDigits.
   Check remaining query predicates.
   Verify validator races at remote SQL isolation levels and on
   backend-specific write paths outside local insert/update transactions.
