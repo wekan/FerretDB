@@ -646,3 +646,65 @@ func TestAggregateBucketSelectionCounts(t *testing.T) {
 		check("$bucket", op, bson.M{"$add": bson.A{1, 1}}, 0, 1)
 	}
 }
+
+func TestAggregateBucketSelectionOrder(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.M{"v": 1}, bson.M{"v": 2}})
+	require.NoError(t, err)
+	mongo9 := setup.IsMongoDB(t) && mongoVersionAtLeast(t, ctx, c, 9, 0)
+	div := bson.M{"$divide": bson.A{1, 0}}
+	sqrt := bson.M{"$sqrt": -1}
+	for _, op := range []string{"$firstN", "$lastN", "$minN", "$maxN", "$topN", "$bottomN"} {
+		fractional := int32(7548606)
+		if mongo9 && op != "$minN" && op != "$maxN" {
+			fractional = 0
+		}
+		for _, tc := range []struct {
+			n, input    any
+			fixed, auto int32
+		}{
+			{div, sqrt, 2, 2},
+			{sqrt, div, 28714, 28714},
+			{"$min", div, 2, 4544714},
+			{0, div, 2, 2},
+			{1.9, "$v", fractional, 5787903},
+			{2.1, "$v", 7548606, 5787903},
+		} {
+			for _, first := range []bool{false, true} {
+				args := bson.D{{"input", tc.input}, {"n", tc.n}}
+				if op == "$topN" || op == "$bottomN" {
+					args[0].Key = "output"
+					args = append(args, bson.E{Key: "sortBy", Value: bson.M{"v": 1}})
+				}
+				if first {
+					args[0], args[1] = args[1], args[0]
+				}
+				for _, stage := range []string{"$bucket", "$bucketAuto"} {
+					spec := bson.M{"groupBy": "$v", "output": bson.M{"selected": bson.M{op: args}}}
+					code := tc.fixed
+					if stage == "$bucket" {
+						spec["boundaries"] = bson.A{1, 3}
+					} else {
+						spec["buckets"] = 1
+						code = tc.auto
+					}
+					cur, err := c.Aggregate(ctx, mongo.Pipeline{{{stage, spec}}})
+					var rows []bson.M
+					if err == nil {
+						err = cur.All(ctx, &rows)
+					}
+					if code == 0 {
+						require.NoError(t, err)
+						require.Len(t, rows, 1)
+						require.Len(t, rows[0]["selected"], 1)
+						continue
+					}
+					var ce mongo.CommandError
+					require.ErrorAs(t, err, &ce, "%s %s %v", stage, op, args)
+					require.Equal(t, code, ce.Code, "%s %s %v", stage, op, args)
+				}
+			}
+		}
+	}
+}

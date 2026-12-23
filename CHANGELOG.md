@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Fold `n` before `input` or `output` in bucket selection accumulators,
+  preserving error precedence in either BSON field order. Verify fractional
+  counts against MongoDB 8 and 9 and retain MongoDB 8 integer checks.
+
 - Reject nonconstant selection counts in `$bucketAuto` even with no
   input. Validate fixed `$bucket` counts using group error codes and
   distinguish absent collections from existing empty collections.

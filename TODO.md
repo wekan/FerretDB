@@ -40,10 +40,9 @@ newest push, and the platforms each test image publishes from its registry.
   date extraction argument forms, timestamp and ObjectId inputs,
   MongoDB 8.0 string conversions to double, and
   `$convert` fallback results and operand ordering.
-  Check MongoDB 9 fractional `$bucket` counts for `$firstN`, `$lastN`,
-  `$topN` and `$bottomN`. FerretDB follows MongoDB 8 for these counts.
   Verify additional accumulator merge and window edge cases beyond
-  input ordering for `$bucketAuto` accumulators and count validation
+  input ordering for `$bucketAuto` accumulators, count validation and
+  initializer error ordering
   for the six selection accumulators in `$bucket` and `$bucketAuto`,
   minimum and maximum ties across numeric types,
   `$minN` and `$maxN` ties across numeric types and collated strings,

@@ -176,9 +176,27 @@ The count folds to a constant while the input varies by document.
 } }
 ```
 
-FerretDB follows MongoDB 8 for fractional `$bucket` counts. MongoDB 9.0.9
-accepted `1.2` as one for `$firstN`, `$lastN`, `$topN` and `$bottomN`
-in reference tests. Both versions rejected it for `$minN` and `$maxN`.
+### Error order and fractional counts
+
+Both bucket stages evaluate constant expressions in `n` before `input`
+or `output`, regardless of BSON field order. For example, with
+`{ $firstN: { input: { $sqrt: -1 }, n: { $divide: [1, 0] } } }`,
+the division error takes precedence. With `n: 0`, the square root
+error occurs before the numeric count check. With `n: "$min"`,
+`$bucketAuto` rejects the field reference first.
+
+FerretDB follows MongoDB 8.0.40 and requires integral counts. Reference
+tests found these differences in MongoDB 9.0.9 for constant counts in
+`$group` and `$bucket`:
+
+| Operators | MongoDB 9.0.9 observations |
+| --- | --- |
+| `$firstN`, `$lastN`, `$topN`, `$bottomN` | Double `1.9` and Decimal128 `1.2` selected one element. Double `2.1` and Decimal128 `1.5` failed. |
+| `$minN`, `$maxN` | All four fractional counts failed. |
+
+Both versions rejected these fractions in `$bucketAuto` and when
+`$group` read the count from a group key. Use a positive integer
+for portable results.
 
 ## Input order in `$bucketAuto`
 

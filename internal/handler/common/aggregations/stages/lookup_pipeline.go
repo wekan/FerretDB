@@ -624,11 +624,7 @@ func bindStageExpressions(ctx context.Context, stage *types.Document, bind expre
 			}
 			switch {
 			case name == "$group" && key != "_id":
-				if doc, ok := expr.(*types.Document); foldConstants && ok && doc.Len() == 1 && (isArraySelection(doc.Command()) || isRankSelection(doc.Command())) {
-					expr, err = foldGroupSelection(ctx, doc)
-				} else {
-					expr, err = bindAccumulatorOperand(expr, bind)
-				}
+				expr, err = bindAccumulatorOperand(ctx, name, expr, bind, foldConstants)
 			case name != "$replaceRoot" || key == "newRoot":
 				expr, err = bind(expr)
 			}
@@ -681,8 +677,9 @@ func isRankSelection(name string) bool {
 	return name == "$top" || name == "$bottom" || name == "$topN" || name == "$bottomN"
 }
 
-// Group initializers fold before inputs, but count validation follows both folds.
-func foldGroupSelection(ctx context.Context, doc *types.Document) (any, error) {
+// Group and bucket initializers fold before inputs. Automatic buckets
+// reject dynamic counts immediately, but defer numeric checks until execution.
+func foldGroupSelection(ctx context.Context, stage string, doc *types.Document) (any, error) {
 	name := doc.Command()
 	// Leave malformed specifications to the stage parser so syntax errors
 	// do not acquire a pipeline optimization error prefix.
@@ -708,11 +705,14 @@ func foldGroupSelection(ctx context.Context, doc *types.Document) (any, error) {
 			return nil, err
 		}
 	}
+	if stage == "$bucketAuto" && n != nil && !constant {
+		return nil, handlererrors.NewCommandErrorMsg(4544714, "Can't refer to the group key in $bucketAuto")
+	}
 	input, _, err := operators.FoldConstantExpressionContext(ctx, options[key])
 	if err != nil {
 		return nil, err
 	}
-	if constant {
+	if stage == "$group" && constant {
 		raw, err := operators.EvaluateExpressionContext(ctx, n, types.MakeDocument(0))
 		if err != nil {
 			return nil, err
@@ -732,12 +732,15 @@ func foldGroupSelection(ctx context.Context, doc *types.Document) (any, error) {
 
 // bindAccumulatorOperand preserves the accumulator name and binds only the
 // expression it receives. Leave malformed accumulators to the stage parser.
-func bindAccumulatorOperand(value any, bind expressionBinder) (any, error) {
+func bindAccumulatorOperand(ctx context.Context, stage string, value any, bind expressionBinder, foldConstants bool) (any, error) {
 	doc, ok := value.(*types.Document)
 	if !ok || doc.Len() != 1 {
 		return value, nil
 	}
 	name := doc.Command()
+	if foldConstants && (isArraySelection(name) || isRankSelection(name)) {
+		return foldGroupSelection(ctx, stage, doc)
+	}
 	operand, err := bind(must.NotFail(doc.Get(name)))
 	if err != nil {
 		return nil, err

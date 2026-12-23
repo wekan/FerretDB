@@ -396,7 +396,7 @@ func bindPipelineStage(ctx context.Context, value any, bind expressionBinder, op
 			if raw, _ := fields.Get("output"); raw != nil {
 				if output, ok := raw.(*types.Document); ok {
 					for _, key := range output.Keys() {
-						expression, err := bindAccumulatorOperand(must.NotFail(output.Get(key)), bind)
+						expression, err := bindAccumulatorOperand(ctx, name, must.NotFail(output.Get(key)), bind, options.foldConstants)
 						if err != nil {
 							return nil, err
 						}
