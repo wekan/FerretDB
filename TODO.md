@@ -388,9 +388,9 @@ newest push, and the platforms each test image publishes from its registry.
   indexes against concurrent writers in other server processes. Verify remaining dotted and compound key cases,
   collation, pipeline bindings, index write validation, and backend failure
   behavior. Check individual destination actions for custom roles and collection grants.
-- **Search:** implement physical inverted indexes and add
-  remaining language analyzers beyond the documented set, including
-  Ukrainian. Verify overlapping
+- **Search:** implement physical inverted indexes. Verify Ukrainian
+  token positions for ambiguous dictionary entries against Atlas.
+  Verify overlapping
   synonym rules and position gaps against Atlas.
 - **Indexed vector search:** PostgreSQL supports filtered and unfiltered HNSW queries
   through pgvector. Ordinary prefilter pushdown retains eligible conjuncts

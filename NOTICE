@@ -402,3 +402,15 @@ HTMLStripCharFilter.jflex. The testdata/html_malformed.json fixtures
 are converted from TestHTMLStripCharFilter.java (testMalformedHTML).
 Copyright The Apache Software Foundation. Licensed under the Apache
 License, Version 2.0. See LICENSE.
+
+The embedded internal/handler/common/ukrainian.dict is the unmodified
+Ukrainian search dictionary from ua.net.nlp:morfologik-ukrainian-search:4.9.1
+(https://github.com/brown-uk/dict_uk), licensed under Apache License 2.0.
+Source archive at https://repo.maven.apache.org/maven2/ua/net/nlp/morfologik-ukrainian-search/4.9.1/morfologik-ukrainian-search-4.9.1.jar
+Dictionary SHA-256 2e9139cf018ec0ba9f6921131c3f1e1bd86715d146bf2b242e421db71e12a580.
+
+The Ukrainian character normalization follows Apache Lucene 10.3.0
+UkrainianMorfologikAnalyzer. The Ukrainian stopword list is from
+https://raw.githubusercontent.com/apache/lucene/releases/lucene/10.3.0/lucene/analysis/morfologik/src/resources/org/apache/lucene/analysis/uk/stopwords.txt
+Copyright The Apache Software Foundation. Licensed under Apache License,
+Version 2.0. See LICENSE.

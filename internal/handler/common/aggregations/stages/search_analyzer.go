@@ -50,7 +50,7 @@ func singleToken(f tokenFilter) tokenExpansion {
 }
 
 var languageAnalyzers = func() analyzerRegistry {
-	registry := analyzerRegistry{"lucene.cjk": {tokenizer: "cjk"}, "lucene.thai": {tokenizer: "thai"}}
+	registry := analyzerRegistry{"lucene.ukrainian": {tokenizer: "ukrainian"}, "lucene.cjk": {tokenizer: "cjk"}, "lucene.thai": {tokenizer: "thai"}}
 	for name, filter := range common.SearchLanguageFilters() {
 		tokenizer := "standard"
 		if name == "hindi" || name == "bengali" {
@@ -348,6 +348,8 @@ func (a *textAnalyzer) analyze(value string, visit func(string)) int {
 		}
 	}
 	switch a.tokenizer {
+	case "ukrainian":
+		common.SearchUkrainian(value, emit)
 	case "thai":
 		common.SearchThai(value, emit)
 	case "cjk":

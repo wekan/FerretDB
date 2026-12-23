@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Add the `lucene.ukrainian` search analyzer with an embedded Morfologik
+  dictionary, Ukrainian stopwords and spelling normalization. Index and
+  query text use the same dictionary without an external service.
+
 - Support short compact clocks in automatic date conversions. Match
   MongoDB's four-digit clock adjustment across midnight and UTC offsets,
   seven-digit January dates and validation errors for compact clock
