@@ -32,38 +32,13 @@ type windowCalculus struct {
 	unitMillis int64
 }
 
-// calculusValue keeps finite coordinates and readings exact, and retains
-// IEEE 754 values that cannot be represented by a rational number.
 type calculusValue struct {
-	exact     *big.Rat
-	nonFinite float64
-	original  any
-}
-
-func (v calculusValue) float64() float64 {
-	if v.exact == nil {
-		return v.nonFinite
-	}
-	result, _ := v.exact.Float64()
-	return result
+	original any
 }
 
 func newCalculusValue(value any) (calculusValue, bool) {
-	if decimal, ok := value.(types.Decimal128); ok {
-		var n float64
-		switch {
-		case decimal.IsNaN():
-			n = math.NaN()
-		case decimal.IsInf() != 0:
-			n = math.Inf(decimal.IsInf())
-		}
-		return calculusValue{nonFinite: n, original: value}, true
-	}
-	if exact := seriesCoordinate(value); exact != nil {
-		return calculusValue{exact: exact, original: value}, true
-	}
-	number, ok := value.(float64)
-	return calculusValue{nonFinite: number, original: value}, ok
+	_, date := value.(time.Time)
+	return calculusValue{original: value}, date || windowStatisticsNumeric(value)
 }
 
 type integralPoint struct {
@@ -78,21 +53,73 @@ type integralTotal struct {
 	sum    windowNumericTotal
 }
 
-func parseWindowCalculus(name string, value any) (*windowCalculus, error) {
+func parseWindowCalculus(ctx context.Context, name string, value any) (*windowCalculus, error) {
 	doc, ok := value.(*types.Document)
-	if !ok || !doc.Has("input") || doc.Len() > 1 && (!doc.Has("unit") || doc.Len() != 2) {
-		return nil, windowRangeError(name + " requires 'input' and accepts an optional 'unit'")
+	if !ok {
+		return nil, rangeParseError(name + " expects an object")
 	}
 	result := new(windowCalculus)
-	result.input, _ = doc.Get("input")
-	if raw, err := doc.Get("unit"); err == nil {
-		unit, _ := raw.(string)
-		result.unitMillis = utcDateUnitMillis[unit]
-		if result.unitMillis == 0 {
-			return nil, windowRangeError(name + " requires a fixed-duration time unit")
+	iter := doc.Iterator()
+	defer iter.Close()
+	for range doc.Len() {
+		key, arg, err := iter.Next()
+		if err != nil {
+			return nil, err
+		}
+		switch key {
+		case "input":
+			if err := operators.ValidateExpressionSyntax(ctx, arg); err != nil {
+				return nil, err
+			}
+			result.input = arg
+		case "unit":
+			unit, ok := arg.(string)
+			if !ok {
+				return nil, rangeParseError("'unit' must be a string")
+			}
+			if utcDateUnitMonths[unit] != 0 {
+				return nil, handlererrors.NewCommandErrorMsg(5490710, "unit must be 'week' or smaller")
+			}
+			result.unitMillis = utcDateUnitMillis[unit]
+			if result.unitMillis == 0 {
+				return nil, rangeParseError("unknown time unit value: " + unit)
+			}
+		default:
+			return nil, rangeParseError(name + " got unexpected argument: " + key)
 		}
 	}
+	if result.input == nil {
+		return nil, rangeParseError(name + " requires an 'input' expression")
+	}
 	return result, nil
+}
+
+func (s *windowCalculus) position(op string, value any) (calculusValue, error) {
+	position, ok := newCalculusValue(value)
+	_, date := value.(time.Time)
+	fail := func(code handlererrors.ErrorCode, msg string) (calculusValue, error) {
+		return calculusValue{}, handlererrors.NewCommandErrorMsg(code, op+msg)
+	}
+	if op == "$integral" {
+		switch {
+		case !ok:
+			return fail(5423900, " requires numeric or date sort values")
+		case s.unitMillis != 0 && !date:
+			return fail(5423901, " with 'unit' expects the sortBy field to be a Date")
+		case s.unitMillis == 0 && date:
+			return fail(5423902, " without 'unit' expects the sortBy field to be numeric")
+		}
+	} else {
+		switch {
+		case s.unitMillis != 0 && !date:
+			return fail(5624900, " with 'unit' expects the sortBy field to be a Date")
+		case s.unitMillis == 0 && date:
+			return fail(5624901, " requires a unit for date sort values")
+		case !ok:
+			return fail(5624902, " without 'unit' expects the sortBy field to be numeric")
+		}
+	}
+	return position, nil
 }
 
 func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
@@ -107,13 +134,9 @@ func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*
 			return err
 		}
 		value, _ := doc.GetByPath(path)
-		_, date := value.(time.Time)
-		if date != (spec.unitMillis != 0) {
-			return windowRangeError(out.op + " requires a date sort value with a unit, or a numeric sort value without one")
-		}
-		position, ok := newCalculusValue(value)
-		if !ok {
-			return windowRangeError(out.op + " requires numeric or date sort values")
+		position, err := spec.position(out.op, value)
+		if err != nil {
+			return err
 		}
 		positions[i] = position
 	}
@@ -178,13 +201,13 @@ func (s *windowCalculus) integralPoints(ctx context.Context, part []*types.Docum
 			return nil, ctx.Err()
 		}
 		if err == nil && !windowStatisticsNumeric(value) {
-			err = windowRangeError("$integral input must evaluate to a number")
+			err = handlererrors.NewCommandErrorMsg(5423900, "$integral input must evaluate to a number")
 		}
 		if err != nil {
 			invalidIndex, invalidInput = i, err
 			value = nil
 		}
-		currentNaN := integralInputNaN(value) || math.IsNaN(positions[i].nonFinite)
+		currentNaN := integralInputNaN(value) || integralInputNaN(positions[i].original)
 		if currentNaN {
 			nanCount++
 		}
@@ -264,14 +287,7 @@ func (t *integralTotal) result(ctx context.Context, points []integralPoint, lo, 
 }
 
 func (s *windowCalculus) derivative(ctx context.Context, part []*types.Document, positions []calculusValue, lo, hi int) (any, error) {
-	start, end := positions[lo], positions[hi]
-	var width big.Rat
-	if start.exact != nil && end.exact != nil {
-		width.Sub(end.exact, start.exact)
-		if width.Sign() == 0 && lo == hi {
-			return types.Null, nil
-		}
-	}
+	start, end := positions[lo].original, positions[hi].original
 	left, err := operators.EvaluateExpressionContext(ctx, s.input, part[lo])
 	if err != nil {
 		return nil, err
@@ -280,38 +296,17 @@ func (s *windowCalculus) derivative(ctx context.Context, part []*types.Document,
 	if err != nil {
 		return nil, err
 	}
-	if !windowStatisticsNumeric(left) || !windowStatisticsNumeric(right) {
-		return nil, windowRangeError("$derivative input must evaluate to a number")
+	for _, v := range []any{left, right} {
+		switch v.(type) {
+		case nil, types.NullType, types.UndefinedType:
+			return nil, handlererrors.NewCommandErrorMsg(5624903, "$derivative input must not be null or missing")
+		case time.Time:
+		default:
+			if !windowStatisticsNumeric(v) {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "$derivative inputs must be numbers or dates")
+			}
+		}
 	}
-	_, leftDecimal := left.(types.Decimal128)
-	_, rightDecimal := right.(types.Decimal128)
-	_, startDecimal := start.original.(types.Decimal128)
-	_, endDecimal := end.original.(types.Decimal128)
-	if leftDecimal || rightDecimal || startDecimal || endDecimal {
-		return s.decimalDerivative(left, right, start.original, end.original)
-	}
-	leftFloat, _ := toFloat64(left)
-	rightFloat, _ := toFloat64(right)
-	if start.exact == nil || end.exact == nil {
-		return (rightFloat - leftFloat) / (end.float64() - start.float64()), nil
-	}
-	if width.Sign() == 0 {
-		return types.Null, nil
-	}
-	first, last := calculusNumber(left), calculusNumber(right)
-	if first == nil || last == nil {
-		dx, _ := width.Float64()
-		return (rightFloat - leftFloat) / dx, nil
-	}
-	last.Sub(last, first).Quo(last, &width)
-	if s.unitMillis != 0 {
-		last.Mul(last, new(big.Rat).SetInt64(s.unitMillis))
-	}
-	result, _ := last.Float64()
-	return result, nil
-}
-
-func (s *windowCalculus) decimalDerivative(left, right, start, end any) (any, error) {
 	// Use the arithmetic operators so each intermediate result follows the
 	// same BSON promotion and rounding as an equivalent aggregation expression.
 	run, err := windowArithmetic("$subtract", end, start)

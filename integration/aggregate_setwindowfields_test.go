@@ -2966,8 +2966,10 @@ func TestWindowStatisticsInputs(t *testing.T) {
 			"from": c.Name(), "as": "results", "let": bson.M{"factor": "$_id"},
 			"pipeline": bson.A{
 				bson.M{"$setWindowFields": bson.M{"sortBy": bson.M{"_id": 1}, "output": bson.M{
-					"avg": bson.M{"$expMovingAvg": bson.M{"input": input, "alpha": 0.5}},
-					"pop": bson.M{"$covariancePop": bson.A{input, "$_id"}},
+					"slope": bson.M{"$derivative": bson.M{"input": input}, "window": bson.M{"documents": bson.A{-1, 0}}},
+					"area":  bson.M{"$integral": bson.M{"input": input}},
+					"avg":   bson.M{"$expMovingAvg": bson.M{"input": input, "alpha": 0.5}},
+					"pop":   bson.M{"$covariancePop": bson.A{input, "$_id"}},
 				}}},
 				bson.M{"$match": bson.M{"_id": 2}},
 			},
@@ -2980,6 +2982,8 @@ func TestWindowStatisticsInputs(t *testing.T) {
 	require.Len(t, joined, 2)
 	for i, outer := range joined {
 		require.Len(t, outer.Results, 1)
+		require.Equal(t, float64(i+1), outer.Results[0]["slope"])
+		require.EqualValues(t, 1.5*float64(i+1), outer.Results[0]["area"])
 		require.Equal(t, 1.5*float64(i+1), outer.Results[0]["avg"])
 		require.Equal(t, 0.25*float64(i+1), outer.Results[0]["pop"])
 	}
@@ -3003,6 +3007,93 @@ func TestWindowStatisticsInputs(t *testing.T) {
 			var ce mongo.CommandError
 			require.ErrorAs(t, err, &ce, "%v", tc.field)
 			require.Equal(t, tc.code, ce.Code, "%v empty=%v: %v", tc.field, empty, err)
+		}
+	}
+}
+
+func TestWindowCalculusInputs(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "d": time.Unix(1, 0), "bad": "a"},
+		bson.M{"_id": 2, "d": time.Unix(3, 0), "bad": "b"},
+	})
+	require.NoError(t, err)
+	run := func(key string, out bson.M, empty bool) ([]bson.M, error) {
+		filter := bson.M{}
+		if empty {
+			filter["_id"] = 0
+		}
+		stage := bson.M{"output": out}
+		if key != "" {
+			stage["sortBy"] = bson.M{key: 1}
+		}
+		cur, err := c.Aggregate(ctx, bson.A{bson.M{"$match": filter}, bson.M{"$setWindowFields": stage}, bson.M{"$sort": bson.M{"_id": 1}}}, options.Aggregate().SetLet(bson.M{"factor": 4}))
+		if err != nil {
+			return nil, err
+		}
+		var rows []bson.M
+		err = cur.All(ctx, &rows)
+		return rows, err
+	}
+	field := func(op string, input, unit any) bson.M {
+		spec := bson.M{"input": input}
+		if unit != nil {
+			spec["unit"] = unit
+		}
+		return bson.M{op: spec, "window": bson.M{"documents": bson.A{-1, 0}}}
+	}
+	input := bson.M{"$multiply": bson.A{"$_id", "$$factor"}}
+	for _, tc := range []struct {
+		key         string
+		unit        any
+		slope, area float64
+	}{
+		{"_id", nil, 4, 6}, {"d", "second", 2, 12},
+	} {
+		rows, err := run(tc.key, bson.M{"slope": field("$derivative", input, tc.unit), "area": field("$integral", input, tc.unit), "dates": field("$derivative", "$d", tc.unit)}, false)
+		require.NoError(t, err)
+		require.Len(t, rows, 2)
+		require.Nil(t, rows[0]["dates"])
+		require.Equal(t, tc.slope, rows[1]["slope"])
+		require.EqualValues(t, tc.area, rows[1]["area"])
+		require.Equal(t, tc.slope*500, rows[1]["dates"])
+	}
+	for _, op := range []string{"$derivative", "$integral"} {
+		for _, tc := range []struct {
+			key             string
+			input, unit     any
+			deriv, integral int32
+			runtime         bool
+		}{
+			{"_id", input, "month", 5490710, 5490710, false},
+			{"_id", input, "$$factor", 9, 9, false},
+			{"_id", input, 2, 9, 9, false},
+			{"", input, nil, 9, 9, false},
+			{"_id", bson.M{"$unknown": 1}, nil, 168, 168, false},
+			{"_id", bson.M{"$divide": bson.A{1, 0}}, nil, 2, 2, false},
+			{"_id", input, "second", 5624900, 5423901, true},
+			{"d", input, nil, 5624901, 5423902, true},
+			{"bad", input, nil, 5624902, 5423900, true},
+			{"_id", "$missing", nil, 5624903, 5423900, true},
+			{"_id", "$bad", nil, 14, 5423900, true},
+		} {
+			for _, empty := range []bool{false, true} {
+				out := bson.M{"v": field(op, tc.input, tc.unit)}
+				rows, err := run(tc.key, out, empty)
+				if empty && tc.runtime {
+					require.NoError(t, err)
+					require.Empty(t, rows)
+					continue
+				}
+				want := tc.deriv
+				if op == "$integral" {
+					want = tc.integral
+				}
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce, "%v %v", tc.key, out)
+				require.Equal(t, want, ce.Code, "%v %v empty=%v: %v", tc.key, out, empty, err)
+			}
 		}
 	}
 }

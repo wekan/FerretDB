@@ -175,7 +175,7 @@ func newSetWindowFields(ctx context.Context, stage *types.Document) (aggregation
 		if _, msg := paths.addLeaf(field); msg != "" {
 			return nil, handlererrors.NewCommandErrorMsg(6307900, "$setWindowFields 'output' specification contains two conflicting paths")
 		}
-		out, err := parseWindowOutput(ctx, field, v, swf.sortBy != nil)
+		out, err := parseWindowOutput(ctx, field, v, swf.sortBy.Len())
 		if err != nil {
 			return nil, err
 		}
@@ -208,10 +208,6 @@ func newSetWindowFields(ctx context.Context, stage *types.Document) (aggregation
 			)
 		}
 
-		if out.calculus != nil && swf.sortBy.Len() != 1 {
-			return nil, windowRangeError(out.op + " requires exactly one sort field")
-		}
-
 		if out.op == "$linearFill" {
 			if swf.sortBy.Len() != 1 {
 				return nil, windowRangeError("$linearFill requires exactly one sort field")
@@ -234,7 +230,7 @@ func newSetWindowFields(ctx context.Context, stage *types.Document) (aggregation
 }
 
 // parseWindowOutput parses a single output field specification.
-func parseWindowOutput(ctx context.Context, field string, v any, sorted bool) (*windowOutput, error) {
+func parseWindowOutput(ctx context.Context, field string, v any, sortFields int) (*windowOutput, error) {
 	spec, ok := v.(*types.Document)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -328,7 +324,7 @@ func parseWindowOutput(ctx context.Context, field string, v any, sorted bool) (*
 			if windowDoc != nil {
 				return nil, rangeParseError("$expMovingAvg uses an implicit window")
 			}
-			if !sorted {
+			if sortFields == 0 {
 				return nil, rangeParseError("$expMovingAvg requires an explicit 'sortBy'")
 			}
 		}
@@ -360,16 +356,23 @@ func parseWindowOutput(ctx context.Context, field string, v any, sorted bool) (*
 			(!window.lower.unbounded || !window.upper.unbounded)
 
 	case opName == "$derivative" || opName == "$integral":
-		if opName == "$derivative" && windowDoc == nil {
-			return nil, windowRangeError("$derivative requires an explicit window")
+		if sortFields != 1 {
+			return nil, rangeParseError(opName + " requires exactly one sort field")
 		}
-		calculus, err := parseWindowCalculus(opName, opValue)
+		if opName == "$derivative" && windowDoc == nil {
+			return nil, rangeParseError("$derivative requires an explicit window")
+		}
+		calculus, err := parseWindowCalculus(ctx, opName, opValue)
 		if err != nil {
 			return nil, err
 		}
 		window, err := parseWindow(ctx, windowDoc)
 		if err != nil {
 			return nil, err
+		}
+		calculus.input, err = operators.FoldPipelineExpressionContext(ctx, calculus.input)
+		if err != nil {
+			return nil, pipelineOptimizationError(err)
 		}
 		out.calculus, out.window = calculus, window
 

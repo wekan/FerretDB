@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support date-valued `$derivative` readings. Bind command and correlated
+  lookup variables in `$derivative` and `$integral` inputs. Check constant
+  inputs on empty pipelines and distinguish invalid units, sort keys and
+  readings using MongoDB 8 error codes.
+
 - Bind command and correlated lookup variables in `$expMovingAvg`,
   `$covariancePop` and `$covarianceSamp` inputs. Check moving-average
   weights before folding constant inputs, including on empty collections.

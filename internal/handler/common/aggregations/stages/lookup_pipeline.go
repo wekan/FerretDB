@@ -789,6 +789,15 @@ func bindPartitionedStage(ctx context.Context, fields *types.Document, bind expr
 					}
 				}
 
+			case (operator == "$derivative" || operator == "$integral") && !foldConstants:
+				config, _ := spec.Get(operator)
+				if calc, ok := config.(*types.Document); ok {
+					bound, err := bindWindowOptions(calc, "input", bind, "unit", func(value any) (any, error) { return value, nil })
+					if err != nil {
+						return nil, err
+					}
+					spec.Set(operator, bound)
+				}
 			case operator == "$expMovingAvg" && !foldConstants:
 				// Only the input is an expression. The weights must be literals.
 				config, _ := spec.Get(operator)

@@ -43,7 +43,8 @@ newest push, and the platforms each test image publishes from its registry.
   MongoDB 8.0 string conversions to double, and
   `$convert` fallback results and operand ordering.
   Verify additional accumulator merge and window edge cases beyond
-  moving-average and covariance input binding, covariance rounding
+  derivative, integral, moving-average and covariance input binding,
+  date-valued derivative endpoints, covariance rounding
   for growing and sliding frames, ranked selection
   operand ordering, `$shift` option validation and folding,
   and the partition keys and dotted outputs covered for `$setWindowFields`

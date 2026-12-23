@@ -2907,7 +2907,7 @@ the first in `$setWindowFields`. FerretDB follows that distinction.
 A client that constructs a JavaScript object can discard repeated keys
 before sending the command.
 
-Moving averages and covariance accept input expressions that use command
+Moving averages, covariance, derivatives and integrals accept input expressions that use command
 `let` variables or variables from a correlated `$lookup`. For example, this
 pipeline scales each reading before calculating the statistics.
 
@@ -2931,6 +2931,35 @@ For `$expMovingAvg`, specify a literal positive integer `N` or a literal
 `alpha` strictly between 0 and 1. The operator requires `sortBy` and uses
 an implicit window. Invalid weights raise error 9. Constant input errors
 can occur even when the pipeline receives no documents.
+
+For `$derivative` and `$integral`, sort by one field. Use a numeric sort
+key without a unit or a date sort key with a literal time unit from
+`millisecond` through `week`. The derivative requires explicit bounds.
+This example calculates the change in delivery time, in milliseconds,
+per second of measurement time. It also integrates a numeric reading
+over the same interval.
+
+```js
+db.readings.aggregate([
+  { $setWindowFields: {
+    sortBy: { measuredAt: 1 },
+    output: {
+      deliveryRate: {
+        $derivative: { input: "$deliveredAt", unit: "second" },
+        window: { documents: [-1, "current"] }
+      },
+      area: {
+        $integral: { input: "$reading", unit: "second" },
+        window: { documents: [-1, "current"] }
+      }
+    }
+  } }
+])
+```
+
+Both timestamps in this example are BSON dates. A missing or null
+derivative endpoint raises error 5624903. The integral accepts only
+numeric readings.
 
 | Operator                  | Status | Comments                                                  |
 | ------------------------- | ------ | --------------------------------------------------------- |
