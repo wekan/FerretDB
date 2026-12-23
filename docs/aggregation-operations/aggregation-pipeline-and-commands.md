@@ -37,6 +37,22 @@ position and take the last value. Keys must be strings without embedded
 null bytes. Dots and leading dollar signs are literal parts of the key.
 An empty array produces `{}`. A null or missing input returns null.
 
+## When aggregation projections evaluate expressions
+
+`$project` checks expression syntax before reading documents. Field-dependent
+expressions run on the documents that reach the stage. For example, this
+projection returns `{ result: 2 }` for `{ enabled: true, key: 4 }` and `{ result: 0 }` for
+`{ enabled: false, key: "disabled" }`.
+
+```javascript
+{ $project: { _id: 0, result: { $cond: ["$enabled", { $divide: ["$key", 2] }, 0] } } }
+```
+
+The division runs only for enabled documents. With no matching documents,
+there is no division. A constant division by zero can still fail during
+optimization, even in an unused branch. A bare `"$"` is an invalid field
+path (16872). Use `{ $literal: "$" }` for a literal dollar sign.
+
 ## Minimum, maximum and sum expressions
 
 In `$project`, multi-operand `$min`, `$max` and `$sum` expressions combine

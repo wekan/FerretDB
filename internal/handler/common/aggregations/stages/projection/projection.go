@@ -209,19 +209,17 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 		if !ok {
 			continue
 		}
-		op, err := operators.NewOperator(expr)
-		if err != nil {
+		// Keep the stage-specific top-level error codes. Check nested
+		// syntax without reading fields or evaluating conditional branches.
+		if _, err := operators.NewOperator(expr); err != nil {
 			return nil, false, processOperatorError(err)
 		}
-		if !requiresProjectionInput(expr) && !operators.ContainsJavaScriptFunction(expr) {
-			sample := must.NotFail(types.NewDocument("key", "value"))
-			sample.SetSearchMetadata(0.5, types.MakeDocument(0))
-			sample.SetVectorSearchScore(0.5)
-			sample.SetTextScore(0.5)
-			sample.SetScore(0.5, types.MakeDocument(0))
-			if _, err := op.Process(sample); err != nil {
-				return nil, false, processOperatorError(err)
+		if err := operators.ValidateExpressionSyntax(context.Background(), expr); err != nil {
+			var cmdErr *handlererrors.CommandError
+			if errors.As(err, &cmdErr) {
+				return nil, false, handlererrors.NewCommandErrorMsgWithArgument(cmdErr.Code(), "Invalid $project :: caused by :: "+cmdErr.Err().Error(), "$project (stage)")
 			}
+			return nil, false, processOperatorError(err)
 		}
 	}
 
@@ -419,42 +417,6 @@ func (n *projectionNode) applyToValue(ctx context.Context, root *types.Document,
 		output := types.MakeDocument(0)
 		return output, n.applyExpressions(ctx, root, output)
 	}
-}
-
-// requiresProjectionInput reports whether sample evaluation could reject an
-// expression that is valid against the actual input document.
-func requiresProjectionInput(value any) bool {
-	switch value := value.(type) {
-	case *types.Document:
-		switch value.Command() {
-		case "$literal", "$const":
-			return false
-		case "$similarityCosine", "$similarityDotProduct", "$similarityEuclidean", "$switch", "$getField", "$setField", "$unsetField", "$toHashedIndexKey", "$let", "$median", "$percentile":
-			// These operators defer operand evaluation until they receive input.
-			return true
-		case "$bitAnd", "$bitOr", "$bitXor", "$range", "$size", "$in", "$allElementsTrue", "$anyElementTrue", "$convert", "$toBool", "$toDate", "$toDecimal", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString", "$toUUID",
-			"$hash", "$hexHash", "$serializeEJSON", "$deserializeEJSON", "$createObjectId", "$subtype", "$mergeObjects", "$first", "$last", "$firstN", "$lastN", "$minN", "$maxN", "$top", "$topN", "$bottom", "$bottomN",
-			"$concat", "$concatArrays", "$binarySize", "$strLenBytes", "$strLenCP", "$replaceOne", "$replaceAll", "$indexOfArray", "$indexOfBytes", "$indexOfCP", "$tsIncrement", "$tsSecond",
-			"$substr", "$substrBytes", "$substrCP", "$strcasecmp", "$toLower", "$toUpper", "$regexMatch", "$regexFind", "$regexFindAll",
-			"$trim", "$ltrim", "$rtrim", "$abs", "$ceil", "$floor", "$exp", "$sqrt", "$ln", "$log10",
-			"$round", "$trunc", "$log", "$pow", "$add", "$subtract", "$multiply", "$mod",
-			"$sin", "$cos", "$tan", "$asin", "$acos", "$atan", "$atan2",
-			"$sinh", "$cosh", "$tanh", "$asinh", "$acosh", "$atanh", "$degreesToRadians", "$radiansToDegrees", "$setEquals", "$setIsSubset", "$zip", "$sortArray", "$filter", "$map", "$reduce":
-			return true
-		}
-		for _, key := range value.Keys() {
-			if requiresProjectionInput(must.NotFail(value.Get(key))) {
-				return true
-			}
-		}
-	case *types.Array:
-		for i := range value.Len() {
-			if requiresProjectionInput(must.NotFail(value.Get(i))) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // processOperatorError takes internal error related to operator evaluation and

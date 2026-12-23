@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$project` syntax without executing expressions against a
+  sample document. This prevents spurious type errors for fields named
+  `key`, unused conditional branches and empty input. Reject a bare
+  `$` field reference before folding can discard it.
+
 - Evaluate field-dependent `$range` bounds on each projected document.
   Empty pipelines still report invalid constant expressions. Preserve
   long and Decimal128 values in `$range` diagnostics and match MongoDB

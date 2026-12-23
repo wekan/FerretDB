@@ -1650,3 +1650,64 @@ func TestAggregateProjectNestedMode(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateProjectInput separates syntax and constant errors from
+// failures that depend on the document or a selected branch.
+func TestAggregateProjectInput(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"key": 4, "yes": true, "zero": 0, "arr": bson.A{1, 2}, "text": "a:b"})
+	require.NoError(t, err)
+	divide := func(a, b any) bson.M { return bson.M{"$divide": bson.A{a, b}} }
+	branch := func(other any) bson.M { return bson.M{"$cond": bson.A{"$yes", 1, other}} }
+	for _, tc := range []struct {
+		name        string
+		expr        any
+		want        any
+		early, late int
+	}{
+		{"Divide", divide("$key", 2), 2.0, 0, 0},
+		{"Root", divide("$$ROOT.key", 2), 2.0, 0, 0},
+		{"Branch", branch(divide("$key", 0)), int32(1), 0, 0},
+		{"BranchArray", branch(bson.M{"$reverseArray": "$key"}), int32(1), 0, 0},
+		{"ConstantError", branch(divide(1, 0)), nil, 2, 2},
+		{"BadPath", branch(bson.M{"$sum": "$"}), nil, 16872, 16872},
+		{"BadOperand", divide("$key", "$"), nil, 16872, 16872},
+		{"Literal", bson.M{"$sum": bson.M{"$literal": "$"}}, int32(0), 0, 0},
+		{"NestedUnknown", bson.M{"$type": bson.M{"$foo": "$key"}}, nil, 168, 168},
+		{"DynamicZero", divide("$key", "$zero"), nil, 0, 2},
+		{"NonArray", bson.M{"$arrayElemAt": bson.A{"$key", 0}}, nil, 0, 28689},
+		{"Reverse", bson.M{"$reverseArray": "$arr"}, bson.A{int32(2), int32(1)}, 0, 0},
+		{"InvalidReverse", bson.M{"$reverseArray": "$key"}, nil, 0, 34435},
+		{"Split", bson.M{"$split": bson.A{"$text", ":"}}, bson.A{"a", "b"}, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, empty := range []bool{true, false} {
+				pipeline := bson.A{}
+				code := tc.late
+				if empty {
+					pipeline = append(pipeline, bson.M{"$match": bson.M{"key": 0}})
+					code = tc.early
+				}
+				pipeline = append(pipeline, bson.M{"$project": bson.M{"_id": 0, "answer": tc.expr}})
+				cur, err := c.Aggregate(ctx, pipeline)
+				var rows []bson.M
+				if err == nil {
+					err = cur.All(ctx, &rows)
+				}
+				if code != 0 {
+					var ce mongo.ServerError
+					require.ErrorAs(t, err, &ce, "empty=%v", empty)
+					require.True(t, ce.HasErrorCode(code), "%v", err)
+					continue
+				}
+				require.NoError(t, err, "empty=%v", empty)
+				if empty {
+					require.Empty(t, rows)
+				} else {
+					require.Equal(t, []bson.M{{"answer": tc.want}}, rows)
+				}
+			}
+		})
+	}
+}

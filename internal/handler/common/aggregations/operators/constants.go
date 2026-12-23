@@ -224,6 +224,9 @@ func replaceConstantReferences(ctx context.Context, expr any, variables, input *
 	}
 	switch value := expr.(type) {
 	case string:
+		if value == "$" {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrGroupInvalidFieldPath, "'$' by itself is not a valid FieldPath")
+		}
 		reference, variable := strings.CutPrefix(value, "$$")
 		if !variable {
 			if path, field := strings.CutPrefix(value, "$"); field && !deferred["CURRENT"] {
