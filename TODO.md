@@ -101,7 +101,9 @@ newest push, and the platforms each test image publishes from its registry.
   remain possible after considering every reported scan.
   Handle MySQL choosing only the ordinary prefix index for a mixed union
   when a separate hash predicate can discard rows inside storage.
-  Resolve multikey bounds for union groups that share array paths.
+  Resolve multikey bounds for independent union groups that share
+  array paths, and nested arrays beyond immediate sibling fields
+  inside one object `$elemMatch`.
   Verify automatic hash plans on remote shared SQL services.
   Measure keys discarded by SQL filters when storage statistics permit.
   Investigate MongoDB interval boundary counts beyond logical hits for

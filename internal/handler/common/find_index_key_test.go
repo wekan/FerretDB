@@ -544,3 +544,45 @@ func TestProfileFindKeysAssignment(t *testing.T) {
 		require.Equal(t, want, assignUnionBranches(choices, indexes), "choices %v", choices)
 	}
 }
+
+func TestProfileFindKeysSiblingElements(t *testing.T) {
+	doc := func(kv ...any) *types.Document { return must.NotFail(types.NewDocument(kv...)) }
+	arr := func(v ...any) *types.Array { return must.NotFail(types.NewArray(v...)) }
+	idx := &backends.IndexInfo{Name: "items", Key: []backends.IndexKeyPair{{Field: "items.code"}, {Field: "items.qty"}}}
+	pair := func(code string, qty any) *types.Document { return doc("code", code, "qty", qty) }
+	elem := func(child *types.Document) *types.Document { return doc("items", doc("$elemMatch", child)) }
+	filter := doc("$or", arr(elem(pair("a", doc("$gte", int32(2), "$lt", int32(5)))), elem(pair("b", int32(1))), elem(pair("a", int32(3)))))
+	count := FindKeyCounter(&FindParams{Filter: filter}, idx, nil)
+	require.NotNil(t, count)
+	row := doc("items", arr(pair("a", int32(1)), pair("b", int32(3)), pair("a", int32(3)), pair("a", int32(3)), pair("b", int32(1))))
+	n, err := count(t.Context(), row)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	split := doc("items", arr(pair("a", int32(1)), pair("b", int32(3))))
+	n, err = count(t.Context(), split)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	// A skipped leading key requires the factored evaluator.
+	wider := &backends.IndexInfo{Key: append([]backends.IndexKeyPair{{Field: "tenant"}}, idx.Key...)}
+	factored := FindKeyCounter(&FindParams{Filter: filter}, wider, nil)
+	require.NotNil(t, factored)
+	n, err = factored(t.Context(), row)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	// A union on another index must preserve the element scope.
+	grouped := ProfileUnionFilters(doc("$or", arr(filter, doc("state", "open"))), []backends.IndexInfo{*idx, {Key: []backends.IndexKeyPair{{Field: "state"}}}})
+	require.Len(t, grouped, 2)
+	first := FindKeyCounter(&FindParams{Filter: grouped[0]}, idx, nil)
+	require.NotNil(t, first)
+	n, err = first(t.Context(), split)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	for _, bad := range []*types.Document{
+		doc("items.code", "a", "items.qty", int32(3)),
+		elem(doc("code", "a", "other", true)),
+		elem(pair("a", doc("$ne", int32(2)))),
+		doc("$and", arr(elem(doc("code", "a")), elem(doc("qty", int32(3))))),
+	} {
+		require.Nil(t, FindKeyCounter(&FindParams{Filter: bad}, idx, nil), "%v", bad)
+	}
+}

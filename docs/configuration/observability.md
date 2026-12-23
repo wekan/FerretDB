@@ -555,6 +555,26 @@ different array elements. When evaluating groups directly, the profiler
 omits the count if a shared path crosses an array. This also applies
 to dotted paths through arrays of documents.
 
+A single object `$elemMatch` can bind sibling fields to one element.
+For a confirmed scan on `{ "items.code": 1, "items.qty": 1 }`, the
+profiler counts distinct pairs satisfying any of these branches.
+
+```javascript
+db.orders.find({
+  $or: [
+    { items: { $elemMatch: { code: "a", qty: 3 } } },
+    { items: { $elemMatch: { code: "b", qty: 1 } } },
+    { items: { $elemMatch: { code: "a", qty: { $gte: 2, $lt: 5 } } } }
+  ]
+}).hint({ "items.code": 1, "items.qty": 1 })
+```
+
+A document with pairs `("a", 3)`, `("a", 3)` and `("b", 1)` contributes
+two keys. The first pair matches two branches and appears twice, but
+counts once. A document with `("a", 1)` and `("b", 3)` contributes zero.
+Separate `$elemMatch` clauses can match different elements. The profiler
+does not combine them into a single compound bound.
+
 For example, consider an index on `{ tenant: 1, group: 1, score: 1 }`.
 One group lists 35 allowed tenant and group pairs. Another lists 35
 score intervals. The profiler checks the pair and score on the same

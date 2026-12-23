@@ -3248,3 +3248,32 @@ func TestProfilerUnionPrefix(t *testing.T) {
 	require.NoError(t, db.Collection("system.profile").FindOne(ctx, bson.M{"op": "query"}).Decode(&row))
 	require.EqualValues(t, 3, row["keysExamined"], "%v", row)
 }
+
+// TestProfilerSiblingKeys checks that an element must satisfy both bounds.
+func TestProfilerSiblingKeys(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) {
+		t.Skip("requires hinted ordinary index scans")
+	}
+	ctx, c := setup.Setup(t)
+	db := c.Database()
+	item := func(code string, qty int) bson.M { return bson.M{"code": code, "qty": qty} }
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"items": bson.A{item("a", 1), item("b", 3)}},
+		bson.M{"items": bson.A{item("a", 3), item("a", 3), item("b", 1), item("b", 3)}},
+	})
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"items.code", 1}, {"items.qty", 1}}, Options: options.Index().SetName("pairs")})
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 2}}).Err())
+	elem := func(child bson.M) bson.M { return bson.M{"items": bson.M{"$elemMatch": child}} }
+	filter := bson.M{"$or": bson.A{elem(item("a", 3)), elem(item("b", 1)), elem(bson.M{"code": "a", "qty": bson.M{"$gte": 2, "$lt": 5}})}}
+	cur, err := c.Find(ctx, filter, options.Find().SetHint("pairs"))
+	require.NoError(t, err)
+	var got []bson.M
+	require.NoError(t, cur.All(ctx, &got))
+	require.Len(t, got, 1)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"profile", 0}}).Err())
+	var row bson.M
+	require.NoError(t, db.Collection("system.profile").FindOne(ctx, bson.M{"op": "query"}).Decode(&row))
+	require.EqualValues(t, 2, row["keysExamined"], "%v", row)
+}

@@ -1133,15 +1133,19 @@ func compileProfileFactor(filter *types.Document, index *backends.IndexInfo, lea
 	}
 	var children []*profileFactor
 	if common.Len() > 0 {
+		fields, _ := profileBoundFields(common)
+		if fields == nil {
+			return nil
+		}
 		sub := backends.IndexInfo{}
 		f := &profileFactor{slot: len(*leaves)}
 		for j, key := range index.Key {
-			if common.Has(key.Field) {
+			if fields.Has(key.Field) {
 				sub.Key = append(sub.Key, key)
 				f.positions = append(f.positions, j)
 			}
 		}
-		if len(f.positions) != common.Len() {
+		if len(f.positions) != fields.Len() {
 			return nil
 		}
 		f.leaf = compileProfileBranch(&FindParams{Filter: common}, &sub, nil)
@@ -1342,13 +1346,17 @@ func ProfileUnionFilters(filter *types.Document, indexes []backends.IndexInfo) [
 			return nil
 		}
 		alternatives[pos] = normalized
+		fields, _ := profileBoundFields(normalized)
+		if fields == nil {
+			return nil
+		}
 		for i, index := range indexes {
-			if normalized.Len() > len(index.Key) {
+			if fields.Len() > len(index.Key) {
 				continue
 			}
 			matches := true
-			for _, k := range index.Key[:normalized.Len()] {
-				if !normalized.Has(k.Field) {
+			for _, k := range index.Key[:fields.Len()] {
+				if !fields.Has(k.Field) {
 					matches = false
 					break
 				}
@@ -1645,6 +1653,47 @@ func (b *profileKeyBranch) accepts(ctx context.Context, doc *types.Document) (bo
 	return true, nil
 }
 
+// profileBoundFields exposes immediate children of an object $elemMatch
+// for index-prefix validation. The original filter still drives keyCondition
+// so sibling tests retain their common array scope.
+func profileBoundFields(filter *types.Document) (*types.Document, map[string]string) {
+	fields := filter
+	var scopes map[string]string
+	for _, field := range filter.Keys() {
+		raw, _ := filter.Get(field)
+		expr, ok := raw.(*types.Document)
+		if !ok || expr.Len() != 1 || !expr.Has("$elemMatch") {
+			continue
+		}
+		value, _ := expr.Get("$elemMatch")
+		child, ok := value.(*types.Document)
+		if !ok || child.Len() == 0 || strings.HasPrefix(child.Command(), "$") {
+			continue
+		}
+		if _, dup := child.DuplicateKey(); dup {
+			return nil, nil
+		}
+		if scopes == nil {
+			scopes = make(map[string]string)
+			fields = filter.DeepCopy()
+		}
+		fields.Remove(field)
+		for _, name := range child.Keys() {
+			path := field + "." + name
+			if name == "" || strings.HasPrefix(name, "$") || strings.Contains(name, ".") || fields.Has(path) {
+				return nil, nil
+			}
+			operand, _ := child.Get(name)
+			if d, ok := operand.(*types.Document); ok && d.Has("$elemMatch") {
+				return nil, nil
+			}
+			fields.Set(path, operand)
+			scopes[path] = field
+		}
+	}
+	return fields, scopes
+}
+
 func compileProfileBranch(p *FindParams, index *backends.IndexInfo, decoded []string) *profileKeyBranch {
 	if _, duplicate := p.Filter.DuplicateKey(); duplicate {
 		return nil
@@ -1683,11 +1732,12 @@ func compileProfileBranch(p *FindParams, index *backends.IndexInfo, decoded []st
 			p = &copyParams
 		}
 	}
-	if p.Filter.Len() > len(index.Key) {
+	fields, scopes := profileBoundFields(p.Filter)
+	if fields == nil && p.Filter != nil || fields.Len() > len(index.Key) {
 		return nil
 	}
 	var scalarRanges []profileRange
-	roots := map[string]bool{}
+	roots := map[string]string{}
 	for i, k := range index.Key {
 		// Explicit bounds describe stored hash values. Equality lookups
 		// instead rely on the backend's confirmed bucket and prefix.
@@ -1703,14 +1753,15 @@ func compileProfileBranch(p *FindParams, index *backends.IndexInfo, decoded []st
 		if len(decoded) > 0 && !slices.Contains(decoded, root) {
 			return nil
 		}
-		if i >= p.Filter.Len() {
+		if i >= fields.Len() {
 			continue
 		}
-		if roots[root] {
+		scope := scopes[k.Field]
+		if prior, seen := roots[root]; seen && (scope == "" || prior != scope) {
 			return nil
 		}
-		roots[root] = true
-		v, err := p.Filter.Get(k.Field)
+		roots[root] = scope
+		v, err := fields.Get(k.Field)
 		if err != nil || p.Min.Len() != 0 || p.Max.Len() != 0 {
 			return nil
 		}
@@ -1724,7 +1775,7 @@ func compileProfileBranch(p *FindParams, index *backends.IndexInfo, decoded []st
 				}
 			}
 			if profileRangeExpression(expr) {
-				if !scoped && expr.Len() == 2 {
+				if !scoped && scope == "" && expr.Len() == 2 {
 					scalarRanges = append(scalarRanges, profileRange{path: strings.Split(k.Field, "."), filter: must.NotFail(types.NewDocument(k.Field, expr))})
 				}
 				continue

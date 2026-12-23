@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Count distinct compound index entries for sibling fields inside
+  one object `$elemMatch`. Preserve the element scope across overlapping
+  `$or` branches, including queries evaluated in separate groups.
+
 - Resolve overlapping ordinary index prefixes in profiler key counts
   when the complete union plan determines a unique assignment of
   branches to scans. Leave genuinely ambiguous counts unknown.
