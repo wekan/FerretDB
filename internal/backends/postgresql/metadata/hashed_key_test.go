@@ -199,4 +199,20 @@ func TestPostgreSQLHashedKeyUpgrade(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 1, n)
 	}
+
+	// Older schemas can have a current encoder but a stale path extractor.
+	oldExtractor := strings.Replace(hashedKeyFunctions(db)[2], "Found array at path:", "Legacy path:", 1)
+	_, err = pool.Exec(ctx, oldExtractor)
+	require.NoError(t, err)
+	invalid := doc(7, must.NotFail(types.NewArray(int32(1))))
+	_, err = pool.Exec(ctx, insert, invalid)
+	require.ErrorContains(t, err, "Legacy path: value")
+	registry.Close()
+	registry = nil
+	registry, err = NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	pool, err = registry.getPool(ctx)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, insert, invalid)
+	require.ErrorContains(t, err, "Found array at path: value")
 }

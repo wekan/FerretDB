@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Report the array path in PostgreSQL hashed index errors (16766), including
+  existing schemas after restart. Verify compound index builds and writes
+  against MongoDB 8.0.40.
+
 - Plan compound hashed lookups with Symbol, JavaScript, MinKey, MaxKey,
   DBPointer and Code with Scope before the hashed field. Recheck BSON
   equality for mixed `$in` lists and colliding hash values.

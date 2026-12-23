@@ -3165,6 +3165,13 @@ An array directly on the indexed path is still invalid. For the example
 above, MongoDB 8.0.40 collection scans matched all four combinations of
 double and Decimal128 values for direct equality, `$eq` and `$in`.
 
+Hashed indexes reject arrays along **any** indexed path, including ordinary
+keys before and after the hashed key. For `{ "tenant.id": 1, account: "hashed" }`,
+an empty array at `tenant` or `tenant.id` fails an index build, insert or
+update with code 16766. The error identifies the path containing the array.
+An embedded document such as `account: { children: [1, 2] }` is valid
+because the indexed path ends at the document.
+
 SQLite, PostgreSQL, MySQL and shared SQL backends can plan compound
 hashed lookups with Symbol, JavaScript, MinKey, MaxKey, DBPointer and
 Code with Scope in fields before the hashed field. For example, with

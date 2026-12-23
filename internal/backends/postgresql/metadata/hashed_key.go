@@ -33,7 +33,8 @@ import (
 func MapHashedIndexError(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.CheckViolation &&
-		pgErr.Message == "hashed indexes do not currently support array values" {
+		(pgErr.Message == backends.HashedIndexArrayMessage ||
+			strings.HasPrefix(pgErr.Message, backends.HashedIndexArrayMessage+". Found array at path: ")) {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrHashedIndexArray, pgErr.Message)
 	}
 	return err
@@ -81,19 +82,25 @@ func hashedKeyFunctions(schema string) []string {
 	}
 }
 
-// refreshHashedKeyFunctions checks the stored extractor body under the
+// refreshHashedKeyFunctions checks the encoder and extractor bodies under the
 // schema DDL lock. Existing expression keys keep the same byte representation.
 func refreshHashedKeyFunctions(ctx context.Context, tx pgx.Tx, schema string) error {
 	statements := hashedKeyFunctions(schema)
-	function := pgx.Identifier{schema, backends.ReservedPrefix + "hash_bytes"}.Sanitize()
-	_, body, _ := strings.Cut(statements[1], "$fn$")
-	body, _, _ = strings.Cut(body, "$fn$")
-	const query = `SELECT coalesce((
-		SELECT prosrc = $2 FROM pg_catalog.pg_proc
-		WHERE oid = pg_catalog.to_regprocedure($1)
-	), false)`
+	body := func(statement string) string {
+		_, sql, _ := strings.Cut(statement, "$fn$")
+		sql, _, _ = strings.Cut(sql, "$fn$")
+		return sql
+	}
+	encoder := pgx.Identifier{schema, backends.ReservedPrefix + "hash_bytes"}.Sanitize()
+	extractor := pgx.Identifier{schema, backends.ReservedPrefix + "hashed_key"}.Sanitize()
+	const query = `SELECT EXISTS (
+ SELECT FROM pg_catalog.pg_proc WHERE oid=pg_catalog.to_regprocedure($1) AND prosrc=$2
+ ) AND EXISTS (
+ SELECT FROM pg_catalog.pg_proc WHERE oid=pg_catalog.to_regprocedure($3) AND prosrc=$4
+ )`
 	var current bool
-	if err := tx.QueryRow(ctx, query, function+"(jsonb,jsonb,text)", body).Scan(&current); err != nil {
+	if err := tx.QueryRow(ctx, query, encoder+"(jsonb,jsonb,text)", body(statements[1]),
+		extractor+"(jsonb,text[])", body(statements[2])).Scan(&current); err != nil {
 		return err
 	}
 	if current {
@@ -260,10 +267,12 @@ DECLARE
 	pos integer;
 BEGIN
 	FOREACH path SLICE 1 IN ARRAY paths LOOP
+		pos := 0;
 		value := document;
 		spec := jsonb_build_object('t', 'object', '$s', document -> '$s');
 		FOREACH part IN ARRAY path LOOP
 			EXIT WHEN part IS NULL;
+			pos := pos + 1;
 			IF spec ->> 't' IS DISTINCT FROM 'object' THEN
 				spec := NULL;
 				value := NULL;
@@ -272,7 +281,7 @@ BEGIN
 			spec := spec -> '$s' -> 'p' -> part;
 			value := value -> part;
 			IF spec ->> 't' = 'array' THEN
-				RAISE EXCEPTION 'hashed indexes do not currently support array values'
+				RAISE EXCEPTION 'hashed indexes do not currently support array values. Found array at path: %%', array_to_string(path[1:pos], '.')
 					USING ERRCODE = 'check_violation';
 			END IF;
 		END LOOP;

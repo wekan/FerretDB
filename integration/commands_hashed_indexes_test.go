@@ -856,3 +856,48 @@ func TestHashedLegacyPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestHashedArrayPaths(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires hashed indexes")
+	}
+	ctx, c := setup.Setup(t)
+	check := func(err error, path string) {
+		t.Helper()
+		var serverErr mongo.ServerError
+		require.ErrorAs(t, err, &serverErr)
+		require.True(t, serverErr.HasErrorCode(16766), "%v", err)
+		require.ErrorContains(t, err, "Found array at path: "+path)
+	}
+	index := mongo.IndexModel{Keys: bson.D{{"tenant.id", 1}, {"account.key.id", "hashed"}, {"sort.rank", -1}}, Options: options.Index().SetName("compound")}
+	id := bson.M{"_id": 1}
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1, "tenant": bson.M{"id": bson.A{}}})
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, index)
+	check(err, "tenant.id")
+	// Arrays below an indexed document are part of its value.
+	valid := bson.M{"_id": 1, "account": bson.M{"key": bson.M{"id": bson.M{"children": bson.A{1, 2}}}}}
+	_, err = c.ReplaceOne(ctx, id, valid)
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, index)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		path   string
+		fields bson.M
+	}{
+		{"tenant", bson.M{"tenant": bson.A{}}},
+		{"account.key", bson.M{"account": bson.M{"key": bson.A{bson.M{"id": 1}}}}},
+		{"account.key.id", bson.M{"account": bson.M{"key": bson.M{"id": bson.A{}}}}},
+		{"sort.rank", bson.M{"sort": bson.M{"rank": bson.A{1}}}},
+	} {
+		_, err = c.InsertOne(ctx, tc.fields)
+		check(err, tc.path)
+		_, err = c.UpdateOne(ctx, id, bson.M{"$set": tc.fields})
+		check(err, tc.path)
+	}
+	count, err := c.CountDocuments(ctx, bson.M{})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), count)
+	require.NoError(t, c.FindOne(ctx, valid, options.FindOne().SetHint("compound")).Err())
+}
