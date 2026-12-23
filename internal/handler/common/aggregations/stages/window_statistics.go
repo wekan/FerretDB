@@ -162,24 +162,6 @@ func computeCovariance(ctx context.Context, part, outputs []*types.Document, out
 	}
 	pairs := make([]*types.Array, len(part))
 
-	for i, doc := range part {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		value, err := operators.EvaluateExpressionContext(ctx, out.statistics.input, doc)
-		if err != nil {
-			return err
-		}
-		pair, _ := value.(*types.Array)
-		if pair == nil || pair.Len() != 2 {
-			continue
-		}
-		x, y := must.NotFail(pair.Get(0)), must.NotFail(pair.Get(1))
-		if !windowStatisticsNumeric(x) || !windowStatisticsNumeric(y) {
-			continue
-		}
-		pairs[i] = pair
-	}
 	rolling := covarianceWindow{hi: -1}
 
 	sample := out.op == "$covarianceSamp"
@@ -193,6 +175,26 @@ func computeCovariance(ctx context.Context, part, outputs []*types.Document, out
 		}
 		var value any = types.Null
 		if lo <= hi {
+			// Evaluate only entering rows. Keep their pairs for removal, so
+			// overlapping frames never evaluate the same expression twice.
+			for j := max(lo, rolling.hi+1); j <= hi; j++ {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				value, err := operators.EvaluateExpressionContext(ctx, out.statistics.input, part[j])
+				if err != nil {
+					return err
+				}
+				pair, _ := value.(*types.Array)
+				if pair == nil || pair.Len() != 2 {
+					continue
+				}
+				x, y := must.NotFail(pair.Get(0)), must.NotFail(pair.Get(1))
+				if !windowStatisticsNumeric(x) || !windowStatisticsNumeric(y) {
+					continue
+				}
+				pairs[j] = pair
+			}
 			value, err = rolling.result(ctx, pairs, lo, hi, sample)
 			if err != nil {
 				return err

@@ -3896,3 +3896,55 @@ func TestWindowPercentileGrowth(t *testing.T) {
 		require.InDelta(t, float64((count+1)/2), sample[1], math.Max(1, 0.03*float64(count)))
 	}
 }
+
+// TestWindowCovarianceFrames checks that only contributing rows evaluate the pair.
+func TestWindowCovarianceFrames(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.M{"k": 1}, bson.M{"k": 2}, bson.M{"k": 3}})
+	require.NoError(t, err)
+	for _, op := range []string{"$covariancePop", "$covarianceSamp"} {
+		var single any = 0.0
+		two := -0.125
+		if op == "$covarianceSamp" {
+			single = nil
+			two = -0.25
+		}
+		for _, kind := range []string{"documents", "range"} {
+			for _, tc := range []struct {
+				name   string
+				bounds bson.A
+				bad    int
+				want   bson.A
+			}{
+				{"previous", bson.A{"unbounded", -1}, 3, bson.A{nil, single, two}},
+				{"following", bson.A{1, 2}, 1, bson.A{two, single, nil}},
+				{"empty", bson.A{4, 5}, 1, bson.A{nil, nil, nil}},
+				{"included", bson.A{1, 2}, 3, nil},
+			} {
+				t.Run(op+"/"+kind+"/"+tc.name, func(t *testing.T) {
+					x := bson.M{"$divide": bson.A{1, bson.M{"$subtract": bson.A{"$k", tc.bad}}}}
+					v := bson.M{op: bson.A{x, "$k"}, "window": bson.M{kind: tc.bounds}}
+					stage := bson.M{"sortBy": bson.M{"k": 1}, "output": bson.M{"v": v}}
+					cur, err := c.Aggregate(ctx, bson.A{bson.M{"$setWindowFields": stage}})
+					var rows []bson.M
+					if err == nil {
+						err = cur.All(ctx, &rows)
+					}
+					if tc.want == nil {
+						var ce mongo.CommandError
+						require.ErrorAs(t, err, &ce)
+						require.EqualValues(t, 2, ce.Code)
+						return
+					}
+					require.NoError(t, err)
+					require.Len(t, rows, len(tc.want))
+					for i, value := range tc.want {
+						require.Contains(t, rows[i], "v")
+						require.Equal(t, value, rows[i]["v"])
+					}
+				})
+			}
+		}
+	}
+}

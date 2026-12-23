@@ -917,8 +917,12 @@ place. The result is null until the first numeric reading.
 
 `$covariancePop` and `$covarianceSamp` measure how two expressions vary
 together. The input expression should produce a two-element numeric array.
-Rows with missing, null, or nonnumeric components are skipped. For example, to calculate
-sample covariance over the current row and up to four previous rows:
+Rows with missing, null, or nonnumeric components are skipped.
+Only rows that enter a frame evaluate the pair. For example, with
+`documents: [1, 2]`, the first row never contributes, so a division by
+zero in its input expression does not raise an error.
+
+To calculate sample covariance over the current row and up to four previous rows:
 
 ```javascript
 db.readings.aggregate([

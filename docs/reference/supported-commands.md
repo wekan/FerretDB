@@ -3861,6 +3861,9 @@ with `documents: [1, 2]`, the first row never contributes an input.
 The window still returns a result for that row. At the end of the
 partition an empty frame produces an empty array for `$push`.
 
+Both covariance operators evaluate each pair when its row first enters
+a frame and reuse it until the row leaves. Empty frames return null.
+
 Moving averages, covariance, derivatives and integrals accept input expressions that use command
 `let` variables or variables from a correlated `$lookup`. For example, this
 pipeline scales each reading before calculating the statistics.

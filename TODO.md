@@ -55,13 +55,14 @@ newest push, and the platforms each test image publishes from its registry.
   operand ordering and tied rows in groups and windows,
   evaluation of selection, array and set inputs in overlapping frames,
   numeric operand reuse in growing and whole-partition frames,
-  growing median and percentile sample reuse,
+  growing median and percentile sample reuse, covariance frame membership,
   `$shift` option validation, folding and missing defaults,
   linear interpolation and carry-forward input binding,
   and the partition keys and dotted outputs covered for `$setWindowFields`
   and `$fill`. Document and range bounds cover constant
   expressions with command variables in top-level and nested pipelines,
   Decimal128 inputs and sort requirements.
+  Verify sort key validation for excluded rows in `$derivative` and `$integral`.
   Verify collated compound multikey
   sorts on remote SQL services beyond the six local backends.
   Verify Decimal128 behavior in accumulators beyond the tested
