@@ -395,8 +395,13 @@ newest push, and the platforms each test image publishes from its registry.
   through pgvector. Ordinary prefilter pushdown retains eligible conjuncts
   alongside conditions evaluated in BSON. Shared SQL primary-key lookups
   cover bounded string and ObjectID membership on `_id`.
-  Extend native ANN to other backends. Evaluate MariaDB Vector and
-  MySQL HeatWave separately because their native index interfaces differ. Verify vector
+  Extend native ANN to other backends. MariaDB 13.1.2 rejected a nullable
+  generated vector key (1252). A separate table with a NOT NULL VECTOR(2)
+  key used its cosine index in EXPLAIN and rolled back trigger inserts
+  with the source transaction. Implement per-index storage, backfill and
+  maintenance for updates, deletes, collection replacement and index drops.
+  Verify filtered ranking and concurrent writes. Evaluate MySQL HeatWave
+  separately because its native index interface differs. Verify vector
   prefilter candidate counts on live legacy HANA DocStore and indexed
   prefilters on remote shared SQL engines. Verify the legacy
   HANA catalog identity and named index lifecycle on a live server. Verify search catalog cleanup on remote shared SQL engines and legacy

@@ -344,6 +344,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 				bson.M{"type": "filter", "path": "active"},
 				bson.M{"type": "filter", "path": "priority"},
 				bson.M{"type": "filter", "path": "published"},
+				bson.M{"type": "filter", "path": "limits.history.value"},
 				bson.M{"type": "filter", "path": "access.tenant"},
 			}},
 		}}},
@@ -547,6 +548,9 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 
 		if setup.IsMySQL(t) {
 			_, err = coll.InsertMany(ctx, []any{
+				bson.M{"_id": "prefix", "limits": bson.M{"history": bson.A{bson.M{"value": int32(1)}, bson.M{"value": int32(9)}}}, "embedding": bson.A{1, 0}},
+				bson.M{"_id": "leaf", "limits": bson.M{"history": bson.M{"value": bson.A{date, primitive.DateTime(1234)}}}, "embedding": bson.A{1, 1}},
+				bson.M{"_id": "excluded", "limits": bson.M{"history": bson.M{"value": int32(5)}}, "embedding": bson.A{1, 0}},
 				bson.M{"_id": "negative", "published": date, "priority": int64(-2), "access": bson.M{"tenant": int32(12)}, "embedding": bson.A{1, 0}},
 				bson.M{"_id": "positive", "published": primitive.DateTime(1234), "priority": int32(2), "access": bson.M{"tenant": date}, "embedding": bson.A{1, 1}},
 			})
@@ -558,6 +562,10 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 			}{
 				{bson.M{"published": bson.M{"$lt": primitive.DateTime(0)}}, "negative", 2},
 				{bson.M{"priority": bson.M{"$lte": -1.5}}, "negative", 2},
+				{bson.M{"access.tenant": bson.M{"$gte": 11.5, "$lt": int64(13)}}, "negative", 3},
+				{bson.M{"access.tenant": bson.M{"$lte": date}}, "positive", 3},
+				{bson.M{"limits.history.value": bson.M{"$gt": int32(8), "$lt": int32(2)}}, "prefix", 2},
+				{bson.M{"limits.history.value": bson.M{"$gt": primitive.DateTime(1000), "$lt": primitive.DateTime(-1000)}}, "leaf", 2},
 				{bson.M{"access.tenant": int64(12)}, "negative", 3},
 				{bson.M{"access.tenant": bson.M{"$in": bson.A{date}}}, "positive", 3},
 			} {

@@ -545,9 +545,9 @@ func TestMySQLVectorPrefilter(t *testing.T) {
 		{"priority", doc("$gt", math.Inf(1))},
 		{"priority", doc("$gte", math.NaN())},
 		{"priority", doc("$lt", math.MaxFloat64)},
-		{"access.priority", doc("$gte", int32(1))},
+		{"access.1.priority", doc("$gte", int32(1))},
 		{"access.0.priority", int32(1)},
-		{"access.date", doc("$lte", time.UnixMilli(-1))},
+		{"access.0.date", doc("$lte", time.UnixMilli(-1))},
 	} {
 		filter := doc(tc.field, tc.condition)
 		q, args, err := prepareWhereClauseWith(filter, whereOptions{vector: true})
@@ -560,6 +560,14 @@ func TestMySQLVectorPrefilter(t *testing.T) {
 		require.NoError(t, err)
 		require.Contains(t, q, "JSON_CONTAINS")
 		require.Equal(t, []any{jsonPath("tenant"), jsonValue("west")}, args)
+	}
+	for _, bound := range []any{int64(2), time.UnixMilli(-1)} {
+		q, args, err := prepareWhereClauseWith(doc("limits.history.value", doc("$gte", bound)), whereOptions{vector: true})
+		require.NoError(t, err)
+		require.Contains(t, q, " OR JSON_TYPE")
+		require.Contains(t, args, `$."limits"."history"."value"`)
+		require.Contains(t, args, `$."$s"."p"."limits"."$s"."p"."history"."$s"."p"."value"."t"`)
+		require.Equal(t, []any{`$."limits"`, `$."limits"."history"`}, args[len(args)-2:])
 	}
 	for _, tc := range []struct {
 		op, cmp string

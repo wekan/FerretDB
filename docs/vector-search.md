@@ -175,12 +175,14 @@ and all four BSON numeric types. An array at an intermediate path stays
 eligible for BSON traversal. Long mixed membership lists can fall back to
 BSON evaluation.
 
-Top-level numeric and date fields also support `$gt`, `$gte`, `$lt` and `$lte`.
-For example, declare both `tenantId` and `published` as filter fields to use
-`filter: { tenantId: "west", published: { $gte: ISODate("2026-01-01") } }`.
+Top-level and dotted numeric and date fields also support `$gt`, `$gte`, `$lt` and `$lte`.
+For example, declare both `tenantId` and `metadata.published` as filter fields to use
+`filter: { tenantId: "west", "metadata.published": { $gte: ISODate("2026-01-01") } }`.
 Date comparisons use signed milliseconds. Numeric comparisons preserve
 possible matches near double and Decimal128 boundaries. Bounds outside the
-supported integer interval and dotted ranges stay in the BSON filter.
+supported integer interval stay in the BSON filter. For a path such as
+`limits.history.value`, an array at any level stays eligible. Different
+elements can satisfy the two bounds of a range.
 The same rules apply to a collection-backed `$unionWith` branch. Use
 `nCandidatesRead` to check how many rows reached the exact ranker.
 

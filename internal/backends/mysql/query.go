@@ -297,7 +297,7 @@ type whereOptions struct {
 // prepareWhereClauseWith is prepareWhereClause for a server of the given kind.
 func prepareWhereClauseWith(sqlFilters *types.Document, opts whereOptions) (string, []any, error) {
 	if r, ok := backends.IntegerExpressionRange(sqlFilters); ok {
-		clause, args := numericRangeCondition(r, false)
+		clause, args := numericRangeCondition(r, false, jsonPath(r.Field), schemaTypePath(r.Field))
 		return " WHERE " + clause, args, nil
 	}
 	var filters []string
@@ -537,12 +537,11 @@ const maxJSONInValues = 32
 
 // Expression comparisons use BSON type ordering. Vector filters use
 // query type bracketing and can match an element of an array.
-func numericRangeCondition(r backends.ExpressionRange, vector bool) (string, []any) {
+func numericRangeCondition(r backends.ExpressionRange, vector bool, path, kind string) (string, []any) {
 	fallback := fmt.Sprintf("COALESCE(JSON_UNQUOTE(JSON_EXTRACT(%s, ?)) NOT IN %s, TRUE)", metadata.DefaultColumn, r.ExcludedSJSONTypes())
 	if vector {
 		fallback = fmt.Sprintf("JSON_UNQUOTE(JSON_EXTRACT(%s, ?)) IN ('array','double')", metadata.DefaultColumn)
 	}
-	kind, path := schemaTypePath(r.Field), jsonPath(r.Field)
 	op, bound := r.DoubleComparison()
 	clause := fmt.Sprintf(`CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) IN ('int','long')`+
 		` THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS DECIMAL(20,0)) %[2]s CAST(? AS DECIMAL(20,0))`+
@@ -565,10 +564,16 @@ func vectorCondition(parts []string, value any) (string, []any, bool) {
 	if arr, ok := membershipValues(op); ok {
 		return membershipCondition(parts, arr)
 	}
-	if len(parts) != 1 {
+	path, prefixes, ok := candidatePath(parts)
+	if !ok {
 		return "", nil, false
 	}
-	field := parts[0]
+	// Each embedded object has its own SJSON property schema.
+	kind := "$"
+	for _, part := range parts {
+		kind += `."$s"."p"` + jsonPath(part)[1:]
+	}
+	kind += `."t"`
 	var clauses []string
 	var args []any
 	for _, key := range op.Keys() {
@@ -582,18 +587,21 @@ func vectorCondition(parts []string, value any) (string, []any, bool) {
 				` THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) AS DECIMAL(20,0)) %[2]s CAST(? AS DECIMAL(20,0))`+
 				` ELSE JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) = 'array' END`, metadata.DefaultColumn, cmp)
 			clauses = append(clauses, clause)
-			args = append(args, schemaTypePath(field), jsonPath(field), date.UnixMilli(), schemaTypePath(field))
+			args = append(args, kind, path, date.UnixMilli(), kind)
 			continue
 		}
-		r, ok := backends.NumericQueryRange(field, key, bound)
+		r, ok := backends.NumericQueryRange(strings.Join(parts, "."), key, bound)
 		if !ok {
 			continue
 		}
-		clause, bindings := numericRangeCondition(r, true)
+		clause, bindings := numericRangeCondition(r, true, path, kind)
 		clauses = append(clauses, clause)
 		args = append(args, bindings...)
 	}
-	return strings.Join(clauses, " AND "), args, len(clauses) > 0
+	if len(clauses) == 0 {
+		return "", nil, false
+	}
+	return retainPrefixArrays(strings.Join(clauses, " AND "), args, prefixes)
 }
 
 func membershipValues(op *types.Document) (*types.Array, bool) {
@@ -619,6 +627,18 @@ func membershipCondition(parts []string, terms *types.Array) (string, []any, boo
 	if len(parts) == 1 {
 		return filterIn(parts[0], terms)
 	}
+	path, prefixes, ok := candidatePath(parts)
+	if !ok {
+		return "", nil, false
+	}
+	clause, args, ok := filterInPath(path, false, terms)
+	if !ok {
+		return "", nil, false
+	}
+	return retainPrefixArrays(clause, args, prefixes)
+}
+
+func candidatePath(parts []string) (string, []any, bool) {
 	path := jsonPath(parts[0])
 	var prefixes []any
 	for _, part := range parts[1:] {
@@ -628,9 +648,14 @@ func membershipCondition(parts []string, terms *types.Array) (string, []any, boo
 		prefixes = append(prefixes, path)
 		path += jsonPath(part)[1:]
 	}
-	clause, args, ok := filterInPath(path, false, terms)
-	if !ok {
-		return "", nil, false
+	return path, prefixes, true
+}
+
+// Either all bounds hold on the scalar path or an intermediate array
+// needs BSON traversal. Keep the entire disjunction inside the field filter.
+func retainPrefixArrays(clause string, args, prefixes []any) (string, []any, bool) {
+	if len(prefixes) == 0 {
+		return clause, args, true
 	}
 	guard := " OR JSON_TYPE(JSON_EXTRACT(" + metadata.DefaultColumn + ", ?)) = 'ARRAY'"
 	return "(" + clause + strings.Repeat(guard, len(prefixes)) + ")", append(args, prefixes...), true

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Narrow dotted numeric and date ranges in named vector searches on MySQL
+  and MariaDB. Keep intermediate and leaf arrays when separate elements
+  can satisfy the lower and upper bounds.
+
 - Narrow named vector searches on MySQL and MariaDB using numeric and date
   equality, `$in`, and top-level range filters. Preserve array matches,
   mixed numeric types, and Decimal128 values near range boundaries.
