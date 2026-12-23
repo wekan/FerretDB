@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Group Ukrainian dictionary forms by word in fuzzy `text` queries.
+  Accept any matching lemma for each required word and use the strongest
+  similarity per occurrence in both in-memory and disk-backed searches.
+
 - Support nonzero `slop` with named synonyms in local `phrase` queries
   for `$search` and `$searchMeta`. Apply one distance allowance across
   all expanded words, including multiword replacements and transpositions.

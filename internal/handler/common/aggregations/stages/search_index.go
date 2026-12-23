@@ -278,7 +278,8 @@ func (stage *textSearch) compileText(spec *textClause, paths []searchPath) (sear
 
 func (s *textClause) analyzeQuery(analyzer *textAnalyzer) {
 	clear(s.terms)
-	if s.synonym == "" && (s.phrase || analyzer != nil && analyzer.tokenizer == "ukrainian" && s.fuzzy == nil) {
+	// Both sides can produce several dictionary forms at one position.
+	if s.synonym == "" && (s.phrase || analyzer.hasLemmas() || s.analyzer.hasLemmas()) {
 		s.compilePositions(analyzer)
 		return
 	}

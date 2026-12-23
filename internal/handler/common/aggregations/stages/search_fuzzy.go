@@ -287,3 +287,52 @@ func (s *textSearch) expandFuzzy(ctx context.Context, input types.DocumentsItera
 	closer.Add(replay)
 	return replay, nil
 }
+
+// fuzzyMatches applies the same expansion selection to independent
+// terms and to alternatives at a shared position, including after spill.
+func (s *textClause) fuzzyMatches(token string, state *searchState, visit func(string, float64)) {
+	if terms := state.cutoffs[s]; terms != nil {
+		for _, q := range terms {
+			if q.minimum == 0 {
+				continue
+			}
+			weight := q.weight(token, s.fuzzy)
+			if weight > q.minimum || weight == q.minimum && token <= q.cutoff {
+				visit(q.query, weight)
+			}
+		}
+		return
+	}
+	for query, weight := range state.expanded[s][token] {
+		visit(query, weight)
+	}
+}
+
+// A source word can match more than one query lemma, and vice versa.
+// Keep the highest similarity for each query group at this position.
+// Flush between positions and array elements so repetitions still count.
+func (s *textClause) countFuzzyPositions(value string, state *searchState) int {
+	best := map[int64]float64{}
+	flush := func() {
+		for slot, weight := range best {
+			state.counts.add(slot, weight)
+		}
+		clear(best)
+	}
+	consider := func(query string, weight float64) {
+		for _, slot := range s.alternatives[query] {
+			best[slot] = max(best[slot], weight)
+		}
+	}
+	length, last := 0, -1
+	s.analyzer.positions(value, func(term string, pos int) {
+		if pos != last {
+			flush()
+			length++
+			last = pos
+		}
+		s.fuzzyMatches(term, state, consider)
+	})
+	flush()
+	return length
+}

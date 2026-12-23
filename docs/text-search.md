@@ -784,6 +784,27 @@ term's length. Each query term keeps up to `maxExpansions` distinct variants
 relative to the shorter length, breaking ties lexically. This similarity
 also weights term frequencies.
 
+With `lucene.ukrainian`, one word can have multiple dictionary forms
+(lemmas). Fuzzy expansion selects variants for each lemma. With
+`matchCriteria: "all"`, each query word needs a match for at least one of
+its lemmas. For example, this query matches `книги Києва` despite the
+misspelling in the first word and the inflection of the second.
+
+```javascript
+db.articles.aggregate([{ $search: {
+  index: "words",
+  text: {
+    path: "body", query: "книгх Київ", matchCriteria: "all",
+    fuzzy: { maxEdits: 1, prefixLength: 2 }
+  }
+} }])
+```
+
+For each query word, the highest similarity at a document position
+contributes once to the score. Repeated occurrences at different
+positions contribute separately. Field length counts each source word
+once regardless of its number of lemmas.
+
 Fuzzy queries buffer the input, including for counts, then replay it to
 apply the selected variants. Input documents can spill with `allowDiskUse`.
 When the expansion dictionary exceeds an estimated 100 MiB, FerretDB

@@ -374,29 +374,15 @@ func (s *textClause) frequencies(doc *types.Document, path []string, state *sear
 		}
 		return length
 	}
+	if s.fuzzy != nil {
+		if s.alternatives != nil {
+			return scanSearchValues(doc, path, func(value string) int { return s.countFuzzyPositions(value, state) })
+		}
+		add := func(query string, weight float64) { freq.add(s.terms[query], weight) }
+		return s.scan(doc, path, func(token string) { s.fuzzyMatches(token, state, add) })
+	}
 	if s.sequences != nil || s.alternatives != nil {
 		return scanSearchValues(doc, path, func(value string) int { return s.countPositions(value, freq) })
-	}
-	if s.fuzzy != nil {
-		if terms := state.cutoffs[s]; terms != nil {
-			return s.scan(doc, path, func(token string) {
-				for _, q := range terms {
-					if q.minimum == 0 {
-						continue
-					}
-					weight := q.weight(token, s.fuzzy)
-					if weight > q.minimum || weight == q.minimum && token <= q.cutoff {
-						freq.add(s.terms[q.query], weight)
-					}
-				}
-			})
-		}
-		expanded := state.expanded[s]
-		return s.scan(doc, path, func(term string) {
-			for query, weight := range expanded[term] {
-				freq.add(s.terms[query], weight)
-			}
-		})
 	}
 	return s.scan(doc, path, func(term string) {
 		if slot, ok := s.terms[term]; ok {

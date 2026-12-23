@@ -41,11 +41,15 @@ func TestSearchDictionarySpill(t *testing.T) {
 		d("a", "apple", "b", "pear"),
 		d("b", "apple pear"),
 	}
+	query, analyzer := "apple pear apple", ""
 	run := func(name string, policy fusionDiskPolicy, inputDocs []*types.Document) ([]*types.Document, int64, error) {
-		clause := d("query", "apple pear apple", "path", must.NotFail(types.NewArray("a", "b")), "matchCriteria", "all", "fuzzy", d("maxExpansions", int32(2), "maxEdits", int32(1)))
+		clause := d("query", query, "path", must.NotFail(types.NewArray("a", "b")), "matchCriteria", "all", "fuzzy", d("maxExpansions", int32(2), "maxEdits", int32(1)))
 		stage, err := newSearch(d(name, d("text", clause)))
 		require.NoError(t, err)
 		search := stage.(*textSearch)
+		if analyzer != "" {
+			require.NoError(t, search.bindTextIndex(d("analyzer", analyzer, "mappings", d("dynamic", true))))
+		}
 		search.disk = policy
 		input := iterator.Values(iterator.ForSlice(inputDocs))
 		closer := iterator.NewMultiCloser(input)
@@ -79,6 +83,21 @@ func TestSearchDictionarySpill(t *testing.T) {
 	var commandError *handlererrors.CommandError
 	require.ErrorAs(t, err, &commandError)
 	require.Equal(t, handlererrors.ErrQueryExceededMemoryLimitNoDiskUseAllowed, commandError.Code())
+	query, analyzer = "Київ книга", "lucene.ukrainian"
+	forms := []*types.Document{d("a", "Київ книга"), d("a", "Києва", "b", "книги"), d("a", "Києва"), d("a", "Київ книгх")}
+	for _, name := range []string{"$search", "$searchMeta"} {
+		want, _, err := run(name, defaultFusionDiskPolicy(), forms)
+		require.NoError(t, err)
+		if name == "$search" {
+			require.Len(t, want, 3)
+		} else {
+			require.Equal(t, []*types.Document{d("count", d("lowerBound", int64(3)))}, want)
+		}
+		got, spills, err := run(name, fusionDiskPolicy{memoryLimit: 1, allowDiskUse: true}, forms)
+		require.NoError(t, err)
+		require.Positive(t, spills)
+		require.Equal(t, want, got)
+	}
 	freq := searchFrequencies{memory: make(map[int64]int64)}
 	defer freq.Close()
 	require.NoError(t, freq.increment(ctx, 10, fusionDiskPolicy{memoryLimit: 1, allowDiskUse: true}, nil))
@@ -88,4 +107,22 @@ func TestSearchDictionarySpill(t *testing.T) {
 	require.NoError(t, freq.file.Close())
 	freq.get(10)
 	require.Error(t, freq.err)
+}
+
+func TestSearchFuzzyPositions(t *testing.T) {
+	t.Parallel()
+	a := languageAnalyzers["lucene.ukrainian"]
+	s := &textClause{analyzer: a, queries: []string{"Київ"}, terms: map[string]int64{}, fuzzy: &fuzzyOptions{edits: 1}}
+	s.analyzeQuery(a)
+	require.Equal(t, 1, s.groups)
+	// Different query alternatives and different source lemmas can all
+	// contribute to the same group. Only the strongest pair at each word wins.
+	state := &searchState{counts: searchMatches{policy: defaultFusionDiskPolicy()}, expanded: map[*textClause]map[string]map[string]float64{
+		s: {"Київ": {"Київ": 0.75, "кий": 0.5}, "кий": {"кий": 1}},
+	}}
+	state.counts.beginClause(false)
+	state.counts.beginField()
+	require.Equal(t, 2, s.countFuzzyPositions("Київ та Києва", state))
+	require.Equal(t, 1, state.counts.matched)
+	require.Equal(t, 1.75, state.counts.read(0).weight)
 }

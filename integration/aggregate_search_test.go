@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -1043,5 +1044,57 @@ func TestAggregateSynonymSlop(t *testing.T) {
 			require.Contains(t, []int32{1, 8}, ids[0])
 		}
 		require.Equal(t, []bson.M{{"count": bson.M{"lowerBound": int64(len(tc.ids))}}}, run("$searchMeta"))
+	}
+}
+
+func TestAggregateFuzzyLemmaPositions(t *testing.T) {
+	t.Parallel()
+	if setup.IsMongoDB(t) {
+		t.Skip("requires local search analyzers")
+	}
+	ctx, c := setup.Setup(t)
+	for i, body := range []any{"книги Києва", "книги Київ", "Києва", "книги Львова", bson.A{"книги", "Києва"}, "книги Києва Київ"} {
+		_, err := c.InsertOne(ctx, bson.M{"_id": i + 1, "body": body})
+		require.NoError(t, err)
+	}
+	def := bson.M{"mappings": bson.M{"dynamic": true}, "analyzer": "lucene.ukrainian"}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"createSearchIndexes", c.Name()}, {"indexes", bson.A{bson.M{"name": "words", "definition": def}}}}).Err())
+	for _, tc := range []struct {
+		query  string
+		prefix int
+		ids    []int32
+	}{
+		{"книга Київ", 0, []int32{1, 2, 5, 6}},
+		{"книгх Київ", 2, []int32{1, 2, 5, 6}},
+		{"книгх Київ", 5, nil},
+		{"Київ", 0, []int32{1, 2, 3, 5, 6}},
+		{"і та в", 0, nil},
+	} {
+		t.Run(fmt.Sprintf("%s-%d", tc.query, tc.prefix), func(t *testing.T) {
+			text := bson.M{"path": bson.M{"wildcard": "bo*"}, "query": tc.query, "matchCriteria": "all", "fuzzy": bson.M{"maxEdits": 1, "prefixLength": tc.prefix, "maxExpansions": 1}}
+			spec := bson.M{"index": "words", "text": text}
+			run := func(stage string) []bson.M {
+				pipeline := bson.A{bson.M{stage: spec}}
+				if stage == "$search" {
+					pipeline = append(pipeline, bson.M{"$project": bson.M{"s": bson.M{"$meta": "searchScore"}}}, bson.M{"$sort": bson.M{"_id": 1}})
+				}
+				cur, err := c.Aggregate(ctx, pipeline, options.Aggregate().SetBatchSize(1))
+				require.NoError(t, err)
+				var rows []bson.M
+				require.NoError(t, cur.All(ctx, &rows))
+				return rows
+			}
+			rows := run("$search")
+			var ids []int32
+			for _, row := range rows {
+				ids = append(ids, row["_id"].(int32))
+			}
+			require.Equal(t, tc.ids, ids)
+			if len(rows) > 1 {
+				// Both inflections contribute one position, despite different lemma counts.
+				require.Equal(t, rows[0]["s"], rows[1]["s"])
+			}
+			require.Equal(t, []bson.M{{"count": bson.M{"lowerBound": int64(len(tc.ids))}}}, run("$searchMeta"))
+		})
 	}
 }

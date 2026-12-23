@@ -322,6 +322,10 @@ func compileTokenFilter(spec *types.Document) (tokenFilter, error) {
 	return nil, searchError("Invalid token filter")
 }
 
+func (a *textAnalyzer) hasLemmas() bool {
+	return a != nil && a.tokenizer == "ukrainian"
+}
+
 func (a *textAnalyzer) analyze(value string, visit func(string)) int {
 	return a.positions(value, func(term string, _ int) { visit(term) })
 }

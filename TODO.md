@@ -392,7 +392,7 @@ newest push, and the platforms each test image publishes from its registry.
   and scores against Atlas. Verify wildcard path scores and mixed
   analyzer groups against Atlas. Verify stopword gaps,
   ambiguous Ukrainian dictionary entries and BM25 scoring against Atlas.
-  Extend position-aware alternatives to fuzzy and synonym expansion.
+  Extend position-aware alternatives to synonym expansion.
   Verify overlapping
   synonym rules and position gaps against Atlas.
 - **Indexed vector search:** PostgreSQL supports filtered and unfiltered HNSW queries
