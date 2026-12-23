@@ -63,7 +63,7 @@ func (o *binarySize) processWithContext(ctx context.Context, doc *types.Document
 	default:
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			51276,
-			fmt.Sprintf("$binarySize requires a string or binData argument, found: %s", handlerparams.AliasFromType(v)),
+			fmt.Sprintf("$binarySize requires a string or BinData argument, found: %s", handlerparams.AliasFromType(v)),
 			"$binarySize",
 		)
 	}
@@ -98,7 +98,7 @@ func (o *subtype) processWithContext(ctx context.Context, doc *types.Document) (
 		return types.Null, nil
 	default:
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(10389300),
-			fmt.Sprintf("Provided value: %s, does not have a subtype, but $subtype was used.", types.FormatAnyValue(value)))
+			fmt.Sprintf("Provided value: %s, does not have a subtype, but $subtype was used.", expressionDiagnostic(value)))
 	}
 }
 

@@ -1978,3 +1978,44 @@ func TestExpressionEncodingFailures(t *testing.T) {
 		})
 	}
 }
+
+// TestExpressionBSONFailures verifies the nested exception in error 121
+// when a field supplies an invalid BSON value or key-value pair.
+func TestExpressionBSONFailures(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	pair := bson.D{{"k", "a"}, {"v", 1}}
+	tuple := bson.A{"a", 1}
+	for _, tc := range []struct {
+		op    string
+		input any
+		code  int32
+		msg   string
+	}{
+		{"$binarySize", 2, 51276, "$binarySize requires a string or BinData argument, found: int"},
+		{"$bsonSize", tuple, 31393, "$bsonSize requires a document input, found: array"},
+		{"$objectToArray", 2, 40390, "$objectToArray requires a document input, found: int"},
+		{"$arrayToObject", 2, 40386, "$arrayToObject requires an array input, found: int"},
+		{"$arrayToObject", bson.A{pair, tuple}, 40391, "$arrayToObject requires a consistent input format. Elements mustall be arrays or all be objects. Object was detected, now found: array"},
+		{"$arrayToObject", bson.A{bson.M{"k": "q"}}, 40392, "$arrayToObject requires an object keys of 'k' and 'v'. Found incorrect number of keys:1"},
+		{"$arrayToObject", bson.A{bson.D{{"k", "q"}, {"x", bson.A{1.23456789}}}}, 40393, `$arrayToObject requires an object with keys 'k' and 'v'. Missing either or both keys from: {k: "q", x: [1.23457]}`},
+		{"$arrayToObject", bson.A{bson.D{{"k", 1}, {"v", 2}}}, 40394, "$arrayToObject requires an object with keys 'k' and 'v', where the value of 'k' must be of type string. Found type: int"},
+		{"$arrayToObject", bson.A{bson.A{1, 2}}, 40395, "$arrayToObject requires an array of key-value pairs, where the key must be of type string. Found key type: int"},
+		{"$arrayToObject", bson.A{tuple, pair}, 40396, "$arrayToObject requires a consistent input format. Elements mustall be arrays or all be objects. Array was detected, now found: object"},
+		{"$arrayToObject", bson.A{bson.A{1, 2, 3}}, 40397, "$arrayToObject requires an array of size 2 arrays,found array of size: 3"},
+		{"$arrayToObject", bson.A{1}, 40398, "Unrecognised input type format for $arrayToObject: int"},
+		{"$arrayToObject", bson.A{bson.A{"a\x00b", 1}}, 4940400, "Key field cannot contain an embedded null byte"},
+		{"$arrayToObject", bson.A{bson.M{"k": "a\x00b", "v": 1}}, 4940401, "Key field cannot contain an embedded null byte"},
+		{"$subtype", 1.23456789, 10389300, "Provided value: 1.23457, does not have a subtype, but $subtype was used."},
+		{"$subtype", bson.M{"a": "xyz"}, 10389300, `Provided value: {a: "xyz"}, does not have a subtype, but $subtype was used.`},
+	} {
+		t.Run(fmt.Sprintf("%s/%d", tc.op, tc.code), func(t *testing.T) {
+			if tc.op == "$subtype" && setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, c, 8, 3) {
+				t.Skip("$subtype requires MongoDB 8.3")
+			}
+			checkConversionFailure(t, ctx, c, bson.M{"$eq": bson.A{bson.M{tc.op: "$s"}, "ok"}}, tc.input, tc.code, tc.msg)
+		})
+	}
+}

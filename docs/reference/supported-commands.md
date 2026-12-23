@@ -4022,7 +4022,7 @@ numeric readings.
 | `$and`                    | ✅     | Constant false operands can determine the result after child expressions are optimized. Decimal128 zero is falsy. |
 | `$anyElementTrue`         | ✅     | Requires an array (error 17041). An undefined element counts as false. Nested arrays count as true. |
 | `$arrayElemAt`            | ✅     | Supported |
-| `$arrayToObject`          | ✅     | [Key-value pairs](../aggregation-operations/aggregation-pipeline-and-commands.md#converting-pairs-to-a-document) must use a consistent format. Duplicate keys keep the last value. |
+| `$arrayToObject`          | ✅     | [Key-value pairs](../aggregation-operations/aggregation-pipeline-and-commands.md#converting-pairs-to-a-document) must use a consistent format. Duplicate keys keep the last value. Mixed representations produce 40391 or 40396 depending on the first pair. A pair object with the wrong field count produces 40392. Two fields with incorrect names produce 40393 and include the offending object. |
 | `$asin`                   | ✅     | Computes arcsine for inputs from -1 through 1. Decimal128 inputs return Decimal128. See [Decimal128 rounding](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-inverse-trigonometric-functions). |
 | `$asinh`                  | ✅     | Decimal128 inputs return Decimal128. See [tiny Decimal128 inputs](../aggregation-operations/aggregation-pipeline-and-commands.md#tiny-decimal128-inputs-to-asinh) for subnormal rounding and signed zero. |
 | `$atan`                   | ✅     | Decimal128 inputs return Decimal128. See [Decimal128 rounding](../aggregation-operations/aggregation-pipeline-and-commands.md#decimal128-inverse-trigonometric-functions). |
@@ -4036,7 +4036,7 @@ numeric readings.
 | `$bitNot`                  | ✅     | BSON int and long operands |
 | `$bitOr`                   | ✅     | Combines constant BSON int and long operands. Evaluates field references in order before the constant group. |
 | `$bitXor`                  | ✅     | Combines constant BSON int and long operands. Evaluates field references in order before the constant group. |
-| `$bsonSize`               | ✅     | Returns null for null, missing, or BSON undefined inputs. |
+| `$bsonSize`               | ✅     | Returns null for null, missing, or BSON undefined inputs. Other inputs must be documents. An array or scalar produces error 31393, including in the exception nested in validation error 121. |
 | `$ceil`                   | ✅     | Rounds up. Integer inputs retain their original value and BSON type. Supports Decimal128 and rounds to an integral value toward positive infinity. |
 | `$cmp`                    | ✅     | Compares whole BSON values in type order. Arrays compare element by element. |
 | `$concat`                 | ✅     | Folds adjacent constants. Evaluates left to right. Stops at null, missing, or BSON undefined and returns null. Other non-string operands raise error 16702. |
@@ -4164,7 +4164,7 @@ numeric readings.
 | `$substr`                 | ✅     | Alias for `$substrBytes`. |
 | `$substrBytes`            | ✅     | Coerces supported inputs to strings. Double bounds truncate toward zero. Decimal128 bounds round to the nearest integer with ties to even. A negative length takes the rest of the string. The start and end offsets cannot point to UTF-8 continuation bytes. |
 | `$substrCP`               | ✅     | Coerces supported inputs to strings. Start and length must be nonnegative integral 32-bit values, including exact Decimal128 equivalents. Preserves input bytes and checks the code-point boundaries it traverses. |
-| `$subtype`                | ✅     | Returns a BSON binary subtype as an int32. Null, missing and legacy BSON undefined inputs return null. |
+| `$subtype`                | ✅     | Returns a BSON binary subtype as an int32. Null, missing and legacy BSON undefined inputs return null. Other non-binary inputs produce error 10389300 with the offending value. |
 | `$subtract` (arithmetic)  | ✅     | Subtracts the second number from the first, returning Decimal128 if either operand is Decimal128. Integer overflow promotes the result to double. |
 | `$subtract` (date)        | ✅     | Subtracts two dates to return an int64 millisecond difference, which wraps if out of range. Subtracting a rounded millisecond offset returns a date or raises an overflow error. Decimal128 offsets round ties to even. |
 | `$sum` (accumulator)      | ✅     | Sums numeric operands with compensation for double inputs. Nonnumeric operands, including arrays, are ignored. Returns Decimal128 when any numeric operand is Decimal128. |

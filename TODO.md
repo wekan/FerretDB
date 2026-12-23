@@ -86,7 +86,8 @@ newest push, and the platforms each test image publishes from its registry.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
   Extend error 121 exception coverage to nested operands beyond
-  TestExpressionEncodingFailures, TestExpressionOptionFailures, TestExpressionValueFailures, TestExpressionIndexBounds,
+  TestExpressionBSONFailures, TestExpressionEncodingFailures,
+  TestExpressionOptionFailures, TestExpressionValueFailures, TestExpressionIndexBounds,
   TestExpressionRangeBounds,
   TestExpressionBinaryFailures,
   TestExpressionConversionFailures,

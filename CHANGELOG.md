@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Return error 31393 for non-document `$bsonSize` operands. Match MongoDB
+  diagnostics for `$binarySize`, `$subtype` and malformed `$arrayToObject`
+  pairs, including the exception inside document validation error 121.
+
 - Distinguish missing and null options in `$serializeEJSON`, `$hash` and
   `$hexHash` errors. Include invalid argument values in digest type errors
   and redact sensitive binary data. Check operand order and nested error

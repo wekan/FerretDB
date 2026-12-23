@@ -791,7 +791,8 @@ func pairError(code handlererrors.ErrorCode, msg string) (string, any, error) {
 	return "", nil, handlererrors.NewCommandErrorMsgWithArgument(code, "$arrayToObject requires "+msg, "$arrayToObject")
 }
 
-const inconsistentPair = "a consistent input format. Elements must all be arrays or all be objects. "
+// Preserve MongoDB’s exact wording in the nested validation exception.
+const inconsistentPair = "a consistent input format. Elements mustall be arrays or all be objects. "
 
 func arrayPair(elem any) (string, any, error) {
 	pair, ok := elem.(*types.Array)
@@ -815,10 +816,10 @@ func objectPair(elem any) (string, any, error) {
 		return pairError(40391, inconsistentPair+"Object was detected, now found: "+handlerparams.AliasFromType(elem))
 	}
 	if pair.Len() != 2 {
-		return pairError(40392, fmt.Sprintf("an object with keys 'k' and 'v'. Found incorrect number of keys: %d", pair.Len()))
+		return pairError(40392, fmt.Sprintf("an object keys of 'k' and 'v'. Found incorrect number of keys:%d", pair.Len()))
 	}
 	if !pair.Has("k") || !pair.Has("v") {
-		return pairError(40393, "an object with keys 'k' and 'v'. Missing either or both keys from: "+types.FormatAnyValue(pair))
+		return pairError(40393, "an object with keys 'k' and 'v'. Missing either or both keys from: "+expressionDiagnostic(pair))
 	}
 	raw := must.NotFail(pair.Get("k"))
 	key, ok := raw.(string)

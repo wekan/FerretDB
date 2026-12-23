@@ -72,7 +72,7 @@ func (o *bsonSize) processWithContext(ctx context.Context, doc *types.Document) 
 		return types.Null, nil
 	default:
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
+			31393,
 			fmt.Sprintf("$bsonSize requires a document input, found: %s", handlerparams.AliasFromType(v)),
 			"$bsonSize",
 		)
