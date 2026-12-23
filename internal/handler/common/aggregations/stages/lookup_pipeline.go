@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -106,7 +107,32 @@ func newPipelineLookup(spec *types.Document, from string, compile func(string, *
 	return lookup, nil
 }
 
-// lookupLeadingFilter recognizes a single leading equality or literal $in predicate on a
+// lookupNumericRange accepts literal query comparisons only. Expression
+// comparisons use BSON type ordering instead of query type bracketing.
+func lookupNumericRange(op *types.Document) bool {
+	if op.Len() == 0 {
+		return false
+	}
+	for _, k := range op.Keys() {
+		switch k {
+		case "$gt", "$gte", "$lt", "$lte":
+		default:
+			return false
+		}
+		switch n := must.NotFail(op.Get(k)).(type) {
+		case int32, int64:
+		case float64:
+			if math.IsInf(n, 0) || math.IsNaN(n) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// lookupLeadingFilter recognizes a leading equality, numeric range or literal $in predicate on a
 // foreign field. The original match still validates and compares documents.
 func lookupLeadingFilter(pipeline []any) (string, func(*types.Document) *types.Document) {
 	if len(pipeline) == 0 {
@@ -124,7 +150,14 @@ func lookupLeadingFilter(pipeline []any) (string, func(*types.Document) *types.D
 			return "", nil
 		}
 		value := must.NotFail(match.Get(field))
-		if op, ok := value.(*types.Document); ok && op.Len() == 1 {
+		if op, ok := value.(*types.Document); ok {
+			// The special oplog ts range scan assumes scalar timestamps.
+			if field != "ts" && !strings.Contains(field, ".") && lookupNumericRange(op) {
+				return field, func(*types.Document) *types.Document { return match }
+			}
+			if op.Len() != 1 {
+				return "", nil
+			}
 			if raw, err := op.Get("$in"); err == nil {
 				keys, ok := raw.(*types.Array)
 				if !ok || keys.Len() == 0 || keys.Len() > maxLookupKeys {

@@ -331,17 +331,9 @@ func prepareWhereClause(p *metadata.Placeholder, sqlFilters *types.Document) (st
 					}
 
 				case "$gt", "$gte", "$lt", "$lte":
-					// Push down a numeric / date / BSON-Timestamp range bound. sjson
-					// stores int/double/Date(UnixMilli)/Timestamp(uint64) all as JSON
-					// numbers, so compare the ->>-extracted text cast to numeric. GUARD
-					// with jsonb_typeof(...) = 'number' first: PostgreSQL's ::numeric
-					// cast THROWS on a non-numeric value (unlike SQLite), so without the
-					// guard a range over a mixed-type field would error the whole query;
-					// the guard also keeps this a SUPERSET (only number-typed docs are
-					// pre-filtered — the in-Go filter re-applies exact, type-bracketed
-					// comparison). Mainly this makes an idle OpLog tail's {ts:{$gt}}
-					// resume as an indexed range scan instead of re-decoding the whole
-					// capped collection every awaitData poll.
+					// Compare numeric storage only. Keep arrays for multikey matches
+					// and strings for Decimal128 and non-finite numeric encodings.
+					// CASE prevents the planner from casting nonnumeric JSON.
 					num, ok := numericBoundPG(v)
 					if !ok {
 						continue
@@ -377,7 +369,7 @@ func prepareWhereClause(p *metadata.Placeholder, sqlFilters *types.Document) (st
 
 					// keyOperator is "->" or "#>"; the text-extraction form is "->>"/"#>>".
 					filters = append(filters, fmt.Sprintf(
-						`jsonb_typeof(%[1]s%[2]s%[3]s) = 'number' AND (%[1]s%[4]s%[5]s)::numeric %[6]s %[7]s`,
+						`CASE jsonb_typeof(%[1]s%[2]s%[3]s) WHEN 'number' THEN (%[1]s%[4]s%[5]s)::numeric %[6]s %[7]s WHEN 'array' THEN TRUE WHEN 'string' THEN TRUE ELSE FALSE END`,
 						metadata.DefaultColumn, keyOperator, p.Next(), keyOperator+">", p.Next(), sqlOp, p.Next(),
 					))
 					args = append(args, key, key, num)

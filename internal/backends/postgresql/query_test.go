@@ -157,13 +157,13 @@ func TestPrepareWhereClause(t *testing.T) {
 			// as a parameter.
 			filter: must.NotFail(types.NewDocument("a.ts",
 				must.NotFail(types.NewDocument("$gt", int64(5))))),
-			expected: ` WHERE ((jsonb_typeof(_jsonb#>$1) = 'number' AND (_jsonb#>>$2)::numeric > $3) OR jsonb_typeof(_jsonb#>$4) = 'array')`,
+			expected: ` WHERE ((CASE jsonb_typeof(_jsonb#>$1) WHEN 'number' THEN (_jsonb#>>$2)::numeric > $3 WHEN 'array' THEN TRUE WHEN 'string' THEN TRUE ELSE FALSE END) OR jsonb_typeof(_jsonb#>$4) = 'array')`,
 			args:     []any{[]string{"a", "ts"}, []string{"a", "ts"}, int64(5), []string{"a"}},
 		},
 		"RangeNumberLte": {
 			filter: must.NotFail(types.NewDocument("count",
 				must.NotFail(types.NewDocument("$lte", int64(100))))),
-			expected: ` WHERE jsonb_typeof(_jsonb->$1) = 'number' AND (_jsonb->>$2)::numeric <= $3`,
+			expected: ` WHERE CASE jsonb_typeof(_jsonb->$1) WHEN 'number' THEN (_jsonb->>$2)::numeric <= $3 WHEN 'array' THEN TRUE WHEN 'string' THEN TRUE ELSE FALSE END`,
 			args:     []any{"count", "count", int64(100)},
 		},
 		"RangeStringBoundNotPushed": {

@@ -889,7 +889,7 @@ func (l *Lookup) bindLookupDocuments(ctx context.Context, open foreignCollection
 			if l.pipeline != nil && filter.Len() == 1 {
 				key.field = filter.Command()
 				key.value, _ = filter.Get(key.field)
-				// A literal leading $in reuses one immutable predicate across inputs.
+				// A literal leading $in or range reuses one immutable predicate across inputs.
 				_, predicate := key.value.(*types.Document)
 				cacheable = isLookupScalarKey(key.value) || predicate && !l.equality
 			}

@@ -154,7 +154,7 @@ newest push, and the platforms each test image publishes from its registry.
   index names for executed SQLite, PostgreSQL, and MySQL document reads.
   Extend index usage reporting to the remaining backends and MySQL-compatible
   plan formats. Extend indexed foreign reads to numeric keys across BSON types
-  and range predicates inside `$lookup` pipelines. SQLite supports dotted
+  and correlated `$expr` ranges inside `$lookup` pipelines. SQLite supports dotted
   candidate reads. Add safe dotted pushdown to the remaining backends.
   Unfiltered prefetches report foreign document and collection scan counts
   once per lookup. Verify expanded inline source plans against later MongoDB

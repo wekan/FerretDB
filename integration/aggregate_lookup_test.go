@@ -1195,3 +1195,52 @@ func TestAggregateLookupKeyBatch(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateLookupRange(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection(local.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	_, err := foreign.InsertMany(ctx, []any{
+		bson.D{{"_id", "low"}, {"v", 1}},
+		bson.D{{"_id", "lower"}, {"v", int64(2)}},
+		bson.D{{"_id", "mid"}, {"v", 2.5}},
+		bson.D{{"_id", "upper"}, {"v", 3}},
+		bson.D{{"_id", "high"}, {"v", 4}},
+		bson.D{{"_id", "array"}, {"v", bson.A{1, 4}}},
+		bson.D{{"_id", "text"}, {"v", "2"}},
+	})
+	require.NoError(t, err)
+	_, err = local.InsertMany(ctx, []any{bson.D{{"key", 1}}, bson.D{{"key", 2}}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		bounds bson.D
+		want   []string
+	}{
+		{bson.D{{"$gte", 2}, {"$lt", 3.0}}, []string{"lower", "mid", "array"}},
+		{bson.D{{"$gt", int64(2)}, {"$lte", 3}}, []string{"mid", "upper", "array"}},
+	} {
+		match := bson.D{{"$match", bson.D{{"v", tc.bounds}}}}
+		pipeline := bson.A{bson.D{{"$lookup", bson.D{{"from", foreign.Name()}, {"pipeline", bson.A{match}}, {"as", "joined"}}}}}
+		cursor, err := local.Aggregate(ctx, pipeline)
+		require.NoError(t, err)
+		var rows []struct{ Joined []bson.M }
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 2)
+		for _, row := range rows {
+			var got []string
+			for _, doc := range row.Joined {
+				got = append(got, doc["_id"].(string))
+			}
+			require.ElementsMatch(t, tc.want, got)
+		}
+		if setup.IsSQLite(t) && !setup.PushdownDisabled() {
+			cmd := bson.D{{"aggregate", local.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+			var plan struct{ Stages []bson.M }
+			require.NoError(t, local.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&plan))
+			require.Len(t, plan.Stages, 1)
+			// Two numbers, the array and the string, read once across both inputs.
+			require.EqualValues(t, 4, plan.Stages[0]["nCandidatesRead"])
+		}
+	}
+}

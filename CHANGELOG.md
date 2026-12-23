@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Narrow foreign reads for leading literal numeric ranges in `$lookup`
+  pipelines. PostgreSQL keeps arrays and string-encoded numbers for BSON
+  comparison when filtering ordinary range queries.
+
 - Narrow foreign `$lookup` reads for Boolean keys and arrays of strings,
   Booleans and ObjectIDs, including keys reached through dotted local paths.
   Reuse candidates for a leading literal `$in` in a foreign pipeline and
