@@ -2,7 +2,7 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Upcoming FerretDB release
+## [v1.143.0](https://github.com/wekan/FerretDB/releases/tag/v1.143.0) (2026-12-24)
 
 - Bound the initial `$setDifference` sort buffer before adding operand
   lengths to prevent integer overflow. Larger inputs still produce the
