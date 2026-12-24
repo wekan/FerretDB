@@ -2,6 +2,14 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+- Restore lost sparse settings during SQLite unique index upgrades before
+  checking existing keys. `FERRETDB_SQLITE_LEGACY_SPARSE_UNIQUE` accepts a
+  JSON map of database.collection names to field lists. Only default
+  ascending single-field legacy indexes qualify. Duplicate stored keys
+  still fail the upgrade. Fixes wekan/wekan#7063. Thanks to SylcoDev and xet7 !
+
 ## [v1.141.0](https://github.com/wekan/FerretDB/releases/tag/v1.141.0) (2026-12-23)
 
 - Reuse sorted constant keys for `$setUnion` and `$setIntersection`.

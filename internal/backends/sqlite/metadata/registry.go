@@ -353,6 +353,15 @@ func (r *Registry) upgradeIndexFormat(
 		slog.String("collection", c.Name),
 	)
 
+	// Older catalogs discarded sparse. Only the caller knows which default
+	// ascending indexes were declared sparse. Never infer this from duplicates.
+	var sparseFields map[string][]string
+	if raw := os.Getenv("FERRETDB_SQLITE_LEGACY_SPARSE_UNIQUE"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &sparseFields); err != nil {
+			return fmt.Errorf("invalid FERRETDB_SQLITE_LEGACY_SPARSE_UNIQUE: %w", err)
+		}
+	}
+
 	// Publish the new catalog only after all replacement constraints commit.
 	updated := c.deepCopy()
 	err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
@@ -397,8 +406,14 @@ func (r *Registry) upgradeIndexFormat(
 			r.writeIndexUpgradeProgress(*progress)
 
 			if migrate {
-				index.ConvertedUnique = true
-				if err := prepareUniqueKeys(ctx, tx, c.TableName, index); err != nil {
+				build := prepareUniqueKeys
+				if restoreLegacySparse(index, sparseFields[dbName+"."+c.Name]) {
+					index.Sparse = true
+					build = createUniqueSparseKeys
+				} else {
+					index.ConvertedUnique = true
+				}
+				if err := build(ctx, tx, c.TableName, index); err != nil {
 					return fmt.Errorf("upgrading unique index %q on %s.%s: %w", index.Name, dbName, c.Name, err)
 				}
 				updated.Settings.Indexes[i] = index
@@ -456,6 +471,16 @@ func ordinarySecondary(index IndexInfo) bool {
 func legacySecondaryUnique(index IndexInfo) bool {
 	return index.Unique && !index.PrepareUnique && !index.ConvertedUnique &&
 		len(index.Collation) == 0 && len(index.PartialFilterExpression) == 0 && ordinarySecondary(index)
+}
+
+// Only called for legacySecondaryUnique indexes. Require the exact default
+// single-field definition so customized constraints keep their semantics.
+func restoreLegacySparse(index IndexInfo, fields []string) bool {
+	if len(index.Key) != 1 || index.Hidden || index.ExpireAfterSeconds != nil {
+		return false
+	}
+	field := index.Key[0].Field
+	return index.Key[0] == (IndexKeyPair{Field: field}) && index.Name == field+"_1" && slices.Contains(fields, field)
 }
 
 func needsIndexRebuild(format int, index IndexInfo) bool {

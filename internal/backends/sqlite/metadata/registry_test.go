@@ -2152,3 +2152,64 @@ func TestTimeSeriesBucketCachePressure(t *testing.T) {
 	require.NoError(t, insert("b", 1, false))
 	check(4, 2)
 }
+
+func TestRestoreLegacySparseUnique(t *testing.T) {
+	ctx := testutil.Ctx(t)
+	uri := testutil.TestSQLiteURI(t, "")
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	const dbName, name = "legacy", "items"
+	const field = "entries.value"
+	const option = "FERRETDB_SQLITE_LEGACY_SPARSE_UNIQUE"
+	r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	defer func() { r.Close() }()
+	_, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name})
+	require.NoError(t, err)
+	c := mustCollectionGet(t, ctx, r, dbName, name)
+	db := r.DatabaseGetExisting(ctx, dbName)
+	index := IndexInfo{Name: field + "_1", Key: []IndexKeyPair{{Field: field}}, Unique: true}
+	_, err = db.ExecContext(ctx, indexCreateSQL(c.TableName, index))
+	require.NoError(t, err)
+	c.Settings.Indexes = append(c.Settings.Indexes, index)
+	_, err = db.ExecContext(ctx, "UPDATE "+journalIdentifier(metadataTableName)+" SET settings=? WHERE name=?", c.Settings, name)
+	require.NoError(t, err)
+	insert := func(id string, entries ...any) error {
+		doc, err := types.NewDocument("_id", id)
+		require.NoError(t, err)
+		if entries != nil {
+			arr, err := types.NewArray(entries...)
+			require.NoError(t, err)
+			doc.Set("entries", arr)
+		}
+		raw, err := sjson.Marshal(doc)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, "INSERT INTO "+journalIdentifier(c.TableName)+" ("+DefaultColumn+") VALUES(jsonb(?))", string(raw))
+		return err
+	}
+	require.NoError(t, insert("1"))
+	require.NoError(t, insert("2"))
+	require.NoError(t, insert("3", []any{}...))
+	require.NoError(t, insert("4", []any{}...))
+	for _, config := range []string{"", `{"other.items":["entries.value"]}`, `{"legacy.items":["other"]}`} {
+		t.Setenv(option, config)
+		require.ErrorContains(t, r.upgradeIndexFormat(ctx, dbName, db, c, new(indexUpgradeProgress)), "E11000")
+		require.False(t, c.Settings.Indexes[len(c.Settings.Indexes)-1].Sparse)
+	}
+	t.Setenv(option, `{"legacy.items":["entries.value"]}`)
+	entry, err := types.NewDocument("value", "same")
+	require.NoError(t, err)
+	require.NoError(t, insert("5", entry))
+	for range 2 {
+		r.Close()
+		reopened, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+		require.NoError(t, err)
+		r = reopened
+		db = r.DatabaseGetExisting(ctx, dbName)
+		c = mustCollectionGet(t, ctx, r, dbName, name)
+		require.True(t, c.Settings.Indexes[len(c.Settings.Indexes)-1].Sparse)
+		require.ErrorContains(t, insert("6", entry), "UNIQUE")
+		t.Setenv(option, "")
+	}
+	require.NoError(t, insert("7"))
+}
