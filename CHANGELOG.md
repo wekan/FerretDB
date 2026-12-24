@@ -2,6 +2,13 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+- Bound the initial `$setDifference` sort buffer before adding operand
+  lengths to prevent integer overflow. Larger inputs still produce the
+  full difference in source order. Addresses CodeQL alerts #97 and #98.
+  Thanks to xet7.
+
 ## [v1.142.0](https://github.com/wekan/FerretDB/releases/tag/v1.142.0) (2026-12-24)
 
 - Restore lost sparse settings during SQLite unique index upgrades before

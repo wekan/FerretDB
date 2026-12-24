@@ -83,6 +83,17 @@ func newSetDifference(args ...any) (Operator, error) {
 	return &setDifference{args: args}, nil
 }
 
+// Bound the initial sort buffer before adding operand lengths. Larger
+// differences grow through append as entries survive filtering.
+const setDifferencePreallocLimit = 4096
+
+func setDifferenceCapacity(left, right int) int {
+	if left >= setDifferencePreallocLimit || right >= setDifferencePreallocLimit-left {
+		return setDifferencePreallocLimit
+	}
+	return left + right
+}
+
 // Process implements Operator interface.
 func (o *setDifference) Process(doc *types.Document) (any, error) {
 	return o.processWithContext(context.Background(), doc)
@@ -127,7 +138,7 @@ func (o *setDifference) processWithContext(ctx context.Context, doc *types.Docum
 		index int
 	}
 	locale := aggregations.ReadCollation(ctx)
-	entries := make([]entry, 0, right.Len()+left.Len())
+	entries := make([]entry, 0, setDifferenceCapacity(left.Len(), right.Len()))
 	for i := range right.Len() {
 		if err := ctx.Err(); err != nil {
 			return nil, err

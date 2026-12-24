@@ -16,6 +16,7 @@ package operators
 
 import (
 	"context"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -79,4 +80,38 @@ func TestSetOperationContext(t *testing.T) {
 		}
 		require.Equal(t, tc.want, got)
 	}
+}
+
+func TestSetDifferenceCapacity(t *testing.T) {
+	t.Parallel()
+	const limit = setDifferencePreallocLimit
+	for _, tc := range []struct{ left, right, want int }{
+		{0, 0, 0},
+		{5, 0, 5},
+		{1, limit - 2, limit - 1},
+		{limit - 1, 1, limit},
+		{1, math.MaxInt, limit},
+		{math.MaxInt, 1, limit},
+		{math.MaxInt, math.MaxInt, limit},
+	} {
+		require.Equal(t, tc.want, setDifferenceCapacity(tc.left, tc.right))
+	}
+}
+
+func TestSetDifferenceBeyondPreallocation(t *testing.T) {
+	t.Parallel()
+	const n = setDifferencePreallocLimit + 2
+	left := types.MakeArray(n)
+	for i := range n {
+		left.Append(int32(i))
+	}
+	right := must.NotFail(types.NewArray(int32(0)))
+	doc := must.NotFail(types.NewDocument("left", left, "right", right))
+	op := must.NotFail(newSetDifference("$left", "$right"))
+	got, err := op.Process(doc)
+	require.NoError(t, err)
+	result := got.(*types.Array)
+	require.Equal(t, n-1, result.Len())
+	require.Equal(t, int32(1), must.NotFail(result.Get(0)))
+	require.Equal(t, int32(n-1), must.NotFail(result.Get(n-2)))
 }
