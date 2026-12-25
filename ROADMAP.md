@@ -579,7 +579,7 @@ Since 2026-07 there is one more source of evidence, from the other side: WeKan r
 **conformance harness** — one catalogue of 100 cases covering every query, update and
 aggregation operator this fork implements — against every backend that has a Docker
 image for the machine it runs on, and compares the answers
-([`./build.sh` → Tests → All databases](https://github.com/wekan/wekan/blob/main/docs/Databases/FerretDB/1/Conformance.md)).
+([`./build.sh` → Tests → All databases](https://wekan.fi/docs/Databases/FerretDB/1/Conformance/)).
 On a live SQLite, PostgreSQL, MySQL and MariaDB, **98 of 100 answered identically**;
 the two that did not were the `$slice` and `$elemMatch` projections, which none of
 them implemented — and which is exactly the point, because it was never a backend

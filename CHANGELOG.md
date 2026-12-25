@@ -2,6 +2,13 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Unreleased
+
+### Other Changes 🤖
+
+- Link to the current WeKan database matrix and conformance guide on wekan.fi
+  by @xet7. Thanks to xet7.
+
 ## [v1.143.0](https://github.com/wekan/FerretDB/releases/tag/v1.143.0) (2026-12-24)
 
 - Bound the initial `$setDifference` sort buffer before adding operand

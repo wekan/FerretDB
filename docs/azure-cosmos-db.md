@@ -75,5 +75,5 @@ Before switching an existing WeKan installation, use a disposable database
 on the target account to check startup index creation, board and card CRUD,
 and insert, update and delete delivery to an open subscription through
 polling. If evaluating the proxy, repeat the same checks through its listener.
-The [WeKan database matrix](https://github.com/wekan/wekan/blob/main/docs/Databases/Supported.md)
+The [WeKan database matrix](https://wekan.fi/docs/Databases/Supported/)
 tracks the configurations that passed live checks.

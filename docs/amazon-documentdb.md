@@ -119,5 +119,5 @@ For AWS-specific behavior, test against a live DocumentDB 8.0 cluster. Check
 CRUD, application indexes and vector queries with a disposable database before
 switching an existing deployment. If evaluating Meteor change streams, verify
 that an existing subscription catches up with writes made during an interrupted
-connection. The [WeKan database matrix](https://github.com/wekan/wekan/blob/main/docs/Databases/Supported.md)
+connection. The [WeKan database matrix](https://wekan.fi/docs/Databases/Supported/)
 tracks live WeKan checks.
