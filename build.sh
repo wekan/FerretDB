@@ -1070,6 +1070,18 @@ git_action() (
   exit 1
 )
 
+release_menu() {
+  local selection
+  printf '1) Release All\n2) Release All Missing\n0) Cancel\nSelection: '
+  read -r selection || return 1
+  case "$selection" in
+    1) bash "$ROOT/releases/release-all.sh" ;;
+    2) bash "$ROOT/releases/release-all-missing.sh" ;;
+    0) return 0 ;;
+    *) echo 'Invalid selection' >&2; return 2 ;;
+  esac
+}
+
 setup_menu() {
   printf '1) git pull (git-pull)\n2) git push (git-push)\n0) Cancel\nSelection: '
   local selection
@@ -1093,6 +1105,7 @@ menu() {
  18) Build FerretDB SQLite-only   (-> bin/ferretdb-sqlite, sqlite handler only)
   3) Run FerretDB                 (SQLite backend on $LISTEN_ADDR)
   4) Tests
+  6) Releases
   9) Build & run with Docker      (docker compose up --build)
  10) Clean build artifacts
  11) Build per-arch binaries      — SEQUENTIAL (all platforms, one at a time)
@@ -1101,9 +1114,6 @@ menu() {
                                     binaries + publish GitHub Release w/ notes)
  14) Docker via GitHub Actions    (trigger docker.yml: multi-arch image from the
                                     release binaries -> Docker Hub, Quay.io, GHCR)
- 17) Release All Missing         (audit, commit, push and complete release)
- 15) Release All                 (audit, rename Upcoming, commit + push,
-                                    then run 13 Release + 14 Docker via GitHub Actions)
  22) Stop all builds in GitHub Actions
  21) Build with Oracle and SQL Server (-> bin/ferretdb-enterprise-sql)
   g) Show / install Go toolchain
@@ -1118,14 +1128,13 @@ EOF
       18) act_build_sqlite ;;
       3) act_run ;;
       4) tests_menu ;;
+      6) release_menu ;;
       9) act_docker ;;
       10) act_clean ;;
       11) act_dist seq ;;
       12) act_dist par ;;
       13) act_release ;;
       14) act_release_docker ;;
-      15) act_release_ferretdb ;;
-      17) bash "$ROOT/releases/release-all-missing.sh" ;;
       22) bash "$ROOT/releases/stop-builds.sh" ;;
       21) act_build_enterprise_sql ;;
       g|G) act_goenv ;;
@@ -1146,6 +1155,7 @@ case "${1:-}" in
                 exit 2
               fi ;;
   setup) setup_menu ;;
+  releases) release_menu ;;
   git-pull|git-push) git_action "$1" ;;
   deps)       act_deps ;;
   telemetry-check) act_telemetry_check ;;

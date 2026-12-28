@@ -6,6 +6,9 @@
 
 ### Other Changes 🤖
 
+- Offer Release All and Release All Missing in menu 6 alongside the existing
+  Git commands in menu 1 on Unix and Windows by @xet7. Thanks to xet7.
+
 - Link to the current WeKan database matrix and conformance guide on wekan.fi
   by @xet7. Thanks to xet7.
 
