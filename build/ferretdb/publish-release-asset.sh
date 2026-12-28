@@ -63,6 +63,7 @@ for f in "$@"; do
       ;;
     ferretdb-*)
       dir="$(dirname "$f")"
+      if ! command -v sha256sum >/dev/null; then sha256sum() { shasum -a 256 "$@"; }; fi
       (cd "$dir" && sha256sum "$name" > "$name.sha256sum")
       upload "$f" "$f.sha256sum"
       echo "Attached $name and $name.sha256sum to $tag."

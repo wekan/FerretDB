@@ -352,6 +352,14 @@ build_ferretdb_variant() {
       return 1
     fi
     chmod +x "$out/ferretdb-$name$ext"
+    # Do not let either Linux uploader see a binary awaiting Apple signing.
+    if [ "$goos" = darwin ] && [ -n "${MAC_SIGNING_DIR:-}" ]; then
+      mkdir -p "$MAC_SIGNING_DIR" && mv "$out/ferretdb-$name$ext" "$MAC_SIGNING_DIR/" || {
+        printf '%s\n' "$name" >> "$rep/publish-failed.list"
+        return 1
+      }
+      return 0
+    fi
     printf '%s\n' "$name" >> "$rep/built.list"
     info "  built   $name"
     # FERRETDB_DIST_PUBLISH names a command that attaches one finished binary to

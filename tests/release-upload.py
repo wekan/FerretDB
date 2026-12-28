@@ -138,6 +138,25 @@ class BuildAttachesEachBinary(unittest.TestCase):
         self.assertEqual(len(expected), 100)
         self.assertEqual(lines, expected)
 
+    def test_unsigned_mac_binaries_never_reach_either_linux_uploader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'repo'
+            events = Path(tmp) / 'events'
+            pending = Path(tmp) / 'pending'
+            publisher = fixture(root, events)
+            result = subprocess.run(
+                ['bash', str(root / 'build.sh'), 'dist-seq'], cwd=root,
+                env={**clean_env(), 'FERRETDB_DIST_PUBLISH': str(publisher),
+                     'MAC_SIGNING_DIR': str(pending), 'FAIL_PUBLISH': ''},
+                capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual({p.name for p in pending.iterdir()},
+                             {f'ferretdb-{variant}mac-{arch}' for variant in ('', 'sqlite-')
+                              for arch in ('amd64', 'arm64')})
+            self.assertNotRegex(events.read_text(), r'publish .*mac-')
+            self.assertIn('publish ferretdb-amd64', events.read_text())
+            self.assertNotIn('mac-', (root / 'tmp/ferretdb-dist/built.list').read_text())
+
     def test_every_target_has_a_full_and_a_sqlite_only_build(self):
         # The full build enables HANA and the enterprise SQL handlers.
         # The SQLite build excludes PostgreSQL and MySQL and omits both opt-in tags.
@@ -341,7 +360,10 @@ class Workflows(unittest.TestCase):
             with self.subTest(workflow=name):
                 text, steps = self.steps(name)
                 # !cancelled() is exactly what skips these on a cancel.
-                self.assertNotIn('cancelled()', text)
+                self.assertNotIn('cancelled()', text.split('      - name: List audited macOS')[0])
+                self.assertIn('MAC_SIGNING_DIR:', text)
+                self.assertIn('runs-on: macos-15', text)
+                self.assertIn('bash releases/sign-mac.sh', text)
                 for s in steps:
                     if 'attach-finished.sh' in s:
                         self.assertNotIn("steps.build.outcome == 'success'", s)

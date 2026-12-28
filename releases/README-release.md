@@ -69,3 +69,18 @@ tracing code is absent. A new module, version, checksum or file location is not
 covered by an existing line entry and still produces a warning. These entries
 never suppress the independent source or binary risk checks. Go tool telemetry
 configuration is separate; a metadata allowance does not disable any tool.
+
+## Signing macOS releases
+
+Linux stages audited Mac executables separately. A macOS job signs each
+one with Developer ID and submits a temporary ZIP to Apple. Only accepted
+executables and their final SHA-256 files go on the release. The other
+platforms still upload directly from the build.
+
+Release All and Release All Missing use the following Actions secrets
+on this repository or shared by the organization. Set
+`APPLE_CERTIFICATE_BASE64` to the base64-encoded Developer ID Application
+PKCS#12 export including its private key, `APPLE_CERTIFICATE_PASSWORD` to
+the export password, `APPLE_TEAM_ID` to the signing team, `APPLE_ID` to
+the Apple account and `APPLE_APP_SPECIFIC_PASSWORD` to its app-specific
+password. Release All Missing skips existing complete download pairs.

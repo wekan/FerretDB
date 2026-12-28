@@ -60,6 +60,9 @@ jobs:
     name: build what the release is missing
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    outputs:
+      mac_files: ${{ steps.mac.outputs.files }}
+      mac_tag: ${{ steps.mac.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -151,6 +154,7 @@ jobs:
         # FERRETDB_DIST_PUBLISH attaches each binary and its checksum to the
         # release right after that binary is built and audited.
         env:
+          MAC_SIGNING_DIR: ${{ github.workspace }}/mac-signing
           FERRETDB_DIST_SKIP_LIST: ${{ github.workspace }}/existing.txt
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FERRETDB_RELEASE_TAG: ${{ steps.ver.outputs.version }}
@@ -227,6 +231,7 @@ jobs:
             exit 0
           fi
           if [ "${#assets[@]}" -eq 0 ]; then
+            if [ -d mac-signing ]; then echo "Mac binaries await signing."; exit 0; fi
             echo "::notice::$V is already complete - nothing to build."
             echo "" >> "$GITHUB_STEP_SUMMARY"
             echo "Nothing was missing. The release is complete." >> "$GITHUB_STEP_SUMMARY"
@@ -251,3 +256,61 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.ver.outputs.version }}
         run: python3 releases/retry-docker-release.py "$VERSION"
+
+      - name: List audited macOS binaries awaiting signing
+        id: mac
+        if: ${{ !cancelled() && steps.create.outcome == 'success' && hashFiles('mac-signing/*') != '' }}
+        run: |
+          set -euo pipefail
+          echo "tag=${{ steps.ver.outputs.version }}" >> "$GITHUB_OUTPUT"
+          files="$(cd mac-signing && printf '%s\n' * | jq -Rsc 'split("\n")[:-1]')"
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        id: pending
+        if: ${{ !cancelled() && steps.mac.outcome == 'success' }}
+        with:
+          name: mac-signing
+          path: mac-signing/*
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+  sign-mac:
+    needs: build-missing
+    if: ${{ !cancelled() && needs.build-missing.outputs.mac_files != '' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        asset: ${{ fromJSON(needs.build-missing.outputs.mac_files) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac-signing
+          path: pending
+      - name: Sign and notarize the executable
+        env:
+          ASSET: ${{ matrix.asset }}
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ "$ASSET" =~ ^ferretdb-(sqlite-)?mac-(amd64|arm64)$ ]]
+          chmod +x "pending/$ASSET"
+          bash releases/sign-mac.sh "pending/$ASSET"
+      - name: Publish the signed binary and its checksum
+        env:
+          ASSET: ${{ matrix.asset }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          FERRETDB_RELEASE_TAG: ${{ needs.build-missing.outputs.mac_tag }}
+        run: |
+          set -euo pipefail
+          bash build/ferretdb/publish-release-asset.sh "pending/$ASSET"

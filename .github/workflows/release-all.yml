@@ -62,6 +62,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
+      mac_files: ${{ steps.mac.outputs.files }}
+      mac_tag: ${{ steps.mac.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -152,6 +154,7 @@ jobs:
         # runs FERRETDB_DIST_PUBLISH on it: publish-release-asset.sh writes its
         # .sha256sum and attaches both to the release, with retries.
         env:
+          MAC_SIGNING_DIR: ${{ github.workspace }}/mac-signing
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FERRETDB_RELEASE_TAG: ${{ steps.ver.outputs.version }}
           FERRETDB_DIST_PUBLISH: ${{ github.workspace }}/build/ferretdb/publish-release-asset.sh
@@ -256,6 +259,7 @@ jobs:
           {
             echo "FerretDB v1 multi-platform binaries — one ferretdb-<arch>[.exe] asset per platform with every handler, and one ferretdb-sqlite-<arch>[.exe] with only the SQLite handler (no ferretdb.zip). Built by release-all.yml from the wekan/FerretDB fork."
             echo ""
+            echo "Signed macOS binaries for Intel and Apple Silicon are attached separately after Apple accepts them."
             echo "Platforms: $plats"
             echo ""
             echo "SQLite-only (ferretdb-sqlite-<arch>): ${sqlite_plats:-none}"
@@ -311,3 +315,61 @@ jobs:
           V="${{ steps.ver.outputs.version }}"
           echo "Dispatching docker.yml for release $V ..."
           gh workflow run docker.yml --ref "${{ github.ref_name }}" -f version="$V"
+
+      - name: List audited macOS binaries awaiting signing
+        id: mac
+        if: ${{ !cancelled() && steps.create.outcome == 'success' && hashFiles('mac-signing/*') != '' }}
+        run: |
+          set -euo pipefail
+          echo "tag=${{ steps.ver.outputs.version }}" >> "$GITHUB_OUTPUT"
+          files="$(cd mac-signing && printf '%s\n' * | jq -Rsc 'split("\n")[:-1]')"
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        id: pending
+        if: ${{ !cancelled() && steps.mac.outcome == 'success' }}
+        with:
+          name: mac-signing
+          path: mac-signing/*
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+  sign-mac:
+    needs: release
+    if: ${{ !cancelled() && needs.release.outputs.mac_files != '' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        asset: ${{ fromJSON(needs.release.outputs.mac_files) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac-signing
+          path: pending
+      - name: Sign and notarize the executable
+        env:
+          ASSET: ${{ matrix.asset }}
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ "$ASSET" =~ ^ferretdb-(sqlite-)?mac-(amd64|arm64)$ ]]
+          chmod +x "pending/$ASSET"
+          bash releases/sign-mac.sh "pending/$ASSET"
+      - name: Publish the signed binary and its checksum
+        env:
+          ASSET: ${{ matrix.asset }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          FERRETDB_RELEASE_TAG: ${{ needs.release.outputs.mac_tag }}
+        run: |
+          set -euo pipefail
+          bash build/ferretdb/publish-release-asset.sh "pending/$ASSET"
