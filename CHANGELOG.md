@@ -2,7 +2,7 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Unreleased
+## Upcoming FerretDB release
 
 ### Other Changes 🤖
 
