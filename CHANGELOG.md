@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+### Fixed 🐛
+
+- Restore the heading that Release All reads before preparing the next
+  version by @xet7. Thanks to xet7.
+
 ### Other Changes 🤖
 
 - Sign and notarize the full and SQLite-only macOS binaries for Intel and
