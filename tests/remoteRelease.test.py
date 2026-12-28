@@ -30,6 +30,16 @@ class ReleaseTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_ferretdb_upcoming_heading(self):
+        config = json.loads((ROOT / 'releases/remote-release.json').read_text())
+        notes = '## Upcoming FerretDB release\n\n### Other Changes 🤖\n\n- Release changes.\n'
+        path = self.root / 'CHANGELOG.md'
+        path.write_text(notes)
+        self.assertEqual(r.notes(self.root, config), notes)
+        path.write_text(notes.replace('Upcoming FerretDB release', 'Unreleased'))
+        with self.assertRaises(ValueError):
+            r.notes(self.root, config)
+
     def test_origin_url_formats(self):
         repo = json.loads((ROOT / 'releases/remote-release.json').read_text())['repo']
         accepted = [prefix + repo + suffix
@@ -186,13 +196,15 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(calls[0],('git','add','--all'))
         self.assertEqual(calls[2][:2],('git','commit'))
         self.assertEqual(calls[3],('git','push','origin','HEAD:refs/heads/main'))
-        self.assertEqual(calls[4][:4],('gh','workflow','run','release-all.yml'))
+        self.assertEqual(calls[4], ('bash', str(self.root / 'releases/stop-builds.sh'), '--wait'))
+        self.assertEqual(calls[5][:4],('gh','workflow','run','release-all.yml'))
         self.assertIn('# v3 ',(self.root/'CHANGELOG.md').read_text())
 
     def test_missing_never_renames_notes_or_tags(self):
         with patch.object(r,'run',return_value=''),patch.object(r.subprocess,'run') as process:
             r.publish(self.root,self.config,self.text,'v2',True)
             commands=[c.args[0] for c in process.call_args_list]
+            self.assertEqual(commands[-2], ['bash', str(self.root / 'releases/stop-builds.sh'), '--wait'])
             self.assertIn('release-all-missing.yml',commands[-1])
             self.assertFalse(any('tag' in c for c in commands))
         self.assertEqual((self.root/'CHANGELOG.md').read_text(),self.text)
