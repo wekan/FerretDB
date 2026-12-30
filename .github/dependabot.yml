@@ -7,7 +7,7 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     labels: ["deps", "not ready"]
-    assignees: [AlekSi]
+    assignees: [xet7]
     open-pull-requests-limit: 20
     groups:
       github-actions:
@@ -20,7 +20,7 @@ updates:
   - package-ecosystem: "docker"
     directory: "/build/ferretdb"
     labels: ["deps", "not ready"]
-    assignees: [AlekSi]
+    assignees: [xet7]
     open-pull-requests-limit: 20
     groups:
       build-docker:
@@ -32,7 +32,7 @@ updates:
   - package-ecosystem: "docker"
     directory: "/build/deps"
     labels: ["deps", "not ready"]
-    assignees: [AlekSi]
+    assignees: [xet7]
     open-pull-requests-limit: 20
     groups:
       build-deps:
@@ -45,7 +45,7 @@ updates:
   - package-ecosystem: "gomod"
     directory: "/"
     labels: ["deps", "not ready"]
-    assignees: [AlekSi]
+    assignees: [xet7]
     open-pull-requests-limit: 20
     # v0.62.0 belongs to the parent x/crypto module. The separate root
     # certificate module uses pseudo-versions and has no such release.
@@ -62,7 +62,7 @@ updates:
   - package-ecosystem: "gomod"
     directory: "/integration"
     labels: ["deps", "not ready"]
-    assignees: [AlekSi]
+    assignees: [xet7]
     open-pull-requests-limit: 20
     groups:
       integration:
@@ -74,7 +74,7 @@ updates:
   - package-ecosystem: "gomod"
     directory: "/tools"
     labels: ["deps", "not ready"]
-    assignees: [AlekSi]
+    assignees: [xet7]
     open-pull-requests-limit: 20
     groups:
       tools:
@@ -86,7 +86,7 @@ updates:
   - package-ecosystem: "gomod"
     directory: "/tools/golangci"
     labels: ["deps", "not ready"]
-    assignees: [AlekSi]
+    assignees: [xet7]
     open-pull-requests-limit: 20
     groups:
       golangci:
