@@ -355,6 +355,18 @@ class Workflows(unittest.TestCase):
                 self.assertEqual(attach[0], build + 1)
                 self.assertIn(ALWAYS, steps[attach[0]])
 
+    def test_mac_signing_uses_intel_for_every_audited_asset(self):
+        for name in WORKFLOWS:
+            with self.subTest(workflow=name):
+                text, _ = self.steps(name)
+                signing = text.split('\n  sign-mac:\n', 1)[1]
+                self.assertRegex(signing, r'(?m)^    runs-on: macos-26-intel$')
+                self.assertIn('asset: ${{ fromJSON(needs.', signing)
+                self.assertIn('.outputs.mac_files) }}', signing)
+                self.assertIn('fail-fast: false', signing)
+                self.assertLess(signing.index('bash releases/sign-mac.sh "pending/$ASSET"'),
+                                signing.index('bash build/ferretdb/publish-release-asset.sh "pending/$ASSET"'))
+
     def test_negative_no_cancel_unsafe_conditions(self):
         for name in WORKFLOWS:
             with self.subTest(workflow=name):
@@ -362,8 +374,6 @@ class Workflows(unittest.TestCase):
                 # !cancelled() is exactly what skips these on a cancel.
                 self.assertNotIn('cancelled()', text.split('      - name: List audited macOS')[0])
                 self.assertIn('MAC_SIGNING_DIR:', text)
-                self.assertIn('runs-on: macos-15', text)
-                self.assertIn('bash releases/sign-mac.sh', text)
                 for s in steps:
                     if 'attach-finished.sh' in s:
                         self.assertNotIn("steps.build.outcome == 'success'", s)

@@ -2,6 +2,14 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+### Fixed 🐛
+
+- Sign and notarize both Mac architectures on Intel runners in the full and
+  missing-asset release workflows after ARM64 runner shortages cancelled all
+  four signing jobs for v1.145.0 by @xet7. Thanks to xet7.
+
 ## [v1.145.0](https://github.com/wekan/FerretDB/releases/tag/v1.145.0) (2026-12-30)
 
 ### Fixed 🐛

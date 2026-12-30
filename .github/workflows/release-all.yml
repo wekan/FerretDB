@@ -337,7 +337,9 @@ jobs:
   sign-mac:
     needs: release
     if: ${{ !cancelled() && needs.release.outputs.mac_files != '' }}
-    runs-on: macos-15
+    # v1.145.0 lost every signing job to hosted ARM64 runner shortages.
+    # Signing and notarization on Intel handle both architectures without executing them.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     strategy:
       fail-fast: false
