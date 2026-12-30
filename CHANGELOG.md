@@ -2,6 +2,23 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+### Fixed 🐛
+
+- Sync the integration module with the main module after #79 so tests run
+  with read-only Go module files by @xet7. Thanks to xet7.
+
+### Other Changes 🤖
+
+- Update pgx to v5.14.1 and puddle to v2.2.4 in both Go modules (#78, #79)
+  by @dependabot. Thanks to dependabot.
+
+- Update go-hdb to v1.24.0, firebirdsql to v0.9.26 and prometheus/common
+  to v0.75.0 (#79) by @dependabot. Thanks to dependabot.
+
+- Assign Dependabot pull requests to @xet7 by @xet7. Thanks to xet7.
+
 ## [v1.144.0](https://github.com/wekan/FerretDB/releases/tag/v1.144.0) (2026-12-28)
 
 ### Fixed 🐛
