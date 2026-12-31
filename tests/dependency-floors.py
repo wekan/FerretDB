@@ -22,6 +22,8 @@ back silently.
   security scanner in WeKan's image, through arl/statsviz in the debug
   handler. The fix has no release tag, only that commit of the main branch,
   so the floor is its pseudo-version.
+- golang.org/x/text < 0.39.0 (CVE-2026-56852): invalid input can cause an
+  infinite loop. Alert #59 covered tools/golangci, but wire also pinned it.
 - Go itself < 1.27.5 (GO-2026-7051 and GO-2026-7052, net/http): every place that picks the Go a
   release is built with - the go directives, the Dockerfiles, build.sh and the
   release workflows - so no binary is built with the affected stdlib.
@@ -37,6 +39,7 @@ sync = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sync)
 
 FLOORS = {
+    'golang.org/x/text': 'v0.39.0',
     'github.com/go-jose/go-jose/v4': 'v4.1.6',
     'github.com/klauspost/compress': 'v1.20.2',
     'golang.org/x/net': 'v0.64.0',
@@ -93,6 +96,13 @@ class DependencyFloors(unittest.TestCase):
         for mod in mods:
             problems += below_floor(sync.requirements(mod), str(mod.relative_to(ROOT)))
         self.assertEqual(problems, [], 'upgrade with `go get <module>@<floor>` and `go mod tidy`')
+
+    def test_text_floor(self):
+        for mod in ('tools/golangci/go.mod', 'third_party/wire/go.mod'):
+            self.assertIn('golang.org/x/text', sync.requirements(ROOT / mod))
+        self.assertEqual(below_floor({'golang.org/x/text': 'v0.25.0'}, 'wire'),
+                         ['wire: golang.org/x/text v0.25.0 < v0.39.0'])
+        self.assertEqual(below_floor({'golang.org/x/text': 'v0.39.0'}, 'lint'), [])
 
     def test_wire_pins_compress(self):
         # Tidy can drop the override and leave the drivers selecting v1.16.7.

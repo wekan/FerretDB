@@ -6,9 +6,18 @@
 
 ### Fixed 🐛
 
+- Update golang.org/x/text in the standalone wire module to v0.39.0 for
+  CVE-2026-56852 and check the minimum version across all Go modules by
+  @xet7. Thanks to xet7.
+
 - Sign and notarize both Mac architectures on Intel runners in the full and
   missing-asset release workflows after ARM64 runner shortages cancelled all
   four signing jobs for v1.145.0 by @xet7. Thanks to xet7.
+
+### Other Changes 🤖
+
+- Update golang.org/x/text in tools/golangci to v0.39.0 (#80) by @dependabot.
+  Thanks to dependabot.
 
 ## [v1.145.0](https://github.com/wekan/FerretDB/releases/tag/v1.145.0) (2026-12-30)
 
