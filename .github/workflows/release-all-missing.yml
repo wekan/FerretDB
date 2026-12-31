@@ -93,6 +93,7 @@ jobs:
           mkdir -p .tools/tmp
           export TMPDIR="$PWD/.tools/tmp" GOTELEMETRY=off
           python3 build/ferretdb/check-telemetry.py --source .
+          bash tests/sign-mac.sh
           python3 -B tests/release-telemetry.py
           python3 -B tests/telemetry-build.py
           python3 -B tests/release-upload.py

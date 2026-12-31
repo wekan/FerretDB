@@ -6,6 +6,10 @@
 
 ### Fixed 🐛
 
+- Add the temporary signing keychain to the Mac runner's search list so
+  codesign can find the imported identity. Restore the list on exit in both
+  release workflows by @xet7. Thanks to xet7.
+
 - Update golang.org/x/text in the standalone wire module to v0.39.0 for
   CVE-2026-56852 and check the minimum version across all Go modules by
   @xet7. Thanks to xet7.
