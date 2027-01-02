@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -28,7 +29,8 @@ def overlay(name, replacements):
         if text.count(old) != 1:
             raise SystemExit(f"Review Windows runtime overlay for changed Go source in {name}: {old}")
         text = text.replace(old, new)
-    target = out / source.name
+    # syscall and internal/syscall/windows both contain zsyscall_windows.go.
+    target = out / f"{len(files)}-{source.name}"
     target.write_text(text)
     files[str(source)] = str(target)
 
@@ -171,7 +173,108 @@ overlay("../syscall/dll_windows.go", [
 	}"""),
 ])
 
+overlay("../net/sock_windows.go", [
+    ('if err != nil {', """if err == windows.WSAEINVAL || err == syscall.Errno(10045) {
+		// Old Winsock requires clearing inheritance after creation.
+		syscall.ForkLock.RLock()
+		defer syscall.ForkLock.RUnlock()
+		s, err = wsaSocketFunc(int32(family), int32(sotype), int32(proto),
+			nil, 0, windows.WSA_FLAG_OVERLAPPED)
+		if err == nil {
+			if err = syscall.SetHandleInformation(s, syscall.HANDLE_FLAG_INHERIT, 0); err != nil {
+				syscall.Closesocket(s)
+			}
+		}
+	}
+	if err != nil {"""),
+])
+
+# On XP CancelIo cancels only operations started by this OS thread. Keep
+# the submitting goroutine on that thread until completion or cancellation.
+overlay("../internal/poll/fd_windows.go", [
+    ('// execIO executes a single IO operation o.', '''var legacyCancel = sync.OnceValue(func() bool { return syscall.LoadCancelIoEx() != nil })
+
+// execIO executes a single IO operation o.'''),
+    ('qty, err := submit(o)', """if legacyCancel() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+	}
+	qty, err := submit(o)"""),
+])
+
+overlay("../syscall/zsyscall_windows.go", [
+    ('func CancelIoEx(s Handle, o *Overlapped) (err error) {', """func CancelIoEx(s Handle, o *Overlapped) (err error) {
+	if procCancelIoEx.Find() != nil {
+		return CancelIo(s)
+	}"""),
+    ('func SetFileCompletionNotificationModes(handle Handle, flags uint8) (err error) {',
+     """func SetFileCompletionNotificationModes(handle Handle, flags uint8) (err error) {
+	if procSetFileCompletionNotificationModes.Find() != nil {
+		return Errno(50) // poll keeps waitOnSuccess enabled
+	}"""),
+    ('r0, _, e1 := SyscallN(procGetFinalPathNameByHandleW.Addr()', """if procGetFinalPathNameByHandleW.Find() != nil {
+		return 0, Errno(50)
+	}
+	r0, _, e1 := SyscallN(procGetFinalPathNameByHandleW.Addr()"""),
+])
+
+overlay("../syscall/syscall_windows.go", [
+    ('func Ftruncate(fd Handle, length int64) (err error) {', """func Ftruncate(fd Handle, length int64) (err error) {
+	if procSetFileInformationByHandle.Find() != nil {
+		pos, err := Seek(fd, 0, 1)
+		if err != nil { return err }
+		if _, err = Seek(fd, length, 0); err != nil { return err }
+		err = SetEndOfFile(fd)
+		_, restore := Seek(fd, pos, 0)
+		if err != nil { return err }
+		return restore
+	}"""),
+])
+
 overlay("../internal/syscall/windows/zsyscall_windows.go", [
+    ('r1, _, e1 := syscall.SyscallN(procGetVolumeInformationByHandleW.Addr()', """if procGetVolumeInformationByHandleW.Find() != nil {
+		return syscall.Errno(50)
+	}
+	r1, _, e1 := syscall.SyscallN(procGetVolumeInformationByHandleW.Addr()"""),
+    ('r0, _, e1 := syscall.SyscallN(procGetFinalPathNameByHandleW.Addr()', """if procGetFinalPathNameByHandleW.Find() != nil {
+		return 0, syscall.Errno(50)
+	}
+	r0, _, e1 := syscall.SyscallN(procGetFinalPathNameByHandleW.Addr()"""),
+    ('r0, _, e1 := syscall.SyscallN(procReOpenFile.Addr()', """if procReOpenFile.Find() != nil {
+		return syscall.InvalidHandle, syscall.Errno(50)
+	}
+	r0, _, e1 := syscall.SyscallN(procReOpenFile.Addr()"""),
+    ('r1, _, e1 := syscall.SyscallN(procSetFileInformationByHandle.Addr()', """if procSetFileInformationByHandle.Find() != nil {
+		if fileInformationClass != FileBasicInfo { return syscall.Errno(50) }
+		// Native FileBasicInformation.
+		return NtSetInformationFile(handle, &IO_STATUS_BLOCK{}, buf, bufsize, 4)
+	}
+	r1, _, e1 := syscall.SyscallN(procSetFileInformationByHandle.Addr()"""),
+    ('func GetFileInformationByHandleEx(handle', """var queryDirectory = modntdll.NewProc("NtQueryDirectoryFile")
+
+func GetFileInformationByHandleEx(handle"""),
+    ('r1, _, e1 := syscall.SyscallN(procGetFileInformationByHandleEx.Addr()', """if procGetFileInformationByHandleEx.Find() != nil {
+		// os.ReadDir uses FILE_FULL_DIR_INFO when volume capabilities
+		// are unknown. Native FileFullDirectoryInformation has the same layout.
+		var restart uintptr
+		switch class {
+		case FileFullDirectoryRestartInfo:
+			restart = 1
+		case FileFullDirectoryInfo:
+		default:
+			return syscall.Errno(50)
+		}
+		var status IO_STATUS_BLOCK
+		rc, _, _ := queryDirectory.Call(uintptr(handle), 0, 0, 0, uintptr(unsafe.Pointer(&status)),
+			uintptr(unsafe.Pointer(info)), uintptr(bufsize), 2, 0, 0, restart)
+		if rc == 0x103 { // STATUS_PENDING
+			if _, err := syscall.WaitForSingleObject(handle, syscall.INFINITE); err != nil { return err }
+			rc = uintptr(status.Status)
+		}
+		if rc != 0 { return NTStatus(rc).Errno() }
+		return nil
+	}
+	r1, _, e1 := syscall.SyscallN(procGetFileInformationByHandleEx.Addr()"""),
     ('func ProcessPrng(buf []byte) (err error) {', """var procRtlGenRandom = modadvapi32.NewProc("SystemFunction036")
 
 func ProcessPrng(buf []byte) (err error) {
@@ -195,5 +298,29 @@ func ProcessPrng(buf []byte) (err error) {
 (out / "overlay.json").write_text(json.dumps({"Replace": files}))
 
 go = root / "bin" / ("go.exe" if os.name == "nt" else "go")
+
+
+def set_windows_version(binary, arch):
+    # Go's linker emits 10.0 even for a build using the legacy runtime.
+    # Only adjust the two version pairs in our own unsigned Go executable.
+    machine, magic, minor = {"386": (0x14c, 0x10b, 1), "amd64": (0x8664, 0x20b, 2)}[arch]
+    with binary.open("r+b") as f:
+        f.seek(60)
+        pe = struct.unpack("<I", f.read(4))[0]
+        f.seek(pe)
+        header = f.read(24 + 160)
+        cert = 24 + (96 if arch == "386" else 112) + 4 * 8
+        if (len(header) != 184 or header[:4] != b"PE\0\0" or struct.unpack_from("<H", header, 4)[0] != machine
+                or struct.unpack_from("<H", header, 24)[0] != magic
+                or any(header[cert:cert + 8]) or any(header[88:92])):
+            raise ValueError(f"Expected unsigned Go Windows {arch} executable")
+        for offset in (40, 48):
+            f.seek(pe + 24 + offset)
+            f.write(struct.pack("<HH", 5, minor))
+
+
 with scratch:
-    sys.exit(subprocess.call([str(go), "build", f"-overlay={out / 'overlay.json'}", *sys.argv[1:]], env=env))
+    args = sys.argv[1:]
+    binary = Path(args[args.index("-o") + 1])
+    subprocess.run([str(go), "build", f"-overlay={out / 'overlay.json'}", *args], env=env, check=True)
+    set_windows_version(binary, os.environ["GOARCH"])
