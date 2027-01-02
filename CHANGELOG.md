@@ -19,8 +19,9 @@
   x64 so the XP loader can start the full and SQLite builds. Fall back
   to older Winsock, directory and file APIs when newer ones are missing.
   Cross-build tests check both version fields and mandatory imports.
-  Both x86 version commands ran on XP. Database startup still needs
-  verification by @xet7. Thanks to xet7.
+  On 32-bit Windows XP, both builds printed their versions. The
+  SQLite build also started, answered a ping over TCP and shut down
+  cleanly in testing by @xet7. Thanks to xet7.
 
 ## [v1.147.0](https://github.com/wekan/FerretDB/releases/tag/v1.147.0) (2027-01-02)
 
