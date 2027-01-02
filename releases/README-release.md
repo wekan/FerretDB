@@ -6,6 +6,16 @@ The commands are also available as `build.sh release-all` and
 `build.sh release-all-missing` (or `build.bat` on Windows).
 Windows uses Git Bash; Python 3, Git and authenticated GitHub CLI must be on PATH.
 
+Menu 13 and the full release workflow calculate the next v1 tag from
+CHANGELOG.md. For example, v1.99.4 becomes v1.100.0, followed by v1.101.0.
+An explicit version must match. Preview the tag without network access with
+`python3 releases/remote-release.py --changelog-version`.
+
+Menu 13 dispatches the committed source. When Upcoming is still present,
+Actions records the release heading on main-v1 and tags that same commit.
+Pull the new commit before preparing the following release. A release
+already prepared by Release All keeps its version when Actions runs.
+
 Release All requires a nonempty Upcoming section, runs automated checks,
 prepares the next release heading/version, commits all nonignored changes
 including new files, pushes the default branch, and dispatches Actions.

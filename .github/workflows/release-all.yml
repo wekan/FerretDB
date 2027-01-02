@@ -30,8 +30,7 @@ name: Release All (FerretDB v1)
 # event, so it is dispatched explicitly — workflow_dispatch is allowed for GITHUB_TOKEN).
 #
 # Usage:
-#   gh workflow run release-all.yml -f version=v1.25.0
-#   # leave version empty to derive it from `git describe`
+#   gh workflow run release-all.yml  # derive the next v1 minor from CHANGELOG.md
 #
 # The CHANGELOG.md section for the version must be headed like
 #   ## [v1.25.0](...) (YYYY-MM-DD)
@@ -41,7 +40,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag, e.g. v1.25.0 (empty = git describe)'
+        description: 'Optional expected tag (calculated from CHANGELOG.md)'
         required: false
         type: string
 
@@ -53,8 +52,8 @@ env:
   GO_VERSION: '1.27.5'
 
 concurrency:
-  group: ferretdb-release-${{ inputs.version || github.ref }}
-  cancel-in-progress: true
+  group: ferretdb-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   # Build the per-arch binaries (all platforms) and publish the GitHub Release.
@@ -115,17 +114,34 @@ jobs:
           mkdir -p "$PWD/.tools/tmp"
           export TMPDIR="$PWD/.tools/tmp"
           bash tests/release-version.sh
-          V="$INPUT_VERSION"
-          [ -n "$V" ] || V="$(git describe --tags --always)"
+          V="$(python3 releases/remote-release.py all "$INPUT_VERSION" --changelog-version)"
           bash build/ferretdb/validate-version.sh "$V"
-          if ! git rev-parse -q --verify "refs/tags/$V" >/dev/null; then
-            git config user.name 'Lauri Ojansivu'
-            git config user.email 'x@xet7.org'
-            git tag -a "$V" -m "$V"
-            git push origin "refs/tags/$V"
-          fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "Release version: $V"
+
+      - name: Record the release heading and tag the same commit
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main-v1 ]]
+          git config user.name 'Lauri Ojansivu'
+          git config user.email 'x@xet7.org'
+          python3 releases/remote-release.py all "$V" --prepare-changelog
+          if git rev-parse -q --verify "refs/tags/$V" >/dev/null; then
+            git diff --exit-code HEAD -- CHANGELOG.md
+            [[ "$(git rev-parse "refs/tags/$V^{commit}")" == "$(git rev-parse HEAD)" ]] || {
+              echo "::error::$V already tags a different commit"
+              exit 1
+            }
+          elif git diff --quiet HEAD -- CHANGELOG.md; then
+            git tag -a "$V" -m "$V"
+            git push origin "refs/tags/$V"
+          else
+            git commit -m "Prepare $V release" -- CHANGELOG.md
+            git tag -a "$V" -m "$V"
+            git push --atomic origin HEAD:refs/heads/main-v1 "refs/tags/$V"
+          fi
 
       # The release has to exist before the first binary is finished, because
       # each binary is attached as soon as it is built (next step). Its notes

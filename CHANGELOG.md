@@ -6,6 +6,10 @@
 
 ### Fixed 🐛
 
+- Derive the next release tag from CHANGELOG.md in menu 13 and GitHub
+  Actions. Increase the v1 minor once, reset the patch to zero and keep
+  the same tag for a prepared release by @xet7. Thanks to xet7.
+
 - Keep the capped collection size limit as an int64 when formatting errors
   so 32-bit builds compile by @xet7. Thanks to xet7.
 

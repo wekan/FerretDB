@@ -213,6 +213,35 @@ def latest(root, config):
     return [x['tag_name'] for page in rows for x in page if not x['draft']]
 
 
+def changelog_version(root, config, text, requested=''):
+    """Advance the previous release once, including on a prepared checkout."""
+    prepared = prepared_ferretdb_version(text, config)
+    headings = re.findall(r'^## .*$', text, re.M)
+    if len(headings) < 2 or (not prepared and headings[0] != config['upcoming']):
+        raise ValueError('Expected Upcoming or a prepared release above the previous release.')
+    previous = re.fullmatch(
+        r'## \[(v1\.\d+\.\d+)\]\(https://github\.com/' + re.escape(config['repo']) +
+        r'/releases/tag/\1\) \(\d{4}-\d{2}-\d{2}\)', headings[1])
+    if not previous:
+        raise ValueError('Invalid previous FerretDB v1 release heading: ' + headings[1])
+    version = run(root, 'bash', 'build/ferretdb/next-version.sh', previous.group(1))
+    for supplied in (prepared, requested):
+        if supplied and supplied != version:
+            raise ValueError(f'Expected next version {version}, got {supplied}')
+    return version
+
+
+def prepare_heading(root, config, text, version):
+    if prepared_ferretdb_version(text, config):
+        return
+    date = datetime.date.today().isoformat()
+    if config['kind'] == 'ferretdb':
+        heading = f"## [{version}](https://github.com/{config['repo']}/releases/tag/{version}) ({date})"
+    else:
+        heading = f"# {version} {date} {config['repo'].split('/')[1]} release"
+    (root / 'CHANGELOG.md').write_text(text.replace(config['upcoming'], heading, 1))
+
+
 def prepare_version(root, config, text, missing, requested):
     kind = config['kind']
     if kind in {'node', 'mongosh', 'mongo-tools'}:
@@ -231,20 +260,9 @@ def prepare_version(root, config, text, missing, requested):
             raise ValueError('Release All Missing needs an existing published release.')
         return version
     if kind == 'ferretdb':
-        prepared = prepared_ferretdb_version(text, config)
-        if prepared in published:
-            raise ValueError('Release ' + prepared + ' is already published; add an Upcoming section for a new release.')
-        local = re.findall(r'^## \[(v1\.\d+\.\d+)\]\(https://github.com/wekan/FerretDB/', text, re.M)
-        remote_tags = run(root, 'git', 'ls-remote', '--tags', 'origin', 'refs/tags/v1.*')
-        remote = re.findall(r'refs/tags/(v1\.\d+\.\d+)(?:\^\{\})?(?:\n|$)', remote_tags)
-        versions = [v for v in published + local + remote + run(root, 'git', 'tag', '--list').splitlines()
-                    if v != prepared and re.fullmatch(r'v1\.\d+\.\d+', v)]
-        if not versions:
-            raise ValueError('No previous FerretDB v1 version found.')
-        newest = max(versions, key=lambda v: tuple(map(int, v[1:].split('.'))))
-        version = run(root, 'bash', 'build/ferretdb/next-version.sh', newest)
-        if prepared and prepared != version:
-            raise ValueError('Prepared release ' + prepared + ' does not match the next version ' + version)
+        version = changelog_version(root, config, text, requested)
+        if version in published:
+            raise ValueError('Release ' + version + ' is already published; add an Upcoming section for a new release.')
     else:
         versions = published + re.findall(r'^# (v\d+) ', text, re.M)
         version = 'v' + str(max([int(v[1:]) for v in versions if re.fullmatch(r'v\d+', v)] + [0]) + 1)
@@ -255,13 +273,8 @@ def prepare_version(root, config, text, missing, requested):
 
 def publish(root, config, text, version, missing):
     branch = config['branch']
-    if not missing and not prepared_ferretdb_version(text, config):
-        date = datetime.date.today().isoformat()
-        if config['kind'] == 'ferretdb':
-            heading = f"## [{version}](https://github.com/{config['repo']}/releases/tag/{version}) ({date})"
-        else:
-            heading = f"# {version} {date} {config['repo'].split('/')[1]} release"
-        (root / 'CHANGELOG.md').write_text(text.replace(config['upcoming'], heading, 1))
+    if not missing:
+        prepare_heading(root, config, text, version)
     run(root, 'git', 'add', '--all')
     if run(root, 'git', 'diff', '--cached', '--name-only'):
         subprocess.run(['git', 'commit', '-m', ('Complete ' if missing else 'Prepare ') + version + ' release'], cwd=root, check=True)
@@ -282,9 +295,19 @@ def main():
     parser.add_argument('--check', action='store_true', help='read-only full preflight (uses network)')
     parser.add_argument('--upstream-version', action='store_true', help='verify upstream review and print immutable build input')
     parser.add_argument('--audit', action='store_true', help='offline dependency/source audit only')
+    local = parser.add_mutually_exclusive_group()
+    local.add_argument('--changelog-version', action='store_true', help='print the expected FerretDB tag offline')
+    local.add_argument('--prepare-changelog', action='store_true', help='convert Upcoming to the expected release heading')
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     config = json.loads((root / 'releases/remote-release.json').read_text())
+    if args.changelog_version or args.prepare_changelog:
+        text = notes(root, config)
+        version = changelog_version(root, config, text, args.version)
+        if args.prepare_changelog:
+            prepare_heading(root, config, text, version)
+        print(version)
+        return
     os.environ['DO_NOT_TRACK'] = '1'
     os.environ['GOTELEMETRY'] = 'off'
     (root / '.tools/tmp').mkdir(parents=True, exist_ok=True)

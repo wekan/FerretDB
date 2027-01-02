@@ -36,6 +36,38 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$TEST_RESOLVED_TAG"\n' > "$work/bin/git"
 cp "$work/bin/git" "$work/bin/gh"
 chmod +x "$work/bin/git" "$work/bin/gh"
 export PATH="$work/bin:$PATH"
+fixture="$work/fixture"
+mkdir -p "$fixture/releases" "$fixture/build/ferretdb"
+cp "$root/releases/remote-release."{py,json} "$fixture/releases/"
+cp "$root/build/ferretdb/"{next-version,validate-version}.sh "$fixture/build/ferretdb/"
+write_notes() {
+  cat > "$fixture/CHANGELOG.md" <<EOF
+# Changelog
+
+## Upcoming FerretDB release
+
+### Fixed 🐛
+
+- Keep these notes.
+
+## [$1](https://github.com/wekan/FerretDB/releases/tag/$1) (2026-01-01)
+
+- Previous release.
+EOF
+}
+resolver="$fixture/releases/remote-release.py"
+write_notes v1.99.4
+[[ "$(python3 "$resolver" --changelog-version)" = v1.100.0 ]]
+if python3 "$resolver" all v1.101.0 --changelog-version >/dev/null 2>&1; then
+  echo 'A skipped minor was accepted' >&2; exit 1
+fi
+[[ "$(python3 "$resolver" all v1.100.0 --prepare-changelog)" = v1.100.0 ]]
+grep -q '^## \[v1.100.0\]' "$fixture/CHANGELOG.md"
+grep -q 'Keep these notes' "$fixture/CHANGELOG.md"
+[[ "$(python3 "$resolver" --changelog-version)" = v1.100.0 ]]
+grep -q -- '--changelog-version' "$root/build.sh"
+! grep -q 'Release tag (e.g.' "$root/build.sh"
+
 for workflow in release-all release-all-missing docker; do
   awk '
     /^      - name: Resolve release (version|tag)/ {selected=1; next}
@@ -51,8 +83,18 @@ for workflow in release-all release-all-missing docker; do
       input="$version"; event=''
       [[ "$mode" != inferred ]] || input=''
       if [[ "$mode" = release-event ]]; then input=''; event="$version"; fi
+      directory="$root"
+      if [[ "$workflow" = release-all ]]; then
+        directory="$fixture"
+        case "$version" in
+          v1.99.0) write_notes v1.98.0 ;;
+          v1.100.0) write_notes v1.99.0 ;;
+          v1.101.0) write_notes v1.100.0 ;;
+          v2.0.0) write_notes v2.0.0 ;;
+        esac
+      fi
       : > "$work/output"
-      if (cd "$root" && INPUT_VERSION="$input" RELEASE_TAG="$event" TEST_RESOLVED_TAG="$version" GITHUB_OUTPUT="$work/output" GITHUB_ENV="$work/output" bash "$work/resolve.sh") > "$work/log" 2>&1; then
+      if (cd "$directory" && INPUT_VERSION="$input" RELEASE_TAG="$event" TEST_RESOLVED_TAG="$version" GITHUB_OUTPUT="$work/output" GITHUB_ENV="$work/output" bash "$work/resolve.sh") > "$work/log" 2>&1; then
         [[ "$version" != v2.0.0 ]] || { echo "$workflow accepted v2" >&2; exit 1; }
         grep -q "=$version$" "$work/output"
       else

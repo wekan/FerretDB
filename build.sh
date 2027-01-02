@@ -807,7 +807,13 @@ trigger_workflow() {
   branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo main-v1)"
 
   info "Pushing '$branch' so the workflow runs the latest committed version ..."
-  git push origin "$branch" || warn "git push reported no changes / failed; continuing to trigger."
+  if ! git push origin "$branch"; then
+    if [ "$wf" = release-all.yml ]; then
+      err "Could not push $branch. Workflow dispatch stopped to avoid releasing stale sources."
+      return 1
+    fi
+    warn "git push failed; continuing to trigger."
+  fi
 
   info "Triggering $wf on '$repo' ('$branch')${version:+ (version $version)} ..."
   # `gh workflow run`, retried for the new-workflow registration race.
@@ -850,13 +856,11 @@ trigger_workflow() {
 
 # release-all.yml: build the per-arch binaries for all platforms + publish the
 # GitHub Release (with notes from CHANGELOG.md). Nothing is built locally.
-#   act_release [version]   (empty version => the workflow uses `git describe`)
+# An optional argument asserts the expected version. The runner checks it again.
 act_release() {
-  local version="${1:-}"
-  if [ -z "$version" ] && [ -t 0 ]; then
-    printf "Release tag (e.g. v1.25.0; empty = git describe on the runner): "
-    read -r version
-  fi
+  local version
+  version="$(python3 "$ROOT/releases/remote-release.py" all "${1:-}" --changelog-version)" || return 1
+  info "Release from CHANGELOG.md: $version"
   bash "$ROOT/releases/stop-builds.sh" --wait || return
   trigger_workflow release-all.yml "$version"
 }
@@ -1122,8 +1126,7 @@ menu() {
  10) Clean build artifacts
  11) Build per-arch binaries      — SEQUENTIAL (all platforms, one at a time)
  12) Build per-arch binaries      — PARALLEL (all platforms at once)
- 13) Release via GitHub Actions   (trigger release-all.yml: build per-arch
-                                    binaries + publish GitHub Release w/ notes)
+ 13) Release via GitHub Actions   (next v1 minor from CHANGELOG.md)
  14) Docker via GitHub Actions    (trigger docker.yml: multi-arch image from the
                                     release binaries -> Docker Hub, Quay.io, GHCR)
  22) Stop all builds in GitHub Actions

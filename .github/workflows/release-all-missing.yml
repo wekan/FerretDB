@@ -40,7 +40,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag to complete (empty = git describe)'
+        description: 'Release tag to complete (empty = latest published release)'
         required: false
         type: string
 
@@ -66,7 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0   # tags, so `git describe` can resolve a version
+          fetch-depth: 0   # full release history
 
       - name: Check dependency risk indicators before release work
         shell: bash
@@ -107,13 +107,14 @@ jobs:
         id: ver
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p "$PWD/.tools/tmp"
           export TMPDIR="$PWD/.tools/tmp"
           bash tests/release-version.sh
           V="$INPUT_VERSION"
-          [ -n "$V" ] || V="$(git describe --tags --always)"
+          [ -n "$V" ] || V="$(gh release view --json tagName --jq .tagName)"
           bash build/ferretdb/validate-version.sh "$V"
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "Completing release: $V"
