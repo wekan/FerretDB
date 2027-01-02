@@ -3,6 +3,7 @@
 # so use the PE import table to catch accidental load-time dependencies.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+go telemetry off
 work="$(mktemp -d "${TMPDIR:-/tmp}/windows-compat.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 cat > "$work/imports.go" <<'GO'

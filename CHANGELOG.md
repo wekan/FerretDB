@@ -6,6 +6,10 @@
 
 ### Fixed 🐛
 
+- Disable Go telemetry before the Windows compatibility test builds and
+  checks both executables so the release source check passes by @xet7.
+  Thanks to xet7.
+
 - Derive the next release tag from CHANGELOG.md in menu 13 and GitHub
   Actions. Increase the v1 minor once, reset the patch to zero and keep
   the same tag for a prepared release by @xet7. Thanks to xet7.
