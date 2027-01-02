@@ -90,6 +90,10 @@ def fixture(root: Path, events: Path):
     policy = dict(roots=['cmd'], files=['go.mod'])
     policy['reviewed'] = audit.snapshot(root, policy)
     (root / 'build/ferretdb/telemetry-source.json').write_text(json.dumps(policy))
+    # This fixture has no Go runtime sources. Forward the Windows compiler
+    # arguments to the same fake Go used for all other targets.
+    (root / 'build/ferretdb/windows-compat.py').write_text(
+        'import os, sys\nos.execvp("go", ["go", "build", *sys.argv[1:]])\n')
     go = root / '.goroot/bin/go'
     go.write_text(f"""#!/bin/sh
 out=''

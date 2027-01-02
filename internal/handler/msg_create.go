@@ -192,7 +192,7 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 
 // parseCappedSize preserves the 64-bit byte limit of capped collections.
 func parseCappedSize(value any) (int64, error) {
-	const maxSize = 1 << 50
+	const maxSize int64 = 1 << 50
 	var size int64
 	switch value := value.(type) {
 	case int32:

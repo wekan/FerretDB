@@ -2,6 +2,19 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+### Fixed 🐛
+
+- Keep the capped collection size limit as an int64 when formatting errors
+  so 32-bit builds compile by @xet7. Thanks to xet7.
+
+- Use older Windows APIs for completion ports, timers, error handling,
+  system libraries and random bytes when newer calls are unavailable.
+  The x86 and x64 distribution builds apply a temporary Go overlay.
+  Windows XP startup remains unverified and the executable still uses
+  Go's minimum Windows version by @xet7. Thanks to xet7.
+
 ## [v1.146.0](https://github.com/wekan/FerretDB/releases/tag/v1.146.0) (2026-12-31)
 
 ### Fixed 🐛

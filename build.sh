@@ -344,8 +344,12 @@ build_ferretdb_variant() {
   # and snap. A panic still prints a full stack trace with function names: those
   # come from the runtime's own pclntab, which -s -w keeps. The version comes
   # from embedded files (build/version), not from linker flags.
+  local -a compiler=(go build)
+  if [ "$goos" = windows ] && { [ "$goarch" = 386 ] || [ "$goarch" = amd64 ]; }; then
+    compiler=(python3 "$ROOT/build/ferretdb/windows-compat.py")
+  fi
   if CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" \
-       go build -mod=readonly -trimpath -ldflags "-s -w" -tags "$tags" -o "$out/ferretdb-$name$ext" ./cmd/ferretdb 2>"$rep/$name.log"; then
+       "${compiler[@]}" -mod=readonly -trimpath -ldflags "-s -w" -tags "$tags" -o "$out/ferretdb-$name$ext" ./cmd/ferretdb 2>"$rep/$name.log"; then
     if ! python3 "$ROOT/build/ferretdb/check-telemetry.py" --kind ferretdb "$out/ferretdb-$name$ext"; then
       printf '%s\n' "$name" >> "$rep/telemetry-failed.list"
       rm -f "$out/ferretdb-$name$ext"
