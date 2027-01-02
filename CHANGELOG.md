@@ -6,6 +6,11 @@
 
 ### Fixed 🐛
 
+- Let Go read the standard and daylight time zone names from the
+  registry when RegLoadMUIStringW is absent. On XP create sockets
+  without the newer no-inherit flag and clear inheritance before use
+  by @xet7. Thanks to xet7.
+
 - Fix the SQLite startup panic on Windows XP by using GetTickCount
   when GetTickCount64 is unavailable. Check the compiled fallback in
   the x86 and x64 binaries by @xet7. Thanks to xet7.

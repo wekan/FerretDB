@@ -174,9 +174,27 @@ overlay("../syscall/dll_windows.go", [
 	}"""),
 ])
 
+# XP has Std/Dlt time zone names but no RegLoadMUIStringW. Returning
+# ErrNotExist lets time.matchZoneKey take its normal registry fallback.
+overlay("../internal/syscall/windows/registry/value.go", [
+    ('func (k Key) GetMUIStringValue(name string) (string, error) {',
+     """func (k Key) GetMUIStringValue(name string) (string, error) {
+	if procRegLoadMUIStringW.Find() != nil {
+		return "", ErrNotExist
+	}"""),
+])
+
 overlay("../net/sock_windows.go", [
-    ('if err != nil {', """if err == windows.WSAEINVAL || err == syscall.Errno(10045) {
-		// Old Winsock requires clearing inheritance after creation.
+    ('s, err := wsaSocketFunc(int32(family), int32(sotype), int32(proto),',
+     """var s syscall.Handle
+	var err error
+	major, _, _ := windows.Version()
+	if major >= 6 {
+		s, err = wsaSocketFunc(int32(family), int32(sotype), int32(proto),"""),
+    ('if err != nil {', """}
+	if major < 6 || err == windows.WSAEINVAL || err == syscall.Errno(10045) {
+		// XP does not support WSA_FLAG_NO_HANDLE_INHERIT. Avoid requesting
+		// it even if the provider reports a different error for unknown flags.
 		syscall.ForkLock.RLock()
 		defer syscall.ForkLock.RUnlock()
 		s, err = wsaSocketFunc(int32(family), int32(sotype), int32(proto),

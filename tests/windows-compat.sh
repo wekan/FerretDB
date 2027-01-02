@@ -61,7 +61,7 @@ GO
 for arch in 386 amd64; do
   exe="$work/db-$arch.exe"
   GOOS=windows GOARCH="$arch" CGO_ENABLED=0 python3 build/ferretdb/windows-compat.py \
-    -mod=readonly -trimpath -gcflags="modernc.org/libc=-l" -ldflags "-w" -tags ferretdb_no_postgresql,ferretdb_no_mysql \
+    -mod=readonly -trimpath -gcflags="modernc.org/libc=-l" -gcflags="internal/syscall/windows/registry=-l" -gcflags="net=-l" -ldflags "-w" -tags ferretdb_no_postgresql,ferretdb_no_mysql \
     -o "$exe" ./cmd/ferretdb
   go run "$work/imports.go" "$exe" "$arch"
   # SQLite resolves its timer at run time, so it never appears among
@@ -71,4 +71,11 @@ for arch in 386 amd64; do
   grep -Fq 'CALL modernc.org/libc.XGetTickCount(SB)' "$work/ticks"
   grep -Fq '(*LazyProc).Call(SB)' "$work/ticks"
   echo "$arch passed SQLite timer fallback checks"
+  go tool objdump -s 'registry.Key.GetMUIStringValue$' "$exe" > "$work/zone"
+  grep -Fq '(*LazyProc).Find(SB)' "$work/zone"
+  grep -Fq 'registry.regLoadMUIString(SB)' "$work/zone"
+  go tool objdump -s '^net.sysSocket$' "$exe" > "$work/socket"
+  grep -Fq 'windows.Version(SB)' "$work/socket"
+  grep -Fq 'syscall.SetHandleInformation(SB)' "$work/socket"
+  echo "$arch passed registry and socket fallback checks"
 done
