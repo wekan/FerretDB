@@ -61,7 +61,14 @@ GO
 for arch in 386 amd64; do
   exe="$work/db-$arch.exe"
   GOOS=windows GOARCH="$arch" CGO_ENABLED=0 python3 build/ferretdb/windows-compat.py \
-    -mod=readonly -trimpath -ldflags "-s -w" -tags ferretdb_no_postgresql,ferretdb_no_mysql \
+    -mod=readonly -trimpath -gcflags="modernc.org/libc=-l" -ldflags "-w" -tags ferretdb_no_postgresql,ferretdb_no_mysql \
     -o "$exe" ./cmd/ferretdb
   go run "$work/imports.go" "$exe" "$arch"
+  # SQLite resolves its timer at run time, so it never appears among
+  # mandatory imports. Check the linked function with inlining disabled.
+  go tool objdump -s '^modernc.org/libc.XGetTickCount64$' "$exe" > "$work/ticks"
+  grep -Fq '(*LazyProc).Find(SB)' "$work/ticks"
+  grep -Fq 'CALL modernc.org/libc.XGetTickCount(SB)' "$work/ticks"
+  grep -Fq '(*LazyProc).Call(SB)' "$work/ticks"
+  echo "$arch passed SQLite timer fallback checks"
 done

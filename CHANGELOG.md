@@ -6,11 +6,16 @@
 
 ### Fixed 🐛
 
+- Fix the SQLite startup panic on Windows XP by using GetTickCount
+  when GetTickCount64 is unavailable. Check the compiled fallback in
+  the x86 and x64 binaries by @xet7. Thanks to xet7.
+
 - Set both Windows executable version fields to 5.1 on x86 and 5.2 on
   x64 so the XP loader can start the full and SQLite builds. Fall back
   to older Winsock, directory and file APIs when newer ones are missing.
   Cross-build tests check both version fields and mandatory imports.
-  Startup on XP still needs verification by @xet7. Thanks to xet7.
+  Both x86 version commands ran on XP. Database startup still needs
+  verification by @xet7. Thanks to xet7.
 
 ## [v1.147.0](https://github.com/wekan/FerretDB/releases/tag/v1.147.0) (2027-01-02)
 

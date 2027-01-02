@@ -1,7 +1,8 @@
-"""Generate a per-build Go runtime overlay without modifying GOROOT."""
+"""Overlay Go and SQLite dependencies without changing shared toolchains or modules."""
 import json
 from pathlib import Path
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -295,9 +296,34 @@ func ProcessPrng(buf []byte) (err error) {
 	}"""),
 ])
 
-(out / "overlay.json").write_text(json.dumps({"Replace": files}))
-
+# SQLite calls the dynamically loaded GetTickCount64 while opening a
+# database, even before a client connects. A static PE import check cannot
+# see it. Use the same version selected by go.mod, outside GOMODCACHE so
+# Go accepts the overlay. Keep the checkout and downloaded module intact.
 go = root / "bin" / ("go.exe" if os.name == "nt" else "go")
+modfile = out / "windows.mod"
+shutil.copyfile("go.mod", modfile)
+shutil.copyfile("go.sum", modfile.with_suffix(".sum"))
+libc = json.loads(subprocess.check_output(
+    [str(go), "mod", "download", f"-modfile={modfile}", "-json", "modernc.org/libc"], env=env))
+libdir = out / "libc"
+libdir.symlink_to(libc["Dir"], target_is_directory=True)
+# Avoid embedding the checkout's absolute path in Go build information.
+replacement = os.path.relpath(libdir) if out.drive == Path.cwd().drive else str(libdir)
+if not os.path.isabs(replacement):
+    replacement = "./" + Path(replacement).as_posix()
+subprocess.run([str(go), "mod", "edit", f"-modfile={modfile}",
+                f"-replace=modernc.org/libc={replacement}"], env=env, check=True)
+arch = env["GOARCH"]
+overlay(libdir / f"libc_windows_{arch}.go", [
+    ("func XGetTickCount64(t *TLS) uint64 {", """func XGetTickCount64(t *TLS) uint64 {
+	if procGetTickCount64.Find() != nil {
+		// XP provides a DWORD tick count. SQLite mixes it into its seed.
+		return uint64(XGetTickCount(t))
+	}"""),
+])
+
+(out / "overlay.json").write_text(json.dumps({"Replace": files}))
 
 
 def set_windows_version(binary, arch):
@@ -322,5 +348,5 @@ def set_windows_version(binary, arch):
 with scratch:
     args = sys.argv[1:]
     binary = Path(args[args.index("-o") + 1])
-    subprocess.run([str(go), "build", f"-overlay={out / 'overlay.json'}", *args], env=env, check=True)
+    subprocess.run([str(go), "build", f"-modfile={modfile}", f"-overlay={out / 'overlay.json'}", *args], env=env, check=True)
     set_windows_version(binary, os.environ["GOARCH"])
